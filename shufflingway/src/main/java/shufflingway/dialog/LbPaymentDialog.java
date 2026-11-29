@@ -7,14 +7,9 @@ import java.awt.Component;
 import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
-import java.awt.Graphics2D;
 import java.awt.Image;
-import java.awt.RenderingHints;
-import java.awt.color.ColorSpace;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
-import java.awt.image.BufferedImage;
-import java.awt.image.ColorConvertOp;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -315,7 +310,7 @@ public class LbPaymentDialog {
         new SwingWorker<ImageIcon, Void>() {
             @Override protected ImageIcon doInBackground() throws Exception {
                 Image img = ImageCache.load(url);
-                return img == null ? null : new ImageIcon(img.getScaledInstance(CARD_W, CARD_H, Image.SCALE_SMOOTH));
+                return img == null ? null : CardAnimation.cardIcon(img, CARD_W, CARD_H);
             }
             @Override protected void done() {
                 try { ImageIcon ic = get(); if (ic != null) { lbl.setIcon(ic); lbl.setText(null); } }
@@ -329,13 +324,8 @@ public class LbPaymentDialog {
             @Override protected ImageIcon doInBackground() throws Exception {
                 Image img = ImageCache.load(url);
                 if (img == null) return null;
-                if (!grey) return new ImageIcon(img.getScaledInstance(CARD_W, CARD_H, Image.SCALE_SMOOTH));
-                BufferedImage buf = new BufferedImage(CARD_W, CARD_H, BufferedImage.TYPE_INT_ARGB);
-                Graphics2D g2 = buf.createGraphics();
-                g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-                g2.drawImage(img, 0, 0, CARD_W, CARD_H, null);
-                g2.dispose();
-                return new ImageIcon(new ColorConvertOp(ColorSpace.getInstance(ColorSpace.CS_GRAY), null).filter(buf, null));
+                return grey ? CardAnimation.greyCardIcon(img, CARD_W, CARD_H)
+                        : CardAnimation.cardIcon(img, CARD_W, CARD_H);
             }
             @Override protected void done() {
                 try { ImageIcon ic = get(); if (ic != null) { lbl.setIcon(ic); lbl.setText(null); } }

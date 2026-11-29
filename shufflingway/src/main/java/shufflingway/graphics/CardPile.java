@@ -60,6 +60,15 @@ public final class CardPile {
 	 * canvas of {@link #size}. The canvas is transparent where the pile does not reach.
 	 */
 	public static BufferedImage render(Image top, int count, int cw, int ch, Lean lean) {
+		return render(top, count, cw, ch, lean, 1.0);
+	}
+
+	/**
+	 * {@link #render} at {@code scale} device pixels per board pixel: on a scaled screen, a
+	 * {@link HiDpiCanvas} of logical size {@link #size}, for an icon to show through
+	 * {@link HiDpiCanvas#display}. At 1, the plain canvas {@code render} makes.
+	 */
+	public static BufferedImage render(Image top, int count, int cw, int ch, Lean lean, double scale) {
 		Dimension size = size(cw, ch);
 		int full = fullDepth(ch);
 		int depth = depth(count, ch);
@@ -69,7 +78,9 @@ public final class CardPile {
 		if (lean == Lean.RIGHT) stepX = -stepX;
 		double arc = Math.min(cw, ch) * CardAnimation.CORNER_RADIUS_FRACTION * 2.0;
 
-		BufferedImage canvas = new BufferedImage(size.width, size.height, BufferedImage.TYPE_INT_ARGB);
+		BufferedImage canvas = scale > 1.0
+				? new HiDpiCanvas(size.width, size.height, scale)
+				: new BufferedImage(size.width, size.height, BufferedImage.TYPE_INT_ARGB);
 		Graphics2D g = canvas.createGraphics();
 		g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 		// Bottom card first.
@@ -83,7 +94,7 @@ public final class CardPile {
 				g.draw(edge);
 			}
 		}
-		g.drawImage(CardAnimation.toARGB(top, cw, ch), card.x, card.y, null);
+		HiDpiCanvas.drawLogical(g, CardAnimation.toARGB(top, cw, ch, scale), card.x, card.y);
 		g.dispose();
 		return canvas;
 	}
@@ -94,15 +105,21 @@ public final class CardPile {
 	 * reads as a face-down card, and a {@link RevealEye} in its middle.
 	 */
 	public static BufferedImage renderKnownTop(Image back, Image face, int count, int cw, int ch, Lean lean) {
-		BufferedImage top = CardAnimation.toARGB(back, cw, ch);
+		return renderKnownTop(back, face, count, cw, ch, lean, 1.0);
+	}
+
+	/** {@link #renderKnownTop} at {@code scale} device pixels per board pixel; see {@link #render(Image, int, int, int, Lean, double)}. */
+	public static BufferedImage renderKnownTop(Image back, Image face, int count, int cw, int ch, Lean lean,
+			double scale) {
+		BufferedImage top = CardAnimation.toARGB(back, cw, ch, scale);
 		Graphics2D g = top.createGraphics();
 		// SrcAtop keeps the back's rounded silhouette: the face lands only where the back is.
 		g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_ATOP, KNOWN_FACE_ALPHA));
-		g.drawImage(CardAnimation.toARGB(face, cw, ch), 0, 0, null);
+		HiDpiCanvas.drawLogical(g, CardAnimation.toARGB(face, cw, ch, scale), 0, 0);
 		g.setComposite(AlphaComposite.SrcOver);
 		RevealEye.paint(g, cw / 2.0, ch / 2.0, cw * KNOWN_EYE_FRACTION);
 		g.dispose();
-		return render(top, count, cw, ch, lean);
+		return render(top, count, cw, ch, lean, scale);
 	}
 
 	/** Where {@link #render} draws the top card of a {@code count}-card pile, for anything drawn over it. */

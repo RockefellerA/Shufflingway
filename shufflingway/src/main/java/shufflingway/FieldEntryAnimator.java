@@ -24,8 +24,8 @@ import shufflingway.graphics.CardLimitBreakAnimator;
 import shufflingway.graphics.CardPrimingAnimator;
 import shufflingway.graphics.CardRfpAnimator;
 import shufflingway.graphics.CardSlideAnimator;
+import shufflingway.graphics.HiDpiCanvas;
 import static shufflingway.graphics.CardAnimation.CARD_H;
-import static shufflingway.graphics.CardAnimation.CARD_W;
 
 /**
  * Sequences the arrival of a card on the field so the player always sees
@@ -181,7 +181,7 @@ final class FieldEntryAnimator {
 			return;
 		}
 		Icon shown = slot.getIcon();
-		BufferedImage shownImg = shown instanceof ImageIcon ii && ii.getImage() instanceof BufferedImage bi ? bi : null;
+		BufferedImage shownImg = shown instanceof ImageIcon ii ? HiDpiCanvas.bufferOf(ii.getImage()) : null;
 		JLayeredPane lp      = mw.frame.getRootPane().getLayeredPane();
 		Point        center  = SwingUtilities.convertPoint(slot, slot.getWidth() / 2, slot.getHeight() / 2, lp);
 		CardState    state   = mw.fieldSlotState(base, isP1);
@@ -198,12 +198,12 @@ final class FieldEntryAnimator {
 			@Override protected BufferedImage[] doInBackground() throws Exception {
 				Image raw = ImageCache.load(url);
 				if (raw == null) return null;
-				BufferedImage to   = CardAnimation.renderBackupCard(CardAnimation.toARGB(raw, CARD_W, CARD_H), state);
+				BufferedImage to   = CardAnimation.renderBackupCard(CardAnimation.fieldCard(raw), state);
 				BufferedImage from = shownImg;
 				if (from == null && baseUrl != null) {
 					Image rawBase = ImageCache.load(baseUrl);
 					if (rawBase != null)
-						from = CardAnimation.renderBackupCard(CardAnimation.toARGB(rawBase, CARD_W, CARD_H), state);
+						from = CardAnimation.renderBackupCard(CardAnimation.fieldCard(rawBase), state);
 				}
 				return from == null ? null : new BufferedImage[] { from, to };
 			}
@@ -326,7 +326,7 @@ final class FieldEntryAnimator {
 			@Override protected BufferedImage doInBackground() throws Exception {
 				Image raw = ImageCache.load(url);
 				return raw == null ? null
-						: CardAnimation.renderBackupCard(CardAnimation.toARGB(raw, CARD_W, CARD_H), state);
+						: CardAnimation.renderBackupCard(CardAnimation.fieldCard(raw), state);
 			}
 			@Override protected void done() {
 				BufferedImage loaded = null;
@@ -380,7 +380,7 @@ final class FieldEntryAnimator {
 		List<Runnable> queued = pending.remove(card);
 		if (rendered != null) {
 			JLabel slot = mw.findFieldSlotLabel(card, isP1);
-			if (slot != null) { slot.setIcon(new ImageIcon(rendered)); slot.setText(null); }
+			if (slot != null) { slot.setIcon(new ImageIcon(HiDpiCanvas.display(rendered))); slot.setText(null); }
 		}
 		mw.refreshFieldSlotFor(card, isP1);
 		try {

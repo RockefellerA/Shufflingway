@@ -30,6 +30,7 @@ import javax.swing.SwingWorker;
 
 import static shufflingway.CpPaymentUtils.contributingElement;
 import static shufflingway.CpPaymentUtils.matchesAnyElement;
+import shufflingway.graphics.CardAnimation;
 import static shufflingway.graphics.CardAnimation.CARD_H;
 import static shufflingway.graphics.CardAnimation.CARD_W;
 
@@ -287,7 +288,7 @@ class Priming {
 				new SwingWorker<ImageIcon, Void>() {
 					@Override protected ImageIcon doInBackground() throws Exception {
 						Image img = ImageCache.load(url);
-						return img == null ? null : new ImageIcon(img.getScaledInstance(CARD_W, CARD_H, Image.SCALE_SMOOTH));
+						return img == null ? null : CardAnimation.cardIcon(img, CARD_W, CARD_H);
 					}
 					@Override protected void done() {
 						try { ImageIcon ic = get(); if (ic != null) { lbl.setIcon(ic); lbl.setText(null); } }
@@ -332,7 +333,7 @@ class Priming {
 			new SwingWorker<ImageIcon, Void>() {
 				@Override protected ImageIcon doInBackground() throws Exception {
 					Image img = ImageCache.load(imgUrl);
-					return img == null ? null : new ImageIcon(img.getScaledInstance(CARD_W, CARD_H, Image.SCALE_SMOOTH));
+					return img == null ? null : CardAnimation.cardIcon(img, CARD_W, CARD_H);
 				}
 				@Override protected void done() {
 					try { ImageIcon ic = get(); if (ic != null) { lbl.setIcon(ic); lbl.setText(null); } }
@@ -566,7 +567,7 @@ class Priming {
 				@Override protected ImageIcon doInBackground() throws Exception {
 					Image img = ImageCache.load(candidate.imageUrl());
 					return img == null ? null
-							: new ImageIcon(img.getScaledInstance(CARD_W, CARD_H, Image.SCALE_SMOOTH));
+							: CardAnimation.cardIcon(img, CARD_W, CARD_H);
 				}
 				@Override protected void done() {
 					try { ImageIcon ic = get(); if (ic != null) { lbl.setIcon(ic); lbl.setText(null); } }

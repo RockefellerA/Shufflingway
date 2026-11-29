@@ -72,7 +72,8 @@ public class CardBreakAnimator extends JComponent {
 
 	/**
 	 * Queues a break animation, heard as {@link Sound#CARD_BREAK}. {@code center} must be in
-	 * layered-pane coordinates and represent the center of the card image.
+	 * layered-pane coordinates and represent the center of the card image, which is drawn at its
+	 * logical size.
 	 */
 	public void startBreak(BufferedImage img, Point center) {
 		breaks.add(new Break(img, center));
@@ -85,16 +86,17 @@ public class CardBreakAnimator extends JComponent {
 	@Override
 	public boolean contains(int x, int y) { return false; }
 
-	private void tick() {
+	/** Advances every break one frame. Package-private so a test can step frames on the EDT. */
+	void tick() {
 		breaks.removeIf(b -> { b.frame++; return b.frame >= TOTAL_FRAMES; });
 		if (breaks.isEmpty()) timer.stop();
 		Rectangle now = null;
 		for (Break b : breaks) {
 			// The slash is clipped to the card; the halves drift up to MAX_DRIFT_PX off it.
 			int grow = MAX_DRIFT_PX + OverlayDirtyRegion.PAD;
+			int w = HiDpiCanvas.logicalWidth(b.img), h = HiDpiCanvas.logicalHeight(b.img);
 			now = OverlayDirtyRegion.union(now, new Rectangle(
-					b.center.x - b.img.getWidth() / 2 - grow, b.center.y - b.img.getHeight() / 2 - grow,
-					b.img.getWidth() + 2 * grow, b.img.getHeight() + 2 * grow));
+					b.center.x - w / 2 - grow, b.center.y - h / 2 - grow, w + 2 * grow, h + 2 * grow));
 		}
 		dirty.repaint(this, now);
 	}
@@ -110,8 +112,8 @@ public class CardBreakAnimator extends JComponent {
 	}
 
 	private void renderBreak(Graphics2D g2, Break b) {
-		int w  = b.img.getWidth();
-		int h  = b.img.getHeight();
+		int w  = HiDpiCanvas.logicalWidth(b.img);
+		int h  = HiDpiCanvas.logicalHeight(b.img);
 		int ox = b.center.x - w / 2;
 		int oy = b.center.y - h / 2;
 
@@ -119,7 +121,7 @@ public class CardBreakAnimator extends JComponent {
 		int cutY1 = (int) Math.round(CUT_Y1_FRAC * h);
 
 		if (b.frame < SLASH_FRAMES) {
-			g2.drawImage(b.img, ox, oy, null);
+			HiDpiCanvas.drawLogical(g2, b.img, ox, oy);
 			drawSlash(g2, b.frame, ox, oy, w, h, cutY0, cutY1);
 		} else {
 			double progress = (double)(b.frame - SLASH_FRAMES) / (TOTAL_FRAMES - SLASH_FRAMES);
@@ -150,13 +152,13 @@ public class CardBreakAnimator extends JComponent {
 			Graphics2D ug = (Graphics2D) g2.create();
 			ug.setComposite(ac);
 			ug.setClip(upperPoly);
-			ug.drawImage(b.img, ox + udx, oy + udy, null);
+			HiDpiCanvas.drawLogical(ug, b.img, ox + udx, oy + udy);
 			ug.dispose();
 
 			Graphics2D lg = (Graphics2D) g2.create();
 			lg.setComposite(ac);
 			lg.setClip(lowerPoly);
-			lg.drawImage(b.img, ox + ldx, oy + ldy, null);
+			HiDpiCanvas.drawLogical(lg, b.img, ox + ldx, oy + ldy);
 			lg.dispose();
 		}
 	}

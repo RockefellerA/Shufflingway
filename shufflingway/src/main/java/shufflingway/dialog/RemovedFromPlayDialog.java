@@ -1,6 +1,7 @@
 package shufflingway.dialog;
 
 import shufflingway.*;
+import shufflingway.graphics.CardAnimation;
 import java.awt.*;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
@@ -91,7 +92,7 @@ public class RemovedFromPlayDialog {
         new SwingWorker<ImageIcon, Void>() {
             @Override protected ImageIcon doInBackground() throws Exception {
                 Image img = cardback == null ? null : cardback.get();
-                return img == null ? null : new ImageIcon(img.getScaledInstance(CARD_W, CARD_H, Image.SCALE_SMOOTH));
+                return img == null ? null : CardAnimation.cardIcon(img, CARD_W, CARD_H);
             }
             @Override protected void done() {
                 try { ImageIcon ic = get(); if (ic != null) { lbl.setIcon(ic); lbl.setText(null); } }
@@ -115,7 +116,7 @@ public class RemovedFromPlayDialog {
         new SwingWorker<ImageIcon, Void>() {
             @Override protected ImageIcon doInBackground() throws Exception {
                 Image img = ImageCache.load(imageUrl);
-                return img == null ? null : new ImageIcon(img.getScaledInstance(CARD_W, CARD_H, Image.SCALE_SMOOTH));
+                return img == null ? null : CardAnimation.cardIcon(img, CARD_W, CARD_H);
             }
             @Override protected void done() {
                 try { ImageIcon ic = get(); if (ic != null) { lbl.setIcon(ic); lbl.setText(null); } }

@@ -5,17 +5,14 @@ import java.awt.Color;
 import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
-import java.awt.Graphics2D;
 import java.awt.GridLayout;
 import java.awt.Image;
-import java.awt.RenderingHints;
 import java.awt.datatransfer.DataFlavor;
 import java.awt.datatransfer.StringSelection;
 import java.awt.datatransfer.Transferable;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.MouseMotionAdapter;
-import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
@@ -40,6 +37,7 @@ import shufflingway.FontLoader;
 import shufflingway.ImageCache;
 import shufflingway.UiScale;
 import shufflingway.graphics.CardAnimation;
+import shufflingway.graphics.HiDpiCanvas;
 
 /**
  * The two halves of Kefka 15-071H: "Divide all the Forwards opponent controls into N groups …
@@ -355,13 +353,7 @@ public final class DivideIntoGroupsDialog {
             @Override protected ImageIcon doInBackground() throws Exception {
                 Image img = ImageCache.load(url);
                 if (img == null) return null;
-                BufferedImage buf = new BufferedImage(TILE_W, TILE_H, BufferedImage.TYPE_INT_ARGB);
-                Graphics2D g2 = buf.createGraphics();
-                g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
-                        RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-                g2.drawImage(img, 0, 0, TILE_W, TILE_H, null);
-                g2.dispose();
-                return new ImageIcon(buf);
+                return new ImageIcon(HiDpiCanvas.display(CardAnimation.dialogCard(img, TILE_W, TILE_H)));
             }
             @Override protected void done() {
                 try {

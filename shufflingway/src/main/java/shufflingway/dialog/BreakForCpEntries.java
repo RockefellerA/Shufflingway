@@ -4,12 +4,9 @@ import java.awt.Color;
 import java.awt.Component;
 import java.awt.Cursor;
 import java.awt.Dimension;
-import java.awt.Graphics2D;
 import java.awt.Image;
-import java.awt.RenderingHints;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
-import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -29,6 +26,7 @@ import shufflingway.CardData;
 import shufflingway.FontLoader;
 import shufflingway.ImageCache;
 import shufflingway.graphics.CardAnimation;
+import shufflingway.graphics.HiDpiCanvas;
 
 import static shufflingway.graphics.CardAnimation.CARD_H;
 import static shufflingway.graphics.CardAnimation.CARD_W;
@@ -206,12 +204,7 @@ final class BreakForCpEntries {
             @Override protected ImageIcon doInBackground() throws Exception {
                 Image img = ImageCache.load(url);
                 if (img == null) return null;
-                BufferedImage buf = new BufferedImage(CARD_W, CARD_H, BufferedImage.TYPE_INT_ARGB);
-                Graphics2D g2 = buf.createGraphics();
-                g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-                g2.drawImage(img, 0, 0, CARD_W, CARD_H, null);
-                g2.dispose();
-                return new ImageIcon(buf);
+                return new ImageIcon(HiDpiCanvas.display(CardAnimation.dialogCard(img, CARD_W, CARD_H)));
             }
             @Override protected void done() {
                 try { ImageIcon ic = get(); if (ic != null) { lbl.setIcon(ic); lbl.setText(null); } }

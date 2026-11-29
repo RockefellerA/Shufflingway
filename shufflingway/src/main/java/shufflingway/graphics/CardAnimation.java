@@ -12,9 +12,11 @@ import java.awt.FontMetrics;
 import java.awt.Graphics2D;
 import java.awt.Image;
 import java.awt.RenderingHints;
+import java.awt.color.ColorSpace;
 import java.awt.geom.Rectangle2D;
 import java.awt.geom.RoundRectangle2D;
 import java.awt.image.BufferedImage;
+import java.awt.image.ColorConvertOp;
 import java.awt.image.RescaleOp;
 import java.util.List;
 
@@ -44,6 +46,29 @@ public class CardAnimation {
 		return CARD_H - CARD_W - LEFT_GUTTER;
 	}
 
+	/**
+	 * Device pixels per board pixel on the screen the window is on: 2 on a Retina display, 1.5 at
+	 * 150% Windows display scaling, 1 otherwise. {@link #fieldCard} renders at it. Set on the EDT
+	 * by MainWindow, read by the workers that render field slots.
+	 */
+	private static volatile double renderScale = 1.0;
+
+	/** Device pixels per board pixel that {@link #fieldCard} renders at; see {@link #setRenderScale}. */
+	public static double renderScale() {
+		return renderScale;
+	}
+
+	/**
+	 * Sets the scale {@link #fieldCard} renders at, from the screen's default transform. Below 1
+	 * counts as 1. Returns whether it changed, so the caller knows to re-render what is shown.
+	 */
+	public static boolean setRenderScale(double scale) {
+		double s = Math.max(1.0, Math.min(4.0, scale));
+		if (s == renderScale) return false;
+		renderScale = s;
+		return true;
+	}
+
 	private CardAnimation() {}
 
 	/**
@@ -53,7 +78,7 @@ public class CardAnimation {
 	 * popping, and the art visibly slides left out of {@link #LEFT_GUTTER} as it dulls.
 	 */
 	public static BufferedImage renderBackupCardAtAngle(BufferedImage card, double angle) {
-		BufferedImage canvas = new BufferedImage(CARD_H, CARD_H, BufferedImage.TYPE_INT_ARGB);
+		BufferedImage canvas = HiDpiCanvas.blank(card, CARD_H, CARD_H);
 		Graphics2D g = canvas.createGraphics();
 		g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
 		g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
@@ -65,7 +90,7 @@ public class CardAnimation {
 		g.translate(cx, cy);
 		g.rotate(angle);
 		g.translate(-CARD_W / 2.0, -CARD_H / 2.0);
-		g.drawImage(card, 0, 0, null);
+		HiDpiCanvas.drawLogical(g, card, 0, 0);
 		g.dispose();
 		return canvas;
 	}
@@ -81,6 +106,7 @@ public class CardAnimation {
 	 *   <li>Active - upright card pinned to the left edge, top</li>
 	 *   <li>Dull — card rotated 90° CW ({@code CARD_H × CARD_W}), pinned left, below the tab gutter</li>
 	 * </ul>
+	 * The canvas is at {@code card}'s resolution: a {@link HiDpiCanvas} for one from {@link #fieldCard}.
 	 */
 	public static BufferedImage renderBackupCard(BufferedImage card, CardState state) {
 		return renderBackupCard(card, state, false);
@@ -120,15 +146,15 @@ public class CardAnimation {
 	 */
 	public static BufferedImage renderBackupCard(BufferedImage card, CardState state, boolean highlight,
 			boolean selected, boolean frozen, Color glow) {
-		BufferedImage canvas = new BufferedImage(CARD_H, CARD_H, BufferedImage.TYPE_INT_ARGB);
+		BufferedImage canvas = HiDpiCanvas.blank(card, CARD_H, CARD_H);
 		Graphics2D g = canvas.createGraphics();
 		if (frozen) card = applyBlueTint(card);
 		switch (state) {
 			case CardState.DULL -> {
-				BufferedImage rotated = rotateCW90(card);          // now CARD_H × CARD_W
-				g.drawImage(rotated, 0, LEFT_GUTTER, null);        // pinned left, below the tab gutter
+				BufferedImage rotated = rotateCW90(card);                  // now CARD_H × CARD_W
+				HiDpiCanvas.drawLogical(g, rotated, 0, LEFT_GUTTER);       // pinned left, below the tab gutter
 			}
-			default -> g.drawImage(card, LEFT_GUTTER, 0, null);   // pinned to top, past the tab gutter
+			default -> HiDpiCanvas.drawLogical(g, card, LEFT_GUTTER, 0);   // pinned to top, past the tab gutter
 		}
 
 		// Card bounds within the square canvas depend on orientation
@@ -364,10 +390,33 @@ public class CardAnimation {
 
 	/** Converts any {@link Image} to a scaled {@link BufferedImage} (ARGB). */
 	public static BufferedImage toARGB(Image src, int w, int h) {
+		return toARGBOnto(src, new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB));
+	}
+
+	/**
+	 * {@link #toARGB} at {@code scale} device pixels per board pixel: a {@link HiDpiCanvas} of
+	 * logical size {@code w × h} when {@code scale} is above 1, else a plain image exactly as
+	 * {@code toARGB(src, w, h)} makes it.
+	 */
+	public static BufferedImage toARGB(Image src, int w, int h, double scale) {
+		return scale > 1.0 ? toARGBOnto(src, new HiDpiCanvas(w, h, scale)) : toARGB(src, w, h);
+	}
+
+	/**
+	 * {@link #toARGB} at the field's card size, at the resolution the screen draws it with: a
+	 * {@link HiDpiCanvas} on a scaled screen (see {@link #renderScale}), else a plain image
+	 * exactly as {@code toARGB(src, CARD_W, CARD_H)} makes it.
+	 */
+	public static BufferedImage fieldCard(Image src) {
+		return toARGB(src, CARD_W, CARD_H, renderScale);
+	}
+
+	/** Scales {@code src} over all of {@code buf}'s pixels and rounds its corners off; see {@link #toARGB}. */
+	private static BufferedImage toARGBOnto(Image src, BufferedImage buf) {
+		int w = buf.getWidth(), h = buf.getHeight();
 		if (src.getWidth(null) >= w * AREA_AVERAGE_FROM)
 			src = new ImageIcon(src.getScaledInstance(w, h, Image.SCALE_SMOOTH)).getImage();   // waits for the load
-		BufferedImage buf = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
-		Graphics2D g = buf.createGraphics();
+		Graphics2D g = HiDpiCanvas.pixelGraphics(buf);
 		g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
 		g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 		// Paint an antialiased rounded-rectangle mask, then keep only the image inside it (SrcIn),
@@ -388,21 +437,73 @@ public class CardAnimation {
 	 * changing size.
 	 */
 	public static BufferedImage scaledCard(Image src, int w, int h) {
+		return scaledCardOnto(src, new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB));
+	}
+
+	/** {@link #scaledCard} at {@code scale} device pixels per board pixel; see {@link #toARGB(Image, int, int, double)}. */
+	public static BufferedImage scaledCard(Image src, int w, int h, double scale) {
+		return scale > 1.0 ? scaledCardOnto(src, new HiDpiCanvas(w, h, scale)) : scaledCard(src, w, h);
+	}
+
+	private static BufferedImage scaledCardOnto(Image src, BufferedImage buf) {
+		int w = buf.getWidth(), h = buf.getHeight();
 		if (src.getWidth(null) >= w * AREA_AVERAGE_FROM)
 			src = new ImageIcon(src.getScaledInstance(w, h, Image.SCALE_SMOOTH)).getImage();   // waits for the load
-		BufferedImage buf = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
-		Graphics2D g = buf.createGraphics();
+		Graphics2D g = HiDpiCanvas.pixelGraphics(buf);
 		g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
 		g.drawImage(src, 0, 0, w, h, null);
 		g.dispose();
 		return buf;
 	}
 
-	/** Rotates a {@link BufferedImage} 90° clockwise. Result dimensions are {@code h × w}. */
+	/**
+	 * A card picture of {@code w × h} for a dialog or a zone label, at the resolution the screen
+	 * draws it with. At {@link #renderScale} 1, the icon
+	 * {@code new ImageIcon(src.getScaledInstance(w, h, SCALE_SMOOTH))} exactly. On a scaled screen,
+	 * a {@link HiDpiCanvas} scaled as {@link #scaledCard} scales, square corners and all.
+	 */
+	public static ImageIcon cardIcon(Image src, int w, int h) {
+		double scale = renderScale;
+		return scale > 1.0
+				? new ImageIcon(HiDpiCanvas.display(scaledCard(src, w, h, scale)))
+				: new ImageIcon(src.getScaledInstance(w, h, Image.SCALE_SMOOTH));
+	}
+
+	/** {@link #cardIcon} in greys, for a card that is spent or cannot be picked: {@link #dialogCard} put through {@link #greyscale}. */
+	public static ImageIcon greyCardIcon(Image src, int w, int h) {
+		return new ImageIcon(HiDpiCanvas.display(greyscale(dialogCard(src, w, h))));
+	}
+
+	/**
+	 * {@code src} scaled to {@code w × h} for a dialog to draw on, such as a reduced cost, before
+	 * showing it through {@link HiDpiCanvas#display}: its {@code createGraphics} is in board
+	 * coordinates either way. At {@link #renderScale} 1, a plain image scaled in one bilinear step.
+	 * On a scaled screen, a {@link HiDpiCanvas} scaled as {@link #scaledCard} scales.
+	 */
+	public static BufferedImage dialogCard(Image src, int w, int h) {
+		double scale = renderScale;
+		if (scale > 1.0) return scaledCard(src, w, h, scale);
+		BufferedImage card = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+		Graphics2D g = card.createGraphics();
+		g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+		g.drawImage(src, 0, 0, w, h, null);
+		g.dispose();
+		return card;
+	}
+
+	/** {@code src} in greys, at its resolution: a {@link HiDpiCanvas} gives one of the same scale. */
+	public static BufferedImage greyscale(BufferedImage src) {
+		ColorConvertOp grey = new ColorConvertOp(ColorSpace.getInstance(ColorSpace.CS_GRAY), null);
+		return src instanceof HiDpiCanvas
+				? grey.filter(src, HiDpiCanvas.blank(src, HiDpiCanvas.logicalWidth(src), HiDpiCanvas.logicalHeight(src)))
+				: grey.filter(src, null);
+	}
+
+	/** Rotates a {@link BufferedImage} 90° clockwise, at its resolution. Result dimensions are {@code h × w}. */
 	static BufferedImage rotateCW90(BufferedImage src) {
-		int w = src.getWidth(), h = src.getHeight();
-		BufferedImage dst = new BufferedImage(h, w, BufferedImage.TYPE_INT_ARGB);
-		Graphics2D g = dst.createGraphics();
+		int h = src.getHeight();
+		BufferedImage dst = HiDpiCanvas.blank(src, HiDpiCanvas.logicalHeight(src), HiDpiCanvas.logicalWidth(src));
+		Graphics2D g = HiDpiCanvas.pixelGraphics(dst);
 		g.translate(h, 0);
 		g.rotate(Math.PI / 2);
 		g.drawImage(src, 0, 0, null);
@@ -410,10 +511,13 @@ public class CardAnimation {
 		return dst;
 	}
 
-	/** Applies a blue tint to a {@link BufferedImage} (darkens R/G, boosts B). */
+	/** Applies a blue tint to a {@link BufferedImage} (darkens R/G, boosts B), at its resolution. */
 	static BufferedImage applyBlueTint(BufferedImage src) {
 		float[] scales  = { 0.4f, 0.4f, 1.0f, 1.0f };
 		float[] offsets = { 0f,   0f,   60f,  0f   };
-		return new RescaleOp(scales, offsets, null).filter(src, null);
+		RescaleOp tint = new RescaleOp(scales, offsets, null);
+		return src instanceof HiDpiCanvas
+				? tint.filter(src, HiDpiCanvas.blank(src, HiDpiCanvas.logicalWidth(src), HiDpiCanvas.logicalHeight(src)))
+				: tint.filter(src, null);
 	}
 }

@@ -12,6 +12,7 @@ import java.util.function.Consumer;
 import javax.swing.*;
 import shufflingway.graphics.CardActionMenu;
 import shufflingway.graphics.CardAnimation;
+import shufflingway.graphics.HiDpiCanvas;
 import static shufflingway.graphics.CardAnimation.*;
 
 public class BreakZoneDialog {
@@ -96,11 +97,10 @@ public class BreakZoneDialog {
                 @Override protected ImageIcon doInBackground() throws Exception {
                     Image img = ImageCache.load(cd.imageUrl());
                     if (img == null) return null;
-                    BufferedImage buf = new BufferedImage(CARD_W, CARD_H, BufferedImage.TYPE_INT_ARGB);
+                    BufferedImage buf = CardAnimation.dialogCard(img, CARD_W, CARD_H);
                     Graphics2D g2 = buf.createGraphics();
                     g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
                     g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING,  RenderingHints.VALUE_ANTIALIAS_ON);
-                    g2.drawImage(img, 0, 0, CARD_W, CARD_H, null);
                     if (hasBzAbility) CardAnimation.drawGlow(g2, new Color(30, 144, 255), 0, 0, CARD_W, CARD_H);
                     if (canAfford)    CardAnimation.drawGlow(g2, new Color(0, 220, 80),   0, 0, CARD_W, CARD_H);
                     if (hasBzPlay && costDelta != 0) {
@@ -119,7 +119,7 @@ public class BreakZoneDialog {
                         g2.drawString(text, x, y);
                     }
                     g2.dispose();
-                    return new ImageIcon(buf);
+                    return new ImageIcon(HiDpiCanvas.display(buf));
                 }
                 @Override protected void done() {
                     try {
@@ -206,7 +206,7 @@ public class BreakZoneDialog {
                 @Override protected ImageIcon doInBackground() throws Exception {
                     Image img = ImageCache.load(cd.imageUrl());
                     return img == null ? null
-                            : new ImageIcon(img.getScaledInstance(CARD_W, CARD_H, Image.SCALE_SMOOTH));
+                            : CardAnimation.cardIcon(img, CARD_W, CARD_H);
                 }
                 @Override protected void done() {
                     try { ImageIcon ic = get(); if (ic != null) { lbl.setIcon(ic); lbl.setText(null); } }

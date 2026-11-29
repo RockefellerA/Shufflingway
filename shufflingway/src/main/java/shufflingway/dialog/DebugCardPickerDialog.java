@@ -40,6 +40,7 @@ import javax.swing.table.DefaultTableModel;
 import javax.swing.table.TableRowSorter;
 
 import shufflingway.ImageCache;
+import shufflingway.graphics.CardAnimation;
 
 /**
  * Non-modal searchable card picker over the entire card database. Each {@code + Add} click feeds the
@@ -339,7 +340,7 @@ public class DebugCardPickerDialog extends JDialog {
             @Override protected ImageIcon doInBackground() throws Exception {
                 Image img = ImageCache.load(url);
                 return img == null ? null
-                        : new ImageIcon(img.getScaledInstance(PREVIEW_W, PREVIEW_H, Image.SCALE_SMOOTH));
+                        : CardAnimation.cardIcon(img, PREVIEW_W, PREVIEW_H);
             }
             @Override protected void done() {
                 if (!url.equals(pendingPreviewUrl)) return; // superseded by a later selection

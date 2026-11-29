@@ -268,8 +268,8 @@ public final class StackOrderingDialog {
 				@Override protected ImageIcon doInBackground() throws Exception {
 					Image img = ImageCache.load(url);
 					return img == null ? null
-							: new ImageIcon(img.getScaledInstance(
-									CardAnimation.CARD_W, CardAnimation.CARD_H, Image.SCALE_SMOOTH));
+							: CardAnimation.cardIcon(img, 
+									CardAnimation.CARD_W, CardAnimation.CARD_H);
 				}
 				@Override protected void done() {
 					try {

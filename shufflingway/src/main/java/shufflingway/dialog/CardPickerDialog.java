@@ -8,12 +8,9 @@ import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.FontMetrics;
-import java.awt.Graphics2D;
 import java.awt.Image;
-import java.awt.RenderingHints;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
-import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -53,6 +50,7 @@ import shufflingway.PickGate;
 import shufflingway.ThemeColors;
 import shufflingway.UiScale;
 import shufflingway.graphics.CardAnimation;
+import shufflingway.graphics.HiDpiCanvas;
 import shufflingway.graphics.TriangleIcon;
 import static shufflingway.graphics.CardAnimation.CARD_H;
 import static shufflingway.graphics.CardAnimation.CARD_W;
@@ -129,7 +127,7 @@ public class CardPickerDialog {
                 @Override protected ImageIcon doInBackground() throws Exception {
                     Image img = ImageCache.load(candidate.imageUrl());
                     return img == null ? null
-                            : new ImageIcon(img.getScaledInstance(CARD_W, CARD_H, Image.SCALE_SMOOTH));
+                            : CardAnimation.cardIcon(img, CARD_W, CARD_H);
                 }
                 @Override protected void done() {
                     try { ImageIcon ic = get(); if (ic != null) { lbl.setIcon(ic); lbl.setText(null); } }
@@ -300,7 +298,7 @@ public class CardPickerDialog {
                 @Override protected ImageIcon doInBackground() throws Exception {
                     Image img = ImageCache.load(candidate.imageUrl());
                     return img == null ? null
-                            : new ImageIcon(img.getScaledInstance(CARD_W, CARD_H, Image.SCALE_SMOOTH));
+                            : CardAnimation.cardIcon(img, CARD_W, CARD_H);
                 }
                 @Override protected void done() {
                     try { ImageIcon ic = get(); if (ic != null) { lbl.setIcon(ic); lbl.setText(null); } }
@@ -486,7 +484,7 @@ public class CardPickerDialog {
                 @Override protected ImageIcon doInBackground() throws Exception {
                     Image img = ImageCache.load(candidate.imageUrl());
                     return img == null ? null
-                            : new ImageIcon(img.getScaledInstance(CARD_W, CARD_H, Image.SCALE_SMOOTH));
+                            : CardAnimation.cardIcon(img, CARD_W, CARD_H);
                 }
                 @Override protected void done() {
                     try { ImageIcon ic = get(); if (ic != null) { lbl.setIcon(ic); lbl.setText(null); } }
@@ -680,7 +678,7 @@ public class CardPickerDialog {
                 @Override protected ImageIcon doInBackground() throws Exception {
                     Image img = ImageCache.load(candidate.imageUrl());
                     return img == null ? null
-                            : new ImageIcon(img.getScaledInstance(CARD_W, CARD_H, Image.SCALE_SMOOTH));
+                            : CardAnimation.cardIcon(img, CARD_W, CARD_H);
                 }
                 @Override protected void done() {
                     try { ImageIcon ic = get(); if (ic != null) { lbl.setIcon(ic); lbl.setText(null); } }
@@ -763,7 +761,7 @@ public class CardPickerDialog {
                 @Override protected ImageIcon doInBackground() throws Exception {
                     Image img = ImageCache.load(candidate.imageUrl());
                     return img == null ? null
-                            : new ImageIcon(img.getScaledInstance(CARD_W, CARD_H, Image.SCALE_SMOOTH));
+                            : CardAnimation.cardIcon(img, CARD_W, CARD_H);
                 }
                 @Override protected void done() {
                     try { ImageIcon ic = get(); if (ic != null) { lbl.setIcon(ic); lbl.setText(null); } }
@@ -868,7 +866,7 @@ public class CardPickerDialog {
                 @Override protected ImageIcon doInBackground() throws Exception {
                     Image img = ImageCache.load(candidate.imageUrl());
                     return img == null ? null
-                            : new ImageIcon(img.getScaledInstance(CARD_W, CARD_H, Image.SCALE_SMOOTH));
+                            : CardAnimation.cardIcon(img, CARD_W, CARD_H);
                 }
                 @Override protected void done() {
                     try { ImageIcon ic = get(); if (ic != null) { lbl.setIcon(ic); lbl.setText(null); } }
@@ -1061,12 +1059,7 @@ public class CardPickerDialog {
                 @Override protected ImageIcon doInBackground() throws Exception {
                     Image img = ImageCache.load(cd.imageUrl());
                     if (img == null) return null;
-                    BufferedImage buf = new BufferedImage(CARD_W, CARD_H, BufferedImage.TYPE_INT_ARGB);
-                    Graphics2D g2 = buf.createGraphics();
-                    g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-                    g2.drawImage(img, 0, 0, CARD_W, CARD_H, null);
-                    g2.dispose();
-                    return new ImageIcon(buf);
+                    return new ImageIcon(HiDpiCanvas.display(CardAnimation.dialogCard(img, CARD_W, CARD_H)));
                 }
                 @Override protected void done() {
                     try { ImageIcon icon = get(); if (icon != null) { lbl.setIcon(icon); lbl.setText(null); } }
@@ -1172,12 +1165,7 @@ public class CardPickerDialog {
                 @Override protected ImageIcon doInBackground() throws Exception {
                     Image img = ImageCache.load(cd.imageUrl());
                     if (img == null) return null;
-                    BufferedImage buf = new BufferedImage(CARD_W, CARD_H, BufferedImage.TYPE_INT_ARGB);
-                    Graphics2D g2 = buf.createGraphics();
-                    g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-                    g2.drawImage(img, 0, 0, CARD_W, CARD_H, null);
-                    g2.dispose();
-                    return new ImageIcon(buf);
+                    return new ImageIcon(HiDpiCanvas.display(CardAnimation.dialogCard(img, CARD_W, CARD_H)));
                 }
                 @Override protected void done() {
                     try { ImageIcon icon = get(); if (icon != null) { lbl.setIcon(icon); lbl.setText(null); } }
@@ -1591,7 +1579,7 @@ public class CardPickerDialog {
                 @Override protected ImageIcon doInBackground() throws Exception {
                     Image img = ImageCache.load(c.imageUrl());
                     return img == null ? null
-                            : new ImageIcon(img.getScaledInstance(CARD_W, CARD_H, Image.SCALE_SMOOTH));
+                            : CardAnimation.cardIcon(img, CARD_W, CARD_H);
                 }
                 @Override protected void done() {
                     try {
@@ -1874,7 +1862,7 @@ public class CardPickerDialog {
             @Override protected ImageIcon doInBackground() throws Exception {
                 Image img = ImageCache.load(card.imageUrl());
                 return img == null ? null
-                        : new ImageIcon(img.getScaledInstance(CARD_W, CARD_H, Image.SCALE_SMOOTH));
+                        : CardAnimation.cardIcon(img, CARD_W, CARD_H);
             }
             @Override protected void done() {
                 try {

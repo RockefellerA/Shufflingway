@@ -229,7 +229,10 @@ public class CardPrimingAnimator extends JComponent {
 	private static final class Burn {
 		/** The slot canvas's top-left, in layered-pane coordinates. */
 		final Point origin;
-		final int   w, h;
+		/** The canvas's size in its own pixels, and in board pixels. */
+		final int   w, h, lw, lh;
+		/** Canvas pixels per board pixel, across and down: above 1 for a {@link HiDpiCanvas}. */
+		final double sx, sy;
 		final int[] from, to;
 		/** Where the front has to be for each canvas pixel to have burned through, in R. */
 		final float[] cardFront;
@@ -237,14 +240,17 @@ public class CardPrimingAnimator extends JComponent {
 		final BufferedImage card;
 		final int[]         cardPx;
 
-		/** The flame grid: half resolution, its top-left in canvas pixels, its size in cells. */
+		/**
+		 * The flame grid: two board pixels a cell, whatever the canvas's resolution, as the flames
+		 * are soft. Its top-left in board pixels from the canvas's, its size in cells.
+		 */
 		final int gx, gy, gw, gh;
 		final float[] gridFront, gridRadius, gridTurn;
 		final byte[]  gridHue;
 		final BufferedImage flames;
 		final int[]         flamesPx;
 
-		/** The card's centre in canvas pixels, and R. */
+		/** The card's centre in board pixels from the canvas's top-left, and R in board pixels. */
 		final double cx, cy, radius;
 		final double frontEnd;
 		final Palette palette;
@@ -254,16 +260,20 @@ public class CardPrimingAnimator extends JComponent {
 		int frame;
 
 		Burn(BufferedImage fromImg, BufferedImage toImg, Point slotCenter, String[] elements) {
-			w = toImg.getWidth();
-			h = toImg.getHeight();
-			origin = new Point(slotCenter.x - w / 2, slotCenter.y - h / 2);
+			w  = toImg.getWidth();
+			h  = toImg.getHeight();
+			lw = HiDpiCanvas.logicalWidth(toImg);
+			lh = HiDpiCanvas.logicalHeight(toImg);
+			sx = w / (double) lw;
+			sy = h / (double) lh;
+			origin = new Point(slotCenter.x - lw / 2, slotCenter.y - lh / 2);
 			to   = toImg.getRGB(0, 0, w, h, null, 0, w);
-			from = sameSize(fromImg, w, h).getRGB(0, 0, w, h, null, 0, w);
+			from = sameSize(fromImg, toImg).getRGB(0, 0, w, h, null, 0, w);
 
 			Rectangle body = opaqueBounds(toImg);
-			cx     = body.x + body.width  / 2.0;
-			cy     = body.y + body.height / 2.0;
-			radius = Math.max(1.0, Math.hypot(body.width, body.height) / 2.0);
+			cx     = (body.x + body.width  / 2.0) / sx;
+			cy     = (body.y + body.height / 2.0) / sy;
+			radius = Math.max(1.0, Math.hypot(body.width / sx, body.height / sy) / 2.0);
 
 			Random rnd = new Random();
 			seed    = rnd.nextInt();
@@ -277,14 +287,15 @@ public class CardPrimingAnimator extends JComponent {
 			for (int y = 0; y < h; y++)
 				for (int x = 0; x < w; x++) {
 					int k = y * w + x;
-					cardFront[k] = (float) frontCoordinate(x + 0.5, y + 0.5);
-					cardHue[k]   = (byte) palette.bucket(turnOf(x + 0.5, y + 0.5));
+					double bx = (x + 0.5) / sx, by = (y + 0.5) / sy;
+					cardFront[k] = (float) frontCoordinate(bx, by);
+					cardHue[k]   = (byte) palette.bucket(turnOf(bx, by));
 					if (((from[k] | to[k]) >>> 24) != 0) latest = Math.max(latest, cardFront[k]);
 				}
 			// Every visible pixel has to be past the afterglow by the last frame, or it would not
 			// match the slot render the animation hands over to.
 			frontEnd = Math.max(FRONT_END, latest + AFTERGLOW + 0.02);
-			card   = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+			card   = HiDpiCanvas.blank(toImg, lw, lh);
 			cardPx = ((DataBufferInt) card.getRaster().getDataBuffer()).getData();
 
 			int half = (int) Math.ceil(REACH * radius);
@@ -311,7 +322,7 @@ public class CardPrimingAnimator extends JComponent {
 			Rectangle grid = new Rectangle(origin.x + gx, origin.y + gy, gw * 2, gh * 2);
 			int pad = OverlayDirtyRegion.PAD + (int) Math.ceil(UiScale.scale(8f));
 			grid.grow(pad, pad);
-			extent = grid.union(new Rectangle(origin.x, origin.y, w, h));
+			extent = grid.union(new Rectangle(origin.x, origin.y, lw, lh));
 
 			render();
 		}
@@ -407,7 +418,7 @@ public class CardPrimingAnimator extends JComponent {
 		}
 
 		void paint(Graphics2D g2) {
-			g2.drawImage(card, origin.x, origin.y, null);
+			HiDpiCanvas.drawLogical(g2, card, origin.x, origin.y);
 			int f = Math.min(frame, TOTAL_FRAMES);
 			paintFlash(g2, f);
 			if (strength(f) > 0.005)
@@ -489,7 +500,8 @@ public class CardPrimingAnimator extends JComponent {
 	/**
 	 * Burns {@code from} into {@code to} — both slot renders, already turned to the slot's state —
 	 * centred on {@code center} in layered-pane coordinates, in the colours of {@code elements}.
-	 * {@code to} sets the canvas; a {@code from} of another size is drawn onto one of the same size.
+	 * {@code to} sets the canvas, its resolution included; a {@code from} of another size or
+	 * resolution is drawn, at its logical size, onto one like it.
 	 */
 	public void start(BufferedImage from, BufferedImage to, Point center, String[] elements) {
 		Burn b = new Burn(from, to, center, elements);
@@ -605,12 +617,16 @@ public class CardPrimingAnimator extends JComponent {
 		return v < 0 ? 0 : v > 255 ? 255 : v;
 	}
 
-	/** {@code img} itself when it is {@code w} by {@code h}; otherwise drawn top-left onto a canvas that is. */
-	private static BufferedImage sameSize(BufferedImage img, int w, int h) {
-		if (img.getWidth() == w && img.getHeight() == h) return img;
-		BufferedImage out = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+	/**
+	 * {@code img} itself when it has {@code like}'s pixels; otherwise drawn top-left, at its logical
+	 * size, onto a canvas like {@code like}.
+	 */
+	private static BufferedImage sameSize(BufferedImage img, BufferedImage like) {
+		if (img.getWidth() == like.getWidth() && img.getHeight() == like.getHeight()) return img;
+		BufferedImage out = HiDpiCanvas.blank(like, HiDpiCanvas.logicalWidth(like), HiDpiCanvas.logicalHeight(like));
 		Graphics2D g = out.createGraphics();
-		g.drawImage(img, 0, 0, null);
+		g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+		HiDpiCanvas.drawLogical(g, img, 0, 0);
 		g.dispose();
 		return out;
 	}
