@@ -5511,13 +5511,16 @@ public class MainWindow {
 							return ImageCache.load(url);
 						}
 						@Override protected void done() {
+							// The tile presses in and turns red as its card arrives, to the slash of the point landing.
+							SoundEffects.play(Sound.PLAYER_DAMAGE);
 							try {
-								// The tile presses in and turns red as its card arrives.
 								Image img = get();
 								if (img != null) slot.setCard(img);
 							} catch (InterruptedException | ExecutionException ignored) {}
 						}
 					}.execute();
+				} else {
+					SoundEffects.play(Sound.PLAYER_DAMAGE);   // past the seventh tile: none to press
 				}
 				refreshOverflowDamageButton(true);
 				// The loss itself was settled when the card landed; a game already over owes nothing.
@@ -5613,14 +5616,17 @@ public class MainWindow {
 								return ImageCache.load(url);
 							}
 							@Override protected void done() {
+								// The tile presses in and turns red as its card arrives, to the slash of the point landing.
+								SoundEffects.play(Sound.PLAYER_DAMAGE);
 								try {
-									// The tile presses in and turns red as its card arrives.
 									Image img = get();
 									if (img != null) slot.setCard(img);
 								} catch (InterruptedException | ExecutionException ignored) {}
 							}
 						}.execute();
 					}
+				} else {
+					SoundEffects.play(Sound.PLAYER_DAMAGE);   // past the seventh tile: none to press
 				}
 				refreshOverflowDamageButton(false);
 				if (gameState.isP1GameOver()) return;

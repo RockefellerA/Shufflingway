@@ -7,6 +7,9 @@ import java.awt.geom.Path2D;
 import java.util.List;
 import java.util.ArrayList;
 
+import shufflingway.audio.Sound;
+import shufflingway.audio.SoundEffects;
+
 /**
  * Translucent shield glyph overlaid on a damage-zone panel when
  * PLAYER_NEXT_DAMAGE_ZERO is active.  Starts invisible (GONE phase).
@@ -65,8 +68,9 @@ public class ShieldIcon extends JComponent {
         repaint();
     }
 
-    /** Effect blocked a hit — shard burst animation. */
+    /** Effect blocked a hit — shard burst animation, heard as {@link Sound#SHIELD_SHATTER}. */
     public void triggerShatter() {
+        SoundEffects.play(Sound.SHIELD_SHATTER);
         stopAnim();
         phase = Phase.SHATTERING;
         wrapOpacity = 1f;

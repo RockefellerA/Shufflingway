@@ -51,6 +51,8 @@ import javax.swing.SwingWorker;
 import javax.swing.Timer;
 
 import shufflingway.dialog.StackOrderingDialog;
+import shufflingway.audio.Sound;
+import shufflingway.audio.SoundEffects;
 import shufflingway.graphics.CardAnimation;
 import shufflingway.graphics.CardSlideAnimator;
 import static shufflingway.graphics.CardAnimation.CARD_H;
@@ -5612,6 +5614,8 @@ final class AutoAbilityTriggers {
 		// Lit from here rather than from the top of the method: a burst with no effect this engine
 		// can run resolves to a log line, and a glow that blinks on and straight off reads as a
 		// glitch.  From this point there is always a dialog and possibly target picks to make.
+		// Heard from here for the same reason, on either side: a burst that does nothing is not one.
+		SoundEffects.play(Sound.EX_BURST);
 		if (isP1) mw.startExBurstGlow(exBurstDamageSlot(card));
 		// Asked of the damaged player, whoever holds that seat; the AI always activates.
 		String shownEffect = effect;
