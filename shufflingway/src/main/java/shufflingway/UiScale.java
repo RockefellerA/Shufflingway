@@ -1,5 +1,7 @@
 package shufflingway;
 
+import java.awt.Component;
+import java.awt.Dimension;
 import java.awt.GraphicsConfiguration;
 import java.awt.GraphicsDevice;
 import java.awt.GraphicsEnvironment;
@@ -50,6 +52,9 @@ public final class UiScale {
      * than stretching the board past the scales it has been laid out for.
      */
     private static final int[] NEXT_SIZE_UP = {3840, 2160};
+
+    /** The share of its screen's work area height that a large dialog opens at on a Mac. */
+    private static final double MAC_DIALOG_HEIGHT_SHARE = 0.95;
 
     /**
      * The outer window size in device pixels, after fitting the chosen resolution to the usable
@@ -282,6 +287,34 @@ public final class UiScale {
 
     public static float scale(float v) {
         return (float) (v * factor);
+    }
+
+    /**
+     * {@code mac} on macOS and {@code other} everywhere else, for a design size that reads too small
+     * on a Mac. A MacBook's screen is fewer points across than a desktop monitor, so the board is
+     * drawn there at a smaller factor, and each point is physically smaller as well: text comes out
+     * about half the height it has on a 1440p monitor.
+     */
+    public static float macSize(float other, float mac) {
+        return Platform.MAC ? mac : other;
+    }
+
+    /** {@link #macSize(float, float)} for a design size in whole pixels. */
+    public static int macSize(int other, int mac) {
+        return Platform.MAC ? mac : other;
+    }
+
+    /**
+     * The size a large dialog over {@code parent}, such as the Deck Manager, opens at: {@code w x h},
+     * except on a Mac. There it is the full width of the work area of {@code parent}'s screen, which
+     * the dialogs then trim to whole binder columns, and most of its height. A MacBook's screen is
+     * few points across, so the factor is small there, and a design size scaled by it left the
+     * dialog's tables too narrow for their headers.
+     */
+    public static Dimension dialogSize(Component parent, int w, int h) {
+        Rectangle work = Platform.MAC ? workArea(parent.getGraphicsConfiguration()) : null;
+        if (work == null) return new Dimension(w, h);
+        return new Dimension(work.width, (int) (work.height * MAC_DIALOG_HEIGHT_SHARE));
     }
 
     private static double clamp(double v) {

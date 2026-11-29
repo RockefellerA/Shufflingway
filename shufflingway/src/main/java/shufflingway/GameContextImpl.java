@@ -4236,8 +4236,7 @@ final class GameContextImpl implements GameContext {
 				JLabel breakLbl = deckIsP1 ? mw.p1BreakLabel : mw.p2BreakLabel;
 				Point start = SwingUtilities.convertPoint(deckLbl,  deckLbl.getWidth() / 2,  deckLbl.getHeight() / 2,  lp);
 				Point end   = SwingUtilities.convertPoint(breakLbl, breakLbl.getWidth() / 2, breakLbl.getHeight() / 2, lp);
-				BufferedImage img = CardAnimation.toARGB(
-						mw.loadCardbackImage(), CardAnimation.CARD_W, CardAnimation.CARD_H);
+				BufferedImage img = CardAnimation.fieldCard(mw.loadCardbackImage());
 				List<CardData> milled = new ArrayList<>();
 				for (int i = 0; i < count && !deck.isEmpty(); i++) {
 					CardData card = deck.pop();
@@ -4298,7 +4297,7 @@ final class GameContextImpl implements GameContext {
 						@Override protected ImageIcon doInBackground() throws Exception {
 							Image img = ImageCache.load(cd.imageUrl());
 							return img == null ? null
-									: new ImageIcon(img.getScaledInstance(CARD_W, CARD_H, Image.SCALE_SMOOTH));
+									: CardAnimation.cardIcon(img, CARD_W, CARD_H);
 						}
 						@Override protected void done() {
 							try {
@@ -4399,7 +4398,7 @@ final class GameContextImpl implements GameContext {
 						@Override protected ImageIcon doInBackground() throws Exception {
 							Image img = ImageCache.load(card.imageUrl());
 							return img == null ? null
-									: new ImageIcon(img.getScaledInstance(CARD_W, CARD_H, Image.SCALE_SMOOTH));
+									: CardAnimation.cardIcon(img, CARD_W, CARD_H);
 						}
 						@Override protected void done() {
 							try {
@@ -4594,7 +4593,7 @@ final class GameContextImpl implements GameContext {
 						@Override protected ImageIcon doInBackground() throws Exception {
 							Image img = ImageCache.load(card.imageUrl());
 							return img == null ? null
-									: new ImageIcon(img.getScaledInstance(CARD_W, CARD_H, Image.SCALE_SMOOTH));
+									: CardAnimation.cardIcon(img, CARD_W, CARD_H);
 						}
 						@Override protected void done() {
 							try {
@@ -4793,7 +4792,7 @@ final class GameContextImpl implements GameContext {
 				new SwingWorker<ImageIcon, Void>() {
 					@Override protected ImageIcon doInBackground() throws Exception {
 						Image img = ImageCache.load(card.imageUrl());
-						return img == null ? null : new ImageIcon(img.getScaledInstance(CARD_W, CARD_H, Image.SCALE_SMOOTH));
+						return img == null ? null : CardAnimation.cardIcon(img, CARD_W, CARD_H);
 					}
 					@Override protected void done() {
 						try { ImageIcon icon = get(); if (icon != null) { cardLabel.setIcon(icon); cardLabel.setText(null); } }
@@ -4845,7 +4844,7 @@ final class GameContextImpl implements GameContext {
 					new SwingWorker<ImageIcon, Void>() {
 						@Override protected ImageIcon doInBackground() throws Exception {
 							Image img = ImageCache.load(card.imageUrl());
-							return img == null ? null : new ImageIcon(img.getScaledInstance(CARD_W, CARD_H, Image.SCALE_SMOOTH));
+							return img == null ? null : CardAnimation.cardIcon(img, CARD_W, CARD_H);
 						}
 						@Override protected void done() {
 							try { ImageIcon icon = get(); if (icon != null) { cardLabel.setIcon(icon); cardLabel.setText(null); } }

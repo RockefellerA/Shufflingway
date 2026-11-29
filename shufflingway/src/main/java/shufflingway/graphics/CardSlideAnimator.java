@@ -59,8 +59,9 @@ public class CardSlideAnimator extends JComponent {
 	 * Queues a card-slide animation. Both points must already be in the
 	 * layered-pane coordinate space and represent the center of {@code img},
 	 * whatever its size — a bare card, or a slot render with the card already
-	 * turned to its field state. {@code delayFrames} ticks elapse before the
-	 * card begins moving.
+	 * turned to its field state — and it is drawn at its logical size, so a
+	 * {@link HiDpiCanvas} slides at full resolution. {@code delayFrames} ticks
+	 * elapse before the card begins moving.
 	 */
 	public void startSlide(BufferedImage img, Point start, Point end, int delayFrames) {
 		slides.add(new Slide(img, start, end, delayFrames));
@@ -73,18 +74,20 @@ public class CardSlideAnimator extends JComponent {
 		return false;
 	}
 
-	private void tick() {
+	/** Advances every slide one frame. Package-private so a test can step frames on the EDT. */
+	void tick() {
 		slides.removeIf(s -> { s.frame++; return s.frame >= TOTAL_FRAMES; });
 		if (slides.isEmpty()) timer.stop();
 		Rectangle now = null;
 		for (Slide s : slides) {
 			Point p = position(s);
 			if (p == null) continue;
+			int w = HiDpiCanvas.logicalWidth(s.img), h = HiDpiCanvas.logicalHeight(s.img);
 			now = OverlayDirtyRegion.union(now, new Rectangle(
-					p.x - s.img.getWidth() / 2 - OverlayDirtyRegion.PAD,
-					p.y - s.img.getHeight() / 2 - OverlayDirtyRegion.PAD,
-					s.img.getWidth() + 2 * OverlayDirtyRegion.PAD,
-					s.img.getHeight() + 2 * OverlayDirtyRegion.PAD));
+					p.x - w / 2 - OverlayDirtyRegion.PAD,
+					p.y - h / 2 - OverlayDirtyRegion.PAD,
+					w + 2 * OverlayDirtyRegion.PAD,
+					h + 2 * OverlayDirtyRegion.PAD));
 		}
 		dirty.repaint(this, now);
 	}
@@ -106,10 +109,9 @@ public class CardSlideAnimator extends JComponent {
 		for (Slide s : slides) {
 			Point p = position(s);
 			if (p == null) continue;   // still in stagger delay
-			g2.drawImage(s.img,
-					p.x - s.img.getWidth()  / 2,
-					p.y - s.img.getHeight() / 2,
-					null);
+			HiDpiCanvas.drawLogical(g2, s.img,
+					p.x - HiDpiCanvas.logicalWidth(s.img)  / 2,
+					p.y - HiDpiCanvas.logicalHeight(s.img) / 2);
 		}
 		g2.dispose();
 	}

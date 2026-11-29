@@ -82,14 +82,15 @@ public class CardRfpAnimator extends JComponent {
 
     @Override public boolean contains(int x, int y) { return false; }
 
-    private void tick() {
+    /** Advances every animation one frame. Package-private so a test can step frames on the EDT. */
+    void tick() {
         rfps.removeIf(r -> { r.frame++; return r.frame >= TOTAL_FRAMES; });
         if (rfps.isEmpty()) timer.stop();
         Rectangle now = null;
         for (Rfp r : rfps) {
             // The flash (0.55 of the card's longer side) or the sparkles (0.38, plus an arm of 10),
             // whichever reaches further; the collapsing card stays inside both.
-            int m = Math.max(r.img.getWidth(), r.img.getHeight());
+            int m = Math.max(HiDpiCanvas.logicalWidth(r.img), HiDpiCanvas.logicalHeight(r.img));
             now = OverlayDirtyRegion.union(now,
                     OverlayDirtyRegion.around(r.center.x, r.center.y, Math.max(m * 0.55, m * 0.38 + 10)));
         }
@@ -107,8 +108,8 @@ public class CardRfpAnimator extends JComponent {
     }
 
     private void renderRfp(Graphics2D g2, Rfp anim) {
-        int w  = anim.img.getWidth();
-        int h  = anim.img.getHeight();
+        int w  = HiDpiCanvas.logicalWidth(anim.img);
+        int h  = HiDpiCanvas.logicalHeight(anim.img);
         int cx = anim.center.x;
         int cy = anim.center.y;
         int f  = anim.reversed ? (TOTAL_FRAMES - anim.frame) : anim.frame;
@@ -129,7 +130,7 @@ public class CardRfpAnimator extends JComponent {
             at.translate(cx, cy);
             at.scale(scale, scale);
             at.translate(-w / 2.0, -h / 2.0);
-            cg.drawImage(anim.img, at, null);
+            HiDpiCanvas.drawLogical(cg, anim.img, at);
 
             // White wash builds up as card collapses
             float whiteAlpha = Math.min((float)(ease * 0.85), 0.85f);

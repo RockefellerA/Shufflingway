@@ -25,7 +25,7 @@ Current card coverage: **100%**
 Download the installer for your platform:
 
 * [Windows Installer (.msi)](https://github.com/RockefellerA/Shufflingway/releases/latest/download/Shufflingway-Windows.msi): Windows
-* [Mac Installer (.pkg)](https://github.com/RockefellerA/Shufflingway/releases/latest/download/Shufflingway-macOS.pkg): macOS 13+
+* [Mac Installer (.pkg)](https://github.com/RockefellerA/Shufflingway/releases/latest/download/Shufflingway-macOS.pkg): macOS 13+ (Apple Silicon)
 * [Linux Installer (.deb)](https://github.com/RockefellerA/Shufflingway/releases/latest/download/Shufflingway-Linux-amd64.deb): Debian/Ubuntu
 
 Release notes and earlier versions are in the [Releases](https://github.com/RockefellerA/Shufflingway/releases) section.
@@ -35,7 +35,7 @@ Once the application has been installed, you can update to any new releases from
 # Quick Start Guide
 
 * Open the Card Browser to initiate fetching card data from the official API.  
-* After this completes, create a deck in the Deck Manager. Various preconstructed decks can be loaded via the button at the top.
+* After this completes, create a deck in the Deck Manager.
 * Once a 50-card deck has been created, you can jump into match against a friend or the CPU!
 
 # Notes:

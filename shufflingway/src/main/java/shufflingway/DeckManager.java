@@ -1,6 +1,8 @@
 package shufflingway;
 
-import java.awt.AlphaComposite;
+import static shufflingway.CardBrowser.PREVIEW_H;
+import static shufflingway.CardBrowser.PREVIEW_W;
+
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
@@ -12,10 +14,10 @@ import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.GridLayout;
 import java.awt.Image;
-import java.awt.Insets;
 import java.awt.Polygon;
 import java.awt.RenderingHints;
 import java.awt.Toolkit;
+import java.awt.Window;
 import java.awt.datatransfer.Clipboard;
 import java.awt.datatransfer.DataFlavor;
 import java.awt.datatransfer.StringSelection;
@@ -60,6 +62,7 @@ import javax.swing.ImageIcon;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
+import javax.swing.JDialog;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JList;
@@ -77,6 +80,7 @@ import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import javax.swing.TransferHandler;
+import javax.swing.WindowConstants;
 import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.DefaultTableModel;
 import javax.swing.table.TableCellRenderer;
@@ -85,8 +89,18 @@ import javax.swing.table.TableRowSorter;
 import scraper.DeckDatabase;
 import scraper.DeckDatabase.DeckCardDetail;
 import scraper.DeckDatabase.DeckEntry;
+import shufflingway.graphics.BezelButton;
+import shufflingway.graphics.CardAnimation;
 
-public class DeckManager extends JFrame {
+/**
+ * The Deck Manager: its saved decks, the open deck, the card browser and a preview, all in one panel
+ * that {@link #open} puts in a window. That is a window of its own, which can be maximized, snapped
+ * and switched to from the taskbar, except on macOS: there a window the board does not own opens on
+ * the desktop rather than over a full-screen board, so it is a modal dialog over the board instead.
+ */
+public class DeckManager extends JPanel {
+
+    private static final String TITLE = "Deck Manager";
 
     private static final String[] BROWSER_COLUMNS = {
         "Serial", "Name", "Type", "Element", "Cost", "Power", "Rarity", "Job", "Category 1", "Category 2", "Card Text"
@@ -164,12 +178,6 @@ public class DeckManager extends JFrame {
         return sa.compareTo(sb);
     };
 
-    // Native card-image size, deliberately NOT UiScale'd (matching CardBrowser): scaling the
-    // preview with the window made it gigantic at taller resolutions (e.g. 1440p) for no
-    // fidelity gain, since the source images are 429×600.
-    private static final int PREVIEW_W = 429;
-    private static final int PREVIEW_H = 600;
-
     private DeckDatabase db;
     private int selectedDeckId = -1;
     private JButton addBtn;
@@ -197,13 +205,21 @@ public class DeckManager extends JFrame {
     /** What in the open deck breaks the Standard banlist; its serials render in red. */
     private Banlist.Violations standardViolations = Banlist.Violations.NONE;
 
-    public DeckManager(JFrame parent) {
-        super("Deck Manager");
-        setSize(UiScale.scale(1600), UiScale.scale(800));
-        setLocationRelativeTo(parent);
+    /** The window this panel fills: see {@link DeckManager}. */
+    private final Window window;
+
+    /** Opens the Deck Manager over {@code parent}. On macOS it returns once the Deck Manager closes. */
+    public static void open(JFrame parent) {
+        new DeckManager(parent).window.setVisible(true);
+    }
+
+    DeckManager(JFrame parent) {
+        super(new BorderLayout(4, 4));
+        window = windowFor(parent, this);
+        window.setSize(UiScale.dialogSize(parent, UiScale.scale(1600), UiScale.scale(800)));
+        window.setLocationRelativeTo(parent);
         java.net.URL iconUrl = getClass().getResource("/images/shufflingway.png");
-        if (iconUrl != null) setIconImage(new javax.swing.ImageIcon(iconUrl).getImage());
-        setLayout(new BorderLayout(4, 4));
+        if (iconUrl != null) window.setIconImage(new ImageIcon(iconUrl).getImage());
 
         browserModel = new DefaultTableModel(BROWSER_COLUMNS, 0) {
             @Override public boolean isCellEditable(int r, int c) { return false; }
@@ -231,8 +247,8 @@ public class DeckManager extends JFrame {
         add(imagePanel,           BorderLayout.EAST);
 
         // Trim the default width to whole binder columns, so no strip is left beside the last card.
-        browserViews.fitWindowToColumns(this, browserViews.columnsThatFit(this));
-        setLocationRelativeTo(parent);
+        browserViews.fitWindowToColumns(window, browserViews.columnsThatFit(window));
+        window.setLocationRelativeTo(parent);
 
         // Open DB and load data
         try {
@@ -247,20 +263,40 @@ public class DeckManager extends JFrame {
         // Load card browser in the background so the dialog opens immediately
         loadBrowserCards();
 
-        getRootPane().registerKeyboardAction(
-                e -> dispose(),
+        registerKeyboardAction(
+                e -> window.dispose(),
                 KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0),
                 JComponent.WHEN_IN_FOCUSED_WINDOW);
 
-        addWindowListener(new WindowAdapter() {
-            @Override public void windowClosing(WindowEvent e) {
-                if (db != null) try { db.close(); } catch (SQLException ignored) {}
-            }
-            // Escape closes through dispose(), which skips windowClosing.
+        // The close button disposes the window as Escape does, so both end here.
+        window.addWindowListener(new WindowAdapter() {
             @Override public void windowClosed(WindowEvent e) {
+                if (db != null) try { db.close(); } catch (SQLException ignored) {}
                 binderView.shutdown();
             }
         });
+    }
+
+    /**
+     * The window {@code content} fills, disposed when closed: a modal dialog over {@code parent} on
+     * macOS, a window of its own everywhere else.
+     */
+    private static Window windowFor(JFrame parent, JPanel content) {
+        if (Platform.MAC) {
+            JDialog dialog = new JDialog(parent, TITLE, true);
+            dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+            dialog.setContentPane(content);
+            return dialog;
+        }
+        JFrame frame = new JFrame(TITLE);
+        frame.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+        frame.setContentPane(content);
+        return frame;
+    }
+
+    /** The window the Deck Manager is in, for the README screenshots. */
+    Window window() {
+        return window;
     }
 
     /** A named preconstructed deck definition loaded from the starter decks resource file. */
@@ -330,33 +366,32 @@ public class DeckManager extends JFrame {
         ioPanel.add(importBtn);
         ioPanel.add(exportBtn);
 
-        // ioPanel goes in CENTER, not SOUTH: with nothing in CENTER, BorderLayout puts its vgap both
-        // below NORTH and above SOUTH, doubling the space over Import/Export to 8 px against the
-        // grid's 4 between the other rows.
+        JButton preconBtn = buildPreconstructedButton(newBtn.getPreferredSize().height, 4);
+        preconBtn.addActionListener(e -> onBrowseStarterDecks());
+
+        // One row in each of NORTH, CENTER and SOUTH, so BorderLayout's vgap falls once between each,
+        // matching the grids' 4 px between their own rows.
         JPanel southPanel = new JPanel(new BorderLayout(0, 4));
         southPanel.setBorder(BorderFactory.createEmptyBorder(4, 4, 4, 4));
         southPanel.add(mgmtPanel, BorderLayout.NORTH);
         southPanel.add(ioPanel,   BorderLayout.CENTER);
+        southPanel.add(preconBtn, BorderLayout.SOUTH);
 
         JLabel title = new JLabel("My Decks", SwingConstants.CENTER);
         title.setFont(title.getFont().deriveFont(Font.BOLD, 13f));
 
-        JButton starterBtn = buildStarterDeckButton();
-        starterBtn.addActionListener(e -> onBrowseStarterDecks());
-        starterBtn.setToolTipText("Browse Preconstructed Decks");
-
         JPanel headerPanel = new JPanel(new BorderLayout(4, 0));
         headerPanel.setBorder(BorderFactory.createEmptyBorder(4, 4, 2, 4));
-        headerPanel.add(title,      BorderLayout.CENTER);
-        headerPanel.add(starterBtn, BorderLayout.EAST);
+        headerPanel.add(title, BorderLayout.CENTER);
 
         JPanel panel = new JPanel(new BorderLayout());
-        // Panel width must accommodate the widest button row so labels like
-        // "Rename" and "Import" don't clip when the UI is scaled down.
-        int mgmtRowW = Math.max(newBtn.getPreferredSize().width, renameBtn.getPreferredSize().width)
-                     + Math.max(copyBtn.getPreferredSize().width, deleteBtn.getPreferredSize().width);
-        int ioRowW   = importBtn.getPreferredSize().width + exportBtn.getPreferredSize().width;
-        int needed   = Math.max(mgmtRowW, ioRowW) + 16; // grid hgap + southPanel border
+        // Wide enough for every button's label, so "Rename" and "Import" don't clip when the UI is
+        // scaled down. Each grid gives its two columns the same width, so both take the widest button.
+        int widest = 0;
+        for (JButton b : List.of(newBtn, renameBtn, copyBtn, deleteBtn, importBtn, exportBtn))
+            widest = Math.max(widest, b.getPreferredSize().width);
+        int buttons = Math.max(2 * widest + 4, preconBtn.getPreferredSize().width);   // + the grids' hgap
+        int needed = buttons + 12; // southPanel and etched borders
         panel.setPreferredSize(new Dimension(Math.max(UiScale.scale(200), needed), 0));
         panel.setBorder(BorderFactory.createEtchedBorder());
         panel.add(headerPanel,                  BorderLayout.NORTH);
@@ -1516,64 +1551,20 @@ public class DeckManager extends JFrame {
     // Preconstructed / starter deck browser
     // -------------------------------------------------------------------------
 
-    /** Creates the compact pocket-icon button for the deck list header. */
-    private JButton buildStarterDeckButton() {
-        int iconSize = UiScale.scale(16);
-        JButton btn = new JButton();
-        try (InputStream is = getClass().getResourceAsStream("/images/pocket.png")) {
-            if (is != null) {
-                // The outer ImageIcon waits for the scaled copy to finish loading
-                Image img = new ImageIcon(new ImageIcon(is.readAllBytes()).getImage()
-                        .getScaledInstance(iconSize, iconSize, Image.SCALE_SMOOTH)).getImage();
-                btn.setIcon(new SilhouetteIcon(img));
-            } else {
-                btn.setText("📦");
-                btn.setFont(btn.getFont().deriveFont((float) iconSize));
-            }
-        } catch (IOException ignored) {
-            btn.setText("📦");
-            btn.setFont(btn.getFont().deriveFont((float) iconSize));
-        }
-        btn.setMargin(new Insets(1, 4, 1, 4));
-        btn.setFocusPainted(false);
-        return btn;
-    }
+    /** The Preconstructed Decks button's face: light blue in every theme, as the LIMIT buttons keep their gold. */
+    private static final Color PRECON_FACE = new Color(0xB9, 0xD9, 0xF4);
+    private static final Color PRECON_TEXT = new Color(0x12, 0x26, 0x3C);
 
     /**
-     * A one-colour picture drawn in its button's text colour, so it reads against the button in
-     * every theme: only the image's alpha is used. The pocket is drawn black, which would vanish on
-     * a dark theme's buttons.
+     * The Preconstructed Decks button under My Decks: a raised light blue bezel as tall as two
+     * button rows of {@code rowH}, {@code gap} apart.
      */
-    private static final class SilhouetteIcon implements Icon {
-        private final BufferedImage mask;
-        private BufferedImage tinted;
-        private Color tintedIn;
-
-        SilhouetteIcon(Image img) {
-            mask = new BufferedImage(img.getWidth(null), img.getHeight(null), BufferedImage.TYPE_INT_ARGB);
-            Graphics2D g = mask.createGraphics();
-            g.drawImage(img, 0, 0, null);
-            g.dispose();
-        }
-
-        @Override public int getIconWidth()  { return mask.getWidth(); }
-        @Override public int getIconHeight() { return mask.getHeight(); }
-
-        @Override
-        public void paintIcon(Component c, Graphics g, int x, int y) {
-            Color colour = c.isEnabled() ? c.getForeground() : Color.GRAY;
-            if (!colour.equals(tintedIn)) {
-                tinted = new BufferedImage(mask.getWidth(), mask.getHeight(), BufferedImage.TYPE_INT_ARGB);
-                Graphics2D g2 = tinted.createGraphics();
-                g2.drawImage(mask, 0, 0, null);
-                g2.setComposite(AlphaComposite.SrcIn);
-                g2.setColor(colour);
-                g2.fillRect(0, 0, mask.getWidth(), mask.getHeight());
-                g2.dispose();
-                tintedIn = colour;
-            }
-            g.drawImage(tinted, x, y, null);
-        }
+    private JButton buildPreconstructedButton(int rowH, int gap) {
+        BezelButton btn = new BezelButton("Preconstructed Decks", BezelButton.Round.NONE);
+        btn.setBackground(PRECON_FACE);
+        btn.setForeground(PRECON_TEXT);
+        btn.setPreferredSize(new Dimension(btn.getPreferredSize().width, 2 * rowH + gap));
+        return btn;
     }
 
     /**
@@ -1817,7 +1808,7 @@ public class DeckManager extends JFrame {
                                 Image img = ImageCache.load(url);
                                 if (img != null)
                                     return new Preview(
-                                            new ImageIcon(img.getScaledInstance(PREVIEW_W, PREVIEW_H, Image.SCALE_SMOOTH)),
+                                            CardAnimation.cardIcon(img, PREVIEW_W, PREVIEW_H),
                                             url, CardBinderView.thumbnail(img));
                             }
                         }

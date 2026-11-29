@@ -2,6 +2,7 @@ package shufflingway.graphics;
 
 import java.awt.Color;
 import java.awt.Component;
+import java.awt.Font;
 import java.awt.Graphics;
 import java.awt.Insets;
 import java.awt.Rectangle;
@@ -12,11 +13,14 @@ import javax.swing.ButtonModel;
 import javax.swing.Icon;
 import javax.swing.JComponent;
 import javax.swing.JToggleButton;
+import javax.swing.SwingUtilities;
 import javax.swing.border.AbstractBorder;
 import javax.swing.border.CompoundBorder;
 import javax.swing.plaf.basic.BasicBorders;
+import javax.swing.plaf.basic.BasicHTML;
 import javax.swing.plaf.metal.MetalLookAndFeel;
 import javax.swing.plaf.metal.MetalToggleButtonUI;
+import javax.swing.text.View;
 
 /**
  * A toggle button that sits sunk into its bezel and takes on a colour tint while it is pressed
@@ -155,6 +159,38 @@ public class TintedToggleButton extends JToggleButton {
 	 * is held down on an unselected one.
 	 */
 	private final class TintUI extends MetalToggleButtonUI {
+		/**
+		 * {@code BasicToggleButtonUI.paint}, with the label laid out in the button's own font
+		 * metrics. The preferred size is measured in those, but the inherited paint lays the label
+		 * out in the Graphics' metrics, which on a scaled screen can make the same text a pixel or
+		 * two wider. In a button sized to fit it exactly, Swing then cuts "Auto" to "Aut...".
+		 */
+		@Override
+		public void paint(Graphics g, JComponent c) {
+			AbstractButton b = (AbstractButton) c;
+			Font font = c.getFont();
+			g.setFont(font);
+			Insets in = c.getInsets();
+			Rectangle viewRect = new Rectangle(in.left, in.top,
+					c.getWidth() - in.left - in.right, c.getHeight() - in.top - in.bottom);
+			Rectangle iconRect = new Rectangle();
+			Rectangle textRect = new Rectangle();
+			String text = SwingUtilities.layoutCompoundLabel(c, c.getFontMetrics(font), b.getText(),
+					b.getIcon(), b.getVerticalAlignment(), b.getHorizontalAlignment(),
+					b.getVerticalTextPosition(), b.getHorizontalTextPosition(),
+					viewRect, iconRect, textRect, b.getText() == null ? 0 : b.getIconTextGap());
+
+			g.setColor(b.getBackground());
+			if (isSunk(b.getModel())) paintButtonPressed(g, b);
+			if (b.getIcon() != null) paintIcon(g, b, iconRect);
+			if (text != null && !text.isEmpty()) {
+				View html = (View) c.getClientProperty(BasicHTML.propertyKey);
+				if (html != null) html.paint(g, textRect);
+				else paintText(g, b, textRect, text);
+			}
+			if (b.isFocusPainted() && b.hasFocus()) paintFocus(g, b, viewRect, textRect, iconRect);
+		}
+
 		@Override
 		protected void paintButtonPressed(Graphics g, AbstractButton b) {
 			super.paintButtonPressed(g, b);

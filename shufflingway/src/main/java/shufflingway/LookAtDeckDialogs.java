@@ -38,6 +38,7 @@ import javax.swing.JToggleButton;
 import javax.swing.SwingConstants;
 import javax.swing.SwingWorker;
 
+import shufflingway.graphics.CardAnimation;
 import static shufflingway.graphics.CardAnimation.CARD_H;
 import static shufflingway.graphics.CardAnimation.CARD_W;
 import shufflingway.net.ChoiceKind;
@@ -585,7 +586,7 @@ class LookAtDeckDialogs {
                 @Override protected ImageIcon doInBackground() throws Exception {
                     Image img = ImageCache.load(c.imageUrl());
                     return img == null ? null
-                            : new ImageIcon(img.getScaledInstance(CARD_W, CARD_H, Image.SCALE_SMOOTH));
+                            : CardAnimation.cardIcon(img, CARD_W, CARD_H);
                 }
                 @Override protected void done() {
                     try { ImageIcon ic = get(); if (ic != null) { imgCache.put(c, ic); updateLabels.run(); } }
@@ -705,7 +706,7 @@ class LookAtDeckDialogs {
                 @Override protected ImageIcon doInBackground() throws Exception {
                     Image img = ImageCache.load(c.imageUrl());
                     return img == null ? null
-                            : new ImageIcon(img.getScaledInstance(CARD_W, CARD_H, Image.SCALE_SMOOTH));
+                            : CardAnimation.cardIcon(img, CARD_W, CARD_H);
                 }
                 @Override protected void done() {
                     try { ImageIcon ic = get(); if (ic != null) { imgCache.put(c, ic); updateLabels.run(); } }
@@ -873,7 +874,7 @@ class LookAtDeckDialogs {
                 @Override protected ImageIcon doInBackground() throws Exception {
                     Image img = ImageCache.load(c.imageUrl());
                     return img == null ? null
-                            : new ImageIcon(img.getScaledInstance(CARD_W, CARD_H, Image.SCALE_SMOOTH));
+                            : CardAnimation.cardIcon(img, CARD_W, CARD_H);
                 }
                 @Override protected void done() {
                     try {
@@ -1205,13 +1206,8 @@ class LookAtDeckDialogs {
             new SwingWorker<BufferedImage, Void>() {
                 @Override protected BufferedImage doInBackground() throws Exception {
                     Image img = ImageCache.load(c.imageUrl());
-                    if (img == null) return null;
-                    BufferedImage buf = new BufferedImage(TW, TH, BufferedImage.TYPE_INT_ARGB);
-                    Graphics2D g = buf.createGraphics();
-                    g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-                    g.drawImage(img, 0, 0, TW, TH, null);
-                    g.dispose();
-                    return buf;
+                    // Drawn at TW x TH, so a canvas at the screen's resolution goes on pixel for pixel.
+                    return img == null ? null : CardAnimation.dialogCard(img, TW, TH);
                 }
                 @Override protected void done() {
                     try { BufferedImage bi = get(); if (bi != null) { thumbs.put(c, bi); canvas.repaint(); } }
@@ -1674,7 +1670,7 @@ class LookAtDeckDialogs {
                 @Override protected ImageIcon doInBackground() throws Exception {
                     Image img = ImageCache.load(c.imageUrl());
                     return img == null ? null
-                            : new ImageIcon(img.getScaledInstance(CARD_W, CARD_H, Image.SCALE_SMOOTH));
+                            : CardAnimation.cardIcon(img, CARD_W, CARD_H);
                 }
                 @Override protected void done() {
                     try { ImageIcon ic = get(); if (ic != null) { imgCache.put(c, ic); updateLabels.run(); } }
@@ -1998,7 +1994,7 @@ class LookAtDeckDialogs {
                 @Override protected ImageIcon doInBackground() throws Exception {
                     Image img = ImageCache.load(c.imageUrl());
                     return img == null ? null
-                            : new ImageIcon(img.getScaledInstance(CARD_W, CARD_H, Image.SCALE_SMOOTH));
+                            : CardAnimation.cardIcon(img, CARD_W, CARD_H);
                 }
                 @Override protected void done() {
                     try {
@@ -2167,7 +2163,7 @@ class LookAtDeckDialogs {
                 @Override protected ImageIcon doInBackground() throws Exception {
                     Image img = ImageCache.load(c.imageUrl());
                     return img == null ? null
-                            : new ImageIcon(img.getScaledInstance(CARD_W, CARD_H, Image.SCALE_SMOOTH));
+                            : CardAnimation.cardIcon(img, CARD_W, CARD_H);
                 }
                 @Override protected void done() {
                     try {
@@ -2884,7 +2880,7 @@ class LookAtDeckDialogs {
                 @Override protected ImageIcon doInBackground() throws Exception {
                     Image img = ImageCache.load(c.imageUrl());
                     return img == null ? null
-                            : new ImageIcon(img.getScaledInstance(CARD_W, CARD_H, Image.SCALE_SMOOTH));
+                            : CardAnimation.cardIcon(img, CARD_W, CARD_H);
                 }
                 @Override protected void done() {
                     try { ImageIcon ic = get(); if (ic != null) { imgCache.put(c, ic); updateLabels.run(); } }
@@ -3179,7 +3175,7 @@ class LookAtDeckDialogs {
                 @Override protected ImageIcon doInBackground() throws Exception {
                     Image img = ImageCache.load(c.imageUrl());
                     return img == null ? null
-                            : new ImageIcon(img.getScaledInstance(CARD_W, CARD_H, Image.SCALE_SMOOTH));
+                            : CardAnimation.cardIcon(img, CARD_W, CARD_H);
                 }
                 @Override protected void done() {
                     try { ImageIcon ic = get(); if (ic != null) { imgCache.put(c, ic); updateLabels.run(); } }
@@ -3369,7 +3365,7 @@ class LookAtDeckDialogs {
                 @Override protected ImageIcon doInBackground() throws Exception {
                     Image img = ImageCache.load(c.imageUrl());
                     return img == null ? null
-                            : new ImageIcon(img.getScaledInstance(CARD_W, CARD_H, Image.SCALE_SMOOTH));
+                            : CardAnimation.cardIcon(img, CARD_W, CARD_H);
                 }
                 @Override protected void done() {
                     try { ImageIcon ic = get(); if (ic != null) { imgCache.put(c, ic); updateLabels.run(); } }
@@ -3507,7 +3503,7 @@ class LookAtDeckDialogs {
                 @Override protected ImageIcon doInBackground() throws Exception {
                     Image img = ImageCache.load(imageUrl);
                     return img == null ? null
-                            : new ImageIcon(img.getScaledInstance(CARD_W, CARD_H, Image.SCALE_SMOOTH));
+                            : CardAnimation.cardIcon(img, CARD_W, CARD_H);
                 }
                 @Override protected void done() {
                     try { ImageIcon ic = get(); if (ic != null) { lbl.setIcon(ic); lbl.setText(null); } }

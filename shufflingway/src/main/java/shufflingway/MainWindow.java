@@ -7,6 +7,7 @@ import java.awt.Color;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Cursor;
+import java.awt.Desktop;
 import java.awt.Dimension;
 import java.awt.EventQueue;
 import java.awt.FlowLayout;
@@ -15,6 +16,7 @@ import java.awt.FontMetrics;
 import java.awt.Frame;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.GraphicsConfiguration;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.GridLayout;
@@ -26,6 +28,8 @@ import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.Toolkit;
+import java.awt.Window;
+import java.awt.desktop.QuitStrategy;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
 import java.awt.event.HierarchyEvent;
@@ -163,6 +167,7 @@ import shufflingway.graphics.PriorityGlow;
 import shufflingway.graphics.GrayscaleLabel;
 import shufflingway.graphics.HandFanOverlapLayout;
 import shufflingway.graphics.HandFanPanel;
+import shufflingway.graphics.HiDpiCanvas;
 import shufflingway.graphics.GameOverOverlay;
 import shufflingway.graphics.PlayerHandFanPanel;
 import shufflingway.graphics.ShieldIcon;
@@ -2124,6 +2129,19 @@ public class MainWindow {
 				AppSettings.save();
 			}
 		});
+		// Cmd+Q on macOS exits without closing the window, which would skip the save above.
+		if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.APP_QUIT_STRATEGY))
+			Desktop.getDesktop().setQuitStrategy(QuitStrategy.CLOSE_ALL_WINDOWS);
+		// On macOS a dialog can open beneath the Opening Hand or the Stack window, where a modal one
+		// cannot be reached; those two go out of the way while one is open.
+		if (Platform.MAC)
+			ModalStepAside.install(() -> Arrays.<Window>asList(openingHandPopup, summonStackWindow),
+					this::hideZoom);
+		// Field cards render at the resolution of the screen the window is on, again when it moves.
+		CardAnimation.setRenderScale(screenScale());
+		frame.addPropertyChangeListener("graphicsConfiguration", e -> {
+			if (CardAnimation.setRenderScale(screenScale())) rerenderBoardCards();
+		});
 		frame.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
 		frame.getContentPane().setLayout(new BorderLayout());
 
@@ -2434,9 +2452,10 @@ public class MainWindow {
 		// The ► this used to spell out as &#9658; has no glyph on macOS, so the pointer is drawn
 		// rather than typed. Icon below the text reproduces the old <center>Next<br>►</center>.
 		nextPhaseButton = new JButton("Next");
-		nextPhaseButton.setFont(FontLoader.loadPixelFont(14));
-		nextPhaseButton.setIcon(new TriangleIcon(
-				TriangleIcon.Direction.RIGHT, UiScale.scale(9), UiScale.scale(11)));
+		nextPhaseButton.setFont(FontLoader.loadPixelFont(UiScale.macSize(14f, 16f)));
+		nextPhaseButton.setIcon(new TriangleIcon(TriangleIcon.Direction.RIGHT,
+				UiScale.scale(UiScale.macSize(9, 11)), UiScale.scale(UiScale.macSize(11, 13))));
+		macPhaseButtonWidth(nextPhaseButton);
 		nextPhaseButton.setHorizontalTextPosition(SwingConstants.CENTER);
 		nextPhaseButton.setVerticalTextPosition(SwingConstants.TOP);
 		nextPhaseButton.setIconTextGap(UiScale.scale(3));
@@ -2584,7 +2603,8 @@ public class MainWindow {
 
 		// Attack button (enabled only during P1's Attack Phase with a selection)
 		attackButton = new MatchNextHeightButton("Attack");
-		attackButton.setFont(FontLoader.loadPixelFont(12));
+		attackButton.setFont(FontLoader.loadPixelFont(UiScale.macSize(12f, 14f)));
+		macPhaseButtonWidth(attackButton);
 		attackButton.setEnabled(false);
 		attackButton.setFocusPainted(false);
 		attackButton.addActionListener(e -> {
@@ -2601,7 +2621,8 @@ public class MainWindow {
 
 		// Skip button — ends the attack phase without declaring another attacker
 		skipAttackButton = new MatchNextHeightButton("Skip");
-		skipAttackButton.setFont(FontLoader.loadPixelFont(12));
+		skipAttackButton.setFont(FontLoader.loadPixelFont(UiScale.macSize(12f, 14f)));
+		macPhaseButtonWidth(skipAttackButton);
 		skipAttackButton.setEnabled(false);
 		skipAttackButton.setFocusPainted(false);
 		skipAttackButton.addActionListener(e -> {
@@ -2750,10 +2771,15 @@ public class MainWindow {
 	 * maximizes a fixed-size window over the taskbar once it has been minimized and restored.
 	 * Instead the title bar drops its maximize button, and anything that un-maximizes the window
 	 * (the Classic title bar's button, dragging the title bar, Win+Down) is undone.
+	 *
+	 * <p>On macOS the bounds alone maximize it: a window filling the work area is zoomed there, and
+	 * Java takes up that state once the window shows. Asking for it as well would undo it. Java
+	 * has not yet heard the window is zoomed when it first shows, so it zooms it, and macOS zooms a
+	 * window already filling the work area out to a smaller size.
 	 */
 	private void holdMaximized(Rectangle work) {
 		frame.setBounds(work);
-		frame.setExtendedState(Frame.MAXIMIZED_BOTH);
+		if (!Platform.MAC) frame.setExtendedState(Frame.MAXIMIZED_BOTH);
 		frame.getRootPane().putClientProperty(FlatClientProperties.TITLE_BAR_SHOW_MAXIMIZE, false);
 		frame.addWindowStateListener(e -> {
 			int state = e.getNewState();
@@ -3638,7 +3664,7 @@ public class MainWindow {
 				@Override protected ImageIcon doInBackground() throws Exception {
 					Image img = ImageCache.load(url);
 					return img == null ? null
-							: new ImageIcon(img.getScaledInstance(CARD_W, CARD_H, Image.SCALE_SMOOTH));
+							: CardAnimation.cardIcon(img, CARD_W, CARD_H);
 				}
 				@Override protected void done() {
 					try {
@@ -3653,7 +3679,7 @@ public class MainWindow {
 		JLabel instructions = new JLabel(
 				mulliganAvailable ? "Drag cards to reorder them." : " ",
 				SwingConstants.CENTER);
-		instructions.setFont(FontLoader.loadPixelFont(10));
+		instructions.setFont(FontLoader.loadPixelFont(UiScale.macSize(10f, 13f)));
 
 		// ── Buttons ──────────────────────────────────────────────────────────
 		JButton keepBtn = new JButton(mulliganAvailable ? "Keep Hand" : "Take Hand");
@@ -3751,7 +3777,7 @@ public class MainWindow {
 	 * option, or {@link JOptionPane#CLOSED_OPTION} if dismissed.
 	 */
 	int showEffectOptionDialog(String message, String title, Object[] options) {
-		JOptionPane pane = new JOptionPane(message, JOptionPane.PLAIN_MESSAGE,
+		JOptionPane pane = new JOptionPane(effectPromptMessage(message), JOptionPane.PLAIN_MESSAGE,
 				JOptionPane.DEFAULT_OPTION, null, options, options[0]);
 		JDialog dlg = pane.createDialog(frame, title);
 		positionAtFieldDivider(dlg);
@@ -3760,6 +3786,32 @@ public class MainWindow {
 		Object val = pane.getValue();
 		for (int i = 0; i < options.length; i++) if (options[i].equals(val)) return i;
 		return JOptionPane.CLOSED_OPTION;
+	}
+
+	/** How much larger an effect prompt's text is on macOS than the option pane's own font. */
+	private static final float MAC_PROMPT_SCALE = 1.25f;
+
+	/**
+	 * The CSS width an effect prompt's text wraps at on macOS. Swing's HTML draws a CSS pixel 1.3
+	 * screen pixels wide, so this is about 620 on screen: some 80 characters, where FlatLaf wraps
+	 * the plain text it is given everywhere else.
+	 */
+	private static final int MAC_PROMPT_WRAP_CSS_W = 480;
+
+	/**
+	 * An effect prompt's message as {@link #showEffectOptionDialog} shows it: the text itself,
+	 * except on macOS, where it is a label in a larger font. The option pane wraps only plain
+	 * text, so the label wraps a long ability itself.
+	 */
+	private static Object effectPromptMessage(String message) {
+		if (!Platform.MAC) return message;
+		Font base = UIManager.getFont("OptionPane.messageFont");
+		JLabel label = new JLabel(message);
+		if (base != null) label.setFont(base.deriveFont(base.getSize2D() * MAC_PROMPT_SCALE));
+		if (label.getPreferredSize().width > MAC_PROMPT_WRAP_CSS_W * 1.3)
+			label.setText("<html><div style='width: " + MAC_PROMPT_WRAP_CSS_W + "px'>"
+					+ escapeForHtmlLabel(message) + "</div></html>");
+		return label;
 	}
 
 	/** Centers {@code w} on the point where the two fields meet, falling back to screen center. */
@@ -4041,7 +4093,7 @@ public class MainWindow {
 				@Override protected ImageIcon doInBackground() throws Exception {
 					Image img = ImageCache.load(cd.imageUrl());
 					if (img == null) return null;
-					BufferedImage bi = CardAnimation.toARGB(img, CARD_W, CARD_H);
+					BufferedImage bi = CardAnimation.toARGB(img, CARD_W, CARD_H, CardAnimation.renderScale());
 					// Bake the effective (reduced) cost into the top-left, matching the hand popup.
 					if (delta != 0) {
 						Graphics2D g2 = bi.createGraphics();
@@ -4059,7 +4111,7 @@ public class MainWindow {
 						g2.drawString(text, x, y);
 						g2.dispose();
 					}
-					return new ImageIcon(bi);
+					return new ImageIcon(HiDpiCanvas.display(bi));
 				}
 				@Override protected void done() {
 					try { ImageIcon ic = get(); if (ic != null) { lbl.setIcon(ic); lbl.setText(null); } }
@@ -4155,7 +4207,7 @@ public class MainWindow {
 		new SwingWorker<BufferedImage, Void>() {
 			@Override protected BufferedImage doInBackground() throws Exception {
 				Image img = ImageCache.load(url);
-				return img == null ? null : CardAnimation.scaledCard(img, CARD_W, CARD_H);
+				return img == null ? null : CardAnimation.scaledCard(img, CARD_W, CARD_H, CardAnimation.renderScale());
 			}
 			@Override protected void done() {
 				knownTopFacesLoading.remove(url);
@@ -4853,7 +4905,7 @@ public class MainWindow {
 				@Override protected ImageIcon doInBackground() throws Exception {
 					Image img = loadFace ? ImageCache.load(cd.imageUrl()) : loadCardbackImage();
 					return img == null ? null
-							: new ImageIcon(img.getScaledInstance(CARD_W, CARD_H, Image.SCALE_SMOOTH));
+							: CardAnimation.cardIcon(img, CARD_W, CARD_H);
 				}
 				@Override protected void done() {
 					try {
@@ -4932,7 +4984,7 @@ public class MainWindow {
 			@Override protected ImageIcon doInBackground() throws Exception {
 				Image img = url == null ? loadCardbackImage() : ImageCache.load(url);
 				return img == null ? null
-						: new ImageIcon(img.getScaledInstance(CARD_W, CARD_H, Image.SCALE_SMOOTH));
+						: CardAnimation.cardIcon(img, CARD_W, CARD_H);
 			}
 			@Override protected void done() {
 				try { ImageIcon ic = get(); if (ic != null) { label.setIcon(ic); } }
@@ -10593,7 +10645,8 @@ public class MainWindow {
 			@Override protected ImageIcon doInBackground() throws Exception {
 				Image img = ImageCache.load(url);
 				return img == null ? null
-						: new ImageIcon(CardPile.render(img, topIdx + 1, CARD_W, CARD_H, pileLean(true)));
+						: new ImageIcon(HiDpiCanvas.display(CardPile.render(img, topIdx + 1, CARD_W, CARD_H,
+								pileLean(true), CardAnimation.renderScale())));
 			}
 			@Override protected void done() {
 				try {
@@ -10622,7 +10675,8 @@ public class MainWindow {
 			@Override protected ImageIcon doInBackground() throws Exception {
 				Image img = ImageCache.load(url);
 				return img == null ? null
-						: new ImageIcon(CardPile.render(img, topIdx + 1, CARD_W, CARD_H, pileLean(false)));
+						: new ImageIcon(HiDpiCanvas.display(CardPile.render(img, topIdx + 1, CARD_W, CARD_H,
+								pileLean(false), CardAnimation.renderScale())));
 			}
 			@Override protected void done() {
 				try {
@@ -10659,8 +10713,7 @@ public class MainWindow {
 				? new Point(cx, lp.getHeight() + CardAnimation.CARD_H)
 				: new Point(cx, -CardAnimation.CARD_H);
 
-		BufferedImage img = CardAnimation.toARGB(
-				loadCardbackImage(), CardAnimation.CARD_W, CardAnimation.CARD_H);
+		BufferedImage img = CardAnimation.fieldCard(loadCardbackImage());
 		for (int i = 0; i < count; i++)
 			cardSlideAnimator.startSlide(img, start, end, i * 5);
 	}
@@ -10671,8 +10724,7 @@ public class MainWindow {
 		JLayeredPane lp   = frame.getRootPane().getLayeredPane();
 		Point start = SwingUtilities.convertPoint(deck, deck.getWidth() / 2, deck.getHeight() / 2, lp);
 		Point end   = SwingUtilities.convertPoint(brk,  brk.getWidth()  / 2, brk.getHeight()  / 2, lp);
-		BufferedImage img = CardAnimation.toARGB(
-				loadCardbackImage(), CardAnimation.CARD_W, CardAnimation.CARD_H);
+		BufferedImage img = CardAnimation.fieldCard(loadCardbackImage());
 		cardSlideAnimator.startSlide(img, start, end, 0);
 	}
 
@@ -10730,7 +10782,7 @@ public class MainWindow {
 		try {
 			Image face = ImageCache.load(card.imageUrl());
 			if (face == null) return;
-			img = CardAnimation.toARGB(face, CardAnimation.CARD_W, CardAnimation.CARD_H);
+			img = CardAnimation.fieldCard(face);
 		} catch (java.io.IOException ignored) {
 			return;
 		}
@@ -10781,7 +10833,7 @@ public class MainWindow {
 		try {
 			Image face = ImageCache.load(card.imageUrl());
 			if (face == null) return;
-			img = CardAnimation.toARGB(face, CardAnimation.CARD_W, CardAnimation.CARD_H);
+			img = CardAnimation.fieldCard(face);
 		} catch (java.io.IOException ignored) {
 			return;
 		}
@@ -10797,7 +10849,7 @@ public class MainWindow {
 		if (!(icon instanceof ImageIcon ii)) return;
 		JLayeredPane lp = frame.getRootPane().getLayeredPane();
 		Point center = SwingUtilities.convertPoint(label, label.getWidth() / 2, label.getHeight() / 2, lp);
-		java.awt.image.BufferedImage img = CardAnimation.toARGB(ii.getImage(), ii.getIconWidth(), ii.getIconHeight());
+		java.awt.image.BufferedImage img = CardAnimation.toARGB(ii.getImage(), ii.getIconWidth(), ii.getIconHeight(), CardAnimation.renderScale());
 		rfpAnimator.startRfp(img, center);
 	}
 
@@ -10935,7 +10987,7 @@ public class MainWindow {
 			boolean destIsP1 = dest == p1BreakLabel;
 			Point start = SwingUtilities.convertPoint(label, label.getWidth() / 2, label.getHeight() / 2 - lift, lp);
 			Point end   = SwingUtilities.convertPoint(dest,  dest.getWidth()  / 2, dest.getHeight()  / 2, lp);
-			java.awt.image.BufferedImage img = CardAnimation.toARGB(ii.getImage(), ii.getIconWidth(), ii.getIconHeight());
+			java.awt.image.BufferedImage img = CardAnimation.toARGB(ii.getImage(), ii.getIconWidth(), ii.getIconHeight(), CardAnimation.renderScale());
 			if (destIsP1) p1BreakAnimHide++; else p2BreakAnimHide++;
 			if (destIsP1) refreshP1BreakLabel(); else refreshP2BreakLabel();
 			cardSlideAnimator.startSlide(img, start, end, 0);
@@ -10952,7 +11004,7 @@ public class MainWindow {
 		Point         center = SwingUtilities.convertPoint(
 				label, label.getWidth() / 2, label.getHeight() / 2 - lift, lp);
 		java.awt.image.BufferedImage img = CardAnimation.toARGB(
-				ii.getImage(), ii.getIconWidth(), ii.getIconHeight());
+				ii.getImage(), ii.getIconWidth(), ii.getIconHeight(), CardAnimation.renderScale());
 		breakAnimator.startBreak(img, center);
 	}
 
@@ -10964,7 +11016,7 @@ public class MainWindow {
 		JLabel       dest = isP1 ? p1BreakLabel : p2BreakLabel;
 		Point start = SwingUtilities.convertPoint(cardLabel, cardLabel.getWidth() / 2, cardLabel.getHeight() / 2, lp);
 		Point end   = SwingUtilities.convertPoint(dest, dest.getWidth() / 2, dest.getHeight() / 2, lp);
-		java.awt.image.BufferedImage img = CardAnimation.toARGB(ii.getImage(), ii.getIconWidth(), ii.getIconHeight());
+		java.awt.image.BufferedImage img = CardAnimation.toARGB(ii.getImage(), ii.getIconWidth(), ii.getIconHeight(), CardAnimation.renderScale());
 		cardSlideAnimator.startSlide(img, start, end, 0);
 	}
 
@@ -10976,8 +11028,7 @@ public class MainWindow {
 		JPanel       slot = slots[slotIdx];
 		Point start = SwingUtilities.convertPoint(deck, deck.getWidth() / 2, deck.getHeight() / 2, lp);
 		Point end   = SwingUtilities.convertPoint(slot, slot.getWidth() / 2, slot.getHeight() / 2, lp);
-		BufferedImage img = CardAnimation.toARGB(
-				loadCardbackImage(), CardAnimation.CARD_W, CardAnimation.CARD_H);
+		BufferedImage img = CardAnimation.fieldCard(loadCardbackImage());
 		cardSlideAnimator.startSlide(img, start, end, 0);
 	}
 
@@ -14616,7 +14667,7 @@ public class MainWindow {
 		});
 
 		JLabel nameLabel = new JLabel(entry.source().name(), SwingConstants.CENTER);
-		nameLabel.setFont(FontLoader.loadPixelFont(10));
+		nameLabel.setFont(FontLoader.loadPixelFont(UiScale.macSize(10f, 13f)));
 		nameLabel.setForeground(Color.WHITE);
 		nameLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
 
@@ -14633,10 +14684,10 @@ public class MainWindow {
 		String stackEffectText = resolvingEffectText(entry);
 		if (stackEffectText != null && !stackEffectText.isBlank()) {
 			JLabel effectLabel = new JLabel("<html><div style='text-align:center;width:"
-					+ UiScale.scale(230) + "px'>"
+					+ UiScale.scale(UiScale.macSize(230, 280)) + "px'>"
 					+ escapeForHtmlLabel(capitalizeFirst(stackEffectText)) + "</div></html>",
 					SwingConstants.CENTER);
-			effectLabel.setFont(FontLoader.loadPixelFont(9));
+			effectLabel.setFont(FontLoader.loadPixelFont(UiScale.macSize(9f, 12f)));
 			effectLabel.setForeground(new Color(205, 195, 220));
 			effectLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
 			effectLabel.setBorder(BorderFactory.createEmptyBorder(3, 0, 0, 0));
@@ -14685,8 +14736,8 @@ public class MainWindow {
 			@Override protected ImageIcon doInBackground() throws Exception {
 				Image img = ImageCache.load(entry.source().imageUrl());
 				return img == null ? null
-						: new ImageIcon(img.getScaledInstance(
-								CardAnimation.CARD_W, CardAnimation.CARD_H, Image.SCALE_SMOOTH));
+						: CardAnimation.cardIcon(img, 
+								CardAnimation.CARD_W, CardAnimation.CARD_H);
 			}
 			@Override protected void done() {
 				try {
@@ -15524,7 +15575,7 @@ public class MainWindow {
 		new SwingWorker<BufferedImage, Void>() {
 			@Override protected BufferedImage doInBackground() throws Exception {
 				Image raw = ImageCache.load(url);
-				return raw == null ? null : CardAnimation.toARGB(raw, CARD_W, CARD_H);
+				return raw == null ? null : CardAnimation.fieldCard(raw);
 			}
 			@Override protected void done() {
 				BufferedImage card;
@@ -15557,7 +15608,7 @@ public class MainWindow {
 							? 2 * progress * progress
 							: 1 - Math.pow(-2 * progress + 2, 2) / 2;
 					double angle = dulling ? (Math.PI / 2 * t) : (Math.PI / 2 * (1 - t));
-					slot.setIcon(new ImageIcon(CardAnimation.renderBackupCardAtAngle(card, angle)));
+					slot.setIcon(new ImageIcon(HiDpiCanvas.display(CardAnimation.renderBackupCardAtAngle(card, angle))));
 					slot.setText(null);
 					if (frame[0] >= totalFrames) {
 						timer.stop();
@@ -15801,7 +15852,7 @@ public class MainWindow {
 				Image raw = ImageCache.load(url);
 				if (raw == null) return new FieldCardIcon(CardAnimation.renderPlaceholder(state), state);
 				BufferedImage canvas = CardAnimation.renderBackupCard(
-						CardAnimation.toARGB(raw, CARD_W, CARD_H), state, canAttack || canBlock, selected, p1BackupFrozen[idx], glow);
+						CardAnimation.fieldCard(raw), state, canAttack || canBlock, selected, p1BackupFrozen[idx], glow);
 				TraitTab.renderTraitTabs(canvas, state, traitTabs, false);
 				if (damage > 0) CardAnimation.renderDamageOverlay(canvas, damage, state);
 				if (actingForward && fwdPower > 0)
@@ -20911,7 +20962,7 @@ public class MainWindow {
 				Image raw = ImageCache.load(url);
 				if (raw == null) return new FieldCardIcon(CardAnimation.renderPlaceholder(state), state);
 				BufferedImage canvas = CardAnimation.renderBackupCard(
-						CardAnimation.toARGB(raw, CARD_W, CARD_H), state, canAttack || canBlock, selected, p1MonsterFrozen.get(idx), glow);
+						CardAnimation.fieldCard(raw), state, canAttack || canBlock, selected, p1MonsterFrozen.get(idx), glow);
 				TraitTab.renderTraitTabs(canvas, state, traitTabs, primed);
 				if (damage > 0)
 					CardAnimation.renderDamageOverlay(canvas, damage, state);
@@ -21009,7 +21060,7 @@ public class MainWindow {
 			@Override protected ImageIcon doInBackground() throws Exception {
 				Image raw = ImageCache.load(url);
 				if (raw == null) return new FieldCardIcon(CardAnimation.renderPlaceholder(state), state);
-				BufferedImage canvas = CardAnimation.toARGB(raw, CARD_W, CARD_H);
+				BufferedImage canvas = CardAnimation.fieldCard(raw);
 				canvas = CardAnimation.renderBackupCard(canvas, state, false, false, p2MonsterFrozen.get(idx), glow);
 				TraitTab.renderTraitTabs(canvas, state, traitTabs, primed);
 				if (damage > 0)
@@ -21041,6 +21092,31 @@ public class MainWindow {
 			for (int i = 0; i < p2ForwardCards.size(); i++) refreshP2ForwardSlot(i);
 			for (int i = 0; i < p2MonsterCards.size(); i++) refreshP2MonsterSlot(i);
 		}
+	}
+
+	/**
+	 * Device pixels per board pixel on the screen the window is on: 2 on a Retina display, 1.5 at
+	 * 150% Windows display scaling, 1 when there is no screen to ask.
+	 */
+	private double screenScale() {
+		GraphicsConfiguration gc = frame.getGraphicsConfiguration();
+		return gc == null ? 1.0 : gc.getDefaultTransform().getScaleX();
+	}
+
+	/**
+	 * Re-renders every field slot and both players' deck and Break Zone piles, so cards already on
+	 * the board pick up a new {@link CardAnimation#renderScale}.
+	 */
+	private void rerenderBoardCards() {
+		for (int i = 0; i < p1BackupCards.length; i++) refreshP1BackupSlot(i);
+		for (int i = 0; i < p2BackupCards.length; i++) refreshP2BackupSlot(i);
+		refreshFieldGrantDependents(true);
+		refreshFieldGrantDependents(false);
+		knownTopFaces.clear();
+		refreshP1DeckLabel();
+		refreshP2DeckLabel();
+		refreshP1BreakLabel();
+		refreshP2BreakLabel();
 	}
 
 	// -------------------------------------------------------------------------
@@ -21262,7 +21338,7 @@ public class MainWindow {
 			@Override protected ImageIcon doInBackground() throws Exception {
 				Image raw = ImageCache.load(url);
 				if (raw == null) return new FieldCardIcon(CardAnimation.renderPlaceholder(state), state);
-				BufferedImage canvas = CardAnimation.renderBackupCard(CardAnimation.toARGB(raw, CARD_W, CARD_H), state, canAttack || canBlock, selected, Boolean.TRUE.equals(p1ForwardFrozen.get(idx)), glow);
+				BufferedImage canvas = CardAnimation.renderBackupCard(CardAnimation.fieldCard(raw), state, canAttack || canBlock, selected, Boolean.TRUE.equals(p1ForwardFrozen.get(idx)), glow);
 				TraitTab.renderTraitTabs(canvas, state, traitTabs, primed);
 				if (damage > 0) {
 					CardAnimation.renderDamageOverlay(canvas, damage, state);
@@ -23787,6 +23863,17 @@ public class MainWindow {
 	 * stack on two lines. Keeping Attack and Skip level with it gives the Attack button the height
 	 * a two-line label needs, and the row one height whatever the labels say.
 	 */
+	/** The phase-row buttons' minimum width on macOS; FlatLaf's own minimum is 72. */
+	private static final int MAC_PHASE_BUTTON_MIN_W = 84;
+
+	/**
+	 * On macOS, widens a phase-row button past FlatLaf's minimum, which sets the width of Next,
+	 * Attack and Skip whatever their labels say: a larger font alone would leave them as narrow.
+	 */
+	private static void macPhaseButtonWidth(JButton b) {
+		if (Platform.MAC) b.putClientProperty(FlatClientProperties.MINIMUM_WIDTH, MAC_PHASE_BUTTON_MIN_W);
+	}
+
 	private final class MatchNextHeightButton extends JButton {
 		MatchNextHeightButton(String text) { super(text); }
 
@@ -25205,9 +25292,10 @@ public class MainWindow {
 	 */
 	private ImageIcon deckPileIcon(boolean isP1, int count, Image knownFace) {
 		CardPile.Lean lean = pileLean(isP1);
+		double scale = CardAnimation.renderScale();
 		BufferedImage buf = knownFace == null
-				? CardPile.render(loadCardbackImage(), count, CARD_W, CARD_H, lean)
-				: CardPile.renderKnownTop(loadCardbackImage(), knownFace, count, CARD_W, CARD_H, lean);
+				? CardPile.render(loadCardbackImage(), count, CARD_W, CARD_H, lean, scale)
+				: CardPile.renderKnownTop(loadCardbackImage(), knownFace, count, CARD_W, CARD_H, lean, scale);
 		Rectangle top = CardPile.topCard(count, CARD_W, CARD_H, lean);
 		Graphics2D g = buf.createGraphics();
 		g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
@@ -25222,7 +25310,7 @@ public class MainWindow {
 		g.setColor(Color.WHITE);
 		g.drawString(text, x, y);
 		g.dispose();
-		return new ImageIcon(buf);
+		return new ImageIcon(HiDpiCanvas.display(buf));
 	}
 
 	/** The clear margin around a deck or Break Zone pile, so the piles in a corner don't run together. */
@@ -25258,7 +25346,10 @@ public class MainWindow {
 	 */
 	private static ImageIcon emptySlotIcon(String name) {
 		Dimension size = CardPile.size(CARD_W, CARD_H);
-		BufferedImage buf = new BufferedImage(size.width, size.height, BufferedImage.TYPE_INT_ARGB);
+		double scale = CardAnimation.renderScale();
+		BufferedImage buf = scale > 1.0
+				? new HiDpiCanvas(size.width, size.height, scale)
+				: new BufferedImage(size.width, size.height, BufferedImage.TYPE_INT_ARGB);
 		Graphics2D g = buf.createGraphics();
 		g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
 		g.setFont(FontLoader.loadPixelFont(18));
@@ -25272,7 +25363,7 @@ public class MainWindow {
 		g.setColor(new Color(0, 0, 0, 70));
 		g.drawString(name, x, y);
 		g.dispose();
-		return new ImageIcon(buf);
+		return new ImageIcon(HiDpiCanvas.display(buf));
 	}
 
 	/**
@@ -25515,7 +25606,7 @@ public class MainWindow {
 				Image raw = ImageCache.load(url);
 				if (raw == null) return new FieldCardIcon(CardAnimation.renderPlaceholder(state), state);
 				BufferedImage canvas = CardAnimation.renderBackupCard(
-						CardAnimation.toARGB(raw, CARD_W, CARD_H), state, false, false, p2BackupFrozen[idx], glow);
+						CardAnimation.fieldCard(raw), state, false, false, p2BackupFrozen[idx], glow);
 				TraitTab.renderTraitTabs(canvas, state, traitTabs, false);
 				if (damage > 0) CardAnimation.renderDamageOverlay(canvas, damage, state);
 				if (actingForward && fwdPower > 0)
@@ -25561,7 +25652,7 @@ public class MainWindow {
 			@Override protected ImageIcon doInBackground() throws Exception {
 				Image raw = ImageCache.load(url);
 				if (raw == null) return new FieldCardIcon(CardAnimation.renderPlaceholder(state), state);
-				BufferedImage canvas = CardAnimation.renderBackupCard(CardAnimation.toARGB(raw, CARD_W, CARD_H), state, false, false, p2ForwardFrozen.get(idx), glow);
+				BufferedImage canvas = CardAnimation.renderBackupCard(CardAnimation.fieldCard(raw), state, false, false, p2ForwardFrozen.get(idx), glow);
 				TraitTab.renderTraitTabs(canvas, state, traitTabs, primed);
 				if (damage > 0) {
 					CardAnimation.renderDamageOverlay(canvas, damage, state);

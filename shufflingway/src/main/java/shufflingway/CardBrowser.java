@@ -44,6 +44,7 @@ import javax.swing.table.TableCellRenderer;
 import javax.swing.table.TableRowSorter;
 
 import scraper.CardScraper;
+import shufflingway.graphics.CardAnimation;
 
 public class CardBrowser extends JDialog {
 
@@ -56,8 +57,14 @@ public class CardBrowser extends JDialog {
     private static final Color LB_BG = new Color(50, 50, 50);
     private static final Color LB_FG = new Color(0xFF, 0xD7, 0x00);
 
-    private static final int PREVIEW_W = 429;
-    private static final int PREVIEW_H = 600;
+    /**
+     * The preview card, here and in the Deck Manager. Elsewhere it is the card's own 429×600, not
+     * UiScale'd: scaled with the window it came out gigantic at 1440p, for no gain in detail. On a
+     * Mac it is 70% of that, so the tables beside it have room for their headers on a MacBook's
+     * narrow screen. It is drawn from the full image, so it loses nothing on a Retina screen.
+     */
+    static final int PREVIEW_W = UiScale.macSize(429, 300);
+    static final int PREVIEW_H = UiScale.macSize(600, 420);
 
     /** Sorts serials numerically on the set prefix (e.g. "9-001C" before "10-001H"). */
     private static final java.util.Comparator<Object> SERIAL_ORDER = (a, b) -> {
@@ -86,7 +93,9 @@ public class CardBrowser extends JDialog {
 
     public CardBrowser(JFrame parent) {
         super(parent, "Card Browser", true);
-        setSize(960 + PREVIEW_W, PREVIEW_H + 100);
+        // Disposed, not hidden, so the close button reaches windowClosed as Escape does.
+        setDefaultCloseOperation(DISPOSE_ON_CLOSE);
+        setSize(UiScale.dialogSize(parent, 960 + PREVIEW_W, PREVIEW_H + 100));
         setLocationRelativeTo(parent);
         setLayout(new BorderLayout());
 
@@ -248,7 +257,8 @@ public class CardBrowser extends JDialog {
         add(views.content(), BorderLayout.CENTER);
         add(imagePanel, BorderLayout.EAST);
         add(southPanel, BorderLayout.SOUTH);
-        views.fitWindowToColumns(this, 6);
+        // On a Mac it opens as wide as the screen (see UiScale.dialogSize), trimmed to the columns that fit.
+        views.fitWindowToColumns(this, Platform.MAC ? views.columnsThatFit(this) : 6);
         setLocationRelativeTo(parent);
 
         getRootPane().registerKeyboardAction(
@@ -388,8 +398,7 @@ public class CardBrowser extends JDialog {
                             if (url != null && !url.isBlank()) {
                                 Image img = ImageCache.load(url);
                                 if (img != null) {
-                                    return new Preview(new ImageIcon(
-                                            img.getScaledInstance(PREVIEW_W, PREVIEW_H, Image.SCALE_SMOOTH)),
+                                    return new Preview(CardAnimation.cardIcon(img, PREVIEW_W, PREVIEW_H),
                                             url, CardBinderView.thumbnail(img));
                                 }
                             }

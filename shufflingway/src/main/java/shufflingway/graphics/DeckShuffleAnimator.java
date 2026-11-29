@@ -130,6 +130,8 @@ public class DeckShuffleAnimator extends JComponent {
 		final Point origin;
 		final BufferedImage face, card, shadow;
 		final int count, cw, ch;
+		/** Device pixels per board pixel the piles and cards are rendered at: {@link CardAnimation#renderScale}. */
+		final double scale;
 		final CardPile.Lean lean;
 		/** +1 when the cut is set down to the right of the bottom half, -1 to its left. */
 		final int dir;
@@ -151,8 +153,9 @@ public class DeckShuffleAnimator extends JComponent {
 			this.lean   = lean;
 			this.dir    = cutLeft ? -1 : 1;
 			this.onDone = onDone;
-			face = CardAnimation.scaledCard(cardback, cw, ch);
-			card = CardAnimation.toARGB(face, cw, ch);
+			this.scale  = CardAnimation.renderScale();
+			face = CardAnimation.scaledCard(cardback, cw, ch, scale);
+			card = CardAnimation.toARGB(face, cw, ch, scale);
 			shadow = silhouette(card, SHADOW_ALPHA);
 			cutDistance = (int) Math.round(CUT_DISTANCE * cw);
 			drops = plan(count, rnd);
@@ -174,7 +177,7 @@ public class DeckShuffleAnimator extends JComponent {
 
 			BufferedImage of(int n) {
 				if (n != held) {
-					img  = CardPile.render(face, n, cw, ch, lean);
+					img  = CardPile.render(face, n, cw, ch, lean, scale);
 					held = n;
 				}
 				return img;
@@ -205,25 +208,25 @@ public class DeckShuffleAnimator extends JComponent {
 		void paint(Graphics2D g2) {
 			int f = Math.min(frame, TOTAL_FRAMES);
 			if (f == 0) {
-				g2.drawImage(whole.of(count), origin.x, origin.y, null);
+				HiDpiCanvas.drawLogical(g2, whole.of(count), origin.x, origin.y);
 				return;
 			}
 			if (f > RIFFLE_END) {
 				double s = (double) (f - RIFFLE_END) / (TOTAL_FRAMES - RIFFLE_END);
 				Point at = middleAt(f);
 				at.translate(0, -(int) Math.round(RETURN_LIFT * ch * Math.sin(Math.PI * s)));
-				g2.drawImage(middle.of(count), at.x, at.y, null);
+				HiDpiCanvas.drawLogical(g2, middle.of(count), at.x, at.y);
 				return;
 			}
 			double bend = bend(f);
 			int bottom = held(false, f), cut = held(true, f), mid = landed(f);
 			AffineTransform bottomAt = halfTransform(false, f, bend);
 			AffineTransform cutAt    = halfTransform(true, f, bend);
-			if (bottom > 0) g2.drawImage(bottomHalf.of(bottom), bottomAt, null);
-			if (cut > 0)    g2.drawImage(cutHalf.of(cut), cutAt, null);
+			if (bottom > 0) HiDpiCanvas.drawLogical(g2, bottomHalf.of(bottom), bottomAt);
+			if (cut > 0)    HiDpiCanvas.drawLogical(g2, cutHalf.of(cut), cutAt);
 			if (mid > 0) {
 				Point at = middleAt(f);
-				g2.drawImage(middle.of(mid), at.x, at.y, null);
+				HiDpiCanvas.drawLogical(g2, middle.of(mid), at.x, at.y);
 			}
 			for (Drop d : drops)
 				if (d.start() <= f && f < d.start() + DROP_FRAMES) paintDrop(g2, d, f, d.fromCut() ? cutAt : bottomAt, bend);
@@ -248,16 +251,16 @@ public class DeckShuffleAnimator extends JComponent {
 			at.translate(-cw / 2.0, -ch / 2.0);
 			AffineTransform shade = AffineTransform.getTranslateInstance(0, SHADOW_DROP * ch);
 			shade.concatenate(at);
-			g2.drawImage(shadow, shade, null);
-			g2.drawImage(card, at, null);
+			HiDpiCanvas.drawLogical(g2, shadow, shade);
+			HiDpiCanvas.drawLogical(g2, card, at);
 		}
 
-		/** {@code img}'s shape in black, {@code alpha} as opaque as it is. */
+		/** {@code img}'s shape in black, {@code alpha} as opaque as it is, at {@code img}'s resolution. */
 		private static BufferedImage silhouette(BufferedImage img, float alpha) {
 			int w = img.getWidth(), h = img.getHeight();
 			int[] px = img.getRGB(0, 0, w, h, null, 0, w);
 			for (int i = 0; i < px.length; i++) px[i] = Math.round((px[i] >>> 24) * alpha) << 24;
-			BufferedImage out = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+			BufferedImage out = HiDpiCanvas.blank(img, HiDpiCanvas.logicalWidth(img), HiDpiCanvas.logicalHeight(img));
 			out.setRGB(0, 0, w, h, px, 0, w);
 			return out;
 		}

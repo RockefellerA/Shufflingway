@@ -1,10 +1,8 @@
 package shufflingway.graphics;
 
-import java.awt.Image;
-import java.awt.color.ColorSpace;
 import java.awt.image.BufferedImage;
-import java.awt.image.ColorConvertOp;
 
+import javax.swing.Icon;
 import javax.swing.ImageIcon;
 import javax.swing.JLabel;
 
@@ -17,13 +15,15 @@ public class GrayscaleLabel extends JLabel {
 	public String getUrl()       { return url; }
 
 	@Override
-	public void setIcon(javax.swing.Icon icon) {
+	public void setIcon(Icon icon) {
 		if (icon instanceof ImageIcon imageIcon) {
-			Image src = imageIcon.getImage();
-			BufferedImage buf = new BufferedImage(icon.getIconWidth(), icon.getIconHeight(), BufferedImage.TYPE_INT_ARGB);
-			buf.getGraphics().drawImage(src, 0, 0, null);
-			BufferedImage gray = new ColorConvertOp(ColorSpace.getInstance(ColorSpace.CS_GRAY), null).filter(buf, null);
-			super.setIcon(new ImageIcon(gray));
+			// A canvas at the screen's resolution is greyed as it is; anything else at the icon's size.
+			BufferedImage buf = HiDpiCanvas.bufferOf(imageIcon.getImage()) instanceof HiDpiCanvas c ? c : null;
+			if (buf == null) {
+				buf = new BufferedImage(icon.getIconWidth(), icon.getIconHeight(), BufferedImage.TYPE_INT_ARGB);
+				buf.getGraphics().drawImage(imageIcon.getImage(), 0, 0, null);
+			}
+			super.setIcon(new ImageIcon(HiDpiCanvas.display(CardAnimation.greyscale(buf))));
 		} else {
 			super.setIcon(icon);
 		}

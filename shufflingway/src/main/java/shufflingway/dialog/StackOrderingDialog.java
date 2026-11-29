@@ -105,7 +105,7 @@ public final class StackOrderingDialog {
 		effectArea.setFocusable(false);
 		effectArea.setBackground(Color.WHITE);
 		effectArea.setForeground(Color.BLACK);
-		effectArea.setFont(effectArea.getFont().deriveFont((float) UiScale.scale(12)));
+		effectArea.setFont(effectArea.getFont().deriveFont((float) UiScale.scale(UiScale.macSize(12, 16))));
 		effectArea.setMargin(new java.awt.Insets(6, 8, 6, 8));
 
 		javax.swing.text.SimpleAttributeSet boldAttr  = new javax.swing.text.SimpleAttributeSet();
@@ -268,8 +268,8 @@ public final class StackOrderingDialog {
 				@Override protected ImageIcon doInBackground() throws Exception {
 					Image img = ImageCache.load(url);
 					return img == null ? null
-							: new ImageIcon(img.getScaledInstance(
-									CardAnimation.CARD_W, CardAnimation.CARD_H, Image.SCALE_SMOOTH));
+							: CardAnimation.cardIcon(img, 
+									CardAnimation.CARD_W, CardAnimation.CARD_H);
 				}
 				@Override protected void done() {
 					try {

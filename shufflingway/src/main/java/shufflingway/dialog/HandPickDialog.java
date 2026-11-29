@@ -4,7 +4,6 @@ import shufflingway.*;
 import java.awt.*;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
-import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -13,6 +12,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
 import javax.swing.*;
 import shufflingway.graphics.CardAnimation;
+import shufflingway.graphics.HiDpiCanvas;
 import static shufflingway.graphics.CardAnimation.*;
 
 /**
@@ -704,12 +704,7 @@ public class HandPickDialog {
             @Override protected ImageIcon doInBackground() throws Exception {
                 Image img = ImageCache.load(url);
                 if (img == null) return null;
-                BufferedImage buf = new BufferedImage(CARD_W, CARD_H, BufferedImage.TYPE_INT_ARGB);
-                Graphics2D g2 = buf.createGraphics();
-                g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-                g2.drawImage(img, 0, 0, CARD_W, CARD_H, null);
-                g2.dispose();
-                return new ImageIcon(buf);
+                return new ImageIcon(HiDpiCanvas.display(CardAnimation.dialogCard(img, CARD_W, CARD_H)));
             }
             @Override protected void done() {
                 try { ImageIcon ic = get(); if (ic != null) { lbl.setIcon(ic); lbl.setText(null); } }

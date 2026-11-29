@@ -465,7 +465,7 @@ public class WarpPaymentDialog {
         new SwingWorker<ImageIcon, Void>() {
             @Override protected ImageIcon doInBackground() throws Exception {
                 Image img = ImageCache.load(url);
-                return img == null ? null : new ImageIcon(img.getScaledInstance(CARD_W, CARD_H, Image.SCALE_SMOOTH));
+                return img == null ? null : CardAnimation.cardIcon(img, CARD_W, CARD_H);
             }
             @Override protected void done() {
                 try { ImageIcon ic = get(); if (ic != null) { lbl.setIcon(ic); lbl.setText(null); } }

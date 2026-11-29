@@ -14,13 +14,16 @@ import shufflingway.CardState;
  *
  * <p>Any other icon on a field slot (a rotation frame, an entry animation) is a plain
  * {@link ImageIcon}, which is how a slot knows not to draw its buttons over it.
+ *
+ * <p>A canvas rendered at the screen's resolution, a {@link HiDpiCanvas}, is shown at its logical
+ * size from its full pixels; see {@link HiDpiCanvas#display}.
  */
 public class FieldCardIcon extends ImageIcon {
 
 	private final CardState state;
 
 	public FieldCardIcon(Image image, CardState state) {
-		super(image);
+		super(HiDpiCanvas.display(image));
 		this.state = state;
 	}
 

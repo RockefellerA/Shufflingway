@@ -60,18 +60,18 @@ public class CardLimitBreakAnimator extends JComponent {
 		Arrival(BufferedImage img, Point slotCenter) {
 			this.img = img;
 			this.gold = silhouette(img, WASH);
+			int w = HiDpiCanvas.logicalWidth(img), h = HiDpiCanvas.logicalHeight(img);
 			Rectangle r = opaqueBounds(img);
-			this.imgOrigin = new Point(slotCenter.x - img.getWidth() / 2, slotCenter.y - img.getHeight() / 2);
+			this.imgOrigin = new Point(slotCenter.x - w / 2, slotCenter.y - h / 2);
 			this.center = new Point(imgOrigin.x + r.x + r.width / 2, imgOrigin.y + r.y + r.height / 2);
 			this.radius = Math.max(r.width, r.height) / 2.0;
 			// The burst reaches 1.8 radii; the sparks 0.8 + 0.9 radii plus an arm. The card itself
 			// grows by the punch, the tilt and the shake — 10% of its longer side covers the first two.
 			Rectangle halo = OverlayDirtyRegion.around(center.x, center.y,
 					Math.max(radius * 1.8, radius * 1.7 + UiScale.scale(10)));
-			int grow = (int) Math.ceil(Math.max(img.getWidth(), img.getHeight()) * 0.1) + SHAKE_PX
-					+ OverlayDirtyRegion.PAD;
+			int grow = (int) Math.ceil(Math.max(w, h) * 0.1) + SHAKE_PX + OverlayDirtyRegion.PAD;
 			this.extent = halo.union(new Rectangle(imgOrigin.x - grow, imgOrigin.y - grow,
-					img.getWidth() + 2 * grow, img.getHeight() + 2 * grow));
+					w + 2 * grow, h + 2 * grow));
 		}
 	}
 
@@ -102,7 +102,7 @@ public class CardLimitBreakAnimator extends JComponent {
 
 	/**
 	 * Plays the arrival of {@code img} — a slot render, already turned to the state the card
-	 * entered in — centred on {@code center} in layered-pane coordinates.
+	 * entered in, drawn at its logical size — centred on {@code center} in layered-pane coordinates.
 	 */
 	public void start(BufferedImage img, Point center) {
 		arrivals.add(new Arrival(img, center));
@@ -115,7 +115,8 @@ public class CardLimitBreakAnimator extends JComponent {
 		return false;
 	}
 
-	private void tick() {
+	/** Advances every arrival one frame. Package-private so a test can step frames on the EDT. */
+	void tick() {
 		arrivals.removeIf(a -> { a.frame++; return a.frame >= TOTAL_FRAMES; });
 		if (arrivals.isEmpty()) timer.stop();
 		Rectangle now = null;
@@ -184,7 +185,7 @@ public class CardLimitBreakAnimator extends JComponent {
 		Graphics2D cg = (Graphics2D) g2.create();
 		if (scale == 1.0 && dx == 0 && tilt == 0) {
 			// At rest: drawn on whole pixels, so the last frames match the slot render exactly.
-			cg.drawImage(a.img, a.imgOrigin.x, a.imgOrigin.y, null);
+			HiDpiCanvas.drawLogical(cg, a.img, a.imgOrigin.x, a.imgOrigin.y);
 		} else {
 			AffineTransform at = new AffineTransform();
 			at.translate(a.center.x + dx, a.center.y);
@@ -192,12 +193,12 @@ public class CardLimitBreakAnimator extends JComponent {
 			at.scale(scale, scale);
 			at.translate(a.imgOrigin.x - a.center.x, a.imgOrigin.y - a.center.y);
 			cg.transform(at);
-			cg.drawImage(a.img, 0, 0, null);
+			HiDpiCanvas.drawLogical(cg, a.img, 0, 0);
 		}
 		if (wash > 0.01f) {
 			cg.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, wash));
-			if (scale == 1.0 && dx == 0 && tilt == 0) cg.drawImage(a.gold, a.imgOrigin.x, a.imgOrigin.y, null);
-			else cg.drawImage(a.gold, 0, 0, null);
+			if (scale == 1.0 && dx == 0 && tilt == 0) HiDpiCanvas.drawLogical(cg, a.gold, a.imgOrigin.x, a.imgOrigin.y);
+			else HiDpiCanvas.drawLogical(cg, a.gold, 0, 0);
 		}
 		cg.dispose();
 	}
@@ -234,10 +235,13 @@ public class CardLimitBreakAnimator extends JComponent {
 		return 1.0 - (1.0 - t) * (1.0 - t);
 	}
 
-	/** {@code src}'s alpha mask filled with {@code color}: the card's shape, rounded corners and all. */
+	/**
+	 * {@code src}'s alpha mask filled with {@code color}: the card's shape, rounded corners and all,
+	 * at {@code src}'s resolution.
+	 */
 	private static BufferedImage silhouette(BufferedImage src, Color color) {
-		BufferedImage out = new BufferedImage(src.getWidth(), src.getHeight(), BufferedImage.TYPE_INT_ARGB);
-		Graphics2D g = out.createGraphics();
+		BufferedImage out = HiDpiCanvas.blank(src, HiDpiCanvas.logicalWidth(src), HiDpiCanvas.logicalHeight(src));
+		Graphics2D g = HiDpiCanvas.pixelGraphics(out);
 		g.drawImage(src, 0, 0, null);
 		g.setComposite(AlphaComposite.SrcIn);
 		g.setColor(color);
@@ -246,7 +250,10 @@ public class CardLimitBreakAnimator extends JComponent {
 		return out;
 	}
 
-	/** Bounding box of {@code img}'s visible pixels; the whole image if none are. */
+	/**
+	 * Bounding box of {@code img}'s visible pixels, in board pixels: a {@link HiDpiCanvas}'s box is
+	 * widened to whole board pixels. The whole image if no pixel is visible.
+	 */
 	private static Rectangle opaqueBounds(BufferedImage img) {
 		int w = img.getWidth(), h = img.getHeight();
 		int minX = w, minY = h, maxX = -1, maxY = -1;
@@ -258,6 +265,11 @@ public class CardLimitBreakAnimator extends JComponent {
 					if (y < minY) minY = y;
 					if (y > maxY) maxY = y;
 				}
-		return maxX < 0 ? new Rectangle(0, 0, w, h) : new Rectangle(minX, minY, maxX - minX + 1, maxY - minY + 1);
+		if (maxX < 0) return new Rectangle(0, 0, HiDpiCanvas.logicalWidth(img), HiDpiCanvas.logicalHeight(img));
+		if (!(img instanceof HiDpiCanvas)) return new Rectangle(minX, minY, maxX - minX + 1, maxY - minY + 1);
+		double sx = w / (double) HiDpiCanvas.logicalWidth(img), sy = h / (double) HiDpiCanvas.logicalHeight(img);
+		int x0 = (int) Math.floor(minX / sx), y0 = (int) Math.floor(minY / sy);
+		int x1 = (int) Math.ceil((maxX + 1) / sx), y1 = (int) Math.ceil((maxY + 1) / sy);
+		return new Rectangle(x0, y0, x1 - x0, y1 - y0);
 	}
 }
