@@ -10,6 +10,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntUnaryOperator;
@@ -278,6 +279,11 @@ class ComputerPlayer implements OpponentController {
 		tryP2ActionAbilities(() -> {
 			P2Plan plan = findPlayPlan();
 			if (plan == null) {
+				// Main Phase 2 is over but for this: a readying kept all turn readies a blocker.
+				if (mw.gameState.getCurrentPhase() == GameState.GamePhase.MAIN_2 && readyABlockerAsTurnEnds()) {
+					step(() -> doMainPhase(onDone));
+					return;
+				}
 				// P2 has no more plays — pass priority to P1
 				mw.p2AutoPass(() -> mw.offerP1MainPhasePriority(onDone));
 				return;
@@ -949,13 +955,16 @@ class ComputerPlayer implements OpponentController {
 	}
 
 	private boolean p2ForwardCanAttack(int idx) {
+		return mw.p2ForwardStates.get(idx) == CardState.ACTIVE && p2ForwardCouldAttackOnceActive(idx);
+	}
+
+	/** Everything {@link #p2ForwardCanAttack} asks but that the Forward is active: what readying a dull one leaves to ask. */
+	private boolean p2ForwardCouldAttackOnceActive(int idx) {
 		CardData fwd = mw.p2ForwardCards.get(idx);
 		if (mw.p2CannotAttack.contains(fwd)) return false;
 		if (mw.p2CannotAttackPersistent.contains(fwd)) return false;
 		if (fwd.cannotAttackOrBlock()) return false;
 		if (mw.isFieldAbilityCannotAttackOrBlock(fwd, false)) return false;
-		CardState state = mw.p2ForwardStates.get(idx);
-		if (state != CardState.ACTIVE) return false;
 		if (!mw.hasAttackRemaining(mw.effectiveP2Forward(idx))) return false;
 		return mw.effectiveP2HasTrait(idx, CardData.Trait.HASTE)
 			|| mw.p2ForwardPlayedOnTurn.get(idx) != mw.gameState.getTurnNumber();
@@ -1796,6 +1805,7 @@ class ComputerPlayer implements OpponentController {
 		}
 		// A trick's aim not taken by now was never going to be: it must not reach a later choice.
 		mw.aiAimedTarget = null;
+		mw.aiDeclaredActions = null;
 		onPass.run();
 	}
 
@@ -1955,7 +1965,7 @@ class ComputerPlayer implements OpponentController {
 				return true;
 			}
 		}
-		return false;
+		return readyABlocker(attacker, attackerCard, theirs);
 	}
 
 	private boolean winTheBlock() {
@@ -2033,21 +2043,38 @@ class ComputerPlayer implements OpponentController {
 		{
 			if (card == null || mw.lostAbilitiesCards.contains(card)) return;
 			for (ActionAbility ability : card.actionAbilities()) {
-				CombatTrick trick = CombatTrick.of(ability.effectText());
+				String text = ability.effectText();
+				CombatTrick trick = CombatTrick.of(text);
+				List<String> declare = null;
+				if (trick == null) {
+					// A menu with a trick among its options (17-138S Rosa's +1000): that option, declared alone.
+					for (String option : ActionResolverChoose.singleOptionMenuOptions(text, card)) {
+						CombatTrick t = CombatTrick.of(option);
+						if (t == null || (beforeBlock && t.dulls())) continue;
+						trick = t;
+						text = option;
+						declare = List.of(option);
+						break;
+					}
+				}
 				if (trick == null || (beforeBlock && trick.dulls())) continue;
 				// Dulling the Forward that has yet to block for its own trick leaves it unable to block;
 				// one that has yet to attack will be dull from the attack by the time the trick is wanted.
 				if ((beforeBlock || weighingAttack) && ability.requiresDull() && slot.equals(aimedAt)) continue;
 				if (!mw.canActivateAbility(ability, frozen, state, playedOn, card, false)) continue;
-				if (!trickReaches(ability.effectText(), trick, card, aimedAt, ability.isSpecial())) continue;
+				if (!trickReaches(text, trick, card, aimedAt, ability.isSpecial())) continue;
 				List<Integer>        backups     = new ArrayList<>();
 				Map<Integer, String> backupElems = new LinkedHashMap<>();
 				List<Integer>        discards    = new ArrayList<>();
 				Map<Integer, String> discElems   = new LinkedHashMap<>();
 				if (!p2PlanAbilityPayment(ability, card, backups, backupElems, discards, discElems)) continue;
-				out.add(new TrickPlay(card.name() + "'s ability", trick, discards.size(), ability.cpCost().size(),
-						() -> mw.autoAbilityTriggers.executeP2AbilityActivation(ability, card, mw.abilityCostDull(slot),
-								backups, discards, 0)));
+				List<String> declared = declare;
+				out.add(new TrickPlay(card.name() + "'s ability", trick, discards.size(), ability.cpCost().size(), () -> {
+					mw.aiDeclaredActions = declared;
+					mw.autoAbilityTriggers.executeP2AbilityActivation(ability, card, mw.abilityCostDull(slot),
+							backups, discards, 0);
+					mw.aiDeclaredActions = null;
+				}));
 			}
 		}
 	}
@@ -2675,6 +2702,14 @@ class ComputerPlayer implements OpponentController {
 	 * trick on P1's turn may turn into a blocker (decision 5).
 	 */
 	List<ForwardTarget> blockCandidates(ForwardTarget attacker) {
+		return blockCandidates(attacker, false);
+	}
+
+	/**
+	 * {@link #blockCandidates(ForwardTarget)}, with {@code dullToo} counting P2's dull Forwards as well,
+	 * as they would block once readied ({@link #readyABlocker}).
+	 */
+	private List<ForwardTarget> blockCandidates(ForwardTarget attacker, boolean dullToo) {
 		CardData p1AttackerCard = attacker != null && attacker.isP1() ? mw.autoAbilityTriggers.fieldCardData(attacker) : null;
 		boolean  p1AttackerHigherPower = false;
 		int      p1AttackerPower       = 0;
@@ -2691,7 +2726,7 @@ class ComputerPlayer implements OpponentController {
 			CardData blocker = mw.p2ForwardCards.get(i);
 			if (mw.p2CannotBlock.contains(blocker) || mw.p2CannotBlockPersistent.contains(blocker)) continue;
 			if (mw.blockBarredByFieldCostLock(blocker)) continue;
-			if (mw.p2ForwardStates.get(i) != CardState.ACTIVE) continue;
+			if (!dullToo && mw.p2ForwardStates.get(i) != CardState.ACTIVE) continue;
 			if (mw.p1AttackerCostFiltersExclude(p1AttackerCard, blocker.cost())) continue;
 			if (mw.attackerPowerFilterExcludes(p1AttackerCard, true,
 					mw.fieldForwardPower(false, ForwardTarget.CardZone.FORWARD, i))) continue;
@@ -2942,6 +2977,10 @@ class ComputerPlayer implements OpponentController {
 			onDone.run();
 			return;
 		}
+		if (phase != GameState.GamePhase.MAIN_2 && readyAnAttacker()) {
+			step(resume);
+			return;
+		}
 		for (int i = 0; i < mw.p2ForwardCards.size(); i++) {
 			CardData card = mw.p2ForwardCards.get(i);
 			if (card == null) continue;
@@ -3167,6 +3206,10 @@ class ComputerPlayer implements OpponentController {
 					|| ability.blockerForAttacker() != null) continue;
 			if (!mw.canActivateAbility(ability, isFrozen, state, playedTurn, card, false)) continue;
 			if (ActionResolver.parse(ability.effectText(), card) == null) continue;
+			// Readying and boosting pay off only at the moment they decide something: an attack, a
+			// block, a battle, a dodge. Swept up here, 17-138S Rosa activated herself, already active.
+			// The readying section and the combat tricks choose that moment instead.
+			if (readiesOrBoostsOnly(ability, card)) continue;
 			if (abilityHarmsChosenTarget(ability) && !p1HasAnyForward()) continue;
 			// Any other harm to what it chooses — a power loss, a break — with no P1 card to choose.
 			if (harmWouldOnlyHitP2(ability, card)) continue;
@@ -3411,6 +3454,253 @@ class ComputerPlayer implements OpponentController {
 		return false;
 	}
 
+	// ── Readying: "Choose 1 Forward. Activate it." ────────────────────────
+	//
+	// Activating an active Forward does nothing, so a readying is worth its use only where a dull
+	// Forward of P2's needs it: to attack in Main Phase 1 (readyAnAttacker), to block on P1's turn
+	// (readyABlockerAsTurnEnds as P2's turn ends, readyABlocker during it), and to slip out of a
+	// choice of P1's that takes dull Forwards (dodgesFor). 17-138S Rosa's other option, +1000 power,
+	// is a combat trick (addFieldAbilityTricks).
+
+	/**
+	 * "Choose 1 Forward[ you control]. Activate it.", read end to end, with any "You can only use this
+	 * ability …" sentence the effect carries behind it (21-104C Sage).
+	 */
+	private static final Pattern READIES_CHOSEN_FORWARD = Pattern.compile(
+			"(?i)^choose\\s+1\\s+Forward(?:\\s+you\\s+control)?\\.\\s+activate\\s+it\\."
+			+ "(?:\\s*you\\s+can\\s+only\\s+use\\s+this\\s+ability\\b[^.]*\\.)*\\s*$");
+
+	/**
+	 * The text whose choice readies a Forward: an ability's whole effect (21-104C Sage), or an option
+	 * of a menu that may be declared alone (17-138S Rosa), with that option as {@code declare}.
+	 */
+	private record Readying(String text, List<String> declare) {}
+
+	/** What {@code ability} on {@code source} readies with, or {@code null} when it readies nothing. */
+	private static Readying readyingOf(ActionAbility ability, CardData source) {
+		String text = ability.effectText();
+		if (text == null) return null;
+		if (READIES_CHOSEN_FORWARD.matcher(text.trim()).matches()) return new Readying(text, null);
+		for (String option : ActionResolverChoose.singleOptionMenuOptions(text, source))
+			if (READIES_CHOSEN_FORWARD.matcher(option.trim()).matches()) return new Readying(option, List.of(option));
+		return null;
+	}
+
+	/**
+	 * Whether {@code ability} only readies or boosts a Forward: a readying on its own
+	 * ({@link #readyingOf}), or a menu every option of which readies or is a combat trick (17-138S
+	 * Rosa). The readying below and the combat tricks choose when it is used, never the Main Phase
+	 * sweep ({@link #tryP2UseAbility}).
+	 */
+	static boolean readiesOrBoostsOnly(ActionAbility ability, CardData source) {
+		String text = ability.effectText();
+		if (text == null) return false;
+		if (READIES_CHOSEN_FORWARD.matcher(text.trim()).matches()) return true;
+		List<String> options = ActionResolverChoose.singleOptionMenuOptions(text, source);
+		if (options.isEmpty()) return false;
+		for (String option : options)
+			if (!READIES_CHOSEN_FORWARD.matcher(option.trim()).matches() && CombatTrick.of(option) == null) return false;
+		return true;
+	}
+
+	/**
+	 * A readying P2 could play now, aimed at one of its dull Forwards: what it is, the card it is on,
+	 * its discards and CP, and the play, which answers {@code false} when the payment abandoned it.
+	 */
+	private record ReadyPlay(String what, CardData source, int discards, int cost, BooleanSupplier play) {}
+
+	/**
+	 * The readyings P2 could play now whose choice reaches its Forward at {@code target}, cheapest
+	 * first: fewest discards, then least CP. None that dulls a Forward or Monster of P2's to pay,
+	 * which would rest one Character to ready another.
+	 */
+	private List<ReadyPlay> availableReadies(ForwardTarget target) {
+		List<ReadyPlay> out = new ArrayList<>();
+		CardData forward = mw.autoAbilityTriggers.fieldCardData(target);
+		if (forward == null) return out;
+		forEachFieldAbility((slot, card, ability) -> {
+			Readying r = readyingOf(ability, card);
+			if (r == null) return;
+			if (ability.requiresDull() && slot.zone() != ForwardTarget.CardZone.BACKUP) return;
+			if (ActionResolver.parse(ability.effectText(), card) == null) return;
+			if (!choiceReaches(r.text(), card, target, ability.isSpecial())) return;
+			List<Integer>        backups     = new ArrayList<>();
+			Map<Integer, String> backupElems = new LinkedHashMap<>();
+			List<Integer>        discards    = new ArrayList<>();
+			Map<Integer, String> discElems   = new LinkedHashMap<>();
+			if (!p2PlanAbilityPayment(ability, card, backups, backupElems, discards, discElems)) return;
+			out.add(new ReadyPlay(card.name() + "'s ability", card, discards.size(), ability.cpCost().size(), () -> {
+				mw.aiAimedTarget = forward;
+				mw.aiDeclaredActions = r.declare();
+				try {
+					return mw.autoAbilityTriggers.executeP2AbilityActivation(ability, card, mw.abilityCostDull(slot),
+							backups, discards, 0);
+				} finally {
+					mw.aiAimedTarget = null;
+					mw.aiDeclaredActions = null;
+				}
+			}));
+		});
+		out.sort(Comparator.comparingInt(ReadyPlay::discards).thenComparingInt(ReadyPlay::cost));
+		return out;
+	}
+
+	/** Plays the first of {@code plays} its payment does not abandon, on {@code forward}; returns whether one went on the Stack. */
+	private boolean playReady(List<ReadyPlay> plays, CardData forward, String why) {
+		for (ReadyPlay rp : plays) {
+			mw.logEntry("[P2] " + rp.what() + " readies " + forward.name() + reasoning(" " + why));
+			if (rp.play().getAsBoolean()) return true;
+			logAbandonedActivation(rp.source());
+		}
+		return false;
+	}
+
+	/**
+	 * In Main Phase 1 or Attack Preparation, readies a dull Forward of P2's that would then attack, and
+	 * returns whether it did. One an effect dulled, or that came into play dull, with an attack left,
+	 * attacks once readied when {@link #weighAttack} would send it as an active one — into a battle it
+	 * comes out of well, or for damage no block takes — and P2 would not keep it home
+	 * ({@link #keptToBlock}). The strongest such Forward is readied.
+	 */
+	boolean readyAnAttacker() {
+		ForwardTarget best = null;
+		List<ReadyPlay> bestPlays = List.of();
+		int bestPower = Integer.MIN_VALUE;
+		for (int i = 0; i < mw.p2ForwardCards.size(); i++) {
+			if (mw.p2ForwardCards.get(i) == null || mw.p2ForwardStates.get(i) != CardState.DULL
+					|| !p2ForwardCouldAttackOnceActive(i)) continue;
+			int power = mw.effectiveP2ForwardPower(i);
+			if (power <= bestPower) continue;
+			ForwardTarget slot = new ForwardTarget(false, i, ForwardTarget.CardZone.FORWARD);
+			List<ReadyPlay> plays = availableReadies(slot);
+			if (plays.isEmpty()) continue;
+			CardData card = attackingCard(slot);
+			if (weighAttack(slot, card).hold() != null) continue;
+			if (!p2MustAttackWith(mw.autoAbilityTriggers.fieldCardData(slot), card) && keptToBlock(List.of(slot)) != null) continue;
+			best = slot;
+			bestPlays = plays;
+			bestPower = power;
+		}
+		return best != null && playReady(bestPlays, mw.p2ForwardCards.get(best.idx()), "so it can attack");
+	}
+
+	/**
+	 * As P2's Main Phase 2 ends, readies one of its dull Forwards to block on P1's turn — a readying
+	 * kept all turn for an attack or a dodge, about to go unused — and returns whether it did. The
+	 * strongest Forward that could block is readied, by a readying that discards nothing and, unless
+	 * P1 has a Forward to block, spends no CP.
+	 *
+	 * <p>Kept instead while P1 could choose a dull Forward before P2's turn is out
+	 * ({@link #p1CouldChooseADullForward}): it then answers that choice, readying the Forward chosen
+	 * out of its reach ({@link #dodgesFor}). A choice P1 can make only on its own turn is no reason to
+	 * keep it: the Forward readied now is already out of that choice's reach, and the readying is
+	 * back for P1's turn.
+	 */
+	boolean readyABlockerAsTurnEnds() {
+		ForwardTarget best = null;
+		List<ReadyPlay> bestPlays = List.of();
+		int bestPower = Integer.MIN_VALUE;
+		boolean p1HasForward = p1HasAnyForward();
+		for (int i = 0; i < mw.p2ForwardCards.size(); i++) {
+			CardData f = mw.p2ForwardCards.get(i);
+			if (f == null || mw.p2ForwardStates.get(i) != CardState.DULL || !p2ForwardCouldBlockOnceActive(f)) continue;
+			int power = mw.effectiveP2ForwardPower(i);
+			if (power <= bestPower) continue;
+			List<ReadyPlay> plays = availableReadies(new ForwardTarget(false, i, ForwardTarget.CardZone.FORWARD)).stream()
+					.filter(rp -> rp.discards() == 0 && (rp.cost() == 0 || p1HasForward)).toList();
+			if (plays.isEmpty()) continue;
+			best = new ForwardTarget(false, i, ForwardTarget.CardZone.FORWARD);
+			bestPlays = plays;
+			bestPower = power;
+		}
+		if (best == null) return false;
+		if (p1CouldChooseADullForward()) {
+			explain("[P2] Keeps " + bestPlays.get(0).what() + ": you could choose a dull Forward before the turn ends");
+			return false;
+		}
+		return playReady(bestPlays, mw.p2ForwardCards.get(best.idx()), "so it can block on your turn");
+	}
+
+	/** Whether nothing that outlasts this turn stops P2's Forward {@code f} from blocking. */
+	private boolean p2ForwardCouldBlockOnceActive(CardData f) {
+		return !f.cannotAttackOrBlock() && !mw.p2CannotBlockPersistent.contains(f)
+				&& !mw.isFieldAbilityCannotAttackOrBlock(f, false);
+	}
+
+	/**
+	 * On P1's turn, once it declares {@code attacker} and no active Forward of P2's blocks it well:
+	 * readies a dull Forward that would — one that survives the battle or trades with the attacker,
+	 * the blocks {@link #chooseBlocker} takes — and plans the block with it ({@link #plannedBlock}).
+	 * The strongest such Forward is readied. Returns whether it was.
+	 */
+	private boolean readyABlocker(ForwardTarget attacker, CardData attackerCard, Fighter theirs) {
+		ForwardTarget best = null;
+		List<ReadyPlay> bestPlays = List.of();
+		int bestPower = Integer.MIN_VALUE;
+		for (ForwardTarget f : blockCandidates(attacker, true)) {
+			if (f.zone() != ForwardTarget.CardZone.FORWARD || mw.p2ForwardStates.get(f.idx()) != CardState.DULL) continue;
+			Fighter mine = fighterAt(f);
+			boolean[] fought = battle(mine, theirs);
+			if (!fought[0] && fought[1]) continue;
+			if (mine.power() <= bestPower) continue;
+			List<ReadyPlay> plays = availableReadies(f);
+			if (plays.isEmpty()) continue;
+			best = f;
+			bestPlays = plays;
+			bestPower = mine.power();
+		}
+		if (best == null) return false;
+		CardData blocker = mw.p2ForwardCards.get(best.idx());
+		if (!playReady(bestPlays, blocker, "so it can block " + attackerCard.name())) return false;
+		plannedBlock = new PlannedBlock(blocker, attackerCard);
+		return true;
+	}
+
+	/**
+	 * The readyings that take P2's Forward at {@code t} out of the reach of P1's {@code entry}: the
+	 * entry chose it as a dull Forward, and active it is no longer one the entry could have chosen,
+	 * so the entry passes it by (rule 11.11.2, {@link MainWindow#chosenStateCondition}).
+	 */
+	private List<ResponsePlay> dodgesFor(StackEntry entry, ForwardTarget t) {
+		if (t.zone() != ForwardTarget.CardZone.FORWARD || mw.fieldSlotStateAt(t) != CardState.DULL
+				|| !"dull".equals(mw.chosenStateCondition(entry))) return List.of();
+		CardData forward = mw.autoAbilityTriggers.fieldCardData(t);
+		List<ResponsePlay> out = new ArrayList<>();
+		for (ReadyPlay rp : availableReadies(t))
+			out.add(new ResponsePlay("readies " + forward.name() + " with " + rp.what() + reasoning(" out of its reach"),
+					rp.discards(), rp.cost(), () -> {
+						if (!rp.play().getAsBoolean()) logAbandonedActivation(rp.source());
+					}));
+		return out;
+	}
+
+	/**
+	 * Whether P1 could choose one of P2's dull Forwards before P2's turn is out, as far as P2 can see
+	 * ({@link #knownP1Tricks}'s reading): a Summon P1 has revealed in hand, or an action ability on its
+	 * field, whose choice takes a dull Forward P2 controls, and that P1 could pay for.
+	 */
+	private boolean p1CouldChooseADullForward() {
+		int hand = mw.gameState.getP1Hand().size();
+		if (!mw.p1CastLimitReached() && !mw.summonCastingBanned(true))
+			for (CardData c : mw.shownInHand(true)) {
+				if (!c.isSummon() || mw.summonCastBlocked(c, true) || !mw.castRestrictionMet(c, true)) continue;
+				if (choosesADullForwardOfP2s(c.summonEffect(), c) && p1CouldPay(mw.castCostFor(c, true), hand - 1)) return true;
+			}
+		boolean[] found = { false };
+		forEachFieldAbility(true, (slot, card, ability) -> {
+			if (!found[0] && choosesADullForwardOfP2s(ability.effectText(), card) && p1CouldPay(ability.cpCost().size(), hand))
+				found[0] = true;
+		});
+		return found[0];
+	}
+
+	/** Whether {@code text}'s choice, made for P1's {@code source}, takes a dull Forward P2 controls. */
+	static boolean choosesADullForwardOfP2s(String text, CardData source) {
+		TargetSpec spec = text == null ? null : ActionResolver.targetSpec(text, source);
+		return spec != null && spec.zone() == null && spec.inclForwards() && !spec.selfOnly()
+				&& "dull".equalsIgnoreCase(spec.condition());
+	}
+
 	// ── Stack responses (HANDOFF-cpu-opponents-turn.md decision 7) ───────
 
 	/** What a P1 entry would do to one of P2's Characters it has chosen. */
@@ -3472,7 +3762,9 @@ class ComputerPlayer implements OpponentController {
 		for (ForwardTarget t : targets) {
 			if (t.isP1() || t.zone() == ForwardTarget.CardZone.BREAK_ZONE) continue;
 			Threat threat = threatTo(text, t);
-			if (threat != null) saves.addAll(shieldsFor(t, threat));
+			if (threat == null) continue;
+			saves.addAll(shieldsFor(t, threat));
+			saves.addAll(dodgesFor(entry, t));
 		}
 		boolean threatens = targets.stream().anyMatch(t -> !t.isP1() && t.zone() != ForwardTarget.CardZone.BREAK_ZONE
 				&& threatTo(text, t) != null);
@@ -3483,6 +3775,17 @@ class ComputerPlayer implements OpponentController {
 			best.play().run();
 			return true;
 		}
+		// Harm short of that — damage it survives, a freeze — is dodged when dodging costs nothing.
+		if (!threatens && ActionResolver.chooseEffectHarmsTarget(text))
+			for (ForwardTarget t : targets) {
+				if (t.isP1()) continue;
+				for (ResponsePlay dodge : dodgesFor(entry, t)) {
+					if (dodge.discards() > 0 || dodge.cost() > 0) continue;
+					mw.logEntry("[P2] Answers " + source + " — " + dodge.what());
+					dodge.play().run();
+					return true;
+				}
+			}
 
 		if (CombatTrick.of(text) != null) {
 			for (ForwardTarget t : targets) {

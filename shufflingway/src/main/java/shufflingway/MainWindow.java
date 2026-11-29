@@ -175,6 +175,7 @@ import shufflingway.graphics.SlotLiftOverlay;
 import shufflingway.graphics.TraitTab;
 import shufflingway.graphics.TintedToggleButton;
 import shufflingway.graphics.TriangleIcon;
+import shufflingway.graphics.WrappedTextLabel;
 import shufflingway.menu.DebugMenu;
 import shufflingway.menu.FileMenu;
 import shufflingway.menu.HelpMenu;
@@ -14684,11 +14685,11 @@ public class MainWindow {
 		// what this resolution does.
 		String stackEffectText = resolvingEffectText(entry);
 		if (stackEffectText != null && !stackEffectText.isBlank()) {
-			JLabel effectLabel = new JLabel("<html><div style='text-align:center;width:"
-					+ UiScale.scale(UiScale.macSize(230, 280)) + "px'>"
-					+ escapeForHtmlLabel(capitalizeFirst(stackEffectText)) + "</div></html>",
-					SwingConstants.CENTER);
-			effectLabel.setFont(FontLoader.loadPixelFont(UiScale.macSize(9f, 12f)));
+			// Not an HTML label: that lays each line out at 1x and draws it wider on a Retina screen,
+			// running a full centred line off the window's right edge. This one lays its lines out at
+			// the widths the screen draws them at.
+			WrappedTextLabel effectLabel = new WrappedTextLabel(capitalizeFirst(stackEffectText),
+					UiScale.macSize(9f, 12f), UiScale.scale(UiScale.macSize(300, 364)));
 			effectLabel.setForeground(new Color(205, 195, 220));
 			effectLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
 			effectLabel.setBorder(BorderFactory.createEmptyBorder(3, 0, 0, 0));
@@ -16799,6 +16800,7 @@ public class MainWindow {
 		if (chosen == null) return live;
 		List<CardData> cards = gameState.stackTargetCards(entry);
 		boolean recorded = cards != null && cards.size() == chosen.size();
+		String state = recorded ? chosenStateCondition(entry) : null;
 		for (int i = 0; i < chosen.size(); i++) {
 			ForwardTarget t = chosen.get(i);
 			CardData card = recorded ? cards.get(i) : null;
@@ -16811,11 +16813,40 @@ public class MainWindow {
 				continue;
 			}
 			ForwardTarget now = currentFieldTargetOf(card, t.isP1(), t.idx());
-			if (now != null) live.add(new LiveTarget(i, now));
-			else if (announce) logEntry(card.name() + " is no longer on the field — no longer a target of "
-					+ entry.source().name());
+			if (now == null) {
+				if (announce) logEntry(card.name() + " is no longer on the field — no longer a target of "
+						+ entry.source().name());
+				continue;
+			}
+			// Rule 11.11.2: a card no longer in the state the choice asked for is no longer a valid
+			// target. A dull Forward activated in response (17-138S Rosa) is out of the reach of
+			// "choose 1 dull Forward".
+			if (state != null && (fieldSlotStateAt(now) == CardState.DULL) != state.equals("dull")) {
+				if (announce) logEntry(card.name() + " is no longer " + state + " — no longer a target of "
+						+ entry.source().name());
+				continue;
+			}
+			live.add(new LiveTarget(i, now));
 		}
 		return live;
+	}
+
+	/**
+	 * The state {@code entry}'s choice asked its targets to be in — "dull" for "choose 1 dull
+	 * Forward", "active" for "choose 1 active Forward" — or {@code null} when it asked neither, or
+	 * when the choice took more cards than its one condition counts ("choose 1 active Forward and 1
+	 * dull Forward", 10-030H Shiva), so the condition cannot be paired with its targets. Read off the
+	 * option a select menu declared, which is what chose them.
+	 */
+	String chosenStateCondition(StackEntry entry) {
+		List<ForwardTarget> chosen = entry.preSelectedTargets();
+		if (chosen == null || chosen.isEmpty()) return null;
+		String text = ActionResolver.targetTextAfterDeclaring(resolvingEffectText(entry),
+				declaredSelectActions.get(entry), entry.source());
+		TargetSpec spec = text == null ? null : ActionResolver.targetSpec(text, entry.source());
+		if (spec == null || spec.zone() != null || chosen.size() > spec.maxCount()) return null;
+		String condition = spec.condition() == null ? "" : spec.condition().toLowerCase(Locale.ROOT);
+		return condition.equals("dull") || condition.equals("active") ? condition : null;
 	}
 
 	/** Where {@code card} itself — this instance, not an equal copy — sits in {@code cards}, or -1. */
@@ -22850,6 +22881,15 @@ public class MainWindow {
 	CardData aiAimedTarget = null;
 
 	/**
+	 * The option a select menu the AI is activating declares, chosen before it activated: Rosa
+	 * 17-138S's "Choose 1 Forward. Activate it." when the CPU readies a Forward with her, her +1000
+	 * when it plays her as a combat trick. Taken by the menu's declaration
+	 * ({@code GameContextImpl.aiChooseActions}) in place of the picker's reading of the board; cleared
+	 * with {@link #aiAimedTarget}.
+	 */
+	List<String> aiDeclaredActions = null;
+
+	/**
 	 * Which window P2 holds priority in, read off where the turn stands: the phase, and in the Attack
 	 * Phase the sub-step — every combat round, on either player's turn, runs on the sub-step it
 	 * announces for (Declare Attackers for the declaration, Block for the block), and the sub-step
@@ -24575,7 +24615,7 @@ public class MainWindow {
 	}
 
 	/** The active/dull state of the slot {@code t} names. */
-	private CardState fieldSlotStateAt(ForwardTarget t) {
+	CardState fieldSlotStateAt(ForwardTarget t) {
 		return switch (t.zone()) {
 			case FORWARD -> (t.isP1() ? p1ForwardStates : p2ForwardStates).get(t.idx());
 			case BACKUP  -> (t.isP1() ? p1BackupStates  : p2BackupStates)[t.idx()];

@@ -308,6 +308,26 @@ final class ActionResolverChoose {
     }
 
     /**
+     * The options of the select menu {@code text} when any one of them may be declared alone: every
+     * count it prints is 1 or "up to" — "select 1 of the 2 following actions. If you control a Card
+     * Name Cecil, select up to 2 of the 2 following actions instead." (17-138S Rosa). The AI declares
+     * the one it wants this way ({@code MainWindow.aiDeclaredActions}). Empty for anything else: no
+     * menu, a menu behind a condition ("If …, select …"), one the opponent selects, one whose count
+     * is a board count, or one that demands two or more.
+     */
+    static List<String> singleOptionMenuOptions(String text, CardData source) {
+        if (text == null || !isSelectMenu(text, source)) return List.of();
+        String trimmed = text.trim();
+        Matcher m = SELECT_FOLLOWING_ACTIONS.matcher(trimmed);
+        if (!m.find() || m.group("opp") != null || m.group("countSrc") != null
+                || trimmed.regionMatches(true, 0, "if ", 0, 3)) return List.of();
+        Matcher count = SELECT_COUNT_CLAUSE.matcher(trimmed);
+        while (count.find())
+            if (count.group(1) == null && !count.group(2).equals("1")) return List.of();
+        return selectFollowingOptions(m.group("actions"));
+    }
+
+    /**
      * A select menu read off its text: {@code choose} works out how many options may be taken —
      * the printed count or the upgrade that applies — and asks the chooser, answering {@code null}
      * when the count comes to nothing; {@code oppSelects} for "your opponent selects".

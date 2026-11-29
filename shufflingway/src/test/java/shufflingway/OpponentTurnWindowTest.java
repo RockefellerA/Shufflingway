@@ -1846,4 +1846,217 @@ class OpponentTurnWindowTest {
 		assertEquals(List.of(PriorityWindow.ATTACK_DECLARED, PriorityWindow.BLOCK_DECLARED), cpu.held);
 		assertEquals(1, mw.gameState.getP2DamageZone().size(), "unblocked, the attacker's point lands");
 	}
+
+	// ---- Readying: 17-138S Rosa ---------------------------------------------------------------
+
+	/** 17-138S Rosa as printed: free, once a turn, activate a Forward or give one +1000 power. */
+	private static CardData rosa() {
+		return makeTextCard("Rosa", "Water", "Forward", 4, 8000, null,
+				"《0》: Select 1 of the 2 following actions. If you control a Card Name Cecil, select up to 2 of the 2 "
+				+ "following actions instead. You can only use this ability once per turn. [[br]] "
+				+ "\"Choose 1 Forward. Activate it.\" [[br]] \"Choose 1 Forward. It gains +1000 power until the end of the turn.\"");
+	}
+
+	/** P2's Rosa, on the field since an earlier turn, dull when {@code dull}. */
+	private static CardData p2Rosa(MainWindow mw, boolean dull) {
+		CardData rosa = rosa();
+		placeP2Forward(mw, rosa);
+		int i = mw.p2ForwardCards.indexOf(rosa);
+		mw.p2ForwardPlayedOnTurn.set(i, 0);
+		if (dull) mw.p2ForwardStates.set(i, CardState.DULL);
+		return rosa;
+	}
+
+	/** P2's Forward {@code name}, on the field since an earlier turn and dull. */
+	private static CardData p2DullForward(MainWindow mw, String name, int power) {
+		CardData f = p2Forward(mw, name, power);
+		mw.p2ForwardStates.set(mw.p2ForwardCards.indexOf(f), CardState.DULL);
+		return f;
+	}
+
+	private static CardState stateOf(MainWindow mw, CardData p2Forward) {
+		return mw.p2ForwardStates.get(mw.p2ForwardCards.indexOf(p2Forward));
+	}
+
+	/** A Summon that breaks a dull Forward — 16-028C Shiva's wording. */
+	private static CardData dullBreaker() {
+		return makeSummon("Shiva", "Ice", 2, "Choose 1 dull Forward. Break it.");
+	}
+
+	@Test
+	void rosasMenuOnlyReadiesOrBoosts() {
+		CardData rosa = rosa();
+		assertEquals(1, rosa.actionAbilities().size());
+		assertTrue(ComputerPlayer.readiesOrBoostsOnly(rosa.actionAbilities().get(0), rosa));
+		CardData sage = makeTextCard("Sage", "Water", "Forward", 4, 7000, null,
+				"《0》: Choose 1 Forward. Activate it. You can only use this ability once per turn.");
+		assertTrue(ComputerPlayer.readiesOrBoostsOnly(sage.actionAbilities().get(0), sage), "21-104C Sage");
+		CardData mixed = makeTextCard("Mixed", "Water", "Forward", 4, 7000, null,
+				"《0》: Select 1 of the 2 following actions. [[br]] \"Choose 1 Forward. Activate it.\" [[br]] \"Draw 1 card.\"");
+		assertFalse(ComputerPlayer.readiesOrBoostsOnly(mixed.actionAbilities().get(0), mixed), "a draw is neither");
+	}
+
+	@Test
+	void rosaKeepsHerAbilityWhenNoForwardIsDull() throws Exception {
+		// The playtest: with every Forward active, she spent it before combat activating herself.
+		// Attack Preparation, where the Main Phase sweep runs once more before the attack.
+		MainWindow mw = p2sAttackPhase();
+		mw.attackSubStep = 0;
+		CardData rosa = p2Rosa(mw, false);
+
+		assertTrue(cpuAttacks(mw));
+		assertEquals(List.of(rosa), mw.p2DeclaredAttackers, "she attacked, with nothing spent first");
+		assertFalse(mw.gameLogText().contains("Activates ability: Rosa"));
+		assertFalse(mw.gameLogText().contains("Rosa's ability"));
+	}
+
+	@Test
+	void rosaReadiesAFrozenForwardSoItCanAttack() throws Exception {
+		MainWindow mw = p2sAttackPhase();
+		CardData frosted = p2DullForward(mw, "Frosted", 9000);
+		mw.p2ForwardFrozen.set(mw.p2ForwardCards.indexOf(frosted), true);
+		p2Rosa(mw, false);
+		ComputerPlayer cpu = (ComputerPlayer) mw.opponent;
+
+		boolean[] readied = { false };
+		onEdt(() -> readied[0] = cpu.readyAnAttacker());
+		playOut(mw, () -> mw.gameState.getStack().isEmpty(), "Rosa's ability to resolve");
+
+		assertTrue(readied[0]);
+		assertEquals(CardState.ACTIVE, stateOf(mw, frosted));
+		assertTrue(mw.gameLogText().contains("[P2] Rosa's ability readies Frosted so it can attack"));
+	}
+
+	@Test
+	void noForwardIsReadiedToAttackIntoABlockThatBreaksIt() throws Exception {
+		MainWindow mw = p2sAttackPhase();
+		CardData frosted = p2DullForward(mw, "Frosted", 5000);
+		p2Rosa(mw, false);
+		p1Blocker(mw, "Blocker", 9000);
+		ComputerPlayer cpu = (ComputerPlayer) mw.opponent;
+
+		boolean[] readied = { true };
+		onEdt(() -> readied[0] = cpu.readyAnAttacker());
+
+		assertFalse(readied[0]);
+		assertEquals(CardState.DULL, stateOf(mw, frosted));
+	}
+
+	@Test
+	void asItsTurnEndsRosaReadiesAForwardToBlockOnYours() throws Exception {
+		MainWindow mw = p2sAttackPhase();
+		mw.gameState.advancePhase();
+		CardData veteran = p2DullForward(mw, "Veteran", 9000);
+		p2Rosa(mw, false);
+		p1Blocker(mw, "Raider", 7000);
+		ComputerPlayer cpu = (ComputerPlayer) mw.opponent;
+
+		boolean[] readied = { false };
+		onEdt(() -> readied[0] = cpu.readyABlockerAsTurnEnds());
+		playOut(mw, () -> mw.gameState.getStack().isEmpty(), "Rosa's ability to resolve");
+
+		assertTrue(readied[0]);
+		assertEquals(CardState.ACTIVE, stateOf(mw, veteran));
+		assertTrue(mw.gameLogText().contains("[P2] Rosa's ability readies Veteran so it can block on your turn"));
+	}
+
+	@Test
+	void rosaKeepsHerAbilityWhileYouCouldChooseADullForward() throws Exception {
+		MainWindow mw = p2sAttackPhase();
+		mw.gameState.advancePhase();
+		CardData veteran = p2DullForward(mw, "Veteran", 9000);
+		p2Rosa(mw, false);
+		p1HoldsRevealed(mw, dullBreaker());
+		placeP1Backup(mw, makeBackup("Ally 1", "Ice", 1));
+		placeP1Backup(mw, makeBackup("Ally 2", "Ice", 1));
+		ComputerPlayer cpu = (ComputerPlayer) mw.opponent;
+
+		boolean[] readied = { true };
+		onEdt(() -> readied[0] = cpu.readyABlockerAsTurnEnds());
+
+		assertFalse(readied[0]);
+		assertEquals(CardState.DULL, stateOf(mw, veteran));
+		assertTrue(mw.gameLogText().contains(
+				"[P2] Keeps Rosa's ability: you could choose a dull Forward before the turn ends"));
+	}
+
+	@Test
+	void aDullForwardActivatedBeforeYourSummonResolvesIsNoLongerItsTarget() throws Exception {
+		// Rule 11.11.2, the rule Rosa's dodge rests on: a target no longer in the state the choice asked for is invalid.
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.MAIN_1);
+		CardData guard = p2DullForward(mw, "Guard", 7000);
+		CardData shiva = dullBreaker();
+		onEdt(() -> {
+			mw.gameState.getIdentity().put(shiva, true);
+			mw.pushSummonOnStack(shiva, true, 0, 0, false, List.of(p2Slot(mw, guard)), true);
+			mw.p2ForwardStates.set(mw.p2ForwardCards.indexOf(guard), CardState.ACTIVE);
+			mw.resolveTopOfStack();
+		});
+
+		assertTrue(mw.p2ForwardCards.contains(guard));
+		assertTrue(mw.gameLogText().contains("none of its targets remain, effect cancelled"));
+	}
+
+	@Test
+	void rosaReadiesTheDullForwardYourSummonChoseAndItFizzles() throws Exception {
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.MAIN_1);
+		CardData guard = p2DullForward(mw, "Guard", 7000);
+		p2Rosa(mw, false);
+		mw.opponent = new ScriptedCpu(mw);
+
+		p1CastsAt(mw, dullBreaker(), p2Slot(mw, guard));
+		playOut(mw, () -> mw.gameState.getStack().isEmpty(), "the Stack to empty");
+
+		assertTrue(mw.p2ForwardCards.contains(guard), "active, it was no dull Forward for Shiva to break");
+		assertEquals(CardState.ACTIVE, stateOf(mw, guard));
+		assertTrue(mw.gameLogText().contains("[P2] Answers Shiva — readies Guard with Rosa's ability out of its reach"));
+	}
+
+	@Test
+	void rosaReadiesADullForwardToBlockYourAttacker() throws Exception {
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.ATTACK);
+		mw.attackSubStep = 1;
+		CardData attacker = p1Attacker(mw, 8000);
+		CardData guard = p2DullForward(mw, "Guard", 9000);
+		p2Rosa(mw, true);
+		mw.opponent = new ScriptedCpu(mw);
+
+		p1AttacksWith(mw);
+
+		assertTrue(mw.gameLogText().contains("[P2] Rosa's ability readies Guard so it can block Attacker"));
+		assertTrue(mw.gameState.getP1BreakZone().contains(attacker), "9000 breaks the 8000 attacker");
+		assertTrue(mw.p2ForwardCards.contains(guard));
+		assertTrue(mw.gameState.getP2DamageZone().isEmpty());
+	}
+
+	@Test
+	void rosasBoostSavesABlockerAnEvenTradeWouldBreak() throws Exception {
+		// Rosa is dull, so the Guard blocks: 7000 against 7000, a trade chooseBlocker takes. +1000 wins it.
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.ATTACK);
+		mw.attackSubStep = 1;
+		CardData attacker = p1Attacker(mw, 7000);
+		CardData guard = p2Forward(mw, "Guard", 7000);
+		p2Rosa(mw, true);
+		mw.opponent = new ScriptedCpu(mw);
+
+		p1AttacksWith(mw);
+
+		assertTrue(mw.gameLogText().contains("[P2] Combat trick — Rosa's ability to save Guard"));
+		assertTrue(mw.p2ForwardCards.contains(guard));
+		assertTrue(mw.gameState.getP1BreakZone().contains(attacker));
+	}
+
+	@Test
+	void rosasBoostSavesTheCpusAttackerFromYourBlocker() throws Exception {
+		MainWindow mw = p2sAttackPhase();
+		CardData striker = p2Forward(mw, "Striker", 7000);
+		p2Rosa(mw, false);
+		CardData blocker = p1Blocker(mw, "Blocker", 7500);
+
+		p1BlocksTheCpusAttack(mw, striker, blocker);
+
+		assertTrue(mw.gameLogText().contains("[P2] Combat trick — Rosa's ability to save Striker"));
+		assertTrue(mw.p2ForwardCards.contains(striker), "8000 survives 7500");
+		assertTrue(mw.gameState.getP1BreakZone().contains(blocker));
+	}
 }

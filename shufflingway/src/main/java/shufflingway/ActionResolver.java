@@ -5775,8 +5775,17 @@ public class ActionResolver {
      */
     static boolean chooseEffectBenefitsTarget(String effectText) {
         if (effectText == null) return false;
-        if (CHOOSE_FOLLOWUP_HARMS_TARGET.matcher(effectText).find()) return false;
+        if (chooseEffectHarmsTarget(effectText)) return false;
         return CHOOSE_FOLLOWUP_BENEFITS_TARGET.matcher(effectText).find();
+    }
+
+    /**
+     * True when a "choose …" effect does anything to its pick its controller's opponent would rather
+     * it did not — damage, a break, a dull or freeze, a power loss ({@link #CHOOSE_FOLLOWUP_HARMS_TARGET}).
+     * Broad by design: it is what a mixed effect is kept from being read as a buff by.
+     */
+    static boolean chooseEffectHarmsTarget(String effectText) {
+        return effectText != null && CHOOSE_FOLLOWUP_HARMS_TARGET.matcher(effectText).find();
     }
 
     /**

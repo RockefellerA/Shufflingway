@@ -10450,6 +10450,15 @@ final class ActionResolverPatterns {
         "(?:\\s*(\\(This\\s+effect\\s+does\\s+not\\s+end\\s+at\\s+the\\s+end\\s+of\\s+the\\s+turn\\.?\\)))?",
         Pattern.CASE_INSENSITIVE
     );
+    /**
+     * Each count a select menu prints, its own and every upgrade's — "select 1 of the 2 following
+     * actions. If you control a Card Name Cecil, select up to 2 of the 2 following actions instead."
+     * (17-138S Rosa). Group 1 is set for "up to"; group 2 is the number. Read by
+     * {@code ActionResolverChoose.singleOptionMenuOptions}.
+     */
+    static final Pattern SELECT_COUNT_CLAUSE = Pattern.compile(
+        "(?i)\\bselect\\s+(up\\s+to\\s+)?(\\d+)\\b"
+    );
 
     /**
      * "Select [up to] N from the following. "&lt;option&gt;" "&lt;option&gt;" …" as a <em>choose

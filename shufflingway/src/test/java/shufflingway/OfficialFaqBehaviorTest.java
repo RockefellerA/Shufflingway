@@ -4686,17 +4686,30 @@ class OfficialFaqBehaviorTest {
 
 	// =========================================================================================
 	// 8-089R Ark Angel EV: "Even if the Forward chosen can't be dulled, it can still be dealt 2000
-	// damage."
+	// damage." Can't be dulled as 1-097H Guy prints it: "cannot become dull by your opponent's
+	// Summons or abilities" — still active, so still the active Forward the ability chose.
 	// =========================================================================================
 
 	@Test
-	void arkAngelEvStillDealsItsDamageToAForwardAlreadyDull() {
+	void arkAngelEvStillDealsItsDamageToAForwardThatCannotBeDulled() {
+		MainWindow mw = new MainWindow();
+		seatForward(mw, true, card("Guy", "Earth", "Forward", 3, 9000, "Wild Boy", "II", null, false,
+				"Guy cannot become dull by your opponent's Summons or abilities."));
+		p2Arrives(mw, arkAngelEv_8_089R());
+		resolveStack(mw);
+		assertEquals(CardState.ACTIVE, mw.p1ForwardStates.get(0));
+		assertEquals(2000, mw.p1ForwardDamage.get(0));
+	}
+
+	@Test
+	void arkAngelEvPassesByAForwardDulledBeforeItResolves() {
+		// Rule 11.11.2: it chose an active Forward, and one dulled in response is no longer a valid target.
 		MainWindow mw = new MainWindow();
 		seatForward(mw, true, makeForward("Theirs", "Fire", 5, 9000));
 		p2Arrives(mw, arkAngelEv_8_089R());
 		respond(mw, true, "Choose 1 Forward you control. Dull it.", fwd(true, 0));
 		resolveStack(mw);
-		assertEquals(2000, mw.p1ForwardDamage.get(0));
+		assertEquals(0, mw.p1ForwardDamage.get(0));
 	}
 
 	// =========================================================================================

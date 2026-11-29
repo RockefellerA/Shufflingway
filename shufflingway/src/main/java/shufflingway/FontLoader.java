@@ -148,12 +148,17 @@ public class FontLoader {
      * {@code FontMetrics.stringWidth} when centring text that may contain substituted glyphs.
      */
     public static float widthWithFallback(Graphics2D g2, String text, Font base, Font fallback) {
+        return widthWithFallback(g2.getFontRenderContext(), text, base, fallback);
+    }
+
+    /** {@link #widthWithFallback(Graphics2D, String, Font, Font)} as drawn with {@code frc}, for layout done before there is a Graphics. */
+    public static float widthWithFallback(FontRenderContext frc, String text, Font base, Font fallback) {
         float w = 0;
         for (int i = 0; i < text.length(); ) {
             Font run = fontFor(text.charAt(i), base, fallback);
             int end = i + 1;
             while (end < text.length() && fontFor(text.charAt(end), base, fallback) == run) end++;
-            w += (float) run.getStringBounds(text.substring(i, end), g2.getFontRenderContext()).getWidth();
+            w += (float) run.getStringBounds(text.substring(i, end), frc).getWidth();
             i = end;
         }
         return w;

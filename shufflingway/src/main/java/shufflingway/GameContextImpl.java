@@ -1901,9 +1901,11 @@ final class GameContextImpl implements GameContext {
 			 * opponent's Stack entry is aimed at.
 			 */
 			private List<ForwardTarget> aiOwnPicks(List<ForwardTarget> pool, int maxCount, boolean upTo) {
-				// A combat trick is aimed at one Forward (MainWindow.aiAimedTarget): a buff or a
-				// shield goes there when it is among the picks it may make, and the aim is spent.
-				if ((aiOwnPick == AiOwnPick.BUFF || aiOwnPick == AiOwnPick.SHIELD) && mw.aiAimedTarget != null) {
+				// A combat trick or a readying is aimed at one Forward (MainWindow.aiAimedTarget): a
+				// buff, a shield or an activation goes there when it is among the picks it may make, and
+				// the aim is spent.
+				if ((aiOwnPick == AiOwnPick.BUFF || aiOwnPick == AiOwnPick.SHIELD || aiOwnPick == AiOwnPick.ACTIVATE)
+						&& mw.aiAimedTarget != null) {
 					for (ForwardTarget t : pool)
 						if (cardAtTarget(t) == mw.aiAimedTarget) {
 							mw.aiAimedTarget = null;
@@ -8331,8 +8333,27 @@ final class GameContextImpl implements GameContext {
 				return out;
 			}
 
-			/** The AI's picks from a menu it controls, judged against the board; see {@link CPUActionPicker}. */
+			/**
+			 * The AI's picks from a menu it controls: the option it chose before activating
+			 * ({@link MainWindow#aiDeclaredActions}) — Rosa 17-138S readying a Forward, or boosting one
+			 * as a combat trick — and otherwise the picker's reading of the board. An exact count the
+			 * planned option falls short of is made up from the picker's choices.
+			 */
 			private List<String> aiChooseActions(List<String> actions, int selectCount, boolean upTo) {
+				List<String> planned = mw.aiDeclaredActions;
+				mw.aiDeclaredActions = null;
+				List<String> out = new ArrayList<>();
+				if (planned != null)
+					for (String a : planned) if (actions.contains(a) && out.size() < selectCount) out.add(a);
+				if (out.isEmpty()) return aiPickActions(actions, selectCount, upTo);
+				if (!upTo)
+					for (String a : aiPickActions(actions, selectCount, upTo))
+						if (out.size() < selectCount && !out.contains(a)) out.add(a);
+				return out;
+			}
+
+			/** The AI's picks from a menu it controls, judged against the board; see {@link CPUActionPicker}. */
+			private List<String> aiPickActions(List<String> actions, int selectCount, boolean upTo) {
 				boolean oppIsP1 = !isP1;
 				List<CardData>  oppForwardCards  = oppIsP1 ? mw.p1ForwardCards  : mw.p2ForwardCards;
 				List<CardState> oppForwardStates = oppIsP1 ? mw.p1ForwardStates : mw.p2ForwardStates;
