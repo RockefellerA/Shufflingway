@@ -2771,10 +2771,15 @@ public class MainWindow {
 	 * maximizes a fixed-size window over the taskbar once it has been minimized and restored.
 	 * Instead the title bar drops its maximize button, and anything that un-maximizes the window
 	 * (the Classic title bar's button, dragging the title bar, Win+Down) is undone.
+	 *
+	 * <p>On macOS the bounds alone maximize it: a window filling the work area is zoomed there, and
+	 * Java takes up that state once the window shows. Asking for it as well would undo it. Java
+	 * has not yet heard the window is zoomed when it first shows, so it zooms it, and macOS zooms a
+	 * window already filling the work area out to a smaller size.
 	 */
 	private void holdMaximized(Rectangle work) {
 		frame.setBounds(work);
-		frame.setExtendedState(Frame.MAXIMIZED_BOTH);
+		if (!Platform.MAC) frame.setExtendedState(Frame.MAXIMIZED_BOTH);
 		frame.getRootPane().putClientProperty(FlatClientProperties.TITLE_BAR_SHOW_MAXIMIZE, false);
 		frame.addWindowStateListener(e -> {
 			int state = e.getNewState();

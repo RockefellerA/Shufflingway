@@ -1,5 +1,8 @@
 package shufflingway;
 
+import static shufflingway.CardBrowser.PREVIEW_H;
+import static shufflingway.CardBrowser.PREVIEW_W;
+
 import java.awt.AlphaComposite;
 import java.awt.BorderLayout;
 import java.awt.Color;
@@ -88,6 +91,7 @@ import javax.swing.table.TableRowSorter;
 import scraper.DeckDatabase;
 import scraper.DeckDatabase.DeckCardDetail;
 import scraper.DeckDatabase.DeckEntry;
+import shufflingway.graphics.CardAnimation;
 
 /**
  * The Deck Manager: its saved decks, the open deck, the card browser and a preview, all in one panel
@@ -175,12 +179,6 @@ public class DeckManager extends JPanel {
         return sa.compareTo(sb);
     };
 
-    // Native card-image size, deliberately NOT UiScale'd (matching CardBrowser): scaling the
-    // preview with the window made it gigantic at taller resolutions (e.g. 1440p) for no
-    // fidelity gain, since the source images are 429×600.
-    private static final int PREVIEW_W = 429;
-    private static final int PREVIEW_H = 600;
-
     private DeckDatabase db;
     private int selectedDeckId = -1;
     private JButton addBtn;
@@ -219,7 +217,7 @@ public class DeckManager extends JPanel {
     DeckManager(JFrame parent) {
         super(new BorderLayout(4, 4));
         window = windowFor(parent, this);
-        window.setSize(UiScale.scale(1600), UiScale.scale(800));
+        window.setSize(UiScale.dialogSize(parent, UiScale.scale(1600), UiScale.scale(800)));
         window.setLocationRelativeTo(parent);
         java.net.URL iconUrl = getClass().getResource("/images/shufflingway.png");
         if (iconUrl != null) window.setIconImage(new javax.swing.ImageIcon(iconUrl).getImage());
@@ -390,12 +388,12 @@ public class DeckManager extends JPanel {
         headerPanel.add(starterBtn, BorderLayout.EAST);
 
         JPanel panel = new JPanel(new BorderLayout());
-        // Panel width must accommodate the widest button row so labels like
-        // "Rename" and "Import" don't clip when the UI is scaled down.
-        int mgmtRowW = Math.max(newBtn.getPreferredSize().width, renameBtn.getPreferredSize().width)
-                     + Math.max(copyBtn.getPreferredSize().width, deleteBtn.getPreferredSize().width);
-        int ioRowW   = importBtn.getPreferredSize().width + exportBtn.getPreferredSize().width;
-        int needed   = Math.max(mgmtRowW, ioRowW) + 16; // grid hgap + southPanel border
+        // Wide enough for every button's label, so "Rename" and "Import" don't clip when the UI is
+        // scaled down. Each grid gives its two columns the same width, so both take the widest button.
+        int widest = 0;
+        for (JButton b : List.of(newBtn, renameBtn, copyBtn, deleteBtn, importBtn, exportBtn))
+            widest = Math.max(widest, b.getPreferredSize().width);
+        int needed = 2 * widest + 16; // grid hgap + southPanel border
         panel.setPreferredSize(new Dimension(Math.max(UiScale.scale(200), needed), 0));
         panel.setBorder(BorderFactory.createEtchedBorder());
         panel.add(headerPanel,                  BorderLayout.NORTH);
@@ -1856,7 +1854,7 @@ public class DeckManager extends JPanel {
                                 Image img = ImageCache.load(url);
                                 if (img != null)
                                     return new Preview(
-                                            new ImageIcon(img.getScaledInstance(PREVIEW_W, PREVIEW_H, Image.SCALE_SMOOTH)),
+                                            CardAnimation.cardIcon(img, PREVIEW_W, PREVIEW_H),
                                             url, CardBinderView.thumbnail(img));
                             }
                         }

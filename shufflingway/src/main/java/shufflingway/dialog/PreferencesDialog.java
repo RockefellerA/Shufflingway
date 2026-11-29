@@ -4,6 +4,7 @@ import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Dimension;
+import java.awt.DisplayMode;
 import java.awt.EventQueue;
 import java.awt.FlowLayout;
 import java.awt.Frame;
@@ -51,6 +52,7 @@ import javax.swing.text.DocumentFilter;
 import shufflingway.AppSettings;
 import shufflingway.ElementColor;
 import shufflingway.NotReadyIndicator;
+import shufflingway.Platform;
 import shufflingway.Theme;
 import shufflingway.UiScale;
 import shufflingway.audio.Sound;
@@ -452,27 +454,46 @@ public class PreferencesDialog extends JDialog {
 		modeHint.setAlignmentX(Component.LEFT_ALIGNMENT);
 		modeHint.setVisible(screen != null);
 
+		// The sizes are in the screen's points, which a scaled screen has fewer of than pixels: a
+		// MacBook 2560 pixels across is 1470 points, and fits only 1280x720. There the size that
+		// fills the screen is named for that, rather than for a size well under the screen's, and a
+		// line says what the screen is.
+		String scaledScreen = describeScaledScreen(screen);
+		ResolutionChoice[] choices = new ResolutionChoice[offered.size()];
+		for (int i = 0; i < choices.length; i++) {
+			String res = offered.get(i);
+			boolean fills = scaledScreen != null
+					&& UiScale.opensMaximized(res, screen.getBounds().width, screen.getBounds().height);
+			choices[i] = new ResolutionChoice(res, fills ? "Fill screen" : res);
+		}
+		JLabel screenHint = new JLabel("<html><font color='gray' size='2'>" + scaledScreen + "</font></html>");
+		screenHint.setBorder(new EmptyBorder(2, 4, 0, 4));
+		screenHint.setAlignmentX(Component.LEFT_ALIGNMENT);
+		screenHint.setVisible(scaledScreen != null);
+
 		JPanel resolutionRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
 		resolutionRow.add(new JLabel("Resolution:"));
-		JComboBox<String> resolutionCombo = new JComboBox<>(offered.toArray(new String[0]));
+		JComboBox<ResolutionChoice> resolutionCombo = new JComboBox<>(choices);
 		String inEffect = AppSettings.getResolution() != null ? AppSettings.getResolution() : UiScale.resolution();
-		resolutionCombo.setSelectedItem(offered.contains(inEffect) ? inEffect : offered.get(offered.size() - 1));
+		ResolutionChoice initial = choices[choices.length - 1];
+		for (ResolutionChoice c : choices) if (c.res().equals(inEffect)) initial = c;
+		resolutionCombo.setSelectedItem(initial);
 		Runnable describeMode = () -> {
-			String selected = (String) resolutionCombo.getSelectedItem();
+			ResolutionChoice selected = (ResolutionChoice) resolutionCombo.getSelectedItem();
 			if (screen == null || selected == null) return;
 			Rectangle b = screen.getBounds();
 			modeHint.setText("<html><font color='gray' size='2'>"
-					+ (UiScale.opensMaximized(selected, b.width, b.height)
+					+ (UiScale.opensMaximized(selected.res(), b.width, b.height)
 							? "Fills this screen (maximized)." : "Opens as a window.")
 					+ "</font></html>");
 		};
 		describeMode.run();
 		resolutionCombo.addActionListener(e -> {
 			describeMode.run();
-			String chosen = (String) resolutionCombo.getSelectedItem();
+			ResolutionChoice chosen = (ResolutionChoice) resolutionCombo.getSelectedItem();
 			String current = AppSettings.getResolution() != null ? AppSettings.getResolution() : UiScale.resolution();
-			if (chosen == null || chosen.equals(current)) return;
-			AppSettings.setResolution(chosen);
+			if (chosen == null || chosen.res().equals(current)) return;
+			AppSettings.setResolution(chosen.res());
 			AppSettings.save();
 			resHint.setVisible(true);
 		});
@@ -480,6 +501,7 @@ public class PreferencesDialog extends JDialog {
 		resolutionRow.setAlignmentX(Component.LEFT_ALIGNMENT);
 		displayPanel.add(resolutionRow);
 		displayPanel.add(modeHint);
+		displayPanel.add(screenHint);
 		displayPanel.add(resHint);
 
 		displayPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -488,6 +510,34 @@ public class PreferencesDialog extends JDialog {
 		JPanel tab = new JPanel(new BorderLayout());
 		tab.add(graphicsPanel, BorderLayout.NORTH);
 		return tab;
+	}
+
+	/** A choice in the Graphics tab's resolution list: {@code res} is what is saved, {@code label} what shows. */
+	private record ResolutionChoice(String res, String label) {
+		@Override public String toString() {
+			return label;
+		}
+	}
+
+	/**
+	 * A line saying what a scaled screen is, for the Graphics tab: on a Mac, the size macOS says it
+	 * "looks like", which is its size in points. Elsewhere, its pixels and its display scaling. Null
+	 * for an unscaled screen, or none.
+	 */
+	private static String describeScaledScreen(GraphicsConfiguration screen) {
+		if (screen == null) return null;
+		double scale = screen.getDefaultTransform().getScaleX();
+		if (scale <= 1.0) return null;
+		Rectangle b = screen.getBounds();
+		if (Platform.MAC) {
+			String perPoint = scale == Math.rint(scale) ? String.valueOf((int) scale) : String.valueOf(scale);
+			return "This screen looks like " + b.width + "×" + b.height + " (" + perPoint + " pixels per point).";
+		}
+		DisplayMode mode = screen.getDevice().getDisplayMode();
+		boolean known = mode != null && mode.getWidth() > 0 && mode.getHeight() > 0;
+		int w = known ? mode.getWidth() : (int) Math.round(b.width * scale);
+		int h = known ? mode.getHeight() : (int) Math.round(b.height * scale);
+		return "This screen is " + w + "×" + h + " at " + Math.round(scale * 100) + "% scaling.";
 	}
 
 	/**
