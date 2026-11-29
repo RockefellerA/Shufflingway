@@ -35,7 +35,7 @@ Once the application has been installed, you can update to any new releases from
 # Quick Start Guide
 
 * Open the Card Browser to initiate fetching card data from the official API.  
-* After this completes, create a deck in the Deck Manager. Various preconstructed decks can be loaded via the button at the top.
+* After this completes, create a deck in the Deck Manager.
 * Once a 50-card deck has been created, you can jump into match against a friend or the CPU!
 
 # Notes:
