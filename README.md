@@ -11,8 +11,8 @@ Includes a deck manager, full card browser, game board and CPU opponent.
 
 Links to rules and guides are found in the Help menu.
 
-<img width="2560" height="1392" alt="deck-manager-paladin" src="https://github.com/user-attachments/assets/a9e7fe64-aea1-43b9-a179-b71404eb63ad" />
-<img width="2560" height="1392" alt="game-board-paladin" src="https://github.com/user-attachments/assets/b9fa3ab7-8c68-44e9-903c-a9f30e7c9a60" />
+<img width="2560" height="1392" alt="deck-manager-paladin" src="https://github.com/user-attachments/assets/7d659248-b0ad-4d0b-adbe-4d7a9a5c94b6" />
+<img width="2560" height="1392" alt="game-board-paladin" src="https://github.com/user-attachments/assets/1fbae982-95f9-43b3-9dcc-8c736e722bd6" />
 
 
 Shufflingway allows you to play against a CPU or a friend with the application facilitating the flow of the game, tracking the game state and resolving card interactions.
