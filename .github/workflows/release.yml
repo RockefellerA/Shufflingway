@@ -56,7 +56,7 @@ jobs:
             | Platform | Download |
             | --- | --- |
             | Windows | **Windows Installer** |
-            | macOS 13+ | **Mac Installer** |
+            | macOS 13+ (Apple Silicon) | **Mac Installer** |
             | Linux (Debian/Ubuntu) | **Linux Installer** |
 
             **In-app update** is the file **Help > Check for Updates** downloads to update an installed copy, on every platform. It is not an installer; new users should download the installer for their platform instead.

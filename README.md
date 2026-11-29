@@ -25,7 +25,7 @@ Current card coverage: **100%**
 Download the installer for your platform:
 
 * [Windows Installer (.msi)](https://github.com/RockefellerA/Shufflingway/releases/latest/download/Shufflingway-Windows.msi): Windows
-* [Mac Installer (.pkg)](https://github.com/RockefellerA/Shufflingway/releases/latest/download/Shufflingway-macOS.pkg): macOS 13+
+* [Mac Installer (.pkg)](https://github.com/RockefellerA/Shufflingway/releases/latest/download/Shufflingway-macOS.pkg): macOS 13+ (Apple Silicon)
 * [Linux Installer (.deb)](https://github.com/RockefellerA/Shufflingway/releases/latest/download/Shufflingway-Linux-amd64.deb): Debian/Ubuntu
 
 Release notes and earlier versions are in the [Releases](https://github.com/RockefellerA/Shufflingway/releases) section.
