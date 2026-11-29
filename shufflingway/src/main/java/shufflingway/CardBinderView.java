@@ -57,6 +57,8 @@ import javax.swing.SwingWorker;
 import scraper.AppPaths;
 import shufflingway.audio.Sound;
 import shufflingway.audio.SoundEffects;
+import shufflingway.graphics.CardAnimation;
+import shufflingway.graphics.HiDpiCanvas;
 import shufflingway.graphics.TintedToggleButton;
 
 /**
@@ -76,7 +78,10 @@ final class CardBinderView extends JList<Integer> {
     static final int THUMB_H = 200;
     private static final int GAP = 5;
 
-    /** Thumbnails kept in memory; one is ~115 KB, so this is ~35 MB at most. */
+    /**
+     * Thumbnails kept in memory on an unscaled screen; one is ~115 KB, so this is ~35 MB at most.
+     * A scaled screen's thumbnails have more pixels, so it keeps fewer: see {@link #cacheSize}.
+     */
     private static final int CACHE_SIZE = 300;
     /** Loads waiting beyond this are dropped oldest-first; they were scrolled past. */
     private static final int MAX_QUEUED = 120;
@@ -102,9 +107,17 @@ final class CardBinderView extends JList<Integer> {
     private Map<String, String> storedUrlBySerial;
     private boolean storedIndexRequested;
 
+    /**
+     * Device pixels per board pixel that the thumbnails are made at (see {@link #thumbnail}), as the
+     * binder opens.
+     */
+    private final double thumbScale = CardAnimation.renderScale();
+    /** {@link #CACHE_SIZE} at {@link #thumbScale}: the same memory, so fewer of the larger thumbnails. */
+    private final int cacheSize = Math.max(1, (int) (CACHE_SIZE / (thumbScale * thumbScale)));
+
     private final Map<String, BufferedImage> thumbs = new LinkedHashMap<>(64, 0.75f, true) {
         @Override protected boolean removeEldestEntry(Map.Entry<String, BufferedImage> eldest) {
-            return size() > CACHE_SIZE;
+            return size() > cacheSize;
         }
     };
 
@@ -262,9 +275,13 @@ final class CardBinderView extends JList<Integer> {
         repaint();
     }
 
-    /** A card image reduced to binder size; safe to call off the EDT. Null if it has no size. */
+    /**
+     * A card image reduced to binder size, at the screen's resolution: a {@link HiDpiCanvas} on a
+     * scaled screen (see {@link CardAnimation#renderScale}), where one at the binder's size in
+     * points would be blown up and read soft. Safe to call off the EDT. Null if it has no size.
+     */
     static BufferedImage thumbnail(Image img) {
-        return img == null ? null : scale(img, THUMB_W, THUMB_H);
+        return img == null ? null : scale(img, THUMB_W, THUMB_H, CardAnimation.renderScale());
     }
 
     /** Three stacked bars, for a "list view" button; drawn in the button's text colour. */
@@ -454,7 +471,7 @@ final class CardBinderView extends JList<Integer> {
             BufferedImage thumb = null;
             try {
                 Image img = ImageCache.loadStored(job.url());
-                if (img != null) thumb = scale(img, THUMB_W, THUMB_H);
+                if (img != null) thumb = scale(img, THUMB_W, THUMB_H, thumbScale);
             } catch (IOException | RuntimeException ignored) {
                 // An unreadable image falls back to the named placeholder below.
             }
@@ -472,13 +489,13 @@ final class CardBinderView extends JList<Integer> {
         if (cardback == null) {
             try (InputStream is = CardBinderView.class.getResourceAsStream("/cardback/default.jpg")) {
                 BufferedImage img = is == null ? null : ImageIO.read(is);
-                if (img != null) cardback = scale(img, THUMB_W, THUMB_H);
+                if (img != null) cardback = scale(img, THUMB_W, THUMB_H, thumbScale);
             } catch (IOException ignored) {
                 // Painted as a plain panel below.
             }
             if (cardback == null) {
-                cardback = new BufferedImage(THUMB_W, THUMB_H, BufferedImage.TYPE_INT_ARGB);
-                Graphics2D g = cardback.createGraphics();
+                cardback = canvas(THUMB_W, THUMB_H, thumbScale);
+                Graphics2D g = cardback.createGraphics();   // in board pixels, whatever the scale
                 g.setColor(new Color(0x2B, 0x2B, 0x3A));
                 g.fillRoundRect(0, 0, THUMB_W, THUMB_H, 12, 12);
                 g.dispose();
@@ -487,26 +504,35 @@ final class CardBinderView extends JList<Integer> {
         return cardback;
     }
 
-    /** Downscales by halving, then one bilinear step, which keeps a 3x reduction from aliasing. */
-    private static BufferedImage scale(Image src, int w, int h) {
+    /**
+     * Reduces {@code src} to {@code w × h} board pixels at {@code scale} device pixels each, by
+     * halving, then one bilinear step, which keeps a 3x reduction from aliasing.
+     */
+    private static BufferedImage scale(Image src, int w, int h, double scale) {
         int cw = src.getWidth(null);
         int ch = src.getHeight(null);
         if (cw <= 0 || ch <= 0) return null;
+        BufferedImage out = canvas(w, h, scale);
         Image cur = src;
-        while (cw / 2 >= w && ch / 2 >= h) {
+        while (cw / 2 >= out.getWidth() && ch / 2 >= out.getHeight()) {
             cw /= 2;
             ch /= 2;
-            cur = drawScaled(cur, cw, ch);
+            cur = drawScaled(cur, new BufferedImage(cw, ch, BufferedImage.TYPE_INT_ARGB));
         }
-        return drawScaled(cur, w, h);
+        return drawScaled(cur, out);
     }
 
-    private static BufferedImage drawScaled(Image src, int w, int h) {
-        BufferedImage out = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
-        Graphics2D g = out.createGraphics();
+    /** A blank {@code w × h} image in board pixels: a {@link HiDpiCanvas} when {@code scale} is above 1. */
+    private static BufferedImage canvas(int w, int h, double scale) {
+        return scale > 1.0 ? new HiDpiCanvas(w, h, scale) : new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+    }
+
+    /** Draws {@code src} over all of {@code out}'s pixels. */
+    private static BufferedImage drawScaled(Image src, BufferedImage out) {
+        Graphics2D g = HiDpiCanvas.pixelGraphics(out);
         g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
         g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
-        g.drawImage(src, 0, 0, w, h, null);
+        g.drawImage(src, 0, 0, out.getWidth(), out.getHeight(), null);
         g.dispose();
         return out;
     }
@@ -548,9 +574,9 @@ final class CardBinderView extends JList<Integer> {
                 }
                 BufferedImage img = thumbFor(serial);
                 if (img != null) {
-                    g2.drawImage(img, GAP, GAP, null);
+                    HiDpiCanvas.drawLogical(g2, img, GAP, GAP);
                 } else {
-                    g2.drawImage(cardback(), GAP, GAP, null);
+                    HiDpiCanvas.drawLogical(g2, cardback(), GAP, GAP);
                     if (hasNoStoredImage(serial))
                         paintName(g2, name == null ? serial : name, name == null ? null : serial);
                 }

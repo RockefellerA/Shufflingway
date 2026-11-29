@@ -3,7 +3,6 @@ package shufflingway;
 import static shufflingway.CardBrowser.PREVIEW_H;
 import static shufflingway.CardBrowser.PREVIEW_W;
 
-import java.awt.AlphaComposite;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
@@ -15,7 +14,6 @@ import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.GridLayout;
 import java.awt.Image;
-import java.awt.Insets;
 import java.awt.Polygon;
 import java.awt.RenderingHints;
 import java.awt.Toolkit;
@@ -91,6 +89,7 @@ import javax.swing.table.TableRowSorter;
 import scraper.DeckDatabase;
 import scraper.DeckDatabase.DeckCardDetail;
 import scraper.DeckDatabase.DeckEntry;
+import shufflingway.graphics.BezelButton;
 import shufflingway.graphics.CardAnimation;
 
 /**
@@ -220,7 +219,7 @@ public class DeckManager extends JPanel {
         window.setSize(UiScale.dialogSize(parent, UiScale.scale(1600), UiScale.scale(800)));
         window.setLocationRelativeTo(parent);
         java.net.URL iconUrl = getClass().getResource("/images/shufflingway.png");
-        if (iconUrl != null) window.setIconImage(new javax.swing.ImageIcon(iconUrl).getImage());
+        if (iconUrl != null) window.setIconImage(new ImageIcon(iconUrl).getImage());
 
         browserModel = new DefaultTableModel(BROWSER_COLUMNS, 0) {
             @Override public boolean isCellEditable(int r, int c) { return false; }
@@ -367,25 +366,23 @@ public class DeckManager extends JPanel {
         ioPanel.add(importBtn);
         ioPanel.add(exportBtn);
 
-        // ioPanel goes in CENTER, not SOUTH: with nothing in CENTER, BorderLayout puts its vgap both
-        // below NORTH and above SOUTH, doubling the space over Import/Export to 8 px against the
-        // grid's 4 between the other rows.
+        JButton preconBtn = buildPreconstructedButton(newBtn.getPreferredSize().height, 4);
+        preconBtn.addActionListener(e -> onBrowseStarterDecks());
+
+        // One row in each of NORTH, CENTER and SOUTH, so BorderLayout's vgap falls once between each,
+        // matching the grids' 4 px between their own rows.
         JPanel southPanel = new JPanel(new BorderLayout(0, 4));
         southPanel.setBorder(BorderFactory.createEmptyBorder(4, 4, 4, 4));
         southPanel.add(mgmtPanel, BorderLayout.NORTH);
         southPanel.add(ioPanel,   BorderLayout.CENTER);
+        southPanel.add(preconBtn, BorderLayout.SOUTH);
 
         JLabel title = new JLabel("My Decks", SwingConstants.CENTER);
         title.setFont(title.getFont().deriveFont(Font.BOLD, 13f));
 
-        JButton starterBtn = buildStarterDeckButton();
-        starterBtn.addActionListener(e -> onBrowseStarterDecks());
-        starterBtn.setToolTipText("Browse Preconstructed Decks");
-
         JPanel headerPanel = new JPanel(new BorderLayout(4, 0));
         headerPanel.setBorder(BorderFactory.createEmptyBorder(4, 4, 2, 4));
-        headerPanel.add(title,      BorderLayout.CENTER);
-        headerPanel.add(starterBtn, BorderLayout.EAST);
+        headerPanel.add(title, BorderLayout.CENTER);
 
         JPanel panel = new JPanel(new BorderLayout());
         // Wide enough for every button's label, so "Rename" and "Import" don't clip when the UI is
@@ -393,7 +390,8 @@ public class DeckManager extends JPanel {
         int widest = 0;
         for (JButton b : List.of(newBtn, renameBtn, copyBtn, deleteBtn, importBtn, exportBtn))
             widest = Math.max(widest, b.getPreferredSize().width);
-        int needed = 2 * widest + 16; // grid hgap + southPanel border
+        int buttons = Math.max(2 * widest + 4, preconBtn.getPreferredSize().width);   // + the grids' hgap
+        int needed = buttons + 12; // southPanel and etched borders
         panel.setPreferredSize(new Dimension(Math.max(UiScale.scale(200), needed), 0));
         panel.setBorder(BorderFactory.createEtchedBorder());
         panel.add(headerPanel,                  BorderLayout.NORTH);
@@ -1553,64 +1551,20 @@ public class DeckManager extends JPanel {
     // Preconstructed / starter deck browser
     // -------------------------------------------------------------------------
 
-    /** Creates the compact pocket-icon button for the deck list header. */
-    private JButton buildStarterDeckButton() {
-        int iconSize = UiScale.scale(16);
-        JButton btn = new JButton();
-        try (InputStream is = getClass().getResourceAsStream("/images/pocket.png")) {
-            if (is != null) {
-                // The outer ImageIcon waits for the scaled copy to finish loading
-                Image img = new ImageIcon(new ImageIcon(is.readAllBytes()).getImage()
-                        .getScaledInstance(iconSize, iconSize, Image.SCALE_SMOOTH)).getImage();
-                btn.setIcon(new SilhouetteIcon(img));
-            } else {
-                btn.setText("📦");
-                btn.setFont(btn.getFont().deriveFont((float) iconSize));
-            }
-        } catch (IOException ignored) {
-            btn.setText("📦");
-            btn.setFont(btn.getFont().deriveFont((float) iconSize));
-        }
-        btn.setMargin(new Insets(1, 4, 1, 4));
-        btn.setFocusPainted(false);
-        return btn;
-    }
+    /** The Preconstructed Decks button's face: light blue in every theme, as the LIMIT buttons keep their gold. */
+    private static final Color PRECON_FACE = new Color(0xB9, 0xD9, 0xF4);
+    private static final Color PRECON_TEXT = new Color(0x12, 0x26, 0x3C);
 
     /**
-     * A one-colour picture drawn in its button's text colour, so it reads against the button in
-     * every theme: only the image's alpha is used. The pocket is drawn black, which would vanish on
-     * a dark theme's buttons.
+     * The Preconstructed Decks button under My Decks: a raised light blue bezel as tall as two
+     * button rows of {@code rowH}, {@code gap} apart.
      */
-    private static final class SilhouetteIcon implements Icon {
-        private final BufferedImage mask;
-        private BufferedImage tinted;
-        private Color tintedIn;
-
-        SilhouetteIcon(Image img) {
-            mask = new BufferedImage(img.getWidth(null), img.getHeight(null), BufferedImage.TYPE_INT_ARGB);
-            Graphics2D g = mask.createGraphics();
-            g.drawImage(img, 0, 0, null);
-            g.dispose();
-        }
-
-        @Override public int getIconWidth()  { return mask.getWidth(); }
-        @Override public int getIconHeight() { return mask.getHeight(); }
-
-        @Override
-        public void paintIcon(Component c, Graphics g, int x, int y) {
-            Color colour = c.isEnabled() ? c.getForeground() : Color.GRAY;
-            if (!colour.equals(tintedIn)) {
-                tinted = new BufferedImage(mask.getWidth(), mask.getHeight(), BufferedImage.TYPE_INT_ARGB);
-                Graphics2D g2 = tinted.createGraphics();
-                g2.drawImage(mask, 0, 0, null);
-                g2.setComposite(AlphaComposite.SrcIn);
-                g2.setColor(colour);
-                g2.fillRect(0, 0, mask.getWidth(), mask.getHeight());
-                g2.dispose();
-                tintedIn = colour;
-            }
-            g.drawImage(tinted, x, y, null);
-        }
+    private JButton buildPreconstructedButton(int rowH, int gap) {
+        BezelButton btn = new BezelButton("Preconstructed Decks", BezelButton.Round.NONE);
+        btn.setBackground(PRECON_FACE);
+        btn.setForeground(PRECON_TEXT);
+        btn.setPreferredSize(new Dimension(btn.getPreferredSize().width, 2 * rowH + gap));
+        return btn;
     }
 
     /**
