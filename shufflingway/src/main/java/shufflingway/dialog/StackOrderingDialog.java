@@ -105,7 +105,7 @@ public final class StackOrderingDialog {
 		effectArea.setFocusable(false);
 		effectArea.setBackground(Color.WHITE);
 		effectArea.setForeground(Color.BLACK);
-		effectArea.setFont(effectArea.getFont().deriveFont((float) UiScale.scale(12)));
+		effectArea.setFont(effectArea.getFont().deriveFont((float) UiScale.scale(UiScale.macSize(12, 16))));
 		effectArea.setMargin(new java.awt.Insets(6, 8, 6, 8));
 
 		javax.swing.text.SimpleAttributeSet boldAttr  = new javax.swing.text.SimpleAttributeSet();

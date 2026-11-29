@@ -225,8 +225,8 @@ public final class ReadmeScreenshots {
 	private static BufferedImage deckManagerShot(MainWindow mw) throws Exception {
 		DeckManager dm = onEdt(() -> {
 			DeckManager d = new DeckManager(mw.frame);
-			d.addNotify();
-			d.validate();
+			d.window().addNotify();
+			d.window().validate();
 			return d;
 		});
 		try {
@@ -242,11 +242,11 @@ public final class ReadmeScreenshots {
 			return shoot(() -> {
 				double scale = displayScale(mw.frame);
 				BufferedImage under = paint(mw.frame, false, scale);
-				BufferedImage over = paint(dm, true, scale);
+				BufferedImage over = paint((JFrame) dm.window(), true, scale);
 				return overWindow(under, over, scale);
 			});
 		} finally {
-			onEdt(() -> { dm.dispose(); return null; });
+			onEdt(() -> { dm.window().dispose(); return null; });
 		}
 	}
 

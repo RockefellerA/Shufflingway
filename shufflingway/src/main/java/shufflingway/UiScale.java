@@ -284,6 +284,21 @@ public final class UiScale {
         return (float) (v * factor);
     }
 
+    /**
+     * {@code mac} on macOS and {@code other} everywhere else, for a design size that reads too small
+     * on a Mac. A MacBook's screen is fewer points across than a desktop monitor, so the board is
+     * drawn there at a smaller factor, and each point is physically smaller as well: text comes out
+     * about half the height it has on a 1440p monitor.
+     */
+    public static float macSize(float other, float mac) {
+        return Platform.MAC ? mac : other;
+    }
+
+    /** {@link #macSize(float, float)} for a design size in whole pixels. */
+    public static int macSize(int other, int mac) {
+        return Platform.MAC ? mac : other;
+    }
+
     private static double clamp(double v) {
         return Math.max(0.5, Math.min(2.0, v));
     }

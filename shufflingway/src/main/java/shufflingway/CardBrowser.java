@@ -86,6 +86,8 @@ public class CardBrowser extends JDialog {
 
     public CardBrowser(JFrame parent) {
         super(parent, "Card Browser", true);
+        // Disposed, not hidden, so the close button reaches windowClosed as Escape does.
+        setDefaultCloseOperation(DISPOSE_ON_CLOSE);
         setSize(960 + PREVIEW_W, PREVIEW_H + 100);
         setLocationRelativeTo(parent);
         setLayout(new BorderLayout());

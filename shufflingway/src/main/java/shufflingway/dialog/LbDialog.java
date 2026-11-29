@@ -218,9 +218,7 @@ public class LbDialog {
                 }
             }.execute();
 
-            JLabel nameLabel = new JLabel(cd.name() + " - LB " + cd.lbCost(), SwingConstants.CENTER);
-            nameLabel.setFont(FontLoader.loadPixelFont(9));
-            nameLabel.setPreferredSize(new Dimension(CARD_W, 18));
+            JLabel nameLabel = CardGridPane.caption(cd.name() + " - LB " + cd.lbCost());
 
             cardWrapper.add(lbl,       BorderLayout.CENTER);
             cardWrapper.add(nameLabel, BorderLayout.SOUTH);
@@ -318,9 +316,7 @@ public class LbDialog {
                 }
             }.execute();
 
-            JLabel nameLabel = new JLabel(cd.name(), SwingConstants.CENTER);
-            nameLabel.setFont(FontLoader.loadPixelFont(9));
-            nameLabel.setPreferredSize(new Dimension(CARD_W, 18));
+            JLabel nameLabel = CardGridPane.caption(cd.name());
 
             cardWrapper.add(lbl,       BorderLayout.CENTER);
             cardWrapper.add(nameLabel, BorderLayout.SOUTH);

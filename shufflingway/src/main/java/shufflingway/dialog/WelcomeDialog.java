@@ -120,7 +120,7 @@ public class WelcomeDialog extends JDialog {
 		deckManager.addActionListener(e -> {
 			// Closed first: this dialog is modal, so a Deck Manager opened beneath it could not be used.
 			dispose();
-			new DeckManager(owner).setVisible(true);
+			DeckManager.open(owner);
 		});
 		JPanel dmRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
 		dmRow.add(deckManager);

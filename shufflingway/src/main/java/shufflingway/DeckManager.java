@@ -16,6 +16,7 @@ import java.awt.Insets;
 import java.awt.Polygon;
 import java.awt.RenderingHints;
 import java.awt.Toolkit;
+import java.awt.Window;
 import java.awt.datatransfer.Clipboard;
 import java.awt.datatransfer.DataFlavor;
 import java.awt.datatransfer.StringSelection;
@@ -60,6 +61,7 @@ import javax.swing.ImageIcon;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
+import javax.swing.JDialog;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JList;
@@ -77,6 +79,7 @@ import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import javax.swing.TransferHandler;
+import javax.swing.WindowConstants;
 import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.DefaultTableModel;
 import javax.swing.table.TableCellRenderer;
@@ -86,7 +89,15 @@ import scraper.DeckDatabase;
 import scraper.DeckDatabase.DeckCardDetail;
 import scraper.DeckDatabase.DeckEntry;
 
-public class DeckManager extends JFrame {
+/**
+ * The Deck Manager: its saved decks, the open deck, the card browser and a preview, all in one panel
+ * that {@link #open} puts in a window. That is a window of its own, which can be maximized, snapped
+ * and switched to from the taskbar, except on macOS: there a window the board does not own opens on
+ * the desktop rather than over a full-screen board, so it is a modal dialog over the board instead.
+ */
+public class DeckManager extends JPanel {
+
+    private static final String TITLE = "Deck Manager";
 
     private static final String[] BROWSER_COLUMNS = {
         "Serial", "Name", "Type", "Element", "Cost", "Power", "Rarity", "Job", "Category 1", "Category 2", "Card Text"
@@ -197,13 +208,21 @@ public class DeckManager extends JFrame {
     /** What in the open deck breaks the Standard banlist; its serials render in red. */
     private Banlist.Violations standardViolations = Banlist.Violations.NONE;
 
-    public DeckManager(JFrame parent) {
-        super("Deck Manager");
-        setSize(UiScale.scale(1600), UiScale.scale(800));
-        setLocationRelativeTo(parent);
+    /** The window this panel fills: see {@link DeckManager}. */
+    private final Window window;
+
+    /** Opens the Deck Manager over {@code parent}. On macOS it returns once the Deck Manager closes. */
+    public static void open(JFrame parent) {
+        new DeckManager(parent).window.setVisible(true);
+    }
+
+    DeckManager(JFrame parent) {
+        super(new BorderLayout(4, 4));
+        window = windowFor(parent, this);
+        window.setSize(UiScale.scale(1600), UiScale.scale(800));
+        window.setLocationRelativeTo(parent);
         java.net.URL iconUrl = getClass().getResource("/images/shufflingway.png");
-        if (iconUrl != null) setIconImage(new javax.swing.ImageIcon(iconUrl).getImage());
-        setLayout(new BorderLayout(4, 4));
+        if (iconUrl != null) window.setIconImage(new javax.swing.ImageIcon(iconUrl).getImage());
 
         browserModel = new DefaultTableModel(BROWSER_COLUMNS, 0) {
             @Override public boolean isCellEditable(int r, int c) { return false; }
@@ -231,8 +250,8 @@ public class DeckManager extends JFrame {
         add(imagePanel,           BorderLayout.EAST);
 
         // Trim the default width to whole binder columns, so no strip is left beside the last card.
-        browserViews.fitWindowToColumns(this, browserViews.columnsThatFit(this));
-        setLocationRelativeTo(parent);
+        browserViews.fitWindowToColumns(window, browserViews.columnsThatFit(window));
+        window.setLocationRelativeTo(parent);
 
         // Open DB and load data
         try {
@@ -247,20 +266,40 @@ public class DeckManager extends JFrame {
         // Load card browser in the background so the dialog opens immediately
         loadBrowserCards();
 
-        getRootPane().registerKeyboardAction(
-                e -> dispose(),
+        registerKeyboardAction(
+                e -> window.dispose(),
                 KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0),
                 JComponent.WHEN_IN_FOCUSED_WINDOW);
 
-        addWindowListener(new WindowAdapter() {
-            @Override public void windowClosing(WindowEvent e) {
-                if (db != null) try { db.close(); } catch (SQLException ignored) {}
-            }
-            // Escape closes through dispose(), which skips windowClosing.
+        // The close button disposes the window as Escape does, so both end here.
+        window.addWindowListener(new WindowAdapter() {
             @Override public void windowClosed(WindowEvent e) {
+                if (db != null) try { db.close(); } catch (SQLException ignored) {}
                 binderView.shutdown();
             }
         });
+    }
+
+    /**
+     * The window {@code content} fills, disposed when closed: a modal dialog over {@code parent} on
+     * macOS, a window of its own everywhere else.
+     */
+    private static Window windowFor(JFrame parent, JPanel content) {
+        if (Platform.MAC) {
+            JDialog dialog = new JDialog(parent, TITLE, true);
+            dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+            dialog.setContentPane(content);
+            return dialog;
+        }
+        JFrame frame = new JFrame(TITLE);
+        frame.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+        frame.setContentPane(content);
+        return frame;
+    }
+
+    /** The window the Deck Manager is in, for the README screenshots. */
+    Window window() {
+        return window;
     }
 
     /** A named preconstructed deck definition loaded from the starter decks resource file. */

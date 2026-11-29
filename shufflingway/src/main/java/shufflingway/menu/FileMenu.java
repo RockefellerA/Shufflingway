@@ -38,10 +38,7 @@ public class FileMenu extends JMenu {
 
         JMenuItem deckManager = new JMenuItem("Deck Manager");
         add(deckManager);
-        deckManager.addActionListener((ActionEvent e) -> {
-            DeckManager dm = new DeckManager(owner);
-            dm.setVisible(true);
-        });
+        deckManager.addActionListener((ActionEvent e) -> DeckManager.open(owner));
 
         JMenuItem cardBrowser = new JMenuItem("Card Browser");
         add(cardBrowser);

@@ -28,6 +28,7 @@ import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.Toolkit;
+import java.awt.Window;
 import java.awt.desktop.QuitStrategy;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
@@ -2131,6 +2132,11 @@ public class MainWindow {
 		// Cmd+Q on macOS exits without closing the window, which would skip the save above.
 		if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.APP_QUIT_STRATEGY))
 			Desktop.getDesktop().setQuitStrategy(QuitStrategy.CLOSE_ALL_WINDOWS);
+		// On macOS a dialog can open beneath the Opening Hand or the Stack window, where a modal one
+		// cannot be reached; those two go out of the way while one is open.
+		if (Platform.MAC)
+			ModalStepAside.install(() -> Arrays.<Window>asList(openingHandPopup, summonStackWindow),
+					this::hideZoom);
 		// Field cards render at the resolution of the screen the window is on, again when it moves.
 		CardAnimation.setRenderScale(screenScale());
 		frame.addPropertyChangeListener("graphicsConfiguration", e -> {
@@ -2446,9 +2452,10 @@ public class MainWindow {
 		// The ► this used to spell out as &#9658; has no glyph on macOS, so the pointer is drawn
 		// rather than typed. Icon below the text reproduces the old <center>Next<br>►</center>.
 		nextPhaseButton = new JButton("Next");
-		nextPhaseButton.setFont(FontLoader.loadPixelFont(14));
-		nextPhaseButton.setIcon(new TriangleIcon(
-				TriangleIcon.Direction.RIGHT, UiScale.scale(9), UiScale.scale(11)));
+		nextPhaseButton.setFont(FontLoader.loadPixelFont(UiScale.macSize(14f, 16f)));
+		nextPhaseButton.setIcon(new TriangleIcon(TriangleIcon.Direction.RIGHT,
+				UiScale.scale(UiScale.macSize(9, 11)), UiScale.scale(UiScale.macSize(11, 13))));
+		macPhaseButtonWidth(nextPhaseButton);
 		nextPhaseButton.setHorizontalTextPosition(SwingConstants.CENTER);
 		nextPhaseButton.setVerticalTextPosition(SwingConstants.TOP);
 		nextPhaseButton.setIconTextGap(UiScale.scale(3));
@@ -2596,7 +2603,8 @@ public class MainWindow {
 
 		// Attack button (enabled only during P1's Attack Phase with a selection)
 		attackButton = new MatchNextHeightButton("Attack");
-		attackButton.setFont(FontLoader.loadPixelFont(12));
+		attackButton.setFont(FontLoader.loadPixelFont(UiScale.macSize(12f, 14f)));
+		macPhaseButtonWidth(attackButton);
 		attackButton.setEnabled(false);
 		attackButton.setFocusPainted(false);
 		attackButton.addActionListener(e -> {
@@ -2613,7 +2621,8 @@ public class MainWindow {
 
 		// Skip button — ends the attack phase without declaring another attacker
 		skipAttackButton = new MatchNextHeightButton("Skip");
-		skipAttackButton.setFont(FontLoader.loadPixelFont(12));
+		skipAttackButton.setFont(FontLoader.loadPixelFont(UiScale.macSize(12f, 14f)));
+		macPhaseButtonWidth(skipAttackButton);
 		skipAttackButton.setEnabled(false);
 		skipAttackButton.setFocusPainted(false);
 		skipAttackButton.addActionListener(e -> {
@@ -3665,7 +3674,7 @@ public class MainWindow {
 		JLabel instructions = new JLabel(
 				mulliganAvailable ? "Drag cards to reorder them." : " ",
 				SwingConstants.CENTER);
-		instructions.setFont(FontLoader.loadPixelFont(10));
+		instructions.setFont(FontLoader.loadPixelFont(UiScale.macSize(10f, 13f)));
 
 		// ── Buttons ──────────────────────────────────────────────────────────
 		JButton keepBtn = new JButton(mulliganAvailable ? "Keep Hand" : "Take Hand");
@@ -3763,7 +3772,7 @@ public class MainWindow {
 	 * option, or {@link JOptionPane#CLOSED_OPTION} if dismissed.
 	 */
 	int showEffectOptionDialog(String message, String title, Object[] options) {
-		JOptionPane pane = new JOptionPane(message, JOptionPane.PLAIN_MESSAGE,
+		JOptionPane pane = new JOptionPane(effectPromptMessage(message), JOptionPane.PLAIN_MESSAGE,
 				JOptionPane.DEFAULT_OPTION, null, options, options[0]);
 		JDialog dlg = pane.createDialog(frame, title);
 		positionAtFieldDivider(dlg);
@@ -3772,6 +3781,32 @@ public class MainWindow {
 		Object val = pane.getValue();
 		for (int i = 0; i < options.length; i++) if (options[i].equals(val)) return i;
 		return JOptionPane.CLOSED_OPTION;
+	}
+
+	/** How much larger an effect prompt's text is on macOS than the option pane's own font. */
+	private static final float MAC_PROMPT_SCALE = 1.25f;
+
+	/**
+	 * The CSS width an effect prompt's text wraps at on macOS. Swing's HTML draws a CSS pixel 1.3
+	 * screen pixels wide, so this is about 620 on screen: some 80 characters, where FlatLaf wraps
+	 * the plain text it is given everywhere else.
+	 */
+	private static final int MAC_PROMPT_WRAP_CSS_W = 480;
+
+	/**
+	 * An effect prompt's message as {@link #showEffectOptionDialog} shows it: the text itself,
+	 * except on macOS, where it is a label in a larger font. The option pane wraps only plain
+	 * text, so the label wraps a long ability itself.
+	 */
+	private static Object effectPromptMessage(String message) {
+		if (!Platform.MAC) return message;
+		Font base = UIManager.getFont("OptionPane.messageFont");
+		JLabel label = new JLabel(message);
+		if (base != null) label.setFont(base.deriveFont(base.getSize2D() * MAC_PROMPT_SCALE));
+		if (label.getPreferredSize().width > MAC_PROMPT_WRAP_CSS_W * 1.3)
+			label.setText("<html><div style='width: " + MAC_PROMPT_WRAP_CSS_W + "px'>"
+					+ escapeForHtmlLabel(message) + "</div></html>");
+		return label;
 	}
 
 	/** Centers {@code w} on the point where the two fields meet, falling back to screen center. */
@@ -14627,7 +14662,7 @@ public class MainWindow {
 		});
 
 		JLabel nameLabel = new JLabel(entry.source().name(), SwingConstants.CENTER);
-		nameLabel.setFont(FontLoader.loadPixelFont(10));
+		nameLabel.setFont(FontLoader.loadPixelFont(UiScale.macSize(10f, 13f)));
 		nameLabel.setForeground(Color.WHITE);
 		nameLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
 
@@ -14644,10 +14679,10 @@ public class MainWindow {
 		String stackEffectText = resolvingEffectText(entry);
 		if (stackEffectText != null && !stackEffectText.isBlank()) {
 			JLabel effectLabel = new JLabel("<html><div style='text-align:center;width:"
-					+ UiScale.scale(230) + "px'>"
+					+ UiScale.scale(UiScale.macSize(230, 280)) + "px'>"
 					+ escapeForHtmlLabel(capitalizeFirst(stackEffectText)) + "</div></html>",
 					SwingConstants.CENTER);
-			effectLabel.setFont(FontLoader.loadPixelFont(9));
+			effectLabel.setFont(FontLoader.loadPixelFont(UiScale.macSize(9f, 12f)));
 			effectLabel.setForeground(new Color(205, 195, 220));
 			effectLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
 			effectLabel.setBorder(BorderFactory.createEmptyBorder(3, 0, 0, 0));
@@ -23823,6 +23858,17 @@ public class MainWindow {
 	 * stack on two lines. Keeping Attack and Skip level with it gives the Attack button the height
 	 * a two-line label needs, and the row one height whatever the labels say.
 	 */
+	/** The phase-row buttons' minimum width on macOS; FlatLaf's own minimum is 72. */
+	private static final int MAC_PHASE_BUTTON_MIN_W = 84;
+
+	/**
+	 * On macOS, widens a phase-row button past FlatLaf's minimum, which sets the width of Next,
+	 * Attack and Skip whatever their labels say: a larger font alone would leave them as narrow.
+	 */
+	private static void macPhaseButtonWidth(JButton b) {
+		if (Platform.MAC) b.putClientProperty(FlatClientProperties.MINIMUM_WIDTH, MAC_PHASE_BUTTON_MIN_W);
+	}
+
 	private final class MatchNextHeightButton extends JButton {
 		MatchNextHeightButton(String text) { super(text); }
 

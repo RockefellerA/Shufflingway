@@ -151,7 +151,7 @@ public class RemoteLobbyDialog extends JDialog {
         createPasswordField.setToolTipText("Optional; leave blank for a lobby anyone can join");
         createRules = new FormatPicker(DeckFormat.STANDARD, false);
         debugBox   = new JCheckBox("Allow Debug");
-        createRules.addOption(debugBox);
+        if (AppSettings.isDebugEnabled()) createRules.addOption(debugBox);
         createBtn  = new JButton("Create Lobby");
         createBtn.addActionListener(e -> createLobby());
 
@@ -329,7 +329,8 @@ public class RemoteLobbyDialog extends JDialog {
         pendingLobbyName = name;
         pendingCreate = true;
         statusLabel.setText("Creating \"" + name + "\"…");
-        conn.send(RemoteLobbyExchange.createAction(name, password, createRules.banlist(), debugBox.isSelected(),
+        boolean debug = AppSettings.isDebugEnabled() && debugBox.isSelected();
+        conn.send(RemoteLobbyExchange.createAction(name, password, createRules.banlist(), debug,
                 createRules.format()));
         refreshControls();
     }

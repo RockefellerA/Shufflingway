@@ -40,9 +40,7 @@ public class RemovedFromPlayDialog {
         for (GameState.WarpEntry entry : warpZone) {
             JPanel wrapper = new JPanel(new BorderLayout(0, 4));
             JLabel lbl = makeRfpCardLabel(entry.card.imageUrl(), onZoom, onZoomHide);
-            JLabel info = new JLabel(entry.card.name() + "  [" + entry.counters + "]", SwingConstants.CENTER);
-            info.setFont(FontLoader.loadPixelFont(9));
-            info.setPreferredSize(new Dimension(CARD_W, 18));
+            JLabel info = CardGridPane.caption(entry.card.name() + "  [" + entry.counters + "]");
             wrapper.add(lbl,  BorderLayout.CENTER);
             wrapper.add(info, BorderLayout.SOUTH);
             cells.add(wrapper);
@@ -55,10 +53,7 @@ public class RemovedFromPlayDialog {
             // whatever it is handed, so the only safe thing to hand it is nothing.
             JLabel lbl = faceDown ? makeCardbackLabel(cardback)
                                   : makeRfpCardLabel(card.imageUrl(), onZoom, onZoomHide);
-            JLabel info = new JLabel(faceDown ? "???  [RFG]" : card.name() + "  [RFG]",
-                    SwingConstants.CENTER);
-            info.setFont(FontLoader.loadPixelFont(9));
-            info.setPreferredSize(new Dimension(CARD_W, 18));
+            JLabel info = CardGridPane.caption(faceDown ? "???  [RFG]" : card.name() + "  [RFG]");
             wrapper.add(lbl,  BorderLayout.CENTER);
             wrapper.add(info, BorderLayout.SOUTH);
             cells.add(wrapper);

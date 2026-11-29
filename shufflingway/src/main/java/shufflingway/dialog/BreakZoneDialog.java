@@ -129,9 +129,7 @@ public class BreakZoneDialog {
                 }
             }.execute();
 
-            JLabel nameLabel = new JLabel(cd.name(), SwingConstants.CENTER);
-            nameLabel.setFont(FontLoader.loadPixelFont(9));
-            nameLabel.setPreferredSize(new Dimension(CARD_W, 18));
+            JLabel nameLabel = CardGridPane.caption(cd.name());
 
             cardWrapper.add(lbl,       BorderLayout.CENTER);
             cardWrapper.add(nameLabel, BorderLayout.SOUTH);
@@ -214,9 +212,7 @@ public class BreakZoneDialog {
                 }
             }.execute();
 
-            JLabel nameLabel = new JLabel(cd.name(), SwingConstants.CENTER);
-            nameLabel.setFont(FontLoader.loadPixelFont(9));
-            nameLabel.setPreferredSize(new Dimension(CARD_W, 18));
+            JLabel nameLabel = CardGridPane.caption(cd.name());
 
             JPanel wrapper = new JPanel(new BorderLayout(0, 4));
             wrapper.add(lbl,       BorderLayout.CENTER);
