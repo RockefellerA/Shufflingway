@@ -2070,6 +2070,7 @@ public class MainWindow {
 				AppLogger.log("Uncaught exception in thread: " + thread.getName(), throwable));
 		Runtime.getRuntime().addShutdownHook(new Thread(ImageCache::shutdown));
 		SoundEffects.preload();
+		UpdateChecker.adoptStagedLoader();
 		EventQueue.invokeLater(new Runnable() {
 			public void run() {
 				try {

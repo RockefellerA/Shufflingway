@@ -4,6 +4,7 @@ import static java.nio.charset.StandardCharsets.ISO_8859_1;
 import static java.nio.file.StandardCopyOption.ATOMIC_MOVE;
 import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
 
+import java.awt.EventQueue;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -640,10 +641,10 @@ public final class UpdateChecker {
 
     /**
      * Runs the {@code Main-Class} of {@code jar} in a class loader of its own, whose parent is the
-     * platform loader, so none of this copy's classes leak into it. The thread's context loader is
-     * set to it first: Swing's event thread, JDBC's driver lookup and ImageIO's plugin scan read
-     * that. Returns {@code false}, with {@code jar} deleted, when it can't be loaded or its main
-     * throws.
+     * platform loader, so none of this copy's classes leak into it. This thread's context loader is
+     * set to it first, for the lookups that read it here; the staged copy's main carries it to the
+     * event thread with {@link #adoptStagedLoader}. Returns {@code false}, with {@code jar} deleted,
+     * when it can't be loaded or its main throws.
      */
     static boolean runJar(Path jar, String[] args) {
         Thread thread = Thread.currentThread();
@@ -683,6 +684,25 @@ public final class UpdateChecker {
             }
             return false;
         }
+    }
+
+    /**
+     * Call in {@code main} before the first window. In a staged copy, registers this copy's SQLite
+     * driver and gives the event thread this copy's class loader; in any other copy, does nothing.
+     * {@link #runJar} sets the staged loader on its own thread only. The event thread takes the
+     * context loader of whichever thread first made the event queue, and that thread can hold the
+     * installed copy's loader. DriverManager's driver scan then finds only the installed copy's
+     * driver, which it refuses to this copy's classes: "No suitable driver found".
+     */
+    public static void adoptStagedLoader() {
+        ClassLoader own = UpdateChecker.class.getClassLoader();
+        if (!STAGED_LOADER_NAME.equals(own.getName())) return;
+        try {
+            Class.forName("org.sqlite.JDBC", true, own);  // registers itself with DriverManager
+        } catch (ClassNotFoundException e) {
+            // Not in this jar: DriverManager's own scan is all there is.
+        }
+        EventQueue.invokeLater(() -> Thread.currentThread().setContextClassLoader(own));
     }
 
     /** Logs why a staged update couldn't start, if one couldn't. Call once the log is open. */

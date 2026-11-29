@@ -256,12 +256,13 @@ public class DeckManager extends JPanel {
             lbSerials = db.getLbSerials();
             loadDeckList();
         } catch (SQLException e) {
+            AppLogger.log("Error opening the deck database", e);
             JOptionPane.showMessageDialog(parent, "Error opening database:\n" + e.getMessage(),
                     "Database Error", JOptionPane.ERROR_MESSAGE);
         }
 
         // Load card browser in the background so the dialog opens immediately
-        loadBrowserCards();
+        if (db != null) loadBrowserCards();
 
         registerKeyboardAction(
                 e -> window.dispose(),

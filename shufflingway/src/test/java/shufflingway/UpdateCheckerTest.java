@@ -11,13 +11,16 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.EventQueue;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.lang.ProcessBuilder.Redirect;
+import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.sql.DriverManager;
 import java.nio.file.attribute.FileTime;
 import java.time.Duration;
 import java.time.Instant;
@@ -25,6 +28,7 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.jar.Attributes;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
@@ -34,8 +38,10 @@ import java.util.stream.Stream;
 
 import javax.tools.ToolProvider;
 
+import org.json.JSONObject;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.sqlite.JDBC;
 
 import shufflingway.UpdateChecker.InPlaceStatus;
 import shufflingway.UpdateChecker.InstallerKind;
@@ -317,6 +323,48 @@ class UpdateCheckerTest {
     }
 
     @Test
+    void aStagedCopyOpensItsDatabaseOnTheEventThreadWhicheverLoaderThatThreadHad(@TempDir Path root)
+            throws Exception {
+        // The event thread and DriverManager's driver scan both start out on this test's loader,
+        // standing in for the installed copy's.
+        AtomicReference<ClassLoader> eventLoader = new AtomicReference<>();
+        EventQueue.invokeAndWait(() -> eventLoader.set(Thread.currentThread().getContextClassLoader()));
+        DriverManager.getDrivers();
+        URLClassLoader staged = new URLClassLoader(UpdateChecker.STAGED_LOADER_NAME, new URL[] {
+                codeSource(UpdateChecker.class), codeSource(JDBC.class), codeSource(JSONObject.class) },
+                ClassLoader.getPlatformClassLoader());
+        try {
+            Class.forName(UpdateChecker.class.getName(), true, staged).getMethod("adoptStagedLoader").invoke(null);
+            Class<?> cardDb = Class.forName("scraper.CardDatabase", true, staged);
+            AtomicReference<Object> opened = new AtomicReference<>();
+            EventQueue.invokeAndWait(() -> {
+                try (AutoCloseable db = (AutoCloseable) cardDb.getConstructor(String.class)
+                        .newInstance(root.resolve("staged.db").toString())) {
+                    opened.set(Thread.currentThread().getContextClassLoader());
+                } catch (Exception e) {
+                    opened.set(e.getCause() != null ? e.getCause() : e);
+                }
+            });
+            assertTrue(opened.get() == staged, "opened on the first try, on the staged loader: " + opened.get());
+        } finally {
+            EventQueue.invokeAndWait(() -> Thread.currentThread().setContextClassLoader(eventLoader.get()));
+            staged.close();
+        }
+    }
+
+    @Test
+    void adoptStagedLoaderDoesNothingOutsideAStagedCopy() throws Exception {
+        AtomicReference<ClassLoader> before = new AtomicReference<>();
+        AtomicReference<ClassLoader> after = new AtomicReference<>();
+        EventQueue.invokeAndWait(() -> before.set(Thread.currentThread().getContextClassLoader()));
+
+        UpdateChecker.adoptStagedLoader();
+
+        EventQueue.invokeAndWait(() -> after.set(Thread.currentThread().getContextClassLoader()));
+        assertTrue(before.get() == after.get());
+    }
+
+    @Test
     void stagedStatusNeedsAnInstalledCopyAWritableFolderAndAJarForThisRuntime(@TempDir Path root)
             throws Exception {
         Path launcher = root.resolve("bin").resolve("shufflingway");
@@ -386,6 +434,11 @@ class UpdateCheckerTest {
     }
 
     /** Lays out a jpackage install under {@code root} and reads it back. */
+    /** The jar or classes folder {@code c} loads from, for a loader that has to find it again. */
+    private static URL codeSource(Class<?> c) {
+        return c.getProtectionDomain().getCodeSource().getLocation();
+    }
+
     private static Installation install(Path root) throws IOException {
         Path app = Files.createDirectories(root.resolve("app"));
         Files.writeString(app.resolve("Shufflingway.cfg"), CFG, ISO_8859_1);
