@@ -2132,6 +2132,9 @@ final class ActionResolverSearch {
      * back empty is the local "return <self> onto the field" reading tried - see
      * {@link ActionResolverPatterns#RETURN_SOURCE_ONTO_FIELD} for why that wording is read here
      * rather than added to the shared play-onto-field pattern.
+     *
+     * <p>After "When you do so" the payoff is a delayed auto ability of its own and goes on the
+     * Stack (rule 11.8.17); after "If you do so" it resolves as part of this effect.
      */
     static Consumer<GameContext> tryParseSearchNamedRfgThenIfDoSo(String text, CardData source) {
         Matcher m = SEARCH_NAMED_RFG_THEN_IF_DO_SO.matcher(text.trim());
@@ -2145,7 +2148,7 @@ final class ActionResolverSearch {
         if (payoff == null) payoff = tryParsePlaySourceFromBzAtEndOfTurn(effectText, source);
         if (payoff == null) return null;
 
-        final Consumer<GameContext> resolvedPayoff = payoff;
+        final Consumer<GameContext> resolvedPayoff = afterPaying(m.group("when") != null, source, effectText, 0, payoff);
         return ctx -> {
             ctx.logEntry("Effect: Search 1 Card Name " + searchName + " -> "
                     + (toBz ? "Break Zone" : "Removed From Game"));

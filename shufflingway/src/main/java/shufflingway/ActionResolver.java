@@ -3629,7 +3629,7 @@ public class ActionResolver {
         //
         // The rider is named beside it when the promotion's own branch applied one, so a printing
         // whose quoted clause is honoured says so and one whose clause was dropped reads as the
-        // bare promotion it resolves to. The three trigger-bearing branches name nothing extra —
+        // bare promotion it resolves to. The two trigger-bearing branches name nothing extra —
         // their rider is the reason they exist and is already covered by the parser name.
         if (site.equals("BecomeForwardUntilEot")) {
             Consumer<GameContext> rider = becomeForwardRiderGrant(effectText, source);
@@ -6533,6 +6533,10 @@ public class ActionResolver {
     private static Consumer<GameContext> tryParseWhenYouDoSoSequence(String text, CardData source, int xValue) {
         Matcher m = WHEN_YOU_DO_SO_SEQUENCE.matcher(text);
         if (!m.find()) return null;
+        // The granted clause's own sequence, not this text's: split there, 20-047H Jenova
+        // Dreamweaver's promotion was read as the price and the quoted payoff ("deal 7000 damage to
+        // all the Forwards opponent controls") ran as she was promoted, before she ever attacked.
+        if (insideGrantedClause(m.group("primary"))) return null;
         // A bare "Freeze it." payoff is the Choose family's wording, pointing back at the Forward
         // the primary clause chose — 3-030L Kuja's "choose 1 Forward. You may pay 《Ice》. If you do
         // so, Freeze it.". Claiming the sequence here would split that sentence and resolve the
@@ -6593,6 +6597,14 @@ public class ActionResolver {
         };
     }
 
+    /**
+     * Whether what follows {@code before} sits inside a clause the text grants in quotation marks:
+     * {@code before} leaves one open. A "When you do so" there belongs to the granted ability.
+     */
+    private static boolean insideGrantedClause(String before) {
+        return before.chars().filter(ch -> ch == '"').count() % 2 == 1;
+    }
+
     /** Whether {@code text} names "Card Name [the source's own name]". */
     private static boolean namesOwnCardName(String text, CardData source) {
         return Pattern.compile("(?i)\\bCard\\s+Name\\s+" + Pattern.quote(source.name()) + "(?![A-Za-z])")
@@ -6624,6 +6636,8 @@ public class ActionResolver {
         if (LEADING_REVEAL_ANY_FROM_HAND_GATED.matcher(text.trim()).find()) return true;
         Matcher m = WHEN_YOU_DO_SO_SEQUENCE.matcher(text.trim());
         if (!m.matches()) return false;
+        // A sequence inside a granted clause is that ability's, read when it resolves.
+        if (insideGrantedClause(m.group("primary"))) return false;
         if (parse(m.group("primary").trim(), source, xValue) != null) return false;
         // "If you control C, you may pay X. When you do so, Y" (27-035R's option): the condition
         // governs the payment and its payoff together, so X read alone is "If you control C, you
@@ -8474,21 +8488,9 @@ public class ActionResolver {
     private static Consumer<GameContext> tryParseBecomeForwardUntilEot(String text, CardData source) {
         if (source == null) return null;
 
-        Matcher mAtk = BECOME_FORWARD_AND_ATTACK_TRIGGER.matcher(text);
-        if (mAtk.find()) {
-            int power = Integer.parseInt(mAtk.group("power"));
-            String attackEffectText = mAtk.group("attackEffect").trim();
-            Consumer<GameContext> attackEffect = parse(attackEffectText, source);
-            if (attackEffect != null) {
-                return ctx -> {
-                    ctx.logEntry(source.name() + " becomes a Forward with " + power + " power until end of turn");
-                    ctx.makeMonsterTemporaryForward(source, power);
-                    ctx.logEntry(source.name() + " gains 'When attacks: " + attackEffectText + "'");
-                    ctx.addTempAttackTrigger(source, attackEffect);
-                };
-            }
-        }
-
+        // A "When [name] attacks, …" clause is not read here: the rider below grants it whole, so it
+        // fires as the card's own auto ability and goes on the Stack, choosing as it goes there
+        // (6-030C Militesi Coeurl, 6-008C Goblin, 16-098H Spectral Keeper).
         Matcher mBlk = BECOME_FORWARD_AND_BLOCK_TRIGGER.matcher(text);
         if (mBlk.find()) {
             int power = Integer.parseInt(mBlk.group("power"));
@@ -8529,7 +8531,7 @@ public class ActionResolver {
         if (!m.find()) return null;
         int power = Integer.parseInt(m.group("power"));
         boolean breakAtEot = AT_END_OF_TURN_BREAK_SOURCE.matcher(text).find();
-        // The quoted clause several of these hand over along with the body. Read last, so the three
+        // The quoted clause several of these hand over along with the body. Read last, so the two
         // trigger-bearing branches above keep the riders they already own; null when the printing
         // carries none, or carries one this engine cannot apply.
         Consumer<GameContext> rider = becomeForwardRiderGrant(text, source);
@@ -8565,9 +8567,8 @@ public class ActionResolver {
     }
 
     /**
-     * Whether one of {@code tryParseBecomeForwardUntilEot}'s three trigger-bearing branches already
-     * owns this text's quoted clause — the attack trigger, the block trigger, or the Break Zone
-     * action.
+     * Whether one of {@code tryParseBecomeForwardUntilEot}'s two trigger-bearing branches already
+     * owns this text's quoted clause — the block trigger or the Break Zone action.
      *
      * <p>Asked by the rider path so the two cannot both claim it. Those branches return before the
      * fallback is reached, so a rider grant here would be a second route to an effect one of them
@@ -8580,19 +8581,35 @@ public class ActionResolver {
      * differently.
      */
     private static boolean becomeForwardRiderOwnedByTriggerBranch(String text) {
-        return BECOME_FORWARD_AND_ATTACK_TRIGGER.matcher(text).find()
-            || BECOME_FORWARD_AND_BLOCK_TRIGGER.matcher(text).find()
+        return BECOME_FORWARD_AND_BLOCK_TRIGGER.matcher(text).find()
             || BECOME_FORWARD_AND_BZ_ACTION.matcher(text).find();
     }
 
-    /** The quoted clauses a become-a-Forward text hands its own source, in printed order. */
+    /**
+     * The quoted clauses a become-a-Forward text hands its own source, in printed order, each as it
+     * would print on its own: a clause quoted inside one is lifted into double quotation marks
+     * ({@link #unnestQuotes}).
+     */
     static List<String> becomeForwardRiderClauses(String text) {
         Matcher q = BECOME_FORWARD_AND_QUOTED_CLAUSE.matcher(text);
         if (!q.find()) return List.of();
         List<String> out = new ArrayList<>();
         Matcher c = QUOTED_CLAUSE.matcher(q.group("tail"));
-        while (c.find()) out.add(c.group(1).trim());
+        while (c.find()) out.add(unnestQuotes(c.group(1).trim()));
         return out;
+    }
+
+    /**
+     * {@code clause}, taken out of its quotation marks, with the clauses quoted inside it moved up
+     * from single to double quotation marks — how the clause prints when it is a card's own text.
+     *
+     * <p>The auto-ability reader keeps a double-quoted grant whole and splits at a "When" in single
+     * quotation marks: 16-079H Hades's granted "When Hades attacks, choose 1 Forward opponent
+     * controls. It gains 'When this Forward is dealt damage, break this Forward.' …" came apart into
+     * an attack trigger cut off at "It gains '" and a self-break granted to Hades himself.
+     */
+    static String unnestQuotes(String clause) {
+        return NESTED_QUOTED_CLAUSE.matcher(clause).replaceAll(r -> Matcher.quoteReplacement("\"" + r.group(1) + "\""));
     }
 
     /**
@@ -9103,14 +9120,44 @@ public class ActionResolver {
      * the effect before "When you do so", or the first declared option that chooses anything.
      * {@code null} when no declared option does. What a client replaying a cast, which receives
      * the targets rather than choosing them, reads to settle anything else chosen with them.
+     *
+     * <p>Also {@code null} when every "choose" in the effect is inside a clause it grants
+     * ({@link #choosesOnlyInGrantedClauses}): that choice is the granted ability's, made when it
+     * fires. Read as this one's, it was asked for as the ability was used, and with nothing to
+     * choose the whole ability was cancelled (rule 11.11.2) — 6-030C Militesi Coeurl never became a
+     * Forward on a board with no Forward on it.
      */
     static String targetTextAfterDeclaring(String effectText, List<String> declared, CardData source) {
-        if (declared == null) return beforeWhenYouDoSo(effectText);
+        if (declared == null)
+            return choosesOnlyInGrantedClauses(effectText) ? null : beforeWhenYouDoSo(effectText);
         for (String option : declared) {
             String own = beforeWhenYouDoSo(option);
             if (targetSpec(own, source) != null) return own;
         }
         return null;
+    }
+
+    /**
+     * {@code text} with every clause it grants in quotation marks emptied to {@code ""}: this
+     * ability's own words, without those of the abilities it hands a card. 6-030C Militesi Coeurl's
+     * "…becomes a Forward with 5000 power and "When Militesi Coeurl attacks, choose 1 Forward. Dull
+     * it."" chooses and dulls nothing itself; the granted trigger does, later.
+     *
+     * <p>A select menu is returned whole ({@link ActionResolverPatterns#SELECT_MENU_ANYWHERE}): its
+     * options are quoted too, and they are its own. No printing quotes a "choose" ahead of a
+     * "choose" of its own, so a text that has one outside the quotation marks reads the same either
+     * way to the {@code find()}-ing readers.
+     */
+    static String withoutGrantedClauses(String text) {
+        if (text == null || text.indexOf('"') < 0) return text;
+        if (SELECT_MENU_ANYWHERE.matcher(text).find()) return text;
+        return QUOTED_CLAUSE.matcher(text).replaceAll("\"\"");
+    }
+
+    /** Whether {@code text} chooses, but only inside a clause it grants ({@link #withoutGrantedClauses}). */
+    static boolean choosesOnlyInGrantedClauses(String text) {
+        return text != null && CHOOSE_WORD.matcher(text).find()
+                && !CHOOSE_WORD.matcher(withoutGrantedClauses(text)).find();
     }
 
     /**

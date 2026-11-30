@@ -3237,84 +3237,7 @@ class ComputerPlayer implements OpponentController {
 					|| ability.blockerForAttacker() != null) continue;
 			if (!mw.canActivateAbility(ability, isFrozen, state, playedTurn, card, false)) continue;
 			if (ActionResolver.parse(ability.effectText(), card) == null) continue;
-			// Readying and boosting pay off only at the moment they decide something: an attack, a
-			// block, a battle, a dodge. Swept up here, 17-138S Rosa activated herself, already active.
-			// The readying section and the combat tricks choose that moment instead.
-			if (readiesOrBoostsOnly(ability, card)) continue;
-			if (abilityHarmsChosenTarget(ability) && !p1HasAnyForward()) continue;
-			// Any other harm to what it chooses — a power loss, a break — with no P1 card to choose.
-			if (harmWouldOnlyHitP2(ability, card)) continue;
-			// Mirror of the above for the other side: an ability that can only choose a Forward P2
-			// controls does nothing while P2 has none, so paying its cost is pure waste.
-			if (ActionResolver.targetsOnlyOwnForwards(ability.effectText()) && !p2HasAnyForward()) continue;
-			// And the other direction: a pure buff with nothing of P2's own to land on — once the
-			// cost has taken the source off the field — would only make one of P1's bigger.
-			if (buffWouldOnlyHelpP1(ability, card)) continue;
-			// A shield against the opponent's own Summons/abilities (Krile (XIV) 6-071H) gains
-			// nothing when it resolves — it only pays off while their effect is already on the
-			// stack, and P2 passes priority rather than responding. Same reasoning as the
-			// self-bounce skip below.
-			if (ActionResolver.isOwnForwardProtectionEffect(ability.effectText())) continue;
-			// "Your opponent cannot search" (Mog (VI) 17-124H, paid by putting Mog into the Break
-			// Zone) buys nothing unless P1 has a search it could make this turn.
-			if (ActionResolver.isOpponentCannotSearchAbility(ability.effectText()) && !p1HasSearchOption()) continue;
-			// A "return Forward to hand" bounce paid by sacrificing your own card(s) to the Break
-			// Zone is only worth it when it removes an opponent's Forward. A self-only bounce
-			// ("Forward you control") is never a proactive gain — it's a defensive save best left for
-			// a reactive window — and an any-target bounce does nothing when P1 has no Forward to
-			// return. Skipping both stops plays like Sahagin Chief sacrificing itself to bounce the
-			// very Forward P2 just cast.
-			if (!ability.breakZoneCosts().isEmpty()
-					&& ActionResolver.isReturnForwardToHandEffect(ability.effectText())
-					&& (ActionResolver.isReturnOwnForwardToHandEffect(ability.effectText()) || !p1HasAnyForward()))
-				continue;
-			// Don't waste a once-per-turn become-Forward ability on a Monster played this turn:
-			// the resulting Forward can't attack yet, so hold it for blocking on P1's turn instead.
-			if (card.isMonster() && ability.oncePerTurn()
-					&& playedTurn == mw.gameState.getTurnNumber()
-					&& ActionResolver.isBecomeForwardUntilEotEffect(ability.effectText(), card))
-				continue;
-			// Don't spend hand cards on a "discard → self power boost until EOT" ability unless
-			// a P1 Forward already outclasses the source, making the boost potentially life-saving.
-			if (!ability.discardCosts().isEmpty()
-					&& ActionResolver.isTempSelfPowerBoostEffect(ability.effectText(), card)
-					&& !p1ThreatensCard(card))
-				continue;
-			// Reactive shields ("if [card] is dealt damage by Summons/abilities, damage becomes 0")
-			// are only useful on the opponent's turn; skip them here and let p2AutoPass handle them.
-			if (ActionResolver.isReactiveDamageShield(ability.effectText(), card)) continue;
-			// Dulling an opponent's Forward buys one thing: it cannot block. With no attacker of
-			// P2's own to walk past it, that is a cost paid for nothing — 1-113R Lightning was
-			// spending her once-per-turn dull on a Dadaluma with nothing behind it to attack.
-			// The dull-or-activate toggle survives the check when P2 has a dull Forward of its own,
-			// since the other half of the toggle is worth the cost on its own terms.
-			if (ActionResolver.isOffensiveDullEffect(ability.effectText())
-					&& !p2HasAnyAttacker()
-					&& !(ActionResolver.isDullOrActivateToggle(ability.effectText()) && p2HasDullForward()))
-				continue;
-			// Doublecast is only worth its cost when a chain can actually fire: a payable hand
-			// Summon with a strictly cheaper Summon alongside it (which would then cast free).
-			if (ActionResolver.isDoublecastFreeSummonsEffect(ability.effectText())
-					&& (mw.p2DoublecastFreeSummons || !p2CanStartAffordableDoublecastChain(card))) continue;
-			// "Discard 1 card: If Elem1..., if Elem2..." combat tricks (e.g. Firion) are reserved
-			// for chooseBlocker's combat-trick evaluation: activating one here would either waste
-			// a card outright (no matching-element card in hand) or grant a boost with no relevant
-			// combat to use it in (e.g. no Haste to attack with the turn it enters the field).
-			if (ActionResolver.discardConditionalElementBranches(ability.effectText()) != null) continue;
-			// A self-boost with nothing to show for it — a keyword the source already carries, or
-			// a boost no block on the board would turn.
-			if (p2ShouldHoldSelfBoost(ability, card)) continue;
-			// A card-for-damage trade that breaks nothing is worth holding for a later board.
-			if (p2ShouldHoldDamageAbility(ability)) continue;
-			// Activating an already-active source changes nothing, and can now loop forever.
-			if (p2ShouldHoldActivateSelf(ability, card, state)) continue;
-			// Bouncing the source to play a card from hand is a swap, worth only a dearer card.
-			if (p2ShouldHoldSelfBounceSwap(ability, card)) continue;
-			// Gogo's "Mimic" replays a special ability a Character used this turn — pointless (and a
-			// wasted S + Dull cost) when none other than Mimic itself has been used yet.
-			if (ActionResolver.isUseSpecialAbilityUsedThisTurnEffect(ability.effectText())
-					&& !hasMimicableSpecialAbility(ability))
-				continue;
+			if (p2HoldsAbility(ability, card, state, playedTurn)) continue;
 
 			List<Integer>        backupDullIndices = new ArrayList<>();
 			Map<Integer, String> backupElems       = new LinkedHashMap<>();
@@ -3348,6 +3271,99 @@ class ComputerPlayer implements OpponentController {
 			return true;
 		}
 		return false;
+	}
+
+	/**
+	 * Whether P2 leaves {@code ability} on {@code card} unused for now although it could pay for it,
+	 * because what it does buys nothing on the board as it stands. Asked by {@link #tryP2UseAbility}
+	 * once the ability is known to be usable and readable.
+	 *
+	 * <p>Judged on the ability's own words ({@link ActionResolver#withoutGrantedClauses}). A clause it
+	 * hands a card in quotation marks is that card's ability, which chooses and acts when it fires:
+	 * 6-030C Militesi Coeurl's "When Militesi Coeurl attacks, choose 1 Forward. Dull it." read as a
+	 * dull of this ability's own was held whenever P2 had no other attacker or P1 had no Forward —
+	 * the boards where a fresh 5000-power attacker is worth the most.
+	 */
+	boolean p2HoldsAbility(ActionAbility ability, CardData card, CardState state, int playedTurn) {
+		ActionAbility own = ability.withEffectText(ActionResolver.withoutGrantedClauses(ability.effectText()));
+		String text = own.effectText();
+		// Readying and boosting pay off only at the moment they decide something: an attack, a
+		// block, a battle, a dodge. Swept up here, 17-138S Rosa activated herself, already active.
+		// The readying section and the combat tricks choose that moment instead.
+		if (readiesOrBoostsOnly(own, card)) return true;
+		if (abilityHarmsChosenTarget(own) && !p1HasAnyForward()) return true;
+		// Any other harm to what it chooses — a power loss, a break — with no P1 card to choose.
+		if (harmWouldOnlyHitP2(own, card)) return true;
+		// Mirror of the above for the other side: an ability that can only choose a Forward P2
+		// controls does nothing while P2 has none, so paying its cost is pure waste.
+		if (ActionResolver.targetsOnlyOwnForwards(text) && !p2HasAnyForward()) return true;
+		// And the other direction: a pure buff with nothing of P2's own to land on — once the
+		// cost has taken the source off the field — would only make one of P1's bigger.
+		if (buffWouldOnlyHelpP1(own, card)) return true;
+		// A shield against the opponent's own Summons/abilities (Krile (XIV) 6-071H) gains
+		// nothing when it resolves — it only pays off while their effect is already on the
+		// stack, and P2 passes priority rather than responding. Same reasoning as the
+		// self-bounce skip below.
+		if (ActionResolver.isOwnForwardProtectionEffect(text)) return true;
+		// "Your opponent cannot search" (Mog (VI) 17-124H, paid by putting Mog into the Break
+		// Zone) buys nothing unless P1 has a search it could make this turn.
+		if (ActionResolver.isOpponentCannotSearchAbility(text) && !p1HasSearchOption()) return true;
+		// A "return Forward to hand" bounce paid by sacrificing your own card(s) to the Break
+		// Zone is only worth it when it removes an opponent's Forward. A self-only bounce
+		// ("Forward you control") is never a proactive gain — it's a defensive save best left for
+		// a reactive window — and an any-target bounce does nothing when P1 has no Forward to
+		// return. Skipping both stops plays like Sahagin Chief sacrificing itself to bounce the
+		// very Forward P2 just cast.
+		if (!own.breakZoneCosts().isEmpty()
+				&& ActionResolver.isReturnForwardToHandEffect(text)
+				&& (ActionResolver.isReturnOwnForwardToHandEffect(text) || !p1HasAnyForward()))
+			return true;
+		// Don't waste a once-per-turn become-Forward ability on a Monster played this turn:
+		// the resulting Forward can't attack yet, so hold it for blocking on P1's turn instead.
+		if (card.isMonster() && own.oncePerTurn()
+				&& playedTurn == mw.gameState.getTurnNumber()
+				&& ActionResolver.isBecomeForwardUntilEotEffect(text, card))
+			return true;
+		// Don't spend hand cards on a "discard → self power boost until EOT" ability unless
+		// a P1 Forward already outclasses the source, making the boost potentially life-saving.
+		if (!own.discardCosts().isEmpty()
+				&& ActionResolver.isTempSelfPowerBoostEffect(text, card)
+				&& !p1ThreatensCard(card))
+			return true;
+		// Reactive shields ("if [card] is dealt damage by Summons/abilities, damage becomes 0")
+		// are only useful on the opponent's turn; skip them here and let p2AutoPass handle them.
+		if (ActionResolver.isReactiveDamageShield(text, card)) return true;
+		// Dulling an opponent's Forward buys one thing: it cannot block. With no attacker of
+		// P2's own to walk past it, that is a cost paid for nothing — 1-113R Lightning was
+		// spending her once-per-turn dull on a Dadaluma with nothing behind it to attack.
+		// The dull-or-activate toggle survives the check when P2 has a dull Forward of its own,
+		// since the other half of the toggle is worth the cost on its own terms.
+		if (ActionResolver.isOffensiveDullEffect(text)
+				&& !p2HasAnyAttacker()
+				&& !(ActionResolver.isDullOrActivateToggle(text) && p2HasDullForward()))
+			return true;
+		// Doublecast is only worth its cost when a chain can actually fire: a payable hand
+		// Summon with a strictly cheaper Summon alongside it (which would then cast free).
+		if (ActionResolver.isDoublecastFreeSummonsEffect(text)
+				&& (mw.p2DoublecastFreeSummons || !p2CanStartAffordableDoublecastChain(card))) return true;
+		// "Discard 1 card: If Elem1..., if Elem2..." combat tricks (e.g. Firion) are reserved
+		// for chooseBlocker's combat-trick evaluation: activating one here would either waste
+		// a card outright (no matching-element card in hand) or grant a boost with no relevant
+		// combat to use it in (e.g. no Haste to attack with the turn it enters the field).
+		if (ActionResolver.discardConditionalElementBranches(text) != null) return true;
+		// A self-boost with nothing to show for it — a keyword the source already carries, or
+		// a boost no block on the board would turn.
+		if (p2ShouldHoldSelfBoost(own, card)) return true;
+		// A card-for-damage trade that breaks nothing is worth holding for a later board.
+		if (p2ShouldHoldDamageAbility(own)) return true;
+		// Activating an already-active source changes nothing, and can now loop forever.
+		if (p2ShouldHoldActivateSelf(own, card, state)) return true;
+		// Bouncing the source to play a card from hand is a swap, worth only a dearer card.
+		if (p2ShouldHoldSelfBounceSwap(own, card)) return true;
+		// Gogo's "Mimic" replays a special ability a Character used this turn — pointless (and a
+		// wasted S + Dull cost) when none other than Mimic itself has been used yet. Asked of the
+		// ability itself, which is what the special abilities used this turn are compared with.
+		return ActionResolver.isUseSpecialAbilityUsedThisTurnEffect(text) && !hasMimicableSpecialAbility(ability);
 	}
 
 	/**

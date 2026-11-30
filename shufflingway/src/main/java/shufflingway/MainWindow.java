@@ -22016,8 +22016,14 @@ public class MainWindow {
 	/**
 	 * Whether the P1 Character at slot code {@code code} should glow as an attacker choice: it may
 	 * attack, and it is either already chosen or could join the attackers chosen so far.
+	 *
+	 * <p>Nothing glows while a declared attack is resolving. Combat stays on Declare Attackers for
+	 * that whole priority round, so {@link #isAttackerSelectable} still passes the Characters left
+	 * behind, but {@link #toggleAttackSelection} turns their clicks away until
+	 * {@link #continueAttackPhase} opens the step again.
 	 */
 	private boolean isAttackCandidate(int code) {
+		if (p1AttackDeclarationInFlight() || p1IsHoldingCombatPriority()) return false;
 		if (!isAttackerSelectable(code)) return false;
 		return p1AttackSelection.contains(code) || attackSelectionRejection(code) == null;
 	}

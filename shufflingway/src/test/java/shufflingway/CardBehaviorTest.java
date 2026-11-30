@@ -79181,4 +79181,268 @@ public class CardBehaviorTest {
 		assertEquals(7000, mw.p1MonsterForwardPower(0));
 	}
 
+	// =========================================================================================
+	// 6-030C Militesi Coeurl: "《0》: Until the end of the turn, Militesi Coeurl also becomes a
+	// Forward with 5000 power and "When Militesi Coeurl attacks, choose 1 Forward. Dull it." You can
+	// only use this ability once per turn."
+	//
+	// The "choose" is the granted trigger's, made when the Coeurl attacks. Read as the ability's own,
+	// it was asked for as the ability was used, and with no Forward to choose the whole ability was
+	// cancelled (rule 11.11.2), so the Coeurl never became a Forward. The trigger itself ran where it
+	// fired instead of going on the Stack. (Board behaviour.)
+	// =========================================================================================
+
+	private static final String MILITESI_COEURL_6_030C = "《0》: Until the end of the turn, Militesi Coeurl also "
+			+ "becomes a Forward with 5000 power and \"When Militesi Coeurl attacks, choose 1 Forward. Dull it.\" "
+			+ "You can only use this ability once per turn.";
+
+	private static CardData militesiCoeurl() {
+		return dealt("Militesi Coeurl", "Ice", "Monster", 3, 0, "Lesser Coeurl", "TYPE-0", MILITESI_COEURL_6_030C);
+	}
+
+	/** Uses the Coeurl's ability for {@code isP1} as the board's button does: paid, then onto the Stack. */
+	private static void useCoeurl(MainWindow mw, CardData coeurl, boolean isP1) {
+		mw.autoAbilityTriggers.showActionAbilityPaymentDialog(coeurl.actionAbilities().get(0), coeurl, () -> {}, isP1);
+	}
+
+	// With no opponent seated, P2 passes on P1's entry at once, so P1's use resolves before the call
+	// returns. Its Stack-time choice is asked of chooseForStack directly.
+
+	@Test
+	void militesiCoeurlBecomesAForwardWithNoForwardOnTheBoard() {
+		CardData coeurl = militesiCoeurl();
+		MainWindow mw = monsterOnTurnOf(coeurl, true, GameState.Player.P1);
+
+		useCoeurl(mw, coeurl, true);
+		resolveStack(mw);
+
+		assertTrue(mw.isP1MonsterTemporarilyForward(0), "nothing to choose is no reason to cancel it");
+		assertEquals(5000, mw.p1MonsterForwardPower(0));
+	}
+
+	@Test
+	void militesiCoeurlChoosesNothingAsItIsUsed() {
+		CardData coeurl = militesiCoeurl();
+		MainWindow mw = monsterOnTurnOf(coeurl, true, GameState.Player.P1);
+		placeP2Forward(mw, makeForward("Theirs", "Fire", 3, 7000));
+
+		ActionResolver.StackChoices choices = ActionResolver.chooseForStack(
+				coeurl.actionAbilities().get(0).effectText(), coeurl, 0, mw.buildGameContext(true));
+		assertNull(choices.targets(), "the Forward is chosen by the granted trigger when the Coeurl attacks, not now");
+
+		useCoeurl(mw, coeurl, true);
+		resolveStack(mw);
+		assertEquals(CardState.ACTIVE, mw.p2ForwardStates.get(0), "nothing is dulled until it attacks");
+		assertTrue(mw.isP1MonsterTemporarilyForward(0));
+	}
+
+	@Test
+	void militesiCoeurlsAttackPutsItsDullOnTheStack() {
+		CardData coeurl = militesiCoeurl();
+		MainWindow mw = monsterOnTurnOf(coeurl, false, GameState.Player.P2);
+		placeP1Forward(mw, makeForward("Mine", "Fire", 3, 7000));
+		useCoeurl(mw, coeurl, false);
+		resolveStack(mw);
+		assertTrue(mw.isP2MonsterTemporarilyForward(0));
+		assertEquals(5000, mw.p2MonsterForwardPower(0));
+
+		mw.autoAbilityTriggers.triggerAutoAbilitiesForAttack(coeurl, false);
+		assertEquals(CardState.ACTIVE, mw.p1ForwardStates.get(0),
+				"an auto ability goes on the Stack, where it can be answered, rather than resolving as it fires");
+		StackEntry trigger = mw.gameState.peekStack();
+		assertNotNull(trigger);
+		assertSame(coeurl, trigger.source());
+		assertEquals("choose 1 Forward. Dull it.", trigger.autoAbility().effectText());
+
+		resolveStack(mw);
+		assertEquals(CardState.DULL, mw.p1ForwardStates.get(0), "the CPU dulls the opponent's Forward");
+	}
+
+	@Test
+	void militesiCoeurlIsAMonsterAgainOnceTheTurnEnds() {
+		CardData coeurl = militesiCoeurl();
+		MainWindow mw = monsterOnTurnOf(coeurl, true, GameState.Player.P1);
+		useCoeurl(mw, coeurl, true);
+		resolveStack(mw);
+		assertEquals(1, mw.effectiveAutoAbilities(coeurl).size(), "the Forward carries the granted trigger");
+
+		mw.fireEndOfTurnEffects(true);
+
+		assertFalse(mw.isP1MonsterTemporarilyForward(0), "until the end of the turn");
+		assertTrue(mw.effectiveAutoAbilities(coeurl).isEmpty(), "and the trigger goes with the body");
+	}
+
+	@Test
+	void militesiCoeurlsAbilityIsOncePerTurn() {
+		CardData coeurl = militesiCoeurl();
+		MainWindow mw = monsterOnTurnOf(coeurl, true, GameState.Player.P1);
+		ActionAbility ability = coeurl.actionAbilities().get(0);
+		assertTrue(ability.oncePerTurn());
+		assertTrue(mw.canActivateAbility(ability, false, CardState.ACTIVE, 0, coeurl, true));
+
+		useCoeurl(mw, coeurl, true);
+		resolveStack(mw);
+
+		assertFalse(mw.canActivateAbility(ability, false, CardState.ACTIVE, 0, coeurl, true));
+	}
+
+	@Test
+	void theCpuUsesMilitesiCoeurlWithNothingToDullAndNoOtherAttacker() {
+		CardData coeurl = militesiCoeurl();
+		MainWindow mw = monsterOnTurnOf(coeurl, false, GameState.Player.P2);
+		ComputerPlayer cpu = new ComputerPlayer(mw);
+		assertFalse(cpu.p2HoldsAbility(coeurl.actionAbilities().get(0), coeurl, CardState.ACTIVE, 0),
+				"the dull is the granted trigger's: an empty board is where a new attacker is worth most");
+
+		// The gate still holds a dull of the ability's own with no attacker to walk past it.
+		placeP1Forward(mw, makeForward("Blocker", "Fire", 3, 7000));
+		CardData dadaluma = makeTextCard("Dadaluma", "Earth", "Backup", 3, 0, null, "《Dull》: Choose 1 Forward. Dull it.");
+		assertTrue(cpu.p2HoldsAbility(dadaluma.actionAbilities().get(0), dadaluma, CardState.ACTIVE, 0));
+	}
+
+	@Test
+	void aChoiceInsideAGrantedClauseIsNotMadeAsTheAbilityGoesOnTheStack() {
+		CardData coeurl = militesiCoeurl();
+		String effect = coeurl.actionAbilities().get(0).effectText();
+		assertNull(ActionResolver.targetTextAfterDeclaring(effect, null, coeurl));
+
+		CardData blackMage = makeForward("Black Mage", "Fire", 2, 5000);
+		assertNull(ActionResolver.targetTextAfterDeclaring("Until the end of the turn, Black Mage gains +1000 power "
+				+ "and \"When Black Mage attacks, choose 1 Forward. Deal it 5000 damage.\"", null, blackMage),
+				"21-005C Black Mage's boost chooses nothing either");
+
+		// The opposite case: the ability chooses for itself and hands the grant to what it chose.
+		CardData ninja = makeForward("Ninja", "Wind", 2, 5000);
+		String outer = "Choose 1 Forward. It gains \"When this Forward attacks, choose 1 Forward. "
+				+ "Deal it 5000 damage.\" until the end of the turn.";
+		assertEquals(outer, ActionResolver.targetTextAfterDeclaring(outer, null, ninja));
+	}
+
+	// =========================================================================================
+	// Three more Monsters that become a Forward with a quoted trigger (board behaviour, P2 as the
+	// CPU so its picks and its "you may" answers run without a dialog):
+	//  - 20-047H Jenova Dreamweaver: the "When you do so" inside her grant was read as her own, so
+	//    her promotion was the price and "deal 7000 damage to all the Forwards opponent controls"
+	//    ran as she was promoted, every time, without a search.
+	//  - 18-089H Echidna: "When Echidna attacks or blocks" was read as a block trigger alone.
+	//  - 16-079H Hades: the single-quoted grant inside his came apart, cutting his attack trigger
+	//    off at "It gains '" and handing Hades himself "When this Forward is dealt damage, break
+	//    this Forward."
+	// =========================================================================================
+
+	private static final String JENOVA_DREAMWEAVER_20_047H = "《Wind》: Until the end of the turn, Jenova "
+			+ "Dreamweaver also becomes a Forward with 7000 power and \"When Jenova Dreamweaver attacks, you may "
+			+ "search for 1 Card Name Jenova Dreamweaver and remove it from the game. When you do so, deal 7000 "
+			+ "damage to all the Forwards opponent controls.\" You can only use this ability once per turn.";
+
+	private static final String ECHIDNA_18_089H = "Discard 1 Summon: Until the end of the turn, Echidna also "
+			+ "becomes a Forward with 8000 power and \"When Echidna attacks or blocks, draw 1 card.\" You can only "
+			+ "use this ability once per turn.";
+
+	private static final String HADES_16_079H = "Damage 3 -- 《0》: Until the end of the turn, Hades also becomes "
+			+ "a Forward with 7000 power and \"When Hades attacks, choose 1 Forward opponent controls. It gains "
+			+ "'When this Forward is dealt damage, break this Forward.' until the end of the turn.\" You can only "
+			+ "use this ability once per turn.";
+
+	private static CardData jenovaDreamweaver() {
+		return dealt("Jenova Dreamweaver", "Wind", "Monster", 2, 0, "Jenova", "VII", JENOVA_DREAMWEAVER_20_047H);
+	}
+
+	/** Resolves {@code monster}'s promotion for P2, as its paid-for ability does. */
+	private static void promoteForP2(MainWindow mw, CardData monster) {
+		ActionResolver.parse(monster.actionAbilities().get(0).effectText(), monster).accept(mw.buildGameContext(false));
+		resolveStack(mw);
+		assertTrue(mw.isP2MonsterTemporarilyForward(0));
+	}
+
+	/** P2's {@code monster} on P2's turn, and a 7000-power Forward of P1's for it to act on. */
+	private static MainWindow p2MonsterFacing7000(CardData monster) {
+		MainWindow mw = monsterOnTurnOf(monster, false, GameState.Player.P2);
+		placeP1Forward(mw, makeForward("Mine", "Fire", 3, 7000));
+		return mw;
+	}
+
+	@Test
+	void jenovaDreamweaverDealsNoDamageAsSheBecomesAForward() {
+		CardData jenova = jenovaDreamweaver();
+		MainWindow mw = p2MonsterFacing7000(jenova);
+		CardData copy = jenovaDreamweaver();
+		mw.gameState.getP2MainDeck().add(copy);
+
+		promoteForP2(mw, jenova);
+
+		assertEquals(7000, mw.p2MonsterForwardPower(0));
+		assertEquals(1, mw.p1ForwardCards.size(), "the damage waits for her attack");
+		assertEquals(0, mw.p1ForwardDamage.get(0));
+		assertTrue(mw.gameState.getP2MainDeck().contains(copy), "and so does the search");
+	}
+
+	@Test
+	void jenovaDreamweaversAttackRemovesACopyThenDamagesTheirForwards() {
+		CardData jenova = jenovaDreamweaver();
+		MainWindow mw = p2MonsterFacing7000(jenova);
+		CardData copy = jenovaDreamweaver();
+		mw.gameState.getP2MainDeck().add(copy);
+		promoteForP2(mw, jenova);
+
+		mw.autoAbilityTriggers.triggerAutoAbilitiesForAttack(jenova, false);
+		assertSame(jenova, mw.gameState.peekStack().source(), "the CPU takes the offer: there is a Forward to hit");
+		mw.resolveTopOfStack();
+
+		assertTrue(mw.gameState.getP2RemovedFromGame().stream().anyMatch(c -> c == copy), "the copy is removed");
+		assertEquals(1, mw.p1ForwardCards.size(), "\"When you do so\": the damage is its own entry on the Stack");
+		assertFalse(mw.gameState.getStack().isEmpty());
+
+		resolveStack(mw);
+		assertTrue(mw.p1ForwardCards.isEmpty(), "7000 damage breaks the 7000-power Forward");
+	}
+
+	@Test
+	void jenovaDreamweaverDamagesNothingWithNoCopyToFind() {
+		CardData jenova = jenovaDreamweaver();
+		MainWindow mw = p2MonsterFacing7000(jenova);
+		promoteForP2(mw, jenova);
+
+		mw.autoAbilityTriggers.triggerAutoAbilitiesForAttack(jenova, false);
+		resolveStack(mw);
+
+		assertEquals(1, mw.p1ForwardCards.size());
+		assertEquals(0, mw.p1ForwardDamage.get(0));
+	}
+
+	@Test
+	void echidnaDrawsWhenSheAttacksAndWhenSheBlocks() {
+		CardData echidna = dealt("Echidna", "Water", "Monster", 2, 0, "Echidna", "IV", ECHIDNA_18_089H);
+		MainWindow mw = monsterOnTurnOf(echidna, false, GameState.Player.P2);
+		for (int i = 0; i < 4; i++) mw.gameState.getP2MainDeck().add(makeForward("Deck" + i, "Water", 2, 5000));
+		promoteForP2(mw, echidna);
+		int hand = mw.gameState.getP2Hand().size();
+
+		mw.autoAbilityTriggers.triggerAutoAbilitiesForAttack(echidna, false);
+		resolveStack(mw);
+		assertEquals(hand + 1, mw.gameState.getP2Hand().size(), "the attack half");
+
+		mw.autoAbilityTriggers.triggerAutoAbilitiesForBlock(echidna, false);
+		resolveStack(mw);
+		assertEquals(hand + 2, mw.gameState.getP2Hand().size(), "and the block half");
+	}
+
+	@Test
+	void hadesHandsTheBreakToTheForwardHeChoosesAndKeepsNoneHimself() {
+		CardData hades = dealt("Hades", "Earth", "Monster", 2, 0, "Hades", "XIV", HADES_16_079H);
+		MainWindow mw = p2MonsterFacing7000(hades);
+		CardData mine = mw.p1ForwardCards.get(0);
+		promoteForP2(mw, hades);
+
+		List<AutoAbility> granted = mw.effectiveAutoAbilities(hades);
+		assertEquals(1, granted.size(), "one trigger, not the inner grant split off as a second: " + granted);
+		assertEquals("attacks", granted.get(0).trigger());
+
+		mw.autoAbilityTriggers.triggerAutoAbilitiesForAttack(hades, false);
+		resolveStack(mw);
+
+		assertTrue(mw.breakWhenDealtDamageSet.contains(mine), "the Forward he chose breaks when it is dealt damage");
+		assertFalse(mw.breakWhenDealtDamageSet.contains(hades));
+	}
+
 }

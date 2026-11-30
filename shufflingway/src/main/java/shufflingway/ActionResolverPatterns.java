@@ -222,6 +222,15 @@ final class ActionResolverPatterns {
     static final Pattern CHOOSE_WORD = Pattern.compile("(?i)\\bchoose\\b");
 
     /**
+     * A select menu anywhere in a text, behind a trigger or a condition as well as at its start
+     * ("When Golbez attacks, select 1 from the following."). Its options are printed in quotation
+     * marks and are this ability's own words, so {@code ActionResolver.withoutGrantedClauses} leaves
+     * such a text whole. Unanchored, unlike {@link #SELECT_FOLLOWING_ACTIONS}: it only has to tell a
+     * menu's quotation marks from a grant's.
+     */
+    static final Pattern SELECT_MENU_ANYWHERE = Pattern.compile("(?i)\\bselects?\\b[^.\"]*?\\bfollowing\\b");
+
+    /**
      * A "choose" sentence that names a second set of cards after the first — "choose 1 Forward
      * opponent controls and up to 1 Backup … in your Break Zone" (27-027L Kefka), "… and 1 Forward
      * you control". The selection made as an ability goes on the Stack reads only the first set.
@@ -3807,12 +3816,12 @@ final class ActionResolverPatterns {
      * <p>The search is mandatory but can still come up empty, which is what the "if you do so"
      * gates on: the deck may hold no copy of the named card. Group {@code effect} is handed back
      * to {@code parse()} rather than enumerated, so the payoff can be anything. Group {@code bz}
-     * is present when the found card goes to the Break Zone.
+     * is present when the found card goes to the Break Zone, and {@code when} for "When you do so".
      */
     static final Pattern SEARCH_NAMED_RFG_THEN_IF_DO_SO = Pattern.compile(
         "(?i)^search\\s+for\\s+1\\s+Card\\s+Name\\s+(?<name>.+?)\\s+and\\s+" +
         "(?:remove\\s+it\\s+from\\s+the\\s+game|(?<bz>put\\s+it\\s+into\\s+the\\s+Break\\s+Zone))\\.\\s+" +
-        "(?:If|When)\\s+you\\s+do\\s+so,\\s+(?<effect>.+)$",
+        "(?:(?<when>When)|If)\\s+you\\s+do\\s+so,\\s+(?<effect>.+)$",
         Pattern.DOTALL
     );
     /**
@@ -12236,21 +12245,20 @@ final class ActionResolverPatterns {
     /** One quoted clause inside a {@link #BECOME_FORWARD_AND_QUOTED_CLAUSE} run. */
     static final Pattern QUOTED_CLAUSE = Pattern.compile("\"([^\"]+)\"");
     /**
+     * A clause quoted inside a quoted clause, which prints in single quotation marks: 16-079H Hades
+     * grants "When Hades attacks, choose 1 Forward opponent controls. It gains 'When this Forward is
+     * dealt damage, break this Forward.' until the end of the turn." Opens after a space on a capital
+     * and closes before a space or the end, with no apostrophe inside, so a possessive ("owner's",
+     * "owners' hands") is never read as one. Group {@code body}.
+     */
+    static final Pattern NESTED_QUOTED_CLAUSE = Pattern.compile("(?<=\\s)'(?<body>[A-Z][^']*)'(?=\\s|$)");
+    /**
      * Extended form: "…becomes a Forward with N power and "Put [name] into the Break Zone: [effect]"."
      * Groups: {@code power}, {@code bzName}, {@code bzEffect}.
      */
     static final Pattern BECOME_FORWARD_AND_BZ_ACTION = Pattern.compile(
         "(?i)^Until\\s+the\\s+end\\s+of\\s+the\\s+turn,\\s+.+?\\s+also\\s+becomes?\\s+a\\s+Forward\\s+with\\s+(?<power>\\d+)\\s+power" +
         "\\s+and\\s+\"Put\\s+(?<bzName>.+?)\\s+into\\s+the\\s+Break\\s+Zone:\\s+(?<bzEffect>[^\"]+?)\"\\s*[.!]?",
-        Pattern.DOTALL
-    );
-    /**
-     * Extended form: "…becomes a Forward with N power and "When [name] attacks, [effect]"."
-     * Groups: {@code power}, {@code attackEffect}.
-     */
-    static final Pattern BECOME_FORWARD_AND_ATTACK_TRIGGER = Pattern.compile(
-        "(?i)^Until\\s+the\\s+end\\s+of\\s+the\\s+turn,\\s+.+?\\s+also\\s+becomes?\\s+a\\s+Forward\\s+with\\s+(?<power>\\d+)\\s+power" +
-        "\\s+and\\s+\"When\\s+[^\"]+?\\s+attacks?\\s*,\\s+(?<attackEffect>[^\"]+?)\"\\s*[.!]?",
         Pattern.DOTALL
     );
     /**
@@ -12261,11 +12269,15 @@ final class ActionResolverPatterns {
      * two halves are fired from different places, so a grant registered only as "blocks" never
      * reaches a Malboro that attacked and was blocked.
      *
+     * <p>The subject may not run through "attacks or": 18-089H Echidna's "When Echidna attacks or
+     * blocks" is a trigger of both events, and read here it lost its attack half. It is left to
+     * the rider, which grants it whole.
+     *
      * <p>Groups: {@code power}, {@code isblocked}, {@code blockEffect}.
      */
     static final Pattern BECOME_FORWARD_AND_BLOCK_TRIGGER = Pattern.compile(
         "(?i)^Until\\s+the\\s+end\\s+of\\s+the\\s+turn,\\s+.+?\\s+also\\s+becomes?\\s+a\\s+Forward\\s+with\\s+(?<power>\\d+)\\s+power" +
-        "\\s+and\\s+\"When\\s+[^\"]+?\\s+blocks?(?<isblocked>\\s+or\\s+is\\s+blocked)?\\s*,\\s+(?<blockEffect>[^\"]+?)\"\\s*[.!]?",
+        "\\s+and\\s+\"When\\s+(?:(?!\\battacks?\\s+or\\b)[^\"])+?\\s+blocks?(?<isblocked>\\s+or\\s+is\\s+blocked)?\\s*,\\s+(?<blockEffect>[^\"]+?)\"\\s*[.!]?",
         Pattern.DOTALL
     );
     /**
