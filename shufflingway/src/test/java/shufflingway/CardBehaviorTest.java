@@ -2327,6 +2327,8 @@ public class CardBehaviorTest {
         Consumer<GameContext> fn = ActionResolver.parse(POROM_CATEGORY_BRANCHES, null);
         assertNotNull(fn, "Porom's two-branch Category discard conditional should parse");
         GameContext ctx = mock(GameContext.class);
+        when(ctx.effectMadeProgress()).thenReturn(true);
+        when(ctx.lastDiscardedCard()).thenReturn(makeForward("Fodder", "Water", 1, 1000));
         when(ctx.lastDiscardedCardIsCategory("IV")).thenReturn(true);
         fn.accept(ctx);
         verify(ctx).drawCards(2);
@@ -2340,6 +2342,8 @@ public class CardBehaviorTest {
         Consumer<GameContext> fn = ActionResolver.parse(POROM_CATEGORY_BRANCHES, null);
         assertNotNull(fn);
         GameContext ctx = mock(GameContext.class);
+        when(ctx.effectMadeProgress()).thenReturn(true);
+        when(ctx.lastDiscardedCard()).thenReturn(makeForward("Fodder", "Water", 1, 1000));
         when(ctx.lastDiscardedCardIsCategory("IV")).thenReturn(false);
         fn.accept(ctx);
         verify(ctx).drawCards(1);
@@ -2351,6 +2355,38 @@ public class CardBehaviorTest {
     void poromDiscardCategoryBranchReportsItsName() {
         assertEquals("DiscardConditionalCategoryBranches",
                 ActionResolver.matchedPatternName(POROM_CATEGORY_BRANCHES, null));
+    }
+
+    // Playtest: P2 cast Porom with an empty hand, discarded nothing and still drew 1. With no card
+    // discarded there is no "discarded card" to be or not be Category IV, so neither branch runs.
+    @Test
+    void poromWithAnEmptyHandDrawsNothing() {
+        MainWindow mw = new MainWindow();
+        mw.gameState.getP2Hand().clear();
+        CardData top = makeForward("Top", "Water", 1, 1000);
+        stackP2Deck(mw, top);
+
+        ActionResolver.parse(POROM_CATEGORY_BRANCHES, makeForward("Porom", "Water", 2, 5000))
+                .accept(mw.buildGameContext(false));
+
+        assertTrue(mw.gameState.getP2Hand().isEmpty(), "nothing discarded, so nothing drawn");
+        assertTrue(mw.gameState.getP2MainDeck().contains(top));
+    }
+
+    @Test
+    void poromDiscardingANonCategoryIvCardDrawsOne() {
+        MainWindow mw = new MainWindow();
+        mw.gameState.getP2Hand().clear();
+        CardData fodder = makeForward("Fodder", "Water", 1, 1000);
+        mw.gameState.getIdentity().put(fodder, false);
+        mw.gameState.getP2Hand().add(fodder);
+        CardData top = makeForward("Top", "Water", 1, 1000);
+        stackP2Deck(mw, top);
+
+        ActionResolver.parse(POROM_CATEGORY_BRANCHES, makeForward("Porom", "Water", 2, 5000))
+                .accept(mw.buildGameContext(false));
+
+        assertEquals(List.of(top), mw.gameState.getP2Hand());
     }
 
     // The branches have to agree on the Category and disagree on the negation, or the parser is
@@ -68294,6 +68330,7 @@ public class CardBehaviorTest {
 		assertNotNull(fn);
 
 		GameContext iv = mock(GameContext.class);
+		when(iv.effectMadeProgress()).thenReturn(true);
 		when(iv.lastDiscardedCardIsCategory("IV")).thenReturn(true);
 		fn.accept(iv);
 		InOrder order = inOrder(iv);

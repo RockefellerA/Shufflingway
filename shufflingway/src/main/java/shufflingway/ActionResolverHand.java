@@ -540,8 +540,12 @@ final class ActionResolverHand {
         int count = Integer.parseInt(m.group("count"));
         return ctx -> {
             ctx.logEntry("Effect: Discard " + count + " card(s), then branch on Category " + cat);
+            ctx.resetEffectProgress();
             ctx.selfDiscard(count);
-            if (ctx.lastDiscardedCardIsCategory(cat)) {
+            // With no card discarded there is no "discarded card", so neither branch applies.
+            if (!ctx.effectMadeProgress() || ctx.lastDiscardedCard() == null) {
+                ctx.logEntry("Discard conditional: nothing discarded — neither branch applies");
+            } else if (ctx.lastDiscardedCardIsCategory(cat)) {
                 ctx.logEntry("Discard conditional: discarded a Category " + cat + " card");
                 onMatch.accept(ctx);
             } else {
@@ -683,8 +687,9 @@ final class ActionResolverHand {
         if (head == null || payoff == null) return null;
         String cat = m.group("cat").trim();
         return ctx -> {
+            ctx.resetEffectProgress();
             head.accept(ctx);
-            if (ctx.lastDiscardedCardIsCategory(cat)) {
+            if (ctx.effectMadeProgress() && ctx.lastDiscardedCardIsCategory(cat)) {
                 ctx.logEntry("Discard conditional: discarded a Category " + cat + " card");
                 payoff.accept(ctx);
             } else {
