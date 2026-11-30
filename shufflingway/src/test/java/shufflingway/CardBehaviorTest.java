@@ -41325,6 +41325,109 @@ public class CardBehaviorTest {
 	}
 
 	// =========================================================================================
+	// The CPU and Characters on their way from Warp (playtest: 26-038H Physalis came back from Warp,
+	// its trigger played the second Physalis from hand, and both went to the Break Zone as the first
+	// landed). A copy of a Character on P2's field or arriving from Warp is never played, cast or
+	// warped; it is the first card discarded for CP.
+	// =========================================================================================
+
+	/** 26-038H Physalis as printed. */
+	private static CardData physalis() {
+		return dealt("Physalis", "Ice", "Forward", 5, 8000, "Agito Cadet", "TYPE-0",
+				"Warp 1 -- 《Ice》《Ice》[[br]]When a Warp Counter is removed from Physalis, you may play 1 Forward "
+				+ "of cost 5 or less with Warp from your hand onto the field. This effect will trigger only if "
+				+ "Physalis is removed from the game.");
+	}
+
+	/** P2's turn, the CPU seated, with {@code warped} in P2's Warp Zone on its last counter and {@code hand} in hand. */
+	private static MainWindow cpuWithPhysalisReturning(CardData warped, CardData... hand) {
+		MainWindow mw = new MainWindow();
+		mw.opponent = new ComputerPlayer(mw);
+		mw.gameState.startFirstTurn(GameState.Player.P2);
+		while (mw.gameState.getCurrentPhase() != GameState.GamePhase.MAIN_1) mw.gameState.advancePhase();
+		mw.gameState.getIdentity().put(warped, false);
+		mw.gameState.addToP2WarpZone(warped, 1);
+		for (CardData c : hand) {
+			mw.gameState.getIdentity().put(c, false);
+			mw.gameState.getP2Hand().add(c);
+		}
+		return mw;
+	}
+
+	@Test
+	void physalisBackFromWarpPlaysAnotherWarpForwardRatherThanTheSecondPhysalis() {
+		CardData first = physalis(), second = physalis();
+		CardData rinoa = makeWarpForward("Rinoa", "Water", 3, 2, List.of("Water"));
+		MainWindow mw = cpuWithPhysalisReturning(first, second, rinoa);
+
+		mw.processWarpCounters(false);
+		resolveStack(mw);
+
+		assertTrue(mw.p2ForwardCards.stream().anyMatch(c -> c == first), "Physalis landed and stayed");
+		assertTrue(mw.p2ForwardCards.stream().anyMatch(c -> c == rinoa), "the play took Rinoa");
+		assertTrue(mw.gameState.getP2Hand().stream().anyMatch(c -> c == second));
+		assertTrue(mw.gameState.getP2BreakZone().isEmpty());
+	}
+
+	@Test
+	void physalisBackFromWarpPlaysNothingWhenTheSecondPhysalisIsAllThereIs() {
+		CardData first = physalis(), second = physalis();
+		MainWindow mw = cpuWithPhysalisReturning(first, second);
+
+		mw.processWarpCounters(false);
+		resolveStack(mw);
+
+		assertTrue(mw.p2ForwardCards.stream().anyMatch(c -> c == first), "Physalis landed and stayed");
+		assertTrue(mw.gameState.getP2Hand().stream().anyMatch(c -> c == second));
+		assertTrue(mw.gameState.getP2BreakZone().isEmpty());
+	}
+
+	@Test
+	void theCpuNeitherCastsNorWarpsACopyOfACardInItsWarpZone() {
+		CardData warped = makeWarpForward("Rinoa", "Water", 3, 2, List.of("Water"));
+		CardData copy = makeWarpForward("Rinoa", "Water", 3, 2, List.of("Water"));
+		MainWindow mw = cpuHoldingAWarpForward(copy);
+		mw.gameState.addToP2WarpZone(warped, 2);
+
+		assertFalse(new ComputerPlayer(mw).castFromHandIfAble());
+
+		assertTrue(mw.gameState.getP2Hand().contains(copy));
+		assertEquals(1, mw.gameState.getP2WarpZone().size());
+		assertTrue(mw.p2ForwardCards.isEmpty());
+	}
+
+	@Test
+	void theCpuDiscardsACopyOfAWarpedCardForCpBeforeACheaperCard() {
+		MainWindow mw = new MainWindow();
+		CardData warped = makeWarpForward("Rinoa", "Water", 3, 2, List.of("Water"));
+		mw.gameState.addToP2WarpZone(warped, 2);
+		CardData copy = makeWarpForward("Rinoa", "Water", 3, 2, List.of("Water"));
+		CardData cheap = makeForward("Drop", "Water", 1, 1000);
+		CardData target = makeForward("Target", "Water", 2, 5000);
+		for (CardData c : List.of(copy, cheap, target)) {
+			mw.gameState.getIdentity().put(c, false);
+			mw.gameState.getP2Hand().add(c);
+		}
+
+		assertTrue(new ComputerPlayer(mw).castFromHandIfAble());
+
+		assertTrue(mw.p2ForwardCards.stream().anyMatch(c -> c == target), "Target cast for the 2 CP of one discard");
+		assertTrue(mw.gameState.getP2BreakZone().stream().anyMatch(c -> c == copy), "paid with the dead Rinoa");
+		assertTrue(mw.gameState.getP2Hand().stream().anyMatch(c -> c == cheap), "not the cheaper Drop");
+	}
+
+	@Test
+	void p2sMonstersCountForTheUniquenessRule() {
+		MainWindow mw = new MainWindow();
+		CardData goblin = makeMonsterWithText("Goblin", "Fire", "");
+		mw.gameState.getIdentity().put(goblin, false);
+		mw.placeP2CardInMonsterZone(goblin);
+
+		assertTrue(mw.p2HasCharacterNameOnField("Goblin"));
+		assertTrue(mw.hasUniquenessClashOnField(makeForward("Goblin", "Fire", 2, 5000), false));
+	}
+
+	// =========================================================================================
 	// Black Mage 4-079C, "《Earth》《Dull》: Choose 1 Forward. It cannot become dull by your
 	// opponent's Summons or abilities this turn."  The choose half already parsed; the sentence
 	// after it did not, so the ability picked a Forward and then did nothing to it.  It is the

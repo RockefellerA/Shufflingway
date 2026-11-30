@@ -4726,11 +4726,12 @@ final class GameContextImpl implements GameContext {
 
 			/**
 			 * Whether playing {@code card} would put a second copy of a non-multicard on that
-			 * side — the same check {@link ComputerPlayer} makes before any ordinary play, so the
-			 * AI behaves the same way here as it does everywhere else.
+			 * side, now or when one arriving from Warp lands ({@link MainWindow#clashesOnFieldOrFromWarp})
+			 * — the same check {@link ComputerPlayer} makes before any ordinary play, so the AI
+			 * behaves the same way here as it does everywhere else.
 			 */
 			private boolean aiAvoidsDuplicate(boolean seatIsP1, CardData card) {
-				return !card.multicard() && mw.hasUniquenessClashOnField(card, seatIsP1);
+				return !card.multicard() && mw.clashesOnFieldOrFromWarp(card, seatIsP1);
 			}
 
 			/**
@@ -4918,18 +4919,26 @@ final class GameContextImpl implements GameContext {
 					if (playableFromHand(isP1, hand.get(i), inclForwards, inclBackups, inclMonsters, costVal, costCmp,
 							costVal2, jobFilter, cardNameFilter, categoryFilter, elementFilter, excludeName,
 							excludeElement, withTrait)) eligible.add(i);
-				return eligible.isEmpty() ? null : hand.get(dearestOf(hand, eligible));
+				int pick = aiPlayFromHand(hand, eligible,
+						c -> !c.multicard() && mw.clashesWithWarpArrival(c, isP1));
+				return pick < 0 ? null : hand.get(pick);
 			}
 
 			/**
 			 * The hand index among {@code eligible} the AI plays when a "play 1 … from your hand"
-			 * effect lets it pick: the dearest card, the first of them on a tie. The play costs
-			 * nothing, so the dearest is the most it saves — and an Onion Knight 1-181H just returned
-			 * to hand by its own ability is never picked over the 4-cost Onion Knight beside it.
+			 * effect lets it pick, or -1 to play none: the dearest card, the first of them on a tie,
+			 * leaving out one {@code clashes} names. The play costs nothing, so the dearest is the
+			 * most it saves — and an Onion Knight 1-181H just returned to hand by its own ability is
+			 * never picked over the 4-cost Onion Knight beside it. A clashing card is no play at all:
+			 * 26-038H Physalis's trigger resolves as Physalis comes back from Warp, and a second
+			 * Physalis played from hand then goes to the Break Zone with the first as it lands.
 			 */
-			private static int dearestOf(List<CardData> hand, List<Integer> eligible) {
-				int best = eligible.get(0);
-				for (int i : eligible) if (hand.get(i).cost() > hand.get(best).cost()) best = i;
+			private static int aiPlayFromHand(List<CardData> hand, List<Integer> eligible, Predicate<CardData> clashes) {
+				int best = -1;
+				for (int i : eligible) {
+					if (clashes.test(hand.get(i))) continue;
+					if (best < 0 || hand.get(i).cost() > hand.get(best).cost()) best = i;
+				}
 				return best;
 			}
 
@@ -5032,10 +5041,11 @@ final class GameContextImpl implements GameContext {
 					logEntry((forP1 ? "" : "[P2] ") + "No eligible cards in hand to play.");
 					return null;
 				}
-				// Cancelling the chooser is how "may" is declined. The AI plays the dearest eligible card.
+				// Cancelling the chooser is how "may" is declined. The AI plays the dearest eligible card
+				// that would not clash, and declines when every one would.
 				int handIdx = pickOneOwnHandCard(forP1, hand, eligible, "play onto the field",
 						candidates -> mw.showCardImageChooser(candidates, "Play a card onto the field", true, false),
-						() -> dearestOf(hand, eligible));
+						() -> aiPlayFromHand(hand, eligible, c -> aiAvoidsDuplicate(forP1, c)));
 				if (handIdx < 0) return null;
 				Point origin = mw.handCardOrigin(forP1, handIdx);
 				CardData card = hand.remove(handIdx);

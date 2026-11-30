@@ -970,6 +970,29 @@ class ComputerPlayer implements OpponentController {
 			|| mw.p2ForwardPlayedOnTurn.get(idx) != mw.gameState.getTurnNumber();
 	}
 
+	/**
+	 * Whether P2's {@code c} would meet one of its Characters under the uniqueness rule, on the field
+	 * or arriving from Warp ({@link MainWindow#clashesOnFieldOrFromWarp}), so casting, playing or
+	 * warping it in ends with both in the Break Zone.
+	 */
+	private boolean clashes(CardData c) {
+		return !c.multicard() && mw.clashesOnFieldOrFromWarp(c, false);
+	}
+
+	/**
+	 * The order P2 discards hand cards in to pay CP: a dead copy first — a Character {@link #clashes}
+	 * names, which could only enter to take a Character of P2's down with it, worth nothing to P2 but
+	 * its CP — then the cheapest.
+	 */
+	private Comparator<Integer> discardOrder(List<CardData> hand) {
+		return Comparator.comparing((Integer i) -> !deadCopy(hand.get(i))).thenComparingInt(i -> hand.get(i).cost());
+	}
+
+	/** Whether {@code c} is a Character {@link #clashes} names: one P2 could not bring in without losing it. */
+	private boolean deadCopy(CardData c) {
+		return (c.isForward() || c.isBackup() || c.isMonster()) && clashes(c);
+	}
+
 	int pickWorstHandCard(List<CardData> hand) { return MainWindow.pickWorstHandCard0(hand); }
 
 	/**
@@ -1022,7 +1045,7 @@ class ComputerPlayer implements OpponentController {
 			if (mw.p2SpentLbIndices.contains(i)) continue;
 			CardData card = lbDeck.get(i);
 			if (card.isSummon()) continue; // skip summons — no simple board placement
-			if (!card.multicard() && mw.hasUniquenessClashOnField(card, false)) continue;
+			if (clashes(card)) continue;
 			if (card.isLightOrDark() && p2HasLD) continue;
 			if (card.isBackup() && !mw.p2HasAvailableBackupSlot()) continue;
 			if (!mw.castRestrictionMet(card, false)) continue;
@@ -1137,7 +1160,7 @@ class ComputerPlayer implements OpponentController {
 			CardData c = hand.get(i);
 			if (c == heldCard) continue;
 			if (!c.isForward() && !c.isMonster()) continue;
-			if (!c.multicard() && mw.hasUniquenessClashOnField(c, false)) continue;
+			if (clashes(c)) continue;
 			if (c.isLightOrDark() && p2HasLD) continue;
 			if (!mw.castRestrictionMet(c, false)) continue;
 			fieldCands.add(i);
@@ -1172,7 +1195,7 @@ class ComputerPlayer implements OpponentController {
 			CardData c = hand.get(i);
 			if (c == heldCard) continue;
 			if (!c.isBackup() || !mw.p2HasAvailableBackupSlot()) continue;
-			if (!c.multicard() && mw.hasUniquenessClashOnField(c, false)) continue;
+			if (clashes(c)) continue;
 			if (c.isLightOrDark() && p2HasLD) continue;
 			if (!mw.castRestrictionMet(c, false)) continue;
 			backupCands.add(i);
@@ -1261,9 +1284,11 @@ class ComputerPlayer implements OpponentController {
 	 * P2's Warp cast of a hand card at an index {@code among} admits, or null when none can be warped.
 	 *
 	 * <p>Gated like the P1 hand menu's Warp item: the cast-timing restriction and the cast limit
-	 * (checked by the caller) apply, but the name-uniqueness and Light/Dark field rules do not — a
-	 * Warp cast puts the card in the Removed-From-Play zone rather than on the field, so those are
-	 * the business of the later turn when its counters run out and it enters.
+	 * (checked by the caller) apply, but the Light/Dark field rule does not — a Warp cast puts the
+	 * card in the Removed-From-Play zone rather than on the field, so that is the business of the
+	 * later turn when its counters run out and it enters. A copy of a Character on the field or
+	 * already on its way from Warp ({@link #clashes}) is not warped: it lands beside that one and
+	 * both go to the Break Zone. It pays for something else instead ({@link #discardOrder}).
 	 *
 	 * <p>Prefers the highest printed cost among the affordable ones. A Warp cost bears little
 	 * relation to the printed one, so printed cost stands in for what the card is worth once it
@@ -1275,6 +1300,7 @@ class ComputerPlayer implements OpponentController {
 		for (int i = 0; i < hand.size(); i++) {
 			CardData c = hand.get(i);
 			if (!c.hasWarp() || !among.test(i)) continue;
+			if (deadCopy(c)) continue;
 			if (mw.summonCastBlocked(c, false)) continue;
 			if (!mw.castRestrictionMet(c, false)) continue;
 			cands.add(i);
@@ -1361,7 +1387,7 @@ class ComputerPlayer implements OpponentController {
 			for (int i = 0; i < hand.size(); i++)
 				if (i != handIdx && !outDiscards.contains(i) && hand.get(i).containsElement(elem)
 						&& !isKept(kept, hand.get(i)) && CpPaymentUtils.canDiscardForCp(hand.get(i), ldGrants)) discardable.add(i);
-			discardable.sort((a, b) -> hand.get(a).cost() - hand.get(b).cost());
+			discardable.sort(discardOrder(hand));
 			for (int di : discardable) {
 				if (deficit <= 0) break;
 				outDiscards.add(di);
@@ -1377,9 +1403,14 @@ class ComputerPlayer implements OpponentController {
 			outBackupElems.put(bi, "");
 			generic--;
 		}
-		for (int i = 0; i < hand.size() && generic > 0; i++) {
+		List<Integer> genericDiscards = new ArrayList<>();
+		for (int i = 0; i < hand.size(); i++) {
 			if (i == handIdx || outDiscards.contains(i) || isKept(kept, hand.get(i))) continue;
-			if (!CpPaymentUtils.canDiscardForCp(hand.get(i), ldGrants)) continue;
+			if (CpPaymentUtils.canDiscardForCp(hand.get(i), ldGrants)) genericDiscards.add(i);
+		}
+		genericDiscards.sort(discardOrder(hand));
+		for (int i : genericDiscards) {
+			if (generic <= 0) break;
 			outDiscards.add(i);
 			generic -= 2;
 		}
@@ -1449,7 +1480,7 @@ class ComputerPlayer implements OpponentController {
 
 			// Respect uniqueness / Light-Dark / backup-slot legality so borrowed casts can't create field collisions.
 			boolean isChar = card.isForward() || card.isBackup() || card.isMonster();
-			if (isChar && !card.multicard() && mw.hasUniquenessClashOnField(card, false)) continue;
+			if (isChar && clashes(card)) continue;
 			if (isChar && mw.isP2LightDarkConflict(card)) continue;
 			if (card.isBackup() && !mw.p2HasAvailableBackupSlot()) continue;
 			if (mw.summonCastBlocked(card, false)) continue;
@@ -1504,7 +1535,7 @@ class ComputerPlayer implements OpponentController {
 		List<Integer> discardable = new ArrayList<>();
 		for (int i = 0; i < hand.size(); i++)
 			if (!isKept(kept, hand.get(i)) && CpPaymentUtils.canDiscardForCp(hand.get(i), ldGrants)) discardable.add(i);
-		discardable.sort((a, b) -> hand.get(a).cost() - hand.get(b).cost());
+		discardable.sort(discardOrder(hand));
 		for (int di : discardable) {
 			if (total >= cost) break;
 			outDiscards.add(di);
@@ -1680,7 +1711,7 @@ class ComputerPlayer implements OpponentController {
 			if (matches)             discardable.add(i);
 			else if (offElementPays) offColorDiscards.add(i);
 		}
-		discardable.sort((a, b) -> hand.get(a).cost() - hand.get(b).cost());
+		discardable.sort(discardOrder(hand));
 		for (int di : discardable) {
 			CardData dc = hand.get(di);
 			int ei = p2BestElementFor(dc::containsElement, elems, simCp);
@@ -1693,7 +1724,7 @@ class ComputerPlayer implements OpponentController {
 		// Phase 2b: off-color discards — their CP counts toward total but not per-element
 		// minimums (mirrors Phase 1b).  Assign to elems[0] so payP2CostViaBackupsAndDiscards
 		// deposits correctly; the spend phase drains and clears that bucket.
-		offColorDiscards.sort((a, b) -> hand.get(a).cost() - hand.get(b).cost());
+		offColorDiscards.sort(discardOrder(hand));
 		for (int di : offColorDiscards) {
 			if (p2CanAfford(reducedCost, elems, simCp, anyCp, needsEachElement)) break;
 			anyCp += 2;
@@ -2603,7 +2634,7 @@ class ComputerPlayer implements OpponentController {
 	/** Whether {@code card} may be cast from P2's hand now, on P1's turn — timing aside, which Back Attack settles. */
 	private boolean castableOnOpponentsTurn(CardData card) {
 		if (!card.castsAtSummonSpeed()) return false;
-		if (!card.multicard() && mw.hasUniquenessClashOnField(card, false)) return false;
+		if (clashes(card)) return false;
 		if (card.isLightOrDark() && mw.hasLightOrDarkOnField(false)) return false;
 		if (card.isBackup() && !mw.p2HasAvailableBackupSlot()) return false;
 		return mw.castRestrictionMet(card, false);
@@ -4452,7 +4483,7 @@ class ComputerPlayer implements OpponentController {
 			if (elems.length == 0 || genericCount > 0) { discardable.add(i); continue; }
 			for (String e : elems) if (c.containsElement(e)) { discardable.add(i); break; }
 		}
-		discardable.sort((a, b) -> hand.get(a).cost() - hand.get(b).cost());
+		discardable.sort(discardOrder(hand));
 		for (int di : discardable) {
 			if (p2CanAfford(totalCost, elems, simCp, anyCp, true)) return true;
 			// An all-generic cost (Onion Knight 1-181H's 《1》《Dull》) names no Element, so there is

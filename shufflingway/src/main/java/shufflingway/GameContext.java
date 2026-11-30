@@ -669,8 +669,11 @@ public interface GameContext {
 
     /**
      * The card the AI would take if {@link #playCharacterFromHand} played from this player's hand
-     * under the same filters — the dearest eligible card, the first of them on a tie — or
-     * {@code null} when none is eligible. Asked, not played.
+     * under the same filters — the dearest eligible card, the first of them on a tie, other than
+     * one that would clash with a Character arriving from Warp — or {@code null} when none is
+     * eligible. Asked, not played, and usually before a cost is paid: a clash on the field now is
+     * left to the play itself, since the cost may take the other copy off the field first (1-181H
+     * Onion Knight returning itself to play another).
      */
     CardData bestPlayableFromHand(boolean inclForwards, boolean inclBackups, boolean inclMonsters,
             int costVal, String costCmp, int costVal2,

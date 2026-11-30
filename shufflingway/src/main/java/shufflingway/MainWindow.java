@@ -13085,8 +13085,48 @@ public class MainWindow {
 	boolean p2HasCharacterNameOnField(String name) {
 		for (CardData c : p2ForwardCards)
 			if (name.equalsIgnoreCase(c.name())) return true;
+		for (CardData c : p2MonsterCards)
+			if (name.equalsIgnoreCase(c.name())) return true;
 		for (CardData c : p2BackupCards)
 			if (c != null && name.equalsIgnoreCase(c.name())) return true;
+		return false;
+	}
+
+	/**
+	 * The Characters on their way to {@code isP1}'s field from Warp: those still counting down in
+	 * the Warp Zone, and those whose last counter has come off, on the Stack to enter now. A
+	 * "when a Warp Counter is removed" trigger (26-038H Physalis) resolves above its card's own
+	 * entry, so while it does the card is in neither the Warp Zone nor on the field.
+	 */
+	List<CardData> warpArrivals(boolean isP1) {
+		List<CardData> out = new ArrayList<>();
+		for (GameState.WarpEntry e : isP1 ? gameState.getP1WarpZone() : gameState.getP2WarpZone()) out.add(e.card);
+		for (StackEntry e : gameState.getStack())
+			if (e.isWarpResolve() && e.isP1() == isP1) out.add(e.source());
+		return out;
+	}
+
+	/**
+	 * Whether {@code card} would meet another Character of {@code isP1}'s under the uniqueness rule,
+	 * one on the field now or arriving from Warp ({@link #warpArrivals}): played, cast or warped in,
+	 * it ends with both in the Break Zone. Multicards are the caller's to check.
+	 */
+	boolean clashesOnFieldOrFromWarp(CardData card, boolean isP1) {
+		return hasUniquenessClashOnField(card, isP1) || clashesWithWarpArrival(card, isP1);
+	}
+
+	/**
+	 * Whether {@code card} would meet one of {@code isP1}'s Characters arriving from Warp
+	 * ({@link #warpArrivals}) under the uniqueness rule. Unlike a clash on the field, which a cost
+	 * paid in between can clear (1-181H Onion Knight returning itself to play another), this one
+	 * stands until the arrival lands.
+	 */
+	boolean clashesWithWarpArrival(CardData card, boolean isP1) {
+		for (CardData arriving : warpArrivals(isP1)) {
+			if (arriving == card) continue;
+			if (gameFormat == DeckFormat.TITLE ? CardFilters.sameCardNumber(card, arriving)
+					: card.name().equalsIgnoreCase(arriving.name())) return true;
+		}
 		return false;
 	}
 
