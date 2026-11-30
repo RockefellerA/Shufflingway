@@ -41427,6 +41427,27 @@ public class CardBehaviorTest {
 		assertTrue(mw.hasUniquenessClashOnField(makeForward("Goblin", "Fire", 2, 5000), false));
 	}
 
+	@Test
+	void aPlayFromHandDoesNotOfferACopyOfACharacterAlreadyOnTheField() {
+		// 16-051L Cecil's "play 1 Character of cost 4 or less from your hand", a Kain on the field and a
+		// second in hand: 27-017R Luneth's FAQ has such a card "cannot be played" (it would only enter
+		// to take the first into the Break Zone with it), so there is nothing to play.
+		MainWindow mw = new MainWindow();
+		CardData kain = makeForward("Kain", "Wind", 4, 8000), second = makeForward("Kain", "Wind", 4, 8000);
+		mw.gameState.getIdentity().put(kain, true);
+		mw.placeCardInForwardZone(kain);
+		mw.gameState.getIdentity().put(second, true);
+		mw.gameState.getP1Hand().add(second);
+
+		ActionResolver.parse("Play 1 Character of cost 4 or less from your hand onto the field.",
+				makeForward("Cecil", "Dark", 5, 9000)).accept(mw.buildGameContext(true));
+
+		assertTrue(mw.p1ForwardCards.stream().anyMatch(c -> c == kain));
+		assertTrue(mw.gameState.getP1Hand().stream().anyMatch(c -> c == second));
+		assertTrue(mw.gameState.getP1BreakZone().isEmpty());
+		assertTrue(mw.gameLogText().contains("No eligible cards in hand to play."));
+	}
+
 	// =========================================================================================
 	// Black Mage 4-079C, "《Earth》《Dull》: Choose 1 Forward. It cannot become dull by your
 	// opponent's Summons or abilities this turn."  The choose half already parsed; the sentence

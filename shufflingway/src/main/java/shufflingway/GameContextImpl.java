@@ -4918,7 +4918,7 @@ final class GameContextImpl implements GameContext {
 				for (int i = 0; i < hand.size(); i++)
 					if (playableFromHand(isP1, hand.get(i), inclForwards, inclBackups, inclMonsters, costVal, costCmp,
 							costVal2, jobFilter, cardNameFilter, categoryFilter, elementFilter, excludeName,
-							excludeElement, withTrait)) eligible.add(i);
+							excludeElement, withTrait, false)) eligible.add(i);
 				int pick = aiPlayFromHand(hand, eligible,
 						c -> !c.multicard() && mw.clashesWithWarpArrival(c, isP1));
 				return pick < 0 ? null : hand.get(pick);
@@ -4946,11 +4946,18 @@ final class GameContextImpl implements GameContext {
 			 * Whether a play-from-hand under these filters may take {@code card} out of
 			 * {@code playerIsP1}'s hand — see {@link #playCharacterFromHandFor}. The player is named
 			 * because it need not be the resolving one ("your opponent may play …").
+			 *
+			 * <p>{@code asPlayed} asks it of the play itself, which may not put the card where it
+			 * cannot enter ({@link MainWindow#effectMayPlayOntoField}): beside a Character of its name
+			 * (27-017R Luneth's FAQ, "cannot be played"), as a second Light or Dark Character, or as a
+			 * Backup with no slot free. Without it the question is asked ahead of a cost that may
+			 * change that ({@link #bestPlayableFromHand}): 1-181H Onion Knight returns itself to hand
+			 * to play another, and the other is offered once the first has gone.
 			 */
 			private boolean playableFromHand(boolean playerIsP1, CardData card, boolean inclForwards, boolean inclBackups,
 					boolean inclMonsters, int costVal, String costCmp, int costVal2, String jobFilter,
 					String cardNameFilter, String categoryFilter, String elementFilter, String excludeName,
-					String excludeElement, String withTrait) {
+					String excludeElement, String withTrait, boolean asPlayed) {
 				if (card.isForward()  && !inclForwards) return false;
 				if (card.isBackup()   && !inclBackups)  return false;
 				if (card.isMonster()  && !inclMonsters) return false;
@@ -4968,7 +4975,7 @@ final class GameContextImpl implements GameContext {
 				if ("Warp".equalsIgnoreCase(withTrait) && !card.hasWarp()) return false;
 				// "You cannot play X from your hand due to Summons or abilities.", and the restrictions
 				// printed with "play" (Rursan Arbiter 21-040R, Red XIII 20-021R).
-				return mw.effectMayPlay(card, playerIsP1, true);
+				return asPlayed ? mw.effectMayPlayOntoField(card, playerIsP1, true) : mw.effectMayPlay(card, playerIsP1, true);
 			}
 
 			@Override public void eachPlayerMayPlayCharacterFromHand(boolean inclForwards,
@@ -5036,7 +5043,7 @@ final class GameContextImpl implements GameContext {
 				for (int i = 0; i < hand.size(); i++)
 					if (playableFromHand(forP1, hand.get(i), inclForwards, inclBackups, inclMonsters, costVal, costCmp,
 							costVal2, jobFilter, cardNameFilter, categoryFilter, elementFilter, excludeName,
-							excludeElement, withTrait)) eligible.add(i);
+							excludeElement, withTrait, true)) eligible.add(i);
 				if (eligible.isEmpty()) {
 					logEntry((forP1 ? "" : "[P2] ") + "No eligible cards in hand to play.");
 					return null;
