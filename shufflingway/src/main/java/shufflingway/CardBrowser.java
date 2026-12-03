@@ -15,7 +15,9 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.regex.Pattern;
@@ -53,6 +55,10 @@ public class CardBrowser extends JDialog {
         "Serial", "Name", "Type", "Element", "Cost", "Power",
         "Rarity", "Job", "Category 1", "Category 2", "Card Text"
     };
+    /** The search dropdown's one entry for both category columns — see {@link #rowFilter}. */
+    static final String CATEGORY_SEARCH = "Category";
+    private static final int CATEGORY_1 = 8;
+    private static final int CATEGORY_2 = 9;
 
     private static final Color LB_BG = new Color(50, 50, 50);
     private static final Color LB_FG = new Color(0xFF, 0xD7, 0x00);
@@ -178,22 +184,27 @@ public class CardBrowser extends JDialog {
         });
 
         // --- Search bar ---
-        String[] columnChoices = new String[COLUMNS.length + 1];
-        columnChoices[0] = "All Columns";
-        System.arraycopy(COLUMNS, 0, columnChoices, 1, COLUMNS.length);
+        // One "Category" entry in place of the two category columns: a card carries its categories
+        // in either column, so a search for one has to read both.
+        List<String> columnChoices = new ArrayList<>();
+        columnChoices.add("All Columns");
+        for (String column : COLUMNS) {
+            if (column.equals(COLUMNS[CATEGORY_2])) continue;
+            columnChoices.add(column.equals(COLUMNS[CATEGORY_1]) ? CATEGORY_SEARCH : column);
+        }
 
-        JComboBox<String> columnDropdown = new JComboBox<>(columnChoices);
+        JComboBox<String> columnDropdown = new JComboBox<>(columnChoices.toArray(String[]::new));
         JTextField searchField = new JTextField(20);
         JButton searchButton = new JButton("🔍"); // 🔍
         JButton clearButton  = new JButton("✕");
 
-        searchButton.addActionListener(e -> applyFilter(searchField.getText(), columnDropdown.getSelectedIndex()));
+        searchButton.addActionListener(e -> applyFilter(searchField.getText(), (String) columnDropdown.getSelectedItem()));
         clearButton.addActionListener(e -> {
             searchField.setText("");
             sorter.setRowFilter(null);
             updateCount();
         });
-        searchField.addActionListener(e -> applyFilter(searchField.getText(), columnDropdown.getSelectedIndex()));
+        searchField.addActionListener(e -> applyFilter(searchField.getText(), (String) columnDropdown.getSelectedItem()));
 
         // --- Update button + spinner ---
         JButton updateButton = new JButton("Update Cards");
@@ -323,24 +334,31 @@ public class CardBrowser extends JDialog {
         }.execute();
     }
 
-    private void applyFilter(String text, int columnDropdownIndex) {
-        if (text == null || text.isBlank()) {
-            sorter.setRowFilter(null);
-        } else {
-            String[] parts = text.trim().split("%", -1);
-            StringBuilder sb = new StringBuilder("(?i)(?s)");
-            for (int i = 0; i < parts.length; i++) {
-                if (i > 0) sb.append(".*");
-                sb.append(Pattern.quote(parts[i]));
-            }
-            String regex = sb.toString();
-            if (columnDropdownIndex == 0) {
-                sorter.setRowFilter(RowFilter.regexFilter(regex));
-            } else {
-                sorter.setRowFilter(RowFilter.regexFilter(regex, columnDropdownIndex - 1));
-            }
-        }
+    private void applyFilter(String text, String column) {
+        sorter.setRowFilter(rowFilter(text, column));
         updateCount();
+    }
+
+    /**
+     * The filter for a search of {@code text} in the dropdown entry {@code column}, or {@code null} for
+     * no filter. {@code %} in the text stands for any run of characters. A column matches anywhere in
+     * it, ignoring case, and "All Columns" any column. {@link #CATEGORY_SEARCH} instead matches a whole
+     * category in Category 1 or Category 2, so "VII" finds Category VII and not VIII, and "FFT" not
+     * FFTA ("FF%" finds both).
+     */
+    static RowFilter<Object, Object> rowFilter(String text, String column) {
+        if (text == null || text.isBlank()) return null;
+        String[] parts = text.trim().split("%", -1);
+        StringBuilder body = new StringBuilder();
+        for (int i = 0; i < parts.length; i++) {
+            if (i > 0) body.append(".*");
+            body.append(Pattern.quote(parts[i]));
+        }
+        if (CATEGORY_SEARCH.equals(column))
+            return RowFilter.regexFilter("(?i)(?s)^\\s*" + body + "\\s*$", CATEGORY_1, CATEGORY_2);
+        String regex = "(?i)(?s)" + body;
+        int index = List.of(COLUMNS).indexOf(column);
+        return index < 0 ? RowFilter.regexFilter(regex) : RowFilter.regexFilter(regex, index);
     }
 
     private void updateCount() {

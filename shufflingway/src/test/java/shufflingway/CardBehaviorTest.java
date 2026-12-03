@@ -52169,6 +52169,103 @@ public class CardBehaviorTest {
 
 
 	// =========================================================================================
+	// The CPU aims a dull at an active card and a lone freeze at a dull one
+	// (GameContext.setAiTargetStateHint, read off the text by ActionResolver.aiTargetStateOf).
+	//
+	// Playtested: the CPU's Yazoo 11-040C ("choose 1 Character opponent controls. Dull it.") chose an
+	// already-dull Cloud of Darkness beside an active Terra, and the dull did nothing. The pick was a
+	// shuffle among the opponent's cards with no regard to their state.
+	// =========================================================================================
+
+	private static final String YAZOO_11_040C_ETB = "choose 1 Character opponent controls. Dull it.";
+
+	/** P1's board from the playtest: a dull Cloud of Darkness in slot 0, an active Terra in slot 1. */
+	private static MainWindow dullCloudBesideActiveTerra() {
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, makeForward("Cloud of Darkness", "Ice", 4, 8000));
+		placeP1Forward(mw, makeForward("Terra", "Ice", 3, 6000));
+		mw.p1ForwardStates.set(0, CardState.DULL);
+		mw.p1ForwardStates.set(1, CardState.ACTIVE);
+		return mw;
+	}
+
+	@Test
+	void aDullOrAFreezeIsReadForTheStateItWants() {
+		assertEquals(CardState.ACTIVE, ActionResolver.aiTargetStateOf(YAZOO_11_040C_ETB));
+		assertEquals(CardState.ACTIVE, ActionResolver.aiTargetStateOf(
+				"choose 1 Character opponent controls. Dull it and Freeze it."),
+				"Yazoo's break trigger: the dull is the half a dull card would waste");
+		assertEquals(CardState.ACTIVE, ActionResolver.aiTargetStateOf("choose up to 2 Forwards. Dull them."));
+		assertEquals(CardState.DULL, ActionResolver.aiTargetStateOf(
+				"choose 1 Character opponent controls. Freeze it."), "Kadaj 11-027R");
+		assertNull(ActionResolver.aiTargetStateOf("choose 1 Forward. Deal it 5000 damage."));
+	}
+
+	@Test
+	void theCpusYazooDullsTheActiveTerraNotTheDullCloudOfDarkness() {
+		MainWindow mw = dullCloudBesideActiveTerra();
+		CardData yazoo = makeForward("Yazoo", "Ice", 2, 5000);
+		placeP2Forward(mw, yazoo);
+
+		// A blind pick lands on the dull Forward half the time, so ask often enough to catch one.
+		for (int i = 0; i < 20; i++) {
+			List<ForwardTarget> picked = ActionResolver.preSelectTargets(
+					YAZOO_11_040C_ETB, yazoo, 0, mw.buildGameContext(false));
+			assertEquals(1, picked.size());
+			assertEquals("Terra", mw.p1ForwardCards.get(picked.get(0).idx()).name(),
+					"dulling a card already dull does nothing");
+		}
+	}
+
+	@Test
+	void anActiveForwardIsDulledAheadOfAnActiveBackup() {
+		// A Character dull reaches Backups too; the Forward is the blocker or attacker it removes.
+		MainWindow mw = dullCloudBesideActiveTerra();
+		mw.p1BackupCards[0] = makeCostedTraitCard("Sage", "Ice", "Backup", 2, "");
+		mw.p1BackupStates[0] = CardState.ACTIVE;
+		CardData yazoo = makeForward("Yazoo", "Ice", 2, 5000);
+		placeP2Forward(mw, yazoo);
+
+		for (int i = 0; i < 20; i++) {
+			List<ForwardTarget> picked = ActionResolver.preSelectTargets(
+					YAZOO_11_040C_ETB, yazoo, 0, mw.buildGameContext(false));
+			assertEquals(1, picked.size());
+			assertEquals(ForwardTarget.CardZone.FORWARD, picked.get(0).zone());
+			assertEquals(1, picked.get(0).idx(), "the active Terra");
+		}
+	}
+
+	@Test
+	void aChooseTwoDullWithOneActiveCardStillMakesBothPicks() {
+		// Ordered, not narrowed: "choose 2" is not "up to 2", so the dull card is still the second pick.
+		MainWindow mw = dullCloudBesideActiveTerra();
+		CardData source = makeForward("Source", "Ice", 2, 5000);
+		placeP2Forward(mw, source);
+
+		List<ForwardTarget> picked = ActionResolver.preSelectTargets(
+				"choose 2 Forwards opponent controls. Dull them.", source, 0, mw.buildGameContext(false));
+
+		assertEquals(2, picked.size());
+		assertEquals(1, picked.get(0).idx(), "the active Terra first");
+	}
+
+	@Test
+	void theCpusLoneFreezeGoesOnTheDullForward() {
+		// Kadaj 11-027R: a freeze only costs a dull card its next activation.
+		MainWindow mw = dullCloudBesideActiveTerra();
+		CardData kadaj = makeForward("Kadaj", "Ice", 3, 7000);
+		placeP2Forward(mw, kadaj);
+
+		for (int i = 0; i < 20; i++) {
+			List<ForwardTarget> picked = ActionResolver.preSelectTargets(
+					"choose 1 Character opponent controls. Freeze it.", kadaj, 0, mw.buildGameContext(false));
+			assertEquals(1, picked.size());
+			assertEquals("Cloud of Darkness", mw.p1ForwardCards.get(picked.get(0).idx()).name());
+		}
+	}
+
+
+	// =========================================================================================
 	// Dancer 15-046C, Malboro 24-105R, Chocobo 25-045C and Maquis the Phantasm 17-115R: four
 	// abilities the resolver was not reading, for four different reasons.
 	//

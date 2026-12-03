@@ -1,6 +1,7 @@
 package shufflingway;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -118,6 +119,52 @@ class TriggerOrderTest {
 		int secondResolved = log.indexOf("Resolving \"" + ARRIVAL + "\"");
 		assertTrue(firstResolved >= 0 && secondResolved >= 0, log);
 		assertTrue(firstResolved < secondResolved, "and resolves before it\n" + log);
+	}
+
+	// =========================================================================================
+	// A "Damage N --" trigger below its threshold did not trigger, so it is not offered for
+	// ordering. Playtested on 17-088R Alisaie: her Damage 3 entry trigger was numbered in the
+	// dialog at 0 damage beside the one that fired, then quietly did nothing when its turn came.
+	// =========================================================================================
+
+	private static final String DAMAGE_GATED = "Damage Gated";
+
+	private static CardData damageGatedArrival() {
+		return card(DAMAGE_GATED, "Forward", "When " + DAMAGE_GATED + " enters the field, draw 1 card.[[br]]"
+				+ "Damage 3 -- When " + DAMAGE_GATED + " enters the field, draw 2 cards.");
+	}
+
+	@Test
+	void aDamageGatedTriggerBelowItsThresholdIsNotOfferedForOrdering() {
+		MainWindow mw = boardWithDecks();
+		List<String> offered = new ArrayList<>();
+		localOrder(mw, offered, DAMAGE_GATED);
+
+		mw.placeCardInForwardZone(damageGatedArrival());
+
+		String log = mw.gameLogText();
+		assertEquals(List.of(), offered, "one trigger fired, so there was nothing to order\n" + log);
+		assertEquals(1, pushes(log), log);
+		assertFalse(log.contains("draw 2 cards"), "the gated trigger never resolved\n" + log);
+	}
+
+	/** How many abilities {@code log} records going on the Stack. */
+	private static int pushes(String log) {
+		return log.split(" — pushed to stack", -1).length - 1;
+	}
+
+	@Test
+	void aDamageGatedTriggerAtItsThresholdIsOfferedBesideTheOther() {
+		MainWindow mw = boardWithDecks();
+		for (int i = 0; i < 3; i++) mw.gameState.getP1DamageZone().add(card("Damage " + i, "Forward", ""));
+		List<String> offered = new ArrayList<>();
+		localOrder(mw, offered, DAMAGE_GATED);
+
+		mw.placeCardInForwardZone(damageGatedArrival());
+
+		String log = mw.gameLogText();
+		assertEquals(List.of(DAMAGE_GATED, DAMAGE_GATED), offered, log);
+		assertEquals(2, pushes(log), log);
 	}
 
 	// =========================================================================================

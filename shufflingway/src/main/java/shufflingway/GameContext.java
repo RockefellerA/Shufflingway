@@ -2871,6 +2871,14 @@ public interface GameContext {
     void setAiOwnPick(AiOwnPick pick, CardData source);
 
     /**
+     * Tells this context the state an opponent's card should be in for the selection it is about to
+     * make to change it: {@link CardState#ACTIVE} for a dull (Yazoo 11-040C's "Dull it." does nothing
+     * to a card already dull), {@link CardState#DULL} for a lone freeze. {@code null} clears it.
+     * Advisory, and scoped to this context instance: no effect on a human's choice.
+     */
+    void setAiTargetStateHint(CardState preferred);
+
+    /**
      * Tells this context that the discard it is about to make pays for {@code effectText}, whose
      * payoff turns on the discarded card — 27-067C Pictomancer's "of the same cost as the discarded
      * card", 18-057C Kolka's "damage equal to the discarded Forward's power" — so an AI controller

@@ -12604,6 +12604,15 @@ final class ActionResolverPatterns {
     static final Pattern CHOOSE_FOLLOWUP_ACTIVATES_TARGET = Pattern.compile(
         "(?i)\\bchoose\\s[^.]*\\.\\s+activate\\s+(?:it|them)\\b");
     /**
+     * A "choose …" whose next sentence dulls the pick: "Dull it.", "Dull them.", "Dull it and Freeze
+     * it." (Yazoo 11-040C). See {@code ActionResolver.aiTargetStateOf}.
+     */
+    static final Pattern CHOOSE_FOLLOWUP_DULLS_TARGET = Pattern.compile(
+        "(?i)\\bchoose\\s[^.]*\\.\\s+(?:you\\s+may\\s+)?dull\\s+(?:it|them)\\b");
+    /** A "choose …" whose next sentence freezes the pick: "Freeze it." (Kadaj 11-027R). */
+    static final Pattern CHOOSE_FOLLOWUP_FREEZES_TARGET = Pattern.compile(
+        "(?i)\\bchoose\\s[^.]*\\.\\s+(?:you\\s+may\\s+)?freeze\\s+(?:it|them)\\b");
+    /**
      * An auto ability whose whole effect is a price its controller pays and nothing more, read end
      * to end with {@code matches()}: "choose 1 Character you control. Break it." (Delita 1-112R),
      * "… Remove it from the game." (Graff 25-116H), "… Return it to its owner's hand." (Tidus

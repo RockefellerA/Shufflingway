@@ -5833,6 +5833,19 @@ public class ActionResolver {
     }
 
     /**
+     * The state an opponent's card should be in for {@code effectText} to change it — see
+     * {@link GameContext#setAiTargetStateHint}. A dull ("Dull it.", "Dull it and Freeze it.") does
+     * nothing to a card already dull, so it wants an active one; a lone freeze only costs a dull card
+     * its next activation, so it wants a dull one. {@code null} when the effect does neither.
+     */
+    static CardState aiTargetStateOf(String effectText) {
+        if (effectText == null) return null;
+        if (CHOOSE_FOLLOWUP_DULLS_TARGET.matcher(effectText).find()) return CardState.ACTIVE;
+        if (CHOOSE_FOLLOWUP_FREEZES_TARGET.matcher(effectText).find()) return CardState.DULL;
+        return null;
+    }
+
+    /**
      * True when an auto ability's whole effect is a price its controller pays with nothing gained
      * ({@link #EFFECT_IS_ONLY_A_PRICE}): Delita 1-112R's "choose 1 Character you control. Break
      * it.", Dadaluma 11-011R's "Dadaluma deals you 1 point of damage." Triggering one again is a
@@ -5854,10 +5867,12 @@ public class ActionResolver {
             Consumer<GameContext> fn) {
         boolean benefits = chooseEffectBenefitsTarget(effectText);
         GameContext.AiOwnPick ownPick = aiOwnPickOf(effectText);
-        if (!benefits && ownPick == GameContext.AiOwnPick.NONE) return fn;
+        CardState wantedState = aiTargetStateOf(effectText);
+        if (!benefits && ownPick == GameContext.AiOwnPick.NONE && wantedState == null) return fn;
         return ctx -> {
             if (benefits) ctx.setAiPrefersOwnTargets(true);
             if (ownPick != GameContext.AiOwnPick.NONE) ctx.setAiOwnPick(ownPick, source);
+            if (wantedState != null) ctx.setAiTargetStateHint(wantedState);
             fn.accept(ctx);
         };
     }
@@ -8989,6 +9004,9 @@ public class ActionResolver {
         // And what happens to a pick of the AI's own, so the choice among its own cards is made
         // for that rather than at random — Graff 25-116H removing himself beside an ally.
         ctx.setAiOwnPick(aiOwnPickOf(effectText), source);
+        // And the state an opposing pick should be in for the effect to change it: Yazoo 11-040C's
+        // "Dull it." dulled an already-dull Forward beside an active one.
+        ctx.setAiTargetStateHint(aiTargetStateOf(effectText));
         // And whether the payoff reaches only a pick within a cost ceiling: 11-107C Izayoi's bounce
         // skips a Forward dearer than his Ninja count, so a pick over it wastes the ability.
         ctx.setAiCostCeiling(ActionResolverChoose.chosenCostCeiling(effectText, source, ctx));

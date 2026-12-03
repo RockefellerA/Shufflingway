@@ -117,6 +117,12 @@ final class GameContextImpl implements GameContext {
 	private AiOwnPick aiOwnPick       = AiOwnPick.NONE;
 	private CardData  aiOwnPickSource = null;
 	/**
+	 * The state an opponent's pick should be in for the selection about to be made to change it, or
+	 * {@code null} — see {@link GameContext#setAiTargetStateHint}. An instance field for the same
+	 * reason as {@link #aiDamageTargetHint}.
+	 */
+	private CardState aiTargetStateHint = null;
+	/**
 	 * The hand card the AI's next discard leads with, chosen for a payoff that turns on it — see
 	 * {@link GameContext#planAiDiscard}. Taken, and cleared, by the next {@link #worstHandCards}.
 	 */
@@ -2028,6 +2034,14 @@ final class GameContextImpl implements GameContext {
 				// the pick CPUOptional's break chance is judged on (26-031H Cid Raines' family).
 				boolean orderByCost = !orderByPower && aiOwnPick == AiOwnPick.SPEND
 						&& pool.stream().allMatch(t -> t.isP1() != isP1);
+				// A dull or a lone freeze aimed at the opponent goes where it changes something
+				// (aiTargetStateHint): "Dull it" at an active card, "Freeze it" at a dull one. Yazoo
+				// 11-040C dulled an already-dull Forward beside an active one. Among those, the
+				// opponent's Forwards first and the strongest of them, which is the blocker or attacker
+				// the effect takes out of play. Ordered rather than narrowed, so a "choose 2" with one
+				// card in the wanted state still makes both its picks.
+				boolean orderByState = !orderByPower && !orderByCost && aiTargetStateHint != null
+						&& pool.stream().allMatch(t -> t.isP1() != isP1);
 				List<ForwardTarget> copy = new ArrayList<>(pool);
 				java.util.Collections.shuffle(copy);
 				// Biggest of the breakable first — same cost, strictly more removed — so a
@@ -2038,6 +2052,13 @@ final class GameContextImpl implements GameContext {
 							(ForwardTarget t) -> fieldPowerAt(t)).reversed());
 				else if (orderByCost)
 					copy.sort(Comparator.comparingInt((ForwardTarget t) -> cardAtTarget(t).cost()).reversed());
+				else if (orderByState)
+					copy.sort(Comparator
+							.comparingInt((ForwardTarget t) -> mw.fieldSlotStateAt(t) == aiTargetStateHint ? 0 : 1)
+							.thenComparingInt(t -> t.zone() == ForwardTarget.CardZone.FORWARD ? 0 : 1)
+							.thenComparing(Comparator.comparingInt(
+									(ForwardTarget t) -> t.zone() == ForwardTarget.CardZone.FORWARD
+											? fieldPowerAt(t) : 0).reversed()));
 				List<ForwardTarget> picked = List.copyOf(copy.subList(0, Math.min(maxCount, copy.size())));
 				picked.forEach(t -> {
 					CardData c = switch (t.zone()) {
@@ -8234,6 +8255,7 @@ final class GameContextImpl implements GameContext {
 			@Override public void setAiPrefersOwnTargets(boolean preferOwn) { mw.aiPrefersOwnTargets = preferOwn; }
 			@Override public void setAiDamageTargetHint(int damage) { aiDamageTargetHint = Math.max(0, damage); }
 			@Override public void setAiCostCeiling(int ceiling) { aiCostCeiling = ceiling; }
+			@Override public void setAiTargetStateHint(CardState preferred) { aiTargetStateHint = preferred; }
 			@Override public void planAiDiscard(String effectText, CardData source) {
 				aiDiscardPick = mw.autoAbilityTriggers.discardPlan(effectText, source, isP1).pick();
 			}

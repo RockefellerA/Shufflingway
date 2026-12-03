@@ -5895,10 +5895,11 @@ final class AutoAbilityTriggers {
 	private void executeAutoAbility(AutoAbility fa, CardData source, boolean isP1, boolean paidExtraCost,
 			CardData triggerCard) {
 		if (mw.lostAbilitiesCards.contains(source)) return;
-		// Checked before batching as well as at dispatch: an arrival gate that fails did not trigger
+		// Checked before batching as well as at dispatch: an ability whose gate fails did not trigger
 		// at all, so it must not appear in the stack-ordering dialog beside the triggers that did
-		// (17-140S Golbez's discount drawback on a full-price cast).
-		if (arrivalGateFails(fa)) return;
+		// (17-140S Golbez's discount drawback on a full-price cast; 17-088R Alisaie's "Damage 3 --"
+		// entry trigger below 3 damage).
+		if (triggerGateFails(fa, source, isP1)) return;
 		// A conditional auto-ability whose condition fails as it triggers does not trigger (rule
 		// 11.8.13): 17-022H Umaro's discard with 5 or more Category VI Characters. A plain context,
 		// not buildGameContext, which resets per-ability flags a resolution in progress may hold.
@@ -5933,6 +5934,77 @@ final class AutoAbilityTriggers {
 		// "If you do so" — only fires when the card was cast under its own optional cost
 		// reduction. The discount is what buys this drawback, so a full-price cast skips it.
 		return fa.altCostOnly() && !mw.lastCardCastViaAltCost;
+	}
+
+	/**
+	 * Whether {@code fa} does not trigger at all on the event in progress, by the gates printed on it
+	 * rather than in its effect: a damage threshold, a turn restriction, a cast-payment, arrival or
+	 * zone condition, or a once-per-turn already spent. Pure reads, so both the batch's front door
+	 * ({@link #executeAutoAbility}) and the dispatch ({@link #executeAutoAbilityImpl}) ask it.
+	 */
+	private boolean triggerGateFails(AutoAbility fa, CardData source, boolean isP1) {
+		// "Damage N --": the controlling player must have at least N damage counters
+		if (fa.damageThreshold() > 0) {
+			int dmg = isP1 ? mw.gameState.getP1DamageZone().size() : mw.gameState.getP2DamageZone().size();
+			if (dmg < fa.damageThreshold()) return true;
+		}
+
+		// "only during your turn" — skip when the ability owner is not the active player. Read off the
+		// turn, as the mirror below is: a P2 ability used to never fire, and a P1 one fired on both turns.
+		if (fa.yourTurnOnly()
+				&& (mw.gameState.getCurrentPlayer() == GameState.Player.P1) != isP1) {
+			mw.logEntry("[AutoAbility] " + source.name() + " — only triggers during your turn");
+			return true;
+		}
+
+		// "During your opponent's turn, when …" — the mirror, and read off the turn rather than off
+		// the side: the events this gates (a Forward of yours being broken) happen on both players'
+		// turns, so the question is whose turn it is now, not who owns the ability.
+		if (fa.opponentTurnOnly()
+				&& (mw.gameState.getCurrentPlayer() == GameState.Player.P1) == isP1) {
+			mw.logEntry("[AutoAbility] " + source.name() + " — only triggers during your opponent's turn");
+			return true;
+		}
+
+		// cast payment element condition: "if the cost to cast X was paid with CP of N or more different Elements"
+		if (fa.castPaymentMinElements() > 0 && mw.lastCastPaymentDistinctElements < fa.castPaymentMinElements()) {
+			mw.logEntry("[AutoAbility] " + source.name() + " — cast payment condition not met ("
+					+ mw.lastCastPaymentDistinctElements + " distinct element(s), needed "
+					+ fa.castPaymentMinElements() + ")");
+			return true;
+		}
+
+		if (arrivalGateFails(fa)) return true;
+
+		// "only if [card] is removed from the game" — skip if that card is not in the RFP zone
+		if (!fa.rfpConditionCard().isEmpty()) {
+			String cond = fa.rfpConditionCard();
+			List<GameState.WarpEntry> warpZone = isP1
+					? mw.gameState.getP1WarpZone() : mw.gameState.getP2WarpZone();
+			List<CardData> permRfp = isP1
+					? mw.gameState.getP1PermanentRfp() : mw.gameState.getP2PermanentRfp();
+			boolean inRfp = warpZone.stream().anyMatch(e -> e.card.name().equalsIgnoreCase(cond))
+					|| permRfp.stream().anyMatch(c -> c.name().equalsIgnoreCase(cond));
+			if (!inRfp) return true;
+		}
+
+		// "only if [card] is in the Break Zone" — skip if that card is not in the owner's Break Zone
+		// (with an optional Job requirement: "a Card Name X with Job Y in your Break Zone")
+		if (!fa.bzConditionCard().isEmpty()) {
+			String cond    = fa.bzConditionCard();
+			String condJob = fa.bzConditionJob().isEmpty() ? null : fa.bzConditionJob();
+			List<CardData> bz = isP1 ? mw.gameState.getP1BreakZone() : mw.gameState.getP2BreakZone();
+			if (bz.stream().noneMatch(c -> CardFilters.meetsCardNameFilter(c, cond)
+					&& CardFilters.meetsJobFilter(c, condJob))) return true;
+		}
+
+		// "only once per turn" — skip if already fired this turn
+		if (fa.oncePerTurn() && mw.usedOncePerTurnAbilities
+				.getOrDefault(source, Set.of()).contains(fa.effectText())) {
+			mw.logEntry("[AutoAbility] " + source.name() + " — already used this turn, skipping");
+			return true;
+		}
+		return false;
 	}
 
 	/**
@@ -6146,67 +6218,7 @@ final class AutoAbilityTriggers {
 	private void executeAutoAbilityImpl(AutoAbility fa, CardData source, boolean isP1, boolean paidExtraCost) {
 		int insertAt = batchInsertDepth;
 		batchInsertDepth = -1;
-		// Damage threshold: skip if the controlling player doesn't have enough damage counters
-		if (fa.damageThreshold() > 0) {
-			int dmg = isP1 ? mw.gameState.getP1DamageZone().size() : mw.gameState.getP2DamageZone().size();
-			if (dmg < fa.damageThreshold()) return;
-		}
-
-		// "only during your turn" — skip when the ability owner is not the active player. Read off the
-		// turn, as the mirror below is: a P2 ability used to never fire, and a P1 one fired on both turns.
-		if (fa.yourTurnOnly()
-				&& (mw.gameState.getCurrentPlayer() == GameState.Player.P1) != isP1) {
-			mw.logEntry("[AutoAbility] " + source.name() + " — only triggers during your turn");
-			return;
-		}
-
-		// "During your opponent's turn, when …" — the mirror, and read off the turn rather than off
-		// the side: the events this gates (a Forward of yours being broken) happen on both players'
-		// turns, so the question is whose turn it is now, not who owns the ability.
-		if (fa.opponentTurnOnly()
-				&& (mw.gameState.getCurrentPlayer() == GameState.Player.P1) == isP1) {
-			mw.logEntry("[AutoAbility] " + source.name() + " — only triggers during your opponent's turn");
-			return;
-		}
-
-		// cast payment element condition: "if the cost to cast X was paid with CP of N or more different Elements"
-		if (fa.castPaymentMinElements() > 0 && mw.lastCastPaymentDistinctElements < fa.castPaymentMinElements()) {
-			mw.logEntry("[AutoAbility] " + source.name() + " — cast payment condition not met ("
-					+ mw.lastCastPaymentDistinctElements + " distinct element(s), needed "
-					+ fa.castPaymentMinElements() + ")");
-			return;
-		}
-
-		if (arrivalGateFails(fa)) return;
-
-		// "only if [card] is removed from the game" — skip if that card is not in the RFP zone
-		if (!fa.rfpConditionCard().isEmpty()) {
-			String cond = fa.rfpConditionCard();
-			List<GameState.WarpEntry> warpZone = isP1
-					? mw.gameState.getP1WarpZone() : mw.gameState.getP2WarpZone();
-			List<CardData> permRfp = isP1
-					? mw.gameState.getP1PermanentRfp() : mw.gameState.getP2PermanentRfp();
-			boolean inRfp = warpZone.stream().anyMatch(e -> e.card.name().equalsIgnoreCase(cond))
-					|| permRfp.stream().anyMatch(c -> c.name().equalsIgnoreCase(cond));
-			if (!inRfp) return;
-		}
-
-		// "only if [card] is in the Break Zone" — skip if that card is not in the owner's Break Zone
-		// (with an optional Job requirement: "a Card Name X with Job Y in your Break Zone")
-		if (!fa.bzConditionCard().isEmpty()) {
-			String cond    = fa.bzConditionCard();
-			String condJob = fa.bzConditionJob().isEmpty() ? null : fa.bzConditionJob();
-			List<CardData> bz = isP1 ? mw.gameState.getP1BreakZone() : mw.gameState.getP2BreakZone();
-			if (bz.stream().noneMatch(c -> CardFilters.meetsCardNameFilter(c, cond)
-					&& CardFilters.meetsJobFilter(c, condJob))) return;
-		}
-
-		// "only once per turn" — skip if already fired this turn
-		if (fa.oncePerTurn() && mw.usedOncePerTurnAbilities
-				.getOrDefault(source, Set.of()).contains(fa.effectText())) {
-			mw.logEntry("[AutoAbility] " + source.name() + " — already used this turn, skipping");
-			return;
-		}
+		if (triggerGateFails(fa, source, isP1)) return;
 
 		// opponentMay effects run from the opponent's context
 		boolean effectIsP1 = fa.opponentMay() ? !isP1 : isP1;

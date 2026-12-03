@@ -108,6 +108,10 @@ public class DeckManager extends JPanel {
     private static final String[] DECK_COLUMNS = {
         "Qty", "Serial", "Name", "Type", "Element", "Cost", "Power", "Job", "Category 1", "Category 2"
     };
+    /** The search dropdown's one entry for both category columns — see {@link #browserRowFilter}. */
+    static final String CATEGORY_SEARCH = "Category";
+    private static final int BROWSER_CATEGORY_1 = 8;
+    private static final int BROWSER_CATEGORY_2 = 9;
     private static final int MAX_DECK_SIZE    = 50;
     private static final int MAX_LB_DECK_SIZE = 8;
     private static final int MAX_COPIES       = 3;
@@ -466,16 +470,21 @@ public class DeckManager extends JPanel {
         previewSelectionOnClick(cardTable, this::browserSelectedSerial);
 
         // Search controls
-        String[] columnChoices = new String[BROWSER_COLUMNS.length + 1];
-        columnChoices[0] = "All Columns";
-        System.arraycopy(BROWSER_COLUMNS, 0, columnChoices, 1, BROWSER_COLUMNS.length);
+        // One "Category" entry in place of the two category columns: a card carries its categories
+        // in either column, so a search for one has to read both.
+        List<String> columnChoices = new ArrayList<>();
+        columnChoices.add("All Columns");
+        for (String column : BROWSER_COLUMNS) {
+            if (column.equals(BROWSER_COLUMNS[BROWSER_CATEGORY_2])) continue;
+            columnChoices.add(column.equals(BROWSER_COLUMNS[BROWSER_CATEGORY_1]) ? CATEGORY_SEARCH : column);
+        }
 
-        JComboBox<String> columnDropdown = new JComboBox<>(columnChoices);
+        JComboBox<String> columnDropdown = new JComboBox<>(columnChoices.toArray(String[]::new));
         JTextField searchField = new JTextField(20);
         JButton searchButton = new JButton("\uD83D\uDD0D"); // 🔍
         JButton clearButton  = new JButton("✕");
 
-        Runnable doSearch = () -> applyFilter(searchField.getText(), columnDropdown.getSelectedIndex());
+        Runnable doSearch = () -> applyFilter(searchField.getText(), (String) columnDropdown.getSelectedItem());
         searchButton.addActionListener(e -> doSearch.run());
         clearButton.addActionListener(e -> { searchField.setText(""); browserSorter.setRowFilter(null); });
         searchField.addActionListener(e -> doSearch.run());
@@ -727,17 +736,23 @@ public class DeckManager extends JPanel {
         }.execute();
     }
 
-    private void applyFilter(String text, int columnDropdownIndex) {
-        if (text == null || text.isBlank()) {
-            browserSorter.setRowFilter(null);
-        } else {
-            String regex = "(?i)" + Pattern.quote(text.trim());
-            if (columnDropdownIndex == 0) {
-                browserSorter.setRowFilter(RowFilter.regexFilter(regex));
-            } else {
-                browserSorter.setRowFilter(RowFilter.regexFilter(regex, columnDropdownIndex - 1));
-            }
-        }
+    private void applyFilter(String text, String column) {
+        browserSorter.setRowFilter(browserRowFilter(text, column));
+    }
+
+    /**
+     * The card browser's filter for a search of {@code text} in the dropdown entry {@code column}, or
+     * {@code null} for no filter. A column matches a substring, ignoring case, and "All Columns" any
+     * column. {@link #CATEGORY_SEARCH} instead matches a whole category in Category 1 or Category 2,
+     * so "VII" finds Category VII and not VIII, and "FFT" not FFTA.
+     */
+    static RowFilter<Object, Object> browserRowFilter(String text, String column) {
+        if (text == null || text.isBlank()) return null;
+        String quoted = Pattern.quote(text.trim());
+        if (CATEGORY_SEARCH.equals(column))
+            return RowFilter.regexFilter("(?i)^\\s*" + quoted + "\\s*$", BROWSER_CATEGORY_1, BROWSER_CATEGORY_2);
+        int index = List.of(BROWSER_COLUMNS).indexOf(column);
+        return index < 0 ? RowFilter.regexFilter("(?i)" + quoted) : RowFilter.regexFilter("(?i)" + quoted, index);
     }
 
     // -------------------------------------------------------------------------
