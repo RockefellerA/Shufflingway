@@ -13,6 +13,7 @@ import shufflingway.ThemeColors;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.ItemEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.WindowAdapter;
@@ -43,11 +44,17 @@ public class RemoteLobbyDialog extends JDialog {
     private volatile GameConnection connection;
     private volatile MatchSetup     setup;
 
-    private final JTextField serverField;
+    /** The official relay, on the Server list whichever server was used last. */
+    private static final ServerChoice OFFICIAL_SERVER =
+            new ServerChoice(AppSettings.DEFAULT_REMOTE_SERVER, LocalHostPanel.DEFAULT_PORT, true);
+
+    /** Editable: lists the official relay and the last server used, and takes any other address typed. */
+    private final JComboBox<ServerChoice> serverBox;
     private final JTextField portField;
     private final JButton    connectBtn;
 
     private final JTabbedPane tabs;
+    private final JPanel joinPanel;
     private final DefaultListModel<RemoteLobbyExchange.LobbyInfo> lobbyModel = new DefaultListModel<>();
     private final JList<RemoteLobbyExchange.LobbyInfo> lobbyList = new JList<>(lobbyModel);
     private final JPasswordField joinPasswordField;
@@ -69,6 +76,8 @@ public class RemoteLobbyDialog extends JDialog {
     // Lobby state; EDT only.
     /** The server accepted this client's HELLO. */
     private boolean welcomed;
+    /** A lobby list has arrived since connecting. */
+    private boolean lobbiesSeen;
     /** A create or join is in flight; its buttons stay off until the answer. */
     private boolean awaitingReply;
     private String  pendingLobbyName;
@@ -93,14 +102,37 @@ public class RemoteLobbyDialog extends JDialog {
         content.setBorder(BorderFactory.createEmptyBorder(16, 20, 12, 20));
 
         // ── Server ───────────────────────────────────────────────────────────
-        // The last server that accepted this client, so it only has to be typed once.
-        serverField = new JTextField(AppSettings.getRemoteServer(), 14);
-        portField   = new JTextField(String.valueOf(AppSettings.getRemotePort(LocalHostPanel.DEFAULT_PORT)), 5);
+        // The last server that accepted this client is chosen, so it only has to be typed once; the
+        // official relay stays on the list beside it.
+        ServerChoice last = lastServer();
+        serverBox = new JComboBox<>(last == OFFICIAL_SERVER
+                ? new ServerChoice[] { OFFICIAL_SERVER }
+                : new ServerChoice[] { OFFICIAL_SERVER, last });
+        serverBox.setEditable(true);
+        serverBox.setSelectedItem(last);
+        serverBox.setRenderer(new PlainTextListRenderer() {
+            @Override public Component getListCellRendererComponent(JList<?> l, Object v, int i,
+                                                                    boolean sel, boolean focus) {
+                JLabel c = (JLabel) super.getListCellRendererComponent(l, v, i, sel, focus);
+                if (v instanceof ServerChoice s) c.setText(s.label());
+                return c;
+            }
+        });
+        // As wide as the address field it replaces, so the dialog keeps its width.
+        serverBox.setPreferredSize(new Dimension(new JTextField(14).getPreferredSize().width,
+                serverBox.getPreferredSize().height));
+        portField   = new JTextField(String.valueOf(last.port()), 5);
+        // Picking a listed server brings its port; an address typed in keeps the port as it is.
+        serverBox.addItemListener(e -> {
+            if (e.getStateChange() == ItemEvent.SELECTED && e.getItem() instanceof ServerChoice s) {
+                portField.setText(String.valueOf(s.port()));
+            }
+        });
         connectBtn  = new JButton("Connect");
         connectBtn.addActionListener(e -> attemptConnect());
         JPanel serverRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
         serverRow.add(new JLabel("Server:"));
-        serverRow.add(serverField);
+        serverRow.add(serverBox);
         serverRow.add(new JLabel("Port:"));
         serverRow.add(portField);
         serverRow.add(connectBtn);
@@ -137,7 +169,7 @@ public class RemoteLobbyDialog extends JDialog {
         joinFooter.add(new JLabel("Password:"));
         joinFooter.add(joinPasswordField);
         joinFooter.add(joinBtn);
-        JPanel joinPanel = new JPanel(new BorderLayout(0, 6));
+        joinPanel = new JPanel(new BorderLayout(0, 6));
         joinPanel.setBorder(BorderFactory.createEmptyBorder(6, 6, 6, 6));
         JScrollPane lobbyScroll = new JScrollPane(lobbyList);
         lobbyScroll.setPreferredSize(new Dimension(300, 110));
@@ -234,6 +266,27 @@ public class RemoteLobbyDialog extends JDialog {
         refreshControls();
     }
 
+    /** A relay server on the Server list. The box shows it by its address, as if typed. */
+    private record ServerChoice(String host, int port, boolean official) {
+        @Override public String toString() { return host; }
+
+        /** How the drop-down lists it: the port only when it is not the usual one. */
+        String label() {
+            return host + (port != LocalHostPanel.DEFAULT_PORT ? ":" + port : "")
+                    + (official ? "  (official)" : "");
+        }
+    }
+
+    /** The server that last accepted this client, as {@link #OFFICIAL_SERVER} if it was that one. */
+    private static ServerChoice lastServer() {
+        String host = AppSettings.getRemoteServer();
+        int port = AppSettings.getRemotePort(LocalHostPanel.DEFAULT_PORT);
+        if (host.isEmpty() || (host.equals(OFFICIAL_SERVER.host()) && port == OFFICIAL_SERVER.port())) {
+            return OFFICIAL_SERVER;
+        }
+        return new ServerChoice(host, port, false);
+    }
+
     private static void addRow(JPanel panel, GridBagConstraints gc, int row, String label, JComponent field) {
         gc.gridx = 0; gc.gridy = row; gc.fill = GridBagConstraints.NONE; gc.weightx = 0;
         panel.add(new JLabel(label), gc);
@@ -252,7 +305,7 @@ public class RemoteLobbyDialog extends JDialog {
     private void refreshControls() {
         boolean disconnected = connection == null;
         boolean browsing = welcomed && lobbyName == null && !awaitingReply;
-        serverField.setEnabled(disconnected);
+        serverBox.setEnabled(disconnected);
         portField.setEnabled(disconnected);
         connectBtn.setEnabled(disconnected);
 
@@ -284,6 +337,13 @@ public class RemoteLobbyDialog extends JDialog {
             for (RemoteLobbyExchange.LobbyInfo l : lobbies) {
                 if (l.name().equals(selected.name())) { lobbyList.setSelectedValue(l, false); break; }
             }
+        }
+        // The first list after connecting brings the Join tab forward if there is anything to join.
+        // Later lists leave the tabs alone, so a lobby appearing never pulls away a player who is
+        // filling in Create.
+        if (!lobbiesSeen) {
+            lobbiesSeen = true;
+            if (!lobbies.isEmpty()) tabs.setSelectedComponent(joinPanel);
         }
         if (statusLabel.getText().startsWith("Connected")) {
             statusLabel.setText(lobbies.isEmpty()
@@ -437,7 +497,7 @@ public class RemoteLobbyDialog extends JDialog {
     }
 
     private void attemptConnect() {
-        String server = serverField.getText().trim();
+        String server = String.valueOf(serverBox.getEditor().getItem()).trim();
         if (server.isEmpty()) { statusLabel.setText("Enter a server address."); return; }
         int port;
         try {
@@ -448,7 +508,7 @@ public class RemoteLobbyDialog extends JDialog {
         }
 
         connectBtn.setEnabled(false);
-        serverField.setEnabled(false);
+        serverBox.setEnabled(false);
         portField.setEnabled(false);
         statusLabel.setText("Connecting…");
 
@@ -510,6 +570,7 @@ public class RemoteLobbyDialog extends JDialog {
     private void resetAfterFailure(String message) {
         pollTimer.stop();
         welcomed         = false;
+        lobbiesSeen      = false;
         awaitingReply    = false;
         pendingLobbyName = null;
         lobbyName        = null;

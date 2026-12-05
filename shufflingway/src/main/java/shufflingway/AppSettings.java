@@ -249,8 +249,8 @@ public final class AppSettings {
         return v.length() > USERNAME_MAX_LENGTH ? v.substring(0, USERNAME_MAX_LENGTH) : v;
     }
 
-    /** The public relay server, offered until the player connects to one of their own choosing. */
-    static final String DEFAULT_REMOTE_SERVER = "143.47.117.238";
+    /** The official relay server, which the remote lobby always offers whatever was used last. */
+    public static final String DEFAULT_REMOTE_SERVER = "143.47.117.238";
 
     /** The relay server last connected to for remote play, or {@link #DEFAULT_REMOTE_SERVER} if none. */
     public static String getRemoteServer() {
