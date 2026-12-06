@@ -3,6 +3,7 @@ package shufflingway;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -43,6 +44,7 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import shufflingway.graphics.ResolvingGlow;
 import shufflingway.net.ActionType;
 import shufflingway.net.ChoiceKind;
 import shufflingway.net.ConnectionListener;
@@ -260,6 +262,219 @@ class StackResponseWindowTest {
         assertTrue(onEdtGet(() -> remote.isAwaitingStackPass(reeve)), "still waiting on Reeve");
         assertFalse(boardTakesAClick(), "and the board is blocked again");
         assertTrue(onEdtGet(this::waitDialogShowing));
+    }
+
+    // =========================================================================================
+    // Respond, the collapsed bar, the glow on a card using an ability, and casts lent from the
+    // Break Zone
+    // =========================================================================================
+
+    @Test
+    void respondFoldsTheWindowIntoABarAndHandsTheBoardOver() throws Exception {
+        // The open window covers the middle of the board, where the cards a response is made with
+        // stand. Once Respond is pressed it is a one-line bar, with OK still on it.
+        assumeDisplay();
+        CardData bolt = vanillaSummon("Bolt");
+        onEdt(() -> {
+            seat();
+            mw.gameState.getIdentity().put(bolt, false);
+            mw.gameState.pushStack(new StackEntry(bolt, null, false));
+            mw.frame.setVisible(true);
+            mw.showStackWindow();
+        });
+        JButton respond = awaitButton("Respond");
+        Window window = onEdtGet(() -> SwingUtilities.getWindowAncestor(respond));
+        int openHeight = onEdtGet(window::getHeight);
+        assertFalse(onEdtGet(mw::stackLetsP1Act), "the board waits on Respond");
+
+        click(respond);
+        settle();
+
+        assertTrue(onEdtGet(mw::stackLetsP1Act), "Respond hands the board over");
+        assertTrue(onEdtGet(window::getHeight) < openHeight / 3,
+                "and the window is a bar, " + onEdtGet(window::getHeight) + " high against " + openHeight);
+        assertFalse(onEdtGet(() -> buttons(((JWindow) window).getContentPane()).stream()
+                .anyMatch(b -> "Respond".equals(b.getText()))), "with Respond gone from it");
+
+        click(awaitButton("OK"));
+
+        awaitTrue(() -> onEdtGet(() -> mw.gameState.stackSize() == 0), "OK on the bar passed");
+        assertStackPassSent();
+    }
+
+    @Test
+    void theWindowCentresOnTheLineBetweenTheFieldsOpenAndCollapsed() throws Exception {
+        // Where the game's other prompts centre. The frame's own middle is off the board's by half
+        // the side panel and by the menu bar, which put the open window off to one side.
+        assumeDisplay();
+        CardData bolt = vanillaSummon("Bolt");
+        onEdt(() -> {
+            seat();
+            mw.frame.setVisible(true);
+        });
+        // Settled on screen first, as in a game, where the frame has long been up: placed in the event
+        // that shows the frame, the window measures a board the OS is still maximizing.
+        settle();
+        onEdt(() -> {
+            mw.gameState.getIdentity().put(bolt, false);
+            mw.gameState.pushStack(new StackEntry(bolt, null, false));
+            mw.showStackWindow();
+        });
+        JButton respond = awaitButton("Respond");
+        Window window = onEdtGet(() -> SwingUtilities.getWindowAncestor(respond));
+        Point line = onEdtGet(mw::stackBoardCentre);
+        assertNotNull(line, "the board is on screen");
+        Rectangle frame = onEdtGet(() -> new Rectangle(mw.frame.getLocationOnScreen(), mw.frame.getSize()));
+        assertFalse(isCentredOn(frame, line), "the control: the frame's middle is somewhere else");
+
+        assertTrue(onEdtGet(() -> isCentredOn(window.getBounds(), line)),
+                "open, on " + line + ": " + onEdtGet(window::getBounds));
+
+        click(respond);
+        settle();
+
+        assertTrue(onEdtGet(() -> isCentredOn(window.getBounds(), line)),
+                "collapsed, on " + line + ": " + onEdtGet(window::getBounds));
+    }
+
+    /** Within a pixel, the rounding of an odd width or height. */
+    private static boolean isCentredOn(Rectangle r, Point p) {
+        return Math.abs(r.getCenterX() - p.x) <= 1 && Math.abs(r.getCenterY() - p.y) <= 1;
+    }
+
+    // Nothing in these abilities draws: neither deck is dealt here, and drawing from an empty one
+    // ends the game.
+
+    @Test
+    void theCardUsingAnActionAbilityGlowsWhileTheStackHoldsIt() throws Exception {
+        CardData caster = forwardWithAbility("Caster", "《Dull》: Caster gains +1000 power until the end of the turn.");
+        assertGlowsUntilResolved(caster, new StackEntry(caster, caster.actionAbilities().get(0), false));
+    }
+
+    @Test
+    void theCardWhoseAutoAbilityIsOnTheStackGlowsToo() throws Exception {
+        // A trigger that placing the card does not fire, so the entry pushed here is the only one.
+        CardData watcher = forwardWithAuto("Watcher",
+                "When Watcher attacks, Watcher gains +1000 power until the end of the turn.");
+        assertGlowsUntilResolved(watcher, autoEntry(watcher));
+    }
+
+    @Test
+    void theEntryUnderWayRunsItsCometAndThoseBeneathItWaitWithAStillRing() throws Exception {
+        assumeDisplay();
+        CardData caster  = forwardWithAbility("Caster", "《Dull》: Caster gains +1000 power until the end of the turn.");
+        CardData watcher = forwardWithAuto("Watcher",
+                "When Watcher attacks, Watcher gains +1000 power until the end of the turn.");
+        onEdt(() -> {
+            seat();
+            for (CardData c : List.of(caster, watcher)) {
+                mw.gameState.getIdentity().put(c, false);
+                mw.placeP2CardInForwardZone(c);
+            }
+            mw.gameState.pushStack(new StackEntry(caster, caster.actionAbilities().get(0), false));
+            mw.gameState.pushStack(autoEntry(watcher));
+            mw.frame.setVisible(true);
+            mw.showStackWindow();
+        });
+
+        awaitTrue(() -> onEdtGet(() -> mw.abilityGlowActive(watcher) == Boolean.TRUE
+                        && mw.abilityGlowActive(caster) == Boolean.FALSE),
+                "Watcher's trigger, the Stack window's entry, runs its comet; Caster's ability beneath it waits");
+
+        click(awaitButton("OK"));
+
+        awaitTrue(() -> onEdtGet(() -> mw.abilityGlowActive(watcher) == null
+                        && mw.abilityGlowActive(caster) == Boolean.TRUE),
+                "with Watcher's resolved, Caster's is the entry under way");
+    }
+
+    /** {@code source}'s one auto ability, as the trigger layer puts it on the Stack for the opponent. */
+    private static StackEntry autoEntry(CardData source) {
+        return new StackEntry(source, null, source.autoAbilities().get(0), false, 0, false, null, false, false, 0, 0);
+    }
+
+    /**
+     * {@code card}, on the opponent's field, glows while {@code entry} waits in the Stack window for
+     * this player's answer, and stops once OK has resolved it.
+     */
+    private void assertGlowsUntilResolved(CardData card, StackEntry entry) throws Exception {
+        assumeDisplay();
+        onEdt(() -> {
+            seat();
+            mw.gameState.getIdentity().put(card, false);
+            mw.placeP2CardInForwardZone(card);
+            mw.gameState.pushStack(entry);
+            mw.frame.setVisible(true);
+            mw.showStackWindow();
+        });
+        Rectangle bounds = onEdtGet(() -> {
+            JLabel slot = mw.findFieldSlotLabel(card, false);
+            return SwingUtilities.convertRectangle(slot.getParent(), slot.getBounds(),
+                    mw.frame.getRootPane().getLayeredPane());
+        });
+
+        awaitTrue(() -> onEdtGet(() -> litGlows().stream().anyMatch(bounds::contains)),
+                "a glow circles " + card.name() + "'s card while its ability waits for this player's answer");
+
+        click(awaitButton("OK"));
+
+        awaitTrue(() -> onEdtGet(() -> litGlows().isEmpty()), "and goes once it has resolved");
+    }
+
+    @Test
+    void aSummonLentOutOfTheBreakZoneWaitsForRespondAndSaysSo() throws Exception {
+        assumeDisplay();
+        CardData bolt  = vanillaSummon("Bolt");
+        CardData shiva = vanillaSummon("Shiva");
+        onEdt(() -> {
+            seat();
+            mw.gameState.getIdentity().put(bolt, false);
+            mw.gameState.getIdentity().put(shiva, true);
+            mw.gameState.getP1BreakZone().add(shiva);
+            mw.registerBorrowedPlayable(true, shiva,
+                    new PlayableEntry(PlayableEntry.SourceZone.BREAK_ZONE, 0, false, false, false, false));
+            mw.gameState.pushStack(new StackEntry(bolt, null, false));
+            mw.frame.setVisible(true);
+            mw.showStackWindow();
+        });
+        JButton respond = awaitButton("Respond");
+        assertFalse(onEdtGet(() -> mw.bzCastOffered(shiva)), "the Break Zone does not offer it yet");
+        assertEquals("Press Respond first", onEdtGet(() -> mw.borrowedCastBlockReason(shiva)),
+                "and Playable Cards says what opens it");
+
+        click(respond);
+        settle();
+
+        assertTrue(onEdtGet(() -> mw.bzCastOffered(shiva)), "Respond opens it");
+        assertNull(onEdtGet(() -> mw.borrowedCastBlockReason(shiva)));
+    }
+
+    /** Where every glow on the board is drawn, leaving out those with nothing to circle. */
+    private List<Rectangle> litGlows() {
+        List<Rectangle> out = new ArrayList<>();
+        for (Component c : mw.frame.getRootPane().getLayeredPane().getComponents())
+            if (c instanceof ResolvingGlow g && !g.getBounds().isEmpty()) out.add(g.getBounds());
+        return out;
+    }
+
+    /** A Forward whose one action ability is {@code text}. */
+    private static CardData forwardWithAbility(String name, String text) {
+        return new CardData(null, name, "Fire", 2, 5000, "Forward", false, 0, false, false,
+                Set.of(), 0, List.of(), "", List.of(),
+                CardData.parseActionAbilities(text), List.of(), List.of(), List.of(), List.of(), List.of(),
+                List.of(), List.of(), List.of(), List.of(),
+                false, false, null, false, false, false, false, false, 1,
+                null, null, null, text);
+    }
+
+    /** A Forward whose one auto ability is {@code text}. */
+    private static CardData forwardWithAuto(String name, String text) {
+        return new CardData(null, name, "Fire", 2, 5000, "Forward", false, 0, false, false,
+                Set.of(), 0, List.of(), "", List.of(),
+                List.of(), CardData.parseAutoAbilities(text), List.of(), List.of(), List.of(), List.of(),
+                List.of(), List.of(), List.of(), List.of(),
+                false, false, null, false, false, false, false, false, 1,
+                null, null, null, text);
     }
 
     // =========================================================================================

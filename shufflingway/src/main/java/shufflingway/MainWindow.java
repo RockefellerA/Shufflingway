@@ -50,6 +50,7 @@ import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -175,7 +176,6 @@ import shufflingway.graphics.SlotLiftOverlay;
 import shufflingway.graphics.TraitTab;
 import shufflingway.graphics.TintedToggleButton;
 import shufflingway.graphics.TriangleIcon;
-import shufflingway.graphics.WrappedTextLabel;
 import shufflingway.menu.DebugMenu;
 import shufflingway.menu.FileMenu;
 import shufflingway.menu.HelpMenu;
@@ -375,8 +375,8 @@ public class MainWindow {
 	// Opening hand confirmation popup
 	private JWindow openingHandPopup;
 	// Hand hover popover (deck zone mouseover)
-	// Stack overlay (shown while any entry is on the resolution stack)
-	private JWindow               summonStackWindow;
+	// The window P1 answers the opponent's Stack entry in, while it is up
+	private StackWindow           stackWindow;
 	private int                   stackWindowGeneration = 0;
 
 	// --- Game state ---
@@ -746,8 +746,6 @@ public class MainWindow {
 	 * reaches the stack, so the opponent has no window to respond in and nothing to read off it.
 	 */
 	private final ResolvingGlow p1ExBurstGlow = new ResolvingGlow();
-	/** The same glow over the field card whose auto ability is in focus; see {@link #withAbilityFocus}. */
-	private final ResolvingGlow abilitySourceGlow = new ResolvingGlow(1.8f);
 
 	// Next-phase button and its glow animation
 	JButton              nextPhaseButton;
@@ -2137,7 +2135,8 @@ public class MainWindow {
 		// On macOS a dialog can open beneath the Opening Hand or the Stack window, where a modal one
 		// cannot be reached; those two go out of the way while one is open.
 		if (Platform.MAC)
-			ModalStepAside.install(() -> Arrays.<Window>asList(openingHandPopup, summonStackWindow),
+			ModalStepAside.install(() -> Arrays.<Window>asList(openingHandPopup,
+							stackWindow == null ? null : stackWindow.window()),
 					this::hideZoom);
 		// Field cards render at the resolution of the screen the window is on, again when it moves.
 		CardAnimation.setRenderScale(screenScale());
@@ -2763,8 +2762,6 @@ public class MainWindow {
 		deckShuffleAnimator = DeckShuffleAnimator.install(frame);
 		damageNumbers     = DamageNumberOverlay.install(frame);
 		gameOverOverlay   = GameOverOverlay.install(frame, mainArea, fieldDivider);
-		// Over the board's cards, under the game-over banner; it tracks its card's bounds itself.
-		frame.getRootPane().getLayeredPane().add(abilitySourceGlow, JLayeredPane.PALETTE_LAYER);
 	}
 
 	/**
@@ -3143,8 +3140,11 @@ public class MainWindow {
 		triggeringBrokenCard  = null;
 		triggeringEnteredCard = null;
 		lastDealtDamageAmount = 0;
+		resolvingAbilityEntry = null;
 
 		gameState.reset();
+		// The Stack is empty now, so every card glowing for an ability on it goes dark.
+		refreshAbilityGlows();
 		endOfTurnEffects.clear();
 		rfgWhenLeavesField.clear();
 		scheduledForP1EndTurn.clear();
@@ -4018,16 +4018,20 @@ public class MainWindow {
 	void refreshPlayableCardsButton() { refreshHandFan(); }
 
 	/**
-	 * Shows every card P1 may currently cast from outside their hand (the {@link #bzPlayableP1}
-	 * registry — Break-Zone and removed-from-game borrowed casts).  Clicking one opens the standard
-	 * payment dialog at the entry's effective (reduced/free) cost, with any-element payment when granted.
-	 */
-	/**
 	 * Why P1 may not cast the borrowed card {@code cd} right now, or {@code null} when nothing but
 	 * the per-turn cast limit could stop them — the same play legality the hand-cast path enforces
-	 * (uniqueness, Light/Dark, backup slot), plus the Summon bans and a Summon's need for a target.
+	 * (timing, uniqueness, Light/Dark, backup slot), plus the Summon bans and a Summon's need for a
+	 * target. Both dialogs a borrowed card is cast from ask it: Playable Cards, and the Break Zone's
+	 * own ({@link #bzCastOffered}).
+	 *
+	 * <p>Timing comes first, and is {@link #castTimingWindowOpen} as for a card in hand: with the
+	 * opponent's entry in the Stack window, a Summon waits for Respond and a Character waits for
+	 * the Stack to empty.
 	 */
-	private String borrowedCastBlockReason(CardData cd) {
+	String borrowedCastBlockReason(CardData cd) {
+		if (!castTimingWindowOpen(cd))
+			return stackWindow != null && !p1IsRespondingToStack && cd.castsAtSummonSpeed()
+					? "Press Respond first" : "Wrong timing";
 		boolean isCharacter   = cd.isForward() || cd.isBackup() || cd.isMonster();
 		boolean nameConflict  = isCharacter && !cd.multicard() && hasUniquenessClashOnField(cd, true) && !isMultiNameExceptionActive(cd.name(), true);
 		boolean ldConflict    = isCharacter && isLightDarkConflict(cd);
@@ -4050,6 +4054,11 @@ public class MainWindow {
 		return entry == null || !entry.requiresEmptyHand() || playerHand(isP1).isEmpty();
 	}
 
+	/**
+	 * Shows every card P1 may currently cast from outside their hand (the {@link #bzPlayableP1}
+	 * registry — Break-Zone and removed-from-game borrowed casts).  Clicking one opens the standard
+	 * payment dialog at the entry's effective (reduced/free) cost, with any-element payment when granted.
+	 */
 	private void showPlayableCardsDialog() {
 		List<Map.Entry<CardData, PlayableEntry>> entries = new ArrayList<>(bzPlayableP1.entrySet());
 		if (entries.isEmpty()) return;
@@ -5098,19 +5107,10 @@ public class MainWindow {
 						.anyMatch(a -> a.breakZoneOnly() != null && autoAbilityTriggers.canActivateBzAbility(a, card, true));
 			}
 			public boolean hasBzPlay(CardData card) {
-				// Deliberately not gated on the zone being P1's own. A borrowed registration is
-				// keyed by card identity and only ever holds cards P1 was actually granted, so
-				// dropping that guard adds exactly one case: a Summon P1 may cast out of the
-				// opponent's Break Zone (22-048H Nanaa Mihgo). Without it the registration was
-				// made and then unreachable, because the opponent's zone opens with isP1 false.
-				//
-				// The ability path above stays own-zone only — you may cast a card you were lent,
-				// not use the Break Zone abilities of cards you were not.
-				return bzPlayableP1.containsKey(card)
-						&& bzPlayableP1.get(card).source() == PlayableEntry.SourceZone.BREAK_ZONE
-						&& borrowedHandConditionMet(card, true)
-						&& !summonCastBlocked(card, true)
-						&& !p1CastLimitReached();
+				// Deliberately not gated on the zone being P1's own: see bzCastOffered. The ability
+				// path above stays own-zone only — you may cast a card you were lent, not use the
+				// Break Zone abilities of cards you were not.
+				return bzCastOffered(card);
 			}
 			public boolean canAffordBzPlay(CardData card) {
 				int cost = bzPlayCost(card);
@@ -5137,6 +5137,23 @@ public class MainWindow {
 			public void onZoom(String url) { showZoomAt(url); }
 			public void onZoomHide()       { hideZoom(); }
 		});
+	}
+
+	/**
+	 * Whether a Break Zone dialog offers to cast {@code card} out of it: P1 was lent it from a Break
+	 * Zone, and may cast it now as the Playable Cards dialog would let them
+	 * ({@link #borrowedCastBlockReason}, timing included).
+	 *
+	 * <p>Deliberately not gated on the zone being P1's own. A borrowed registration is keyed by
+	 * card identity and only ever holds cards P1 was actually granted, so dropping that guard adds
+	 * exactly one case: a Summon P1 may cast out of the opponent's Break Zone (22-048H Nanaa
+	 * Mihgo). Without it the registration was made and then unreachable, because the opponent's
+	 * zone opens with isP1 false.
+	 */
+	boolean bzCastOffered(CardData card) {
+		PlayableEntry entry = bzPlayableP1.get(card);
+		return entry != null && entry.source() == PlayableEntry.SourceZone.BREAK_ZONE
+				&& borrowedCastBlockReason(card) == null && !p1CastLimitReached();
 	}
 
 	CardData chooseSummonFromBzDialog(List<CardData> candidates, String element) {
@@ -10074,7 +10091,7 @@ public class MainWindow {
 	 */
 	void refreshOpponentWaitBlock() {
 		boolean waiting = opponent instanceof RemoteOpponent remote && remote.isParked();
-		boolean blocked = waiting && summonStackWindow == null && !fieldTargetingActive;
+		boolean blocked = waiting && stackWindow == null && !fieldTargetingActive;
 		if (opponent instanceof RemoteOpponent remote) remote.showWaitDialog(blocked);
 		if (blocked == opponentWaitBlocked) return;
 		opponentWaitBlocked = blocked;
@@ -14642,15 +14659,21 @@ public class MainWindow {
 		return ActionResolver.resolveExBurstInstead(effectText, entry.source(), entry.isExBurstEntry());
 	}
 
-	/** Takes down the Stack window, if one is up; a wait for the opponent it stood over blocks again. */
+	/**
+	 * Takes down the Stack window, if one is up; a wait for the opponent it stood over blocks again.
+	 * A Respond pressed in it goes with it: it answered that window's entry, and the next window is
+	 * answered afresh.
+	 */
 	private void closeStackWindow() {
-		if (summonStackWindow == null) return;
-		summonStackWindow.dispose();
-		summonStackWindow = null;
+		p1IsRespondingToStack = false;
+		if (stackWindow == null) return;
+		stackWindow.dispose();
+		stackWindow = null;
 		refreshOpponentWaitBlock();
 	}
 
 	void showStackWindow() {
+		refreshAbilityGlows();
 		StackEntry entry = gameState.peekStack();
 		if (entry == null) return;
 
@@ -14693,127 +14716,73 @@ public class MainWindow {
 		// P2 acted → P1 (human) has priority → show interactive Respond/OK window
 		final int myGeneration = ++stackWindowGeneration;
 
-		summonStackWindow = new JWindow(frame);
-
-		JPanel panel = new JPanel(new BorderLayout(6, 6));
-		panel.setBackground(new Color(28, 24, 40));
-		panel.setBorder(BorderFactory.createCompoundBorder(
-				BorderFactory.createLineBorder(new Color(160, 110, 220), 2),
-				BorderFactory.createEmptyBorder(10, 14, 10, 14)));
-
-		String headerText = entry.isSummon() ? "S U M M O N" : entry.isAutoAbility() ? "A U T O" : "A C T I O N";
-		JLabel header = new JLabel(headerText, SwingConstants.CENTER);
-		header.setFont(FontLoader.loadPixelFont(13));
-		header.setForeground(new Color(210, 170, 255));
-		panel.add(header, BorderLayout.NORTH);
-
-		JLabel cardImg = new JLabel("", SwingConstants.CENTER);
-		cardImg.setPreferredSize(new Dimension(CardAnimation.CARD_W, CardAnimation.CARD_H));
-		cardImg.addMouseListener(new MouseAdapter() {
-			@Override public void mouseEntered(MouseEvent e) { showZoomAt(entry.source().imageUrl()); }
-			@Override public void mouseExited(MouseEvent e)  { hideZoom(); }
-		});
-
-		JLabel nameLabel = new JLabel(entry.source().name(), SwingConstants.CENTER);
-		nameLabel.setFont(FontLoader.loadPixelFont(UiScale.macSize(10f, 13f)));
-		nameLabel.setForeground(Color.WHITE);
-		nameLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
-
-		JPanel textPanel = new JPanel();
-		textPanel.setLayout(new BoxLayout(textPanel, BoxLayout.Y_AXIS));
-		textPanel.setOpaque(false);
-		textPanel.add(nameLabel);
-
 		// Spell out what is about to resolve so the player knows what they are responding to.
 		// Every entry kind, not only auto abilities: a Summon showed its name and its art and left
 		// the player to remember the card. Read through resolvingEffectText so what is shown is the
 		// branch that will actually run — an EX Burst alternative on a cast that is not one is not
 		// what this resolution does.
 		String stackEffectText = resolvingEffectText(entry);
-		if (stackEffectText != null && !stackEffectText.isBlank()) {
-			// Not an HTML label: that lays each line out at 1x and draws it wider on a Retina screen,
-			// running a full centred line off the window's right edge. This one lays its lines out at
-			// the widths the screen draws them at.
-			WrappedTextLabel effectLabel = new WrappedTextLabel(capitalizeFirst(stackEffectText),
-					UiScale.macSize(9f, 12f), UiScale.scale(UiScale.macSize(300, 364)));
-			effectLabel.setForeground(new Color(205, 195, 220));
-			effectLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
-			effectLabel.setBorder(BorderFactory.createEmptyBorder(3, 0, 0, 0));
-			textPanel.add(effectLabel);
-		}
-
-		JPanel imagePanel = new JPanel(new BorderLayout(3, 3));
-		imagePanel.setOpaque(false);
-		imagePanel.add(cardImg,   BorderLayout.CENTER);
-		imagePanel.add(textPanel, BorderLayout.SOUTH);
-		panel.add(imagePanel, BorderLayout.CENTER);
-
-		JLabel countdownLabel = new JLabel("Your response...", SwingConstants.CENTER);
-		countdownLabel.setFont(FontLoader.loadPixelFont(10));
-		countdownLabel.setForeground(Color.LIGHT_GRAY);
-
-		JButton okBtn      = new JButton("OK");
-		JButton respondBtn = new JButton("Respond");
-		okBtn.setFont(FontLoader.loadPixelFont(11));
-		respondBtn.setFont(FontLoader.loadPixelFont(11));
-
-		JPanel btnPanel = new JPanel(new java.awt.GridLayout(1, 2, 4, 0));
-		btnPanel.setOpaque(false);
-		btnPanel.add(respondBtn);
-		btnPanel.add(okBtn);
-
-		JPanel bottomPanel = new JPanel(new BorderLayout(4, 4));
-		bottomPanel.setOpaque(false);
-		bottomPanel.add(countdownLabel, BorderLayout.NORTH);
-		bottomPanel.add(btnPanel,       BorderLayout.CENTER);
-		panel.add(bottomPanel, BorderLayout.SOUTH);
-
-		summonStackWindow.getContentPane().add(panel);
-		summonStackWindow.pack();
-
-		Point loc = frame.getLocationOnScreen();
-		int wx = loc.x + (frame.getWidth()  - summonStackWindow.getWidth())  / 2;
-		int wy = loc.y + (frame.getHeight() - summonStackWindow.getHeight()) / 2;
-		summonStackWindow.setLocation(wx, wy);
-		summonStackWindow.setVisible(true);
-		// This player holds priority now, even inside a wait of their own for the opponent.
-		refreshOpponentWaitBlock();
-
-		// Load card image asynchronously
-		new SwingWorker<ImageIcon, Void>() {
-			@Override protected ImageIcon doInBackground() throws Exception {
-				Image img = ImageCache.load(entry.source().imageUrl());
-				return img == null ? null
-						: CardAnimation.cardIcon(img, 
-								CardAnimation.CARD_W, CardAnimation.CARD_H);
-			}
-			@Override protected void done() {
-				try {
-					ImageIcon icon = get();
-					if (icon != null) { cardImg.setIcon(icon); cardImg.setText(null); }
-				} catch (InterruptedException | ExecutionException ignored) {}
-			}
-		}.execute();
-
+		String kind = entry.isSummon() ? "Summon" : entry.isAutoAbility() ? "Auto" : "Action";
 		// No time limit, against the CPU or a remote player: the window closes when this player
 		// says so. A countdown that resolved on its own told the opponent nothing — their client
 		// was left waiting on an entry this one had already resolved. (No timeout, by decision.)
-		countdownLabel.setText("Your response...");
+		stackWindow = new StackWindow(frame, kind, entry.source().name(),
+				stackEffectText == null || stackEffectText.isBlank() ? null : capitalizeFirst(stackEffectText),
+				entry.source().imageUrl(), this::stackBoardCentre, new StackWindow.Actions() {
+					// OK passes. After Respond it still does: a player who looked for a response and
+					// found none passes the same way.
+					@Override public void pass() {
+						if (stackWindowGeneration == myGeneration) passStackPriority();
+					}
+					@Override public void respond() {
+						if (stackWindowGeneration == myGeneration) respondOnStack();
+					}
+					@Override public void zoom()   { showZoomAt(entry.source().imageUrl()); }
+					@Override public void unzoom() { hideZoom(); }
+				});
+		stackWindow.show();
+		// This player holds priority now, even inside a wait of their own for the opponent.
+		refreshOpponentWaitBlock();
+		// The board's action buttons stay dark until Respond (stackLetsP1Act).
+		syncSlotButtons();
+	}
 
-		// OK passes. After Respond it still does: a player who looked for a response and found
-		// none passes the same way.
-		okBtn.addActionListener(e -> {
-			if (stackWindowGeneration != myGeneration) return;
-			passStackPriority();
-		});
+	/**
+	 * Respond, in the Stack window: this player takes up their priority on the opponent's entry,
+	 * and the board is theirs to answer it from — a Summon or a Back Attack Character from hand, an
+	 * action ability from the field, from hand or from the Break Zone.
+	 */
+	void respondOnStack() {
+		p1IsRespondingToStack = true;
+		refreshHandCardStates();
+		syncSlotButtons();
+	}
 
-		respondBtn.addActionListener(e -> {
-			if (stackWindowGeneration != myGeneration) return;
-			respondBtn.setEnabled(false);
-			p1IsRespondingToStack = true;
-			refreshHandCardStates();
-			countdownLabel.setText("Responding — cast a response, or OK to pass...");
-		});
+	/**
+	 * Whether the Stack leaves this player free to act: it is empty, or the opponent's entry is on
+	 * top and they have pressed Respond in its window. Until then the board behind the window is for
+	 * reading, and OK is the only move, as it is for a cast ({@link #castTimingWindowOpen}): an
+	 * ability used straight off the board would answer an entry the window still shows as
+	 * unanswered, with Respond still on offer.
+	 *
+	 * <p>This player's own gate, for the controls they click. The CPU acts in its own response
+	 * windows, and reads this player's possible responses off the board, through checks that never
+	 * ask it.
+	 */
+	boolean stackLetsP1Act() {
+		return gameState.getStack().isEmpty() || p1IsRespondingToStack;
+	}
+
+	/**
+	 * Where the Stack window centres, open or collapsed, on screen: the middle of the line between
+	 * the two fields, where the game's other prompts centre too ({@link #positionAtFieldDivider}),
+	 * and where the collapsed bar has the board's widest gap between cards. {@code null} while the
+	 * board is not on screen.
+	 */
+	Point stackBoardCentre() {
+		if (fieldDivider == null || !fieldDivider.isShowing()) return null;
+		Point at = fieldDivider.getLocationOnScreen();
+		return new Point(at.x + fieldDivider.getWidth() / 2, at.y + fieldDivider.getHeight() / 2);
 	}
 
 	/**
@@ -14858,7 +14827,6 @@ public class MainWindow {
 	 */
 	void resolveTopOfStack() {
 		closeStackWindow();
-		p1IsRespondingToStack = false;
 
 		StackEntry entry = gameState.popStack();
 		if (entry == null) return;
@@ -14885,10 +14853,15 @@ public class MainWindow {
 				}
 				logEntry("\"" + entry.source().name() + "\" → Break Zone");
 			}
+			refreshAbilityGlows();
 			if (!gameState.getStack().isEmpty()) showStackWindow();
 			return;
 		}
 
+		// Off the Stack, an ability's card keeps its glow until it has finished resolving.
+		StackEntry previousResolvingAbility = resolvingAbilityEntry;
+		if (glowsOnItsCard(entry)) resolvingAbilityEntry = entry;
+		refreshAbilityGlows();
 		isResolvingStack = true;
 		// Re-establish the card whose event fired this entry, for the length of its resolution.
 		// The trigger dispatcher sets the same field while it pushes and unwinds it immediately
@@ -15127,7 +15100,9 @@ public class MainWindow {
 			isResolvingStack = false;
 			triggeringBrokenCard = previousTriggeringBrokenCard;
 			triggeringEnteredCard = previousTriggeringEnteredCard;
+			resolvingAbilityEntry = previousResolvingAbility;
 		}
+		refreshAbilityGlows();
 		// Whatever the entry did may have ended a can't-lose condition — taken abilities away,
 		// changed control — so the flag is re-read once the resolution is complete.
 		refreshCannotLoseTheGame();
@@ -15179,26 +15154,21 @@ public class MainWindow {
 
 	/** Innermost first: a "when you do so" payoff chooses its targets inside its parent's resolution. */
 	private final Deque<AbilityFocus> abilityFocus = new ArrayDeque<>();
-	/** The card {@link #abilitySourceGlow} is following, or {@code null}. */
-	private CardData glowingAbilitySource;
 
 	/**
 	 * Runs {@code body} with {@code source}'s auto ability in focus, restoring the focus around it
-	 * afterwards. While it is in focus the card glows on the field, and a target prompt names the
-	 * effect under its instruction ({@link #abilityFocusCaption}), so a choice that opens after the
-	 * Stack window has closed still says which ability it is for.
-	 *
-	 * <p>Nothing shows unless {@code body} stops to ask the player something: an ability that
-	 * resolves straight through starts and stops the glow within one event, before it has faded in.
+	 * afterwards. While it is in focus the card glows on the field ({@link #refreshAbilityGlows}),
+	 * and a target prompt names the effect under its instruction ({@link #abilityFocusCaption}), so
+	 * a choice that opens after the Stack window has closed still says which ability it is for.
 	 */
 	<T> T withAbilityFocus(CardData source, String effectText, Supplier<T> body) {
 		abilityFocus.push(new AbilityFocus(source, effectText));
-		refreshAbilitySourceGlow();
+		refreshAbilityGlows();
 		try {
 			return body.get();
 		} finally {
 			abilityFocus.pop();
-			refreshAbilitySourceGlow();
+			refreshAbilityGlows();
 		}
 	}
 
@@ -15207,16 +15177,115 @@ public class MainWindow {
 		withAbilityFocus(source, effectText, () -> { body.run(); return null; });
 	}
 
-	/** Points the glow at the innermost focused card, or fades it out when nothing is in focus. */
-	private void refreshAbilitySourceGlow() {
-		// The glow animates on a timer, so it only runs where someone can see it: never in a test
-		// harness, whose board is changed off the EDT the timer reads it from.
+	// -------------------------------------------------------------------------
+	// Ability glows: the golden trail round each card using an ability
+	// -------------------------------------------------------------------------
+
+	/** One card's glow, with the bounds it follows: handed the same bounds, it carries on round. */
+	private record CardGlow(ResolvingGlow glow, Supplier<Rectangle> bounds) {}
+
+	/**
+	 * The glow round each card using an ability. Keyed by the card itself: two copies of one
+	 * printing are equal records, and each glows for its own ability.
+	 */
+	private final Map<CardData, CardGlow> abilityGlows = new IdentityHashMap<>();
+	/**
+	 * Glows let go of, by the card each last circled, kept on the layered pane for reuse. A card
+	 * wanted again before its glow has faded takes that glow back and carries on round from where
+	 * it was: an auto ability lets go of its card for a moment between choosing its targets and
+	 * going on the Stack.
+	 */
+	private final Map<CardData, CardGlow> idleAbilityGlows = new IdentityHashMap<>();
+	/** The ability {@link #resolveTopOfStack} is running: off the Stack, but not yet done. */
+	private StackEntry resolvingAbilityEntry;
+
+	/** Whether {@code entry}'s card is circled while it waits and resolves: an action or auto ability's. */
+	private static boolean glowsOnItsCard(StackEntry entry) {
+		return entry.isActionAbility() || entry.isAutoAbility();
+	}
+
+	/**
+	 * Circles every card using an ability: one whose action or auto ability is on the Stack (a
+	 * cancelled entry no longer counts) or resolving, and the card whose auto ability is in focus
+	 * ({@link #withAbilityFocus}) choosing its targets. So the opponent's card glows while this
+	 * player decides whether to respond to it, this player's own while the opponent does, and
+	 * either while it resolves. An auto ability's card keeps one glow from choosing its targets
+	 * until it has resolved.
+	 *
+	 * <p>One card's glow is active, its comet running: the {@link #activeAbilityCard}. The rest are
+	 * waiting their turn lower on the Stack, and show a dim, still ring. A card with an entry of each
+	 * kind is active.
+	 *
+	 * <p>Asked wherever that changes: the focus is entered and left in {@link #withAbilityFocus},
+	 * every push opens the Stack window ({@link #showStackWindow}), and every entry leaves through
+	 * {@link #resolveTopOfStack}. A use that resolves within the event that made it, as the CPU's
+	 * pass lets one, fades in and out unseen; only an entry the Stack waits on, or one that stops to
+	 * ask something, is shown.
+	 */
+	private void refreshAbilityGlows() {
+		// The glows animate on a timer, so they only run where someone can see them: never in a
+		// test harness, whose board is changed off the EDT the timer reads it from.
 		if (frame == null || !frame.isShowing()) return;
-		CardData source = abilityFocus.isEmpty() ? null : abilityFocus.peek().source();
-		if (source == glowingAbilitySource) return;
-		glowingAbilitySource = source;
-		if (source == null) abilitySourceGlow.stop();
-		else abilitySourceGlow.track(() -> fieldCardBounds(source));
+		Set<CardData> using = Collections.newSetFromMap(new IdentityHashMap<>());
+		for (StackEntry e : gameState.getStack())
+			if (glowsOnItsCard(e) && !cancelledStackEntries.contains(e)) using.add(e.source());
+		if (resolvingAbilityEntry != null) using.add(resolvingAbilityEntry.source());
+		if (!abilityFocus.isEmpty()) using.add(abilityFocus.peek().source());
+		CardData active = activeAbilityCard();
+		for (Iterator<Map.Entry<CardData, CardGlow>> it = abilityGlows.entrySet().iterator(); it.hasNext(); ) {
+			Map.Entry<CardData, CardGlow> glowing = it.next();
+			if (using.contains(glowing.getKey())) continue;
+			glowing.getValue().glow().stop();
+			idleAbilityGlows.put(glowing.getKey(), glowing.getValue());
+			it.remove();
+		}
+		for (CardData card : using) {
+			CardGlow glow = abilityGlows.get(card);
+			boolean placed = glow != null;   // already circling it, where it is left to run on
+			if (!placed) {
+				glow = idleAbilityGlows.remove(card);
+				if (glow == null) glow = new CardGlow(spareAbilityGlow(), () -> fieldCardBounds(card));
+				abilityGlows.put(card, glow);
+			}
+			glow.glow().setActive(card == active);
+			if (!placed) glow.glow().track(glow.bounds());
+		}
+	}
+
+	/**
+	 * The card whose effect is under way, or {@code null} when it is none on the field: the card
+	 * whose auto ability is choosing its targets, else the one whose ability is resolving, else the
+	 * one whose ability is the Stack window's entry, on top of the Stack. A Summon there, or a
+	 * cancelled entry, is not a card's, and leaves every glowing card waiting.
+	 */
+	private CardData activeAbilityCard() {
+		if (!abilityFocus.isEmpty()) return abilityFocus.peek().source();
+		if (resolvingAbilityEntry != null) return resolvingAbilityEntry.source();
+		StackEntry top = gameState.peekStack();
+		return top != null && glowsOnItsCard(top) && !cancelledStackEntries.contains(top) ? top.source() : null;
+	}
+
+	/**
+	 * Whether {@code card}'s glow is running its comet, rather than waiting; {@code null} when it
+	 * has no glow. Read by the tests.
+	 */
+	Boolean abilityGlowActive(CardData card) {
+		CardGlow glow = abilityGlows.get(card);
+		return glow == null ? null : glow.glow().isActive();
+	}
+
+	/** An idle glow that has finished fading off its last card, or a new one. */
+	private ResolvingGlow spareAbilityGlow() {
+		for (Iterator<CardGlow> it = idleAbilityGlows.values().iterator(); it.hasNext(); ) {
+			ResolvingGlow glow = it.next().glow();
+			if (glow.isRunning()) continue;
+			it.remove();
+			return glow;
+		}
+		ResolvingGlow glow = new ResolvingGlow(1.8f);
+		// Over the board's cards, under the game-over banner; it tracks its card's bounds itself.
+		frame.getRootPane().getLayeredPane().add(glow, JLayeredPane.PALETTE_LAYER);
+		return glow;
 	}
 
 	/**
@@ -15248,6 +15317,7 @@ public class MainWindow {
 	/**
 	 * Where {@code card} is drawn on either player's field, in the frame's layered-pane
 	 * coordinates: the card itself within its slot ({@link #cardRectInSlot}), not the whole slot.
+	 * The top card of a primed Forward, which is the card that acts there, is found in its slot.
 	 * {@code null} when it is not on the field.
 	 */
 	private Rectangle fieldCardBounds(CardData card) {
@@ -15256,6 +15326,14 @@ public class MainWindow {
 		for (boolean side : new boolean[] {true, false}) {
 			ForwardTarget slot = findFieldSlot(card, side);
 			JLabel label = slot == null ? null : findFieldSlotLabel(card, side);
+			if (slot == null) {
+				int top = identityIndexOf(side ? p1ForwardPrimedTop : p2ForwardPrimedTop, card);
+				List<JLabel> row = side ? p1ForwardLabels : p2ForwardLabels;
+				if (top >= 0 && top < row.size()) {
+					slot = new ForwardTarget(side, top, ForwardTarget.CardZone.FORWARD);
+					label = row.get(top);
+				}
+			}
 			if (label == null || !SwingUtilities.isDescendingFrom(label, lp)) continue;
 			Rectangle inSlot = cardRectInSlot(fieldTargetState(slot) == CardState.DULL);
 			return SwingUtilities.convertRectangle(label, inSlot, lp);
@@ -22751,7 +22829,7 @@ public class MainWindow {
 		// Borrowed casts are not checked for affordability, as their dialog does not check it either.
 		if (!p1CastLimitReached())
 			for (CardData c : bzPlayableP1.keySet())
-				if (castTimingWindowOpen(c) && borrowedCastBlockReason(c) == null) return true;
+				if (borrowedCastBlockReason(c) == null) return true;
 
 		return p1HasCastableLbCard();
 	}

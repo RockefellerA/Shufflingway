@@ -20,8 +20,8 @@ import java.util.function.Supplier;
 
 /**
  * A comet of light running clockwise around the inside edge of one card, shown for as long as
- * that card's effect is resolving: a damage-zone card whose EX Burst is resolving, or a card on
- * the field whose auto ability is choosing its targets or resolving.
+ * that card's effect is under way: a damage-zone card whose EX Burst is resolving, or a card on
+ * the field whose action or auto ability is on the Stack, choosing its targets, or resolving.
  *
  * <p>Overlays a single card rather than a whole zone: the effect belongs to that one card, and the
  * glow is what says which one. {@link #stop()} takes it away, and both ends cross-fade, so an
@@ -32,6 +32,9 @@ import java.util.function.Supplier;
  * panel's layout, which reads {@link #slotIndex()}, to lay the glow over that slot.
  * {@link #track(Supplier)} hands over the bounds instead, read again every frame, so the glow
  * follows a field card through a re-layout and goes dark if the card leaves the field.
+ *
+ * <p>A glow is active or waiting ({@link #setActive}). Active, the comet runs; waiting, it is a dim,
+ * still ring, for a card whose effect is on the Stack below the one under way.
  *
  * <p>It never takes the mouse: the card underneath stays hoverable and clickable, which matters
  * when that card is one of the targets being chosen.
@@ -45,6 +48,8 @@ public class ResolvingGlow extends JComponent {
 	/** Segments the perimeter is cut into; the trail is drawn from those that fall inside it. */
 	private static final int SEGMENTS = 120;
 	private static final int FADE_MS = 190;
+	/** How long a running glow takes to ease between its active and waiting looks. */
+	private static final int SETTLE_MS = 260;
 	private static final int FRAME_MS = 16;
 
 	private static final Color HALO = new Color(255, 178, 36);
@@ -62,6 +67,10 @@ public class ResolvingGlow extends JComponent {
 	private Supplier<Rectangle> tracking;
 	private boolean fadingOut = false;
 	private float opacity = 0f;
+	/** Whether the comet runs, or the glow is a waiting card's still ring. */
+	private boolean active = true;
+	/** 1 for the comet, 0 for the still ring, and between them while easing towards {@link #active}. */
+	private float activeLevel = 1f;
 
 	/** Running while the glow is shown or fading; {@code null} when idle. */
 	private Timer timer;
@@ -106,7 +115,9 @@ public class ResolvingGlow extends JComponent {
 	/**
 	 * Arms the glow over whatever {@code bounds} returns, in this component's parent's
 	 * coordinates, and fades it in. Asked again every frame; {@code null} hides the glow without
-	 * stopping it, as for a card that has left the field.
+	 * stopping it, as for a card that has left the field. Handed the bounds it is already
+	 * following, before it has faded out, it carries on round from where it is; any others start
+	 * its head again at the top-left corner.
 	 */
 	public void track(Supplier<Rectangle> bounds) {
 		if (bounds == null) return;
@@ -125,6 +136,22 @@ public class ResolvingGlow extends JComponent {
 
 	/** The damage slot to sit over, or -1 when the glow is idle or tracking and wants no slot. */
 	public int slotIndex() { return slot; }
+
+	/** Whether the glow is shown or still fading out: false once {@link #stop()} has let it go. */
+	public boolean isRunning() { return timer != null; }
+
+	/**
+	 * Runs the comet when {@code active}, the effect under way; otherwise shows a dim, still ring,
+	 * an effect waiting its turn. A running glow eases from one look to the other, and an idle one
+	 * fades in already in the look asked for.
+	 */
+	public void setActive(boolean active) {
+		this.active = active;
+		if (timer == null) activeLevel = active ? 1f : 0f;
+	}
+
+	/** Whether the comet runs, rather than the still ring of an effect waiting its turn. */
+	public boolean isActive() { return active; }
 
 	/** Never under the mouse, so the card beneath keeps its hover and its clicks. */
 	@Override
@@ -164,6 +191,8 @@ public class ResolvingGlow extends JComponent {
 
 		float delta = (float) (dt * 1000.0 / FADE_MS);
 		opacity = fadingOut ? Math.max(0f, opacity - delta) : Math.min(1f, opacity + delta);
+		float settle = (float) (dt * 1000.0 / SETTLE_MS);
+		activeLevel = active ? Math.min(1f, activeLevel + settle) : Math.max(0f, activeLevel - settle);
 		if (fadingOut && opacity <= 0f) {
 			timer.stop();
 			timer = null;
@@ -197,31 +226,35 @@ public class ResolvingGlow extends JComponent {
 		g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
 
 		// A slow breath under the comet, so a slot whose head is on the far side still reads as lit.
-		double breath = 0.85 + 0.15 * Math.sin(head * 2 * Math.PI * 2);
-		drawPass(g, path, pts, HALO, HALO_W, 0.16f, 0.07f * (float) breath);
-		drawPass(g, path, pts, MID,  MID_W,  0.26f, 0.05f * (float) breath);
-		drawPass(g, path, pts, CORE, CORE_W, 0.52f, 0.03f * (float) breath);
+		// A waiting glow's ring holds still instead, a little brighter, as it has no comet on it.
+		float breath = (float) (0.85 + 0.15 * Math.sin(head * 2 * Math.PI * 2));
+		drawPass(g, path, pts, HALO, HALO_W, 0.16f, 0.07f * breath, 0.09f);
+		drawPass(g, path, pts, MID,  MID_W,  0.26f, 0.05f * breath, 0.10f);
+		drawPass(g, path, pts, CORE, CORE_W, 0.52f, 0.03f * breath, 0.16f);
 
 		g.dispose();
 	}
 
 	/**
-	 * Strokes one layer of the comet: a faint ring the whole way round at {@code baseAlpha}, then
-	 * the trail on top of it, brightest at the head and falling away behind.
+	 * Strokes one layer of the glow: a ring the whole way round, at {@code baseAlpha} while active
+	 * and {@code waitingAlpha} while waiting, then while active the comet's trail on top of it,
+	 * brightest at the head and falling away behind.
 	 */
 	private void drawPass(Graphics2D g, Shape path, float[][] pts,
-			Color color, float width, float peakAlpha, float baseAlpha) {
+			Color color, float width, float peakAlpha, float baseAlpha, float waitingAlpha) {
 		g.setStroke(new BasicStroke(width, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
 
-		g.setColor(alpha(color, baseAlpha * opacity));
+		float ring = waitingAlpha + (baseAlpha - waitingAlpha) * activeLevel;
+		g.setColor(alpha(color, ring * opacity));
 		g.draw(path);
+		if (activeLevel <= 0f) return;
 
 		for (int i = 0; i < SEGMENTS; i++) {
 			// Distance back along the perimeter from the head to this segment, wrapped into 0..1.
 			double behind = (head - i / (double) SEGMENTS + 1.0) % 1.0;
 			if (behind > TRAIL_FRAC) continue;
 			double falloff = 1.0 - behind / TRAIL_FRAC;
-			float a = (float) (peakAlpha * falloff * falloff * opacity);
+			float a = (float) (peakAlpha * falloff * falloff * opacity * activeLevel);
 			if (a < 0.015f) continue;
 			g.setColor(alpha(color, a));
 			float[] p = pts[i], q = pts[i + 1];

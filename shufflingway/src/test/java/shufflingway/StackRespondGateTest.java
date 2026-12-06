@@ -1,0 +1,142 @@
+package shufflingway;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
+import java.util.Set;
+
+import org.junit.jupiter.api.Test;
+
+/**
+ * The opponent's entry on the Stack holds this player's action abilities until they press Respond
+ * in its window, as it already held their casts from hand ({@link MainWindow#castTimingWindowOpen}),
+ * and now holds their casts of cards lent to them out of a Break Zone.
+ *
+ * <p>Reported from playtesting: with the opponent's action ability in the Stack window, the action
+ * buttons on this player's cards could be clicked without Respond, answering an entry the window
+ * still showed as unanswered.
+ */
+class StackRespondGateTest {
+
+	@Test
+	void theOpponentsEntryHoldsFieldAbilitiesUntilRespond() {
+		MainWindow mw = inP2Main1();
+		mw.placeCardInForwardZone(forward("Drawer", "《Dull》: Draw 1 card."));
+		mw.p1ForwardPlayedOnTurn.set(0, 0);   // on the field since before this turn
+		assertTrue(fieldAbilityUsable(mw), "the control: usable with nothing on the Stack");
+
+		mw.gameState.pushStack(opponentsAbility(mw));
+		assertFalse(fieldAbilityUsable(mw), "the opponent's ability is in the Stack window, unanswered");
+
+		mw.respondOnStack();
+		assertTrue(fieldAbilityUsable(mw), "Respond hands the board over");
+
+		// The window opening again, on the same entry or the next, is answered afresh.
+		mw.showStackWindow();
+		assertFalse(fieldAbilityUsable(mw), "a new window waits on its own Respond");
+	}
+
+	@Test
+	void abilitiesUsedFromHandAndTheBreakZoneWaitForRespondToo() {
+		MainWindow mw = inP2Main1();
+		CardData seer = forward("Seer", "《1》: Draw 1 card. You can only use this ability if Seer is in your hand.");
+		CardData ghost = forward("Ghost", "《1》: Draw 1 card. You can only use this ability if Ghost is in the Break Zone.");
+		ActionAbility fromHand = seer.actionAbilities().get(0);
+		ActionAbility fromBz   = ghost.actionAbilities().get(0);
+		assertTrue(fromHand.whileCardInHand());
+		assertNotNull(fromBz.breakZoneOnly());
+		for (CardData c : List.of(seer, forward("Filler", ""), forward("Filler", ""))) {
+			mw.gameState.getIdentity().put(c, true);
+			mw.gameState.getP1Hand().add(c);   // the two Fillers pay the CP
+		}
+		mw.gameState.getIdentity().put(ghost, true);
+		mw.gameState.getP1BreakZone().add(ghost);
+		AutoAbilityTriggers t = mw.autoAbilityTriggers;
+		assertTrue(t.canActivateHandAbility(fromHand, seer, true), "the control: usable from hand");
+		assertTrue(t.canActivateBzAbility(fromBz, ghost, true), "the control: usable from the Break Zone");
+
+		mw.gameState.pushStack(opponentsAbility(mw));
+		assertFalse(t.canActivateHandAbility(fromHand, seer, true));
+		assertFalse(t.canActivateBzAbility(fromBz, ghost, true));
+
+		mw.respondOnStack();
+		assertTrue(t.canActivateHandAbility(fromHand, seer, true));
+		assertTrue(t.canActivateBzAbility(fromBz, ghost, true));
+	}
+
+	@Test
+	void castsLentOutOfTheBreakZoneKeepTheTimingOfACastFromHand() {
+		// The Break Zone dialog asked nothing about when, so a lent Summon could be cast past the
+		// Stack window, and a lent Forward on the opponent's entry, which a Forward in hand never may.
+		MainWindow mw = inMain1(GameState.Player.P1);
+		CardData bolt   = summon("Bolt");
+		CardData knight = forward("Knight", "");
+		for (CardData c : List.of(bolt, knight)) {
+			mw.gameState.getIdentity().put(c, true);
+			mw.gameState.getP1BreakZone().add(c);
+			mw.registerBorrowedPlayable(true, c,
+					new PlayableEntry(PlayableEntry.SourceZone.BREAK_ZONE, 0, false, false, false, false));
+		}
+		assertTrue(mw.bzCastOffered(bolt), "the control: a Summon, with the Stack empty");
+		assertTrue(mw.bzCastOffered(knight), "the control: a Forward, in this player's Main Phase");
+
+		mw.gameState.pushStack(opponentsAbility(mw));
+		assertFalse(mw.bzCastOffered(bolt), "the opponent's ability is in the Stack window, unanswered");
+		assertFalse(mw.bzCastOffered(knight));
+		assertNotNull(mw.borrowedCastBlockReason(bolt), "and Playable Cards bars it too");
+
+		mw.respondOnStack();
+		assertTrue(mw.bzCastOffered(bolt), "Respond opens it, as for a Summon in hand");
+		assertNull(mw.borrowedCastBlockReason(bolt));
+		assertFalse(mw.bzCastOffered(knight), "a Forward waits for the Stack to empty, Respond or not");
+		assertEquals("Wrong timing", mw.borrowedCastBlockReason(knight));
+	}
+
+	// ── Board ────────────────────────────────────────────────────────────
+
+	private static MainWindow inP2Main1() {
+		return inMain1(GameState.Player.P2);
+	}
+
+	private static MainWindow inMain1(GameState.Player turn) {
+		MainWindow mw = new MainWindow();
+		mw.gameState.startFirstTurn(turn);
+		while (mw.gameState.getCurrentPhase() != GameState.GamePhase.MAIN_1) mw.gameState.advancePhase();
+		mw.refreshPhaseTracker();
+		return mw;
+	}
+
+	/** The opponent's Forward using its ability, as it stands on the Stack for this player to answer. */
+	private static StackEntry opponentsAbility(MainWindow mw) {
+		CardData caster = forward("Caster", "《Dull》: Draw 1 card.");
+		mw.gameState.getIdentity().put(caster, false);
+		return new StackEntry(caster, caster.actionAbilities().get(0), false);
+	}
+
+	private static boolean fieldAbilityUsable(MainWindow mw) {
+		return mw.autoAbilityTriggers.fieldAbilityChoices(mw.p1ForwardCards.get(0), mw.p1ForwardFrozen.get(0),
+				mw.p1ForwardStates.get(0), mw.p1ForwardPlayedOnTurn.get(0), true).get(0).enabled();
+	}
+
+	private static CardData summon(String name) {
+		return new CardData(null, name, "Water", 1, 0, "Summon", false, 0, false, false,
+				Set.of(), 0, List.of(), null, List.of(),
+				List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
+				List.of(), List.of(), List.of(),
+				false, false, null, false, false, false, false, false, 1,
+				null, null, null, "");
+	}
+
+	private static CardData forward(String name, String text) {
+		return new CardData(null, name, "Water", 1, 5000, "Forward", false, 0, false, false,
+				Set.of(), 0, List.of(), "", List.of(),
+				CardData.parseActionAbilities(text), List.of(), List.of(), List.of(), List.of(), List.of(),
+				List.of(), List.of(), List.of(), List.of(),
+				false, false, null, false, false, false, false, false, 1,
+				null, null, null, text);
+	}
+}

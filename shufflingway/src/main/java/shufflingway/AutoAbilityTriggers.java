@@ -8486,6 +8486,8 @@ final class AutoAbilityTriggers {
 	}
 
 	boolean canActivateHandAbility(ActionAbility ability, CardData source, boolean isP1) {
+		// P1's use waits on Respond while the opponent's entry is on the Stack (stackLetsP1Act).
+		if (isP1 && !mw.stackLetsP1Act()) return false;
 		if (ability.yourTurnOnly() || ability.mainPhaseOnly()) {
 			GameState.Player activePlayer = isP1 ? GameState.Player.P1 : GameState.Player.P2;
 			if (mw.gameState.getCurrentPlayer() != activePlayer) return false;
@@ -8517,6 +8519,8 @@ final class AutoAbilityTriggers {
 	 * can currently be activated.
 	 */
 	boolean canActivateBzAbility(ActionAbility ability, CardData source, boolean isP1) {
+		// P1's use waits on Respond while the opponent's entry is on the Stack (stackLetsP1Act).
+		if (isP1 && !mw.stackLetsP1Act()) return false;
 		GameState.GamePhase phase = mw.gameState.getCurrentPhase();
 		if (phase != GameState.GamePhase.MAIN_1 && phase != GameState.GamePhase.MAIN_2
 				&& !(phase == GameState.GamePhase.ATTACK && mw.attackSubStep == 0)) return false;
@@ -9367,6 +9371,9 @@ final class AutoAbilityTriggers {
 		if (abilities.isEmpty() && tempAbilities.isEmpty() && !petrified) return;
 
 		GameState.GamePhase phase = mw.gameState.getCurrentPhase();
+		// Every verdict here is for P1's controls, and the opponent's entry on the Stack holds them
+		// all until Respond is pressed in its window.
+		boolean stackOk = mw.stackLetsP1Act();
 		boolean isMainPhase  = phase == GameState.GamePhase.MAIN_1 || phase == GameState.GamePhase.MAIN_2;
 		boolean isAttackPhase = phase == GameState.GamePhase.ATTACK;
 
@@ -9384,17 +9391,17 @@ final class AutoAbilityTriggers {
 			boolean activatorIsP1 = (!isP1 && ability.usableByEitherPlayer()) ? true : isP1;
 
 			visitor.visit(ability, activatorIsP1,
-					phaseOk && mw.canActivateAbility(ability, isFrozen, state, playedTurn, card, activatorIsP1));
+					stackOk && phaseOk && mw.canActivateAbility(ability, isFrozen, state, playedTurn, card, activatorIsP1));
 		}
 
 		for (ActionAbility ability : tempAbilities)
 			visitor.visit(ability, isP1,
-					isMainPhase && mw.canActivateAbility(ability, isFrozen, state, playedTurn, card, isP1));
+					stackOk && isMainPhase && mw.canActivateAbility(ability, isFrozen, state, playedTurn, card, isP1));
 
 		ActionAbility petrifyRemoval = groups.petrifyRemoval();
 		if (petrifyRemoval != null)
 			visitor.visit(petrifyRemoval, isP1,
-					isMainPhase && mw.canActivateAbility(petrifyRemoval, isFrozen, state, playedTurn, card, isP1));
+					stackOk && isMainPhase && mw.canActivateAbility(petrifyRemoval, isFrozen, state, playedTurn, card, isP1));
 	}
 
 	/** Lazily-parsed "《5》: Remove all Petrification Counters from this Forward." — Medusa's granted ability. */
