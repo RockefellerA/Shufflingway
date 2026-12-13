@@ -10,11 +10,12 @@ import java.awt.geom.Ellipse2D;
 import java.awt.geom.Path2D;
 
 import javax.swing.Icon;
+import javax.swing.UIManager;
 
 /**
- * A green shopping cart, for the Deck Manager's Buy Deck button: a handle running down into the
- * frame, a filled basket on it, and two wheels. Drawn on a 16-unit grid and scaled to
- * {@code size}, so it can match the button text's height.
+ * A green shopping cart, for the Deck Manager's Buy Deck and the Card Browser's Buy on TCGplayer
+ * buttons: a handle running down into the frame, a filled basket on it, and two wheels. Drawn on a
+ * 16-unit grid and scaled to {@code size}, so it can match the button text's height.
  */
 final class CartIcon implements Icon {
 
@@ -38,7 +39,9 @@ final class CartIcon implements Icon {
             g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
             g2.translate(x, y);
             g2.scale(size / 16.0, size / 16.0);
-            g2.setColor(GREEN);
+            // Greyed with its button's text: the look and feel dims only image icons on its own.
+            Color disabled = UIManager.getColor("Label.disabledForeground");
+            g2.setColor(c != null && !c.isEnabled() && disabled != null ? disabled : GREEN);
 
             // The handle, then down the back of the frame and along under the basket.
             Path2D frame = new Path2D.Double();

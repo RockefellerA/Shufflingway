@@ -1,6 +1,7 @@
 package shufflingway;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.URI;
@@ -11,7 +12,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
-/** The links the Deck Manager's Buy Deck button opens. */
+/** The links the Deck Manager's Buy Deck button and the Card Browser's Buy on TCGplayer open. */
 class TcgPlayerTest {
 
     /** A deck row as the Deck Manager holds it: copies, serial, name, type, Element, cost. */
@@ -84,6 +85,28 @@ class TcgPlayerTest {
     void aCardTcgplayerNamesTheSameKeepsItsOwnName() {
         assertEquals("Machina", TcgPlayer.tcgplayerName("22-013C", "Machina"));
         assertEquals("Alpha", TcgPlayer.tcgplayerName("T-001", "Alpha"));
+    }
+
+    @Test
+    void aCardLinkOpensItsProductPage() {
+        assertEquals(Integer.valueOf(132375), TcgPlayer.productId("1-001H"));
+        assertEquals(TcgPlayer.PRODUCT + "132375", destination(TcgPlayer.cardUrl("1-001H")));
+    }
+
+    // Crystal tokens, and cards from a set newer than the mapping: the Card Browser's Buy is greyed out.
+    @Test
+    void aCardTcgplayerDoesNotListHasNoLink() {
+        assertNull(TcgPlayer.productId("T-001"));
+        assertNull(TcgPlayer.cardUrl("T-001"));
+        assertNull(TcgPlayer.cardUrl(null));
+    }
+
+    // Every link asks this before it opens: it names the affiliate link, with the disclosure under it.
+    @Test
+    void thePurchaseQuestionNamesTheAffiliateLinkAndCarriesTheDisclosure() {
+        assertEquals("Buy this deck on TCGplayer via Shufflingway's affiliate link?\n"
+                        + "Any commission earned helps support server and development costs.",
+                TcgPlayer.purchaseQuestion("this deck"));
     }
 
     // The programme's deep link: the affiliate link with the destination as its one parameter.

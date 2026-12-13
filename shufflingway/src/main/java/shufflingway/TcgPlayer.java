@@ -1,5 +1,6 @@
 package shufflingway;
 
+import java.awt.Component;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URLEncoder;
@@ -10,13 +11,16 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import javax.swing.JOptionPane;
+
 import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * Links to TCGplayer, where the cards Shufflingway shows can be bought. Every one goes out through
- * Shufflingway's affiliate link ({@link #affiliate}), so the user is shown {@link #DISCLOSURE}
- * before it opens: the Deck Manager's Buy Deck button, which opens {@link #deckUrl}, asks first.
+ * Links to TCGplayer, where the cards Shufflingway shows can be bought: the Deck Manager's Buy Deck
+ * button opens a {@link #deckUrl}, and the Card Browser's Buy on TCGplayer a {@link #cardUrl}. Every one
+ * goes out through Shufflingway's affiliate link ({@link #affiliate}), and opens through
+ * {@link #openAfterDisclosure}, which asks first with the affiliate disclosure.
  *
  * <p>Mass Entry finds cards by TCGplayer's names, which are not always the card's own: TCGplayer
  * tells apart the printings that share a name ("Cloud (Common)", "Squire (Male Unit)",
@@ -35,10 +39,14 @@ public final class TcgPlayer {
 
     /**
      * Shown to the user before any link that could earn Shufflingway a commission opens, so they
-     * know before they buy. It assumes the text around it says the link is an affiliate link.
+     * know before they buy. On its own it does not say the link is an affiliate link:
+     * {@link #purchaseQuestion} puts it under a question that does.
      */
     public static final String DISCLOSURE =
             "Any commission earned helps support server and development costs.";
+
+    /** A card's TCGplayer product page, less the product ID. */
+    static final String PRODUCT = "https://www.tcgplayer.com/product/";
 
     /** TCGplayer's Mass Entry page, which fills the cart from a typed list of cards. */
     static final String MASS_ENTRY = "https://www.tcgplayer.com/massentry";
@@ -52,29 +60,75 @@ public final class TcgPlayer {
     /** Each card's TCGplayer product, and TCGplayer's name for the cards it names differently. */
     static final String MAPPING = "/data/tcgplayer_products.json";
 
-    /** TCGplayer's names, by serial, for the cards it names differently; read once, on first use. */
-    private static final class Names {
-        static final Map<String, String> BY_SERIAL = load();
+    /** {@link #MAPPING}, by serial; read once, on first use. */
+    private static final class Mapping {
+        /** Each card's TCGplayer product ID. */
+        static final Map<String, Integer> PRODUCTS;
+        /** TCGplayer's names for the cards it names differently. */
+        static final Map<String, String> NAMES;
 
-        private static Map<String, String> load() {
+        static {
+            JSONObject json = read();
+            JSONObject products = json.optJSONObject("products");
+            JSONObject names = json.optJSONObject("names");
+            Map<String, Integer> p = new HashMap<>();
+            if (products != null) for (String serial : products.keySet()) p.put(serial, products.getInt(serial));
+            Map<String, String> n = new HashMap<>();
+            if (names != null) for (String serial : names.keySet()) n.put(serial, names.getString(serial));
+            PRODUCTS = Map.copyOf(p);
+            NAMES = Map.copyOf(n);
+        }
+
+        private static JSONObject read() {
             try (InputStream in = TcgPlayer.class.getResourceAsStream(MAPPING)) {
-                if (in == null) return Map.of();
-                JSONObject names = new JSONObject(new String(in.readAllBytes(), StandardCharsets.UTF_8))
-                        .optJSONObject("names");
-                if (names == null) return Map.of();
-                Map<String, String> out = new HashMap<>();
-                for (String serial : names.keySet()) out.put(serial, names.getString(serial));
-                return Map.copyOf(out);
+                if (in != null) return new JSONObject(new String(in.readAllBytes(), StandardCharsets.UTF_8));
             } catch (IOException | JSONException e) {
-                // Every card then goes by its own name, which Mass Entry finds for most of them.
-                return Map.of();
+                // Then no card has a product page, and each goes into Mass Entry by its own name,
+                // which finds most of them.
             }
+            return new JSONObject();
         }
     }
 
     /** {@code serial}'s card as TCGplayer names it: its entry in the mapping's names, or {@code name}. */
     static String tcgplayerName(String serial, String name) {
-        return serial == null ? name : Names.BY_SERIAL.getOrDefault(serial, name);
+        return serial == null ? name : Mapping.NAMES.getOrDefault(serial, name);
+    }
+
+    /**
+     * {@code serial}'s TCGplayer product ID, or {@code null} if it has none: a Crystal token, a card
+     * the mapping did not match, or one from a set newer than the mapping.
+     */
+    static Integer productId(String serial) {
+        return serial == null ? null : Mapping.PRODUCTS.get(serial);
+    }
+
+    /** A link to {@code serial}'s product page, through {@link #affiliate}; {@code null} if it has none. */
+    static String cardUrl(String serial) {
+        Integer id = productId(serial);
+        return id == null ? null : affiliate(PRODUCT + id);
+    }
+
+    /**
+     * The question every link asks before it opens: whether to buy {@code what} through the
+     * affiliate link, with {@link #DISCLOSURE} under it.
+     *
+     * @param what what the link buys, as "this deck"
+     */
+    static String purchaseQuestion(String what) {
+        return "Buy " + what + " on TCGplayer via Shufflingway's affiliate link?\n" + DISCLOSURE;
+    }
+
+    /**
+     * Asks the {@link #purchaseQuestion} for {@code what}, and opens {@code url} in the browser if
+     * the user agrees. Every affiliate link opens through here, so none opens without the
+     * disclosure.
+     */
+    static void openAfterDisclosure(Component parent, String title, String what, String url) {
+        Object[] options = { "Open TCGplayer", "Cancel" };
+        int pick = JOptionPane.showOptionDialog(parent, purchaseQuestion(what), title,
+                JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[0]);
+        if (pick == 0) Browser.open(url);
     }
 
     /**

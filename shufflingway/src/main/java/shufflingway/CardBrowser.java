@@ -89,6 +89,8 @@ public class CardBrowser extends JDialog {
 
     private final DefaultTableModel tableModel;
     private final JLabel cardImageLabel;
+    /** Under the preview: buys the selected card on TCGplayer. */
+    private final JButton buyButton;
     private final JLabel countLabel;
     private TableRowSorter<DefaultTableModel> sorter;
     private final Set<String> lbSerials = new HashSet<>();
@@ -101,7 +103,17 @@ public class CardBrowser extends JDialog {
         super(parent, "Card Browser", true);
         // Disposed, not hidden, so the close button reaches windowClosed as Escape does.
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
-        setSize(UiScale.dialogSize(parent, 960 + PREVIEW_W, PREVIEW_H + 100));
+
+        // Under the preview, so it reads as the selected card's, in the list and the binder alike.
+        buyButton = new JButton("Buy on TCGplayer");
+        buyButton.setIcon(new CartIcon(buyButton.getFontMetrics(buyButton.getFont()).getHeight()));
+        buyButton.setEnabled(false);
+        JPanel buyPanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 0, 4));
+        buyPanel.add(buyButton);
+        int buyRow = buyPanel.getPreferredSize().height;
+
+        // Tall enough for the whole preview with the Buy row under it.
+        setSize(UiScale.dialogSize(parent, 960 + PREVIEW_W, PREVIEW_H + 100 + buyRow));
         setLocationRelativeTo(parent);
         setLayout(new BorderLayout());
 
@@ -239,17 +251,18 @@ public class CardBrowser extends JDialog {
         cardImageLabel.setBorder(BorderFactory.createEtchedBorder());
 
         JPanel imagePanel = new JPanel(new BorderLayout());
-        imagePanel.setPreferredSize(new Dimension(PREVIEW_W + 10, PREVIEW_H));
+        imagePanel.setPreferredSize(new Dimension(PREVIEW_W + 10, PREVIEW_H + buyRow));
         imagePanel.add(cardImageLabel, BorderLayout.CENTER);
+        imagePanel.add(buyPanel, BorderLayout.SOUTH);
+        buyButton.addActionListener(e -> onBuyCard(cardTable));
 
         // Update preview on row selection (mouse click or keyboard navigation)
         cardTable.getSelectionModel().addListSelectionListener(e -> {
             if (!e.getValueIsAdjusting()) {
                 int row = cardTable.getSelectedRow();
-                if (row >= 0) {
-                    int modelRow = cardTable.convertRowIndexToModel(row);
-                    loadCardImageAsync((String) tableModel.getValueAt(modelRow, 0));
-                }
+                int modelRow = row < 0 ? -1 : cardTable.convertRowIndexToModel(row);
+                if (modelRow >= 0) loadCardImageAsync((String) tableModel.getValueAt(modelRow, 0));
+                updateBuyButton(modelRow);
             }
         });
 
@@ -332,6 +345,31 @@ public class CardBrowser extends JDialog {
                 updateButton.setEnabled(true);
             }
         }.execute();
+    }
+
+    /**
+     * Enables {@link #buyButton} for the card at {@code modelRow}, or disables it: no card is
+     * selected ({@code -1}), or the card has no TCGplayer product (a Crystal token, or a card newer
+     * than the mapping).
+     */
+    private void updateBuyButton(int modelRow) {
+        String serial = modelRow < 0 ? null : (String) tableModel.getValueAt(modelRow, 0);
+        boolean listed = TcgPlayer.productId(serial) != null;
+        buyButton.setEnabled(listed);
+        buyButton.setToolTipText(listed ? "Buy " + tableModel.getValueAt(modelRow, 1) + " on TCGplayer"
+                : serial != null ? "No TCGplayer link for this card" : null);
+    }
+
+    /** Buys the selected card on TCGplayer, through the affiliate link, once the user has agreed. */
+    private void onBuyCard(JTable table) {
+        int row = table.getSelectedRow();
+        if (row < 0) return;
+        int modelRow = table.convertRowIndexToModel(row);
+        String serial = (String) tableModel.getValueAt(modelRow, 0);
+        String url = TcgPlayer.cardUrl(serial);
+        if (url == null) return;
+        TcgPlayer.openAfterDisclosure(this, "Buy Card",
+                tableModel.getValueAt(modelRow, 1) + " (" + serial + ")", url);
     }
 
     private void applyFilter(String text, String column) {

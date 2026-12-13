@@ -1552,25 +1552,16 @@ public class DeckManager extends JPanel {
 
     /**
      * Opens TCGplayer's Mass Entry with the deck's cards filled in, Limit Break deck included,
-     * through Shufflingway's affiliate link. It asks first, and the question carries the
-     * commission disclosure, so the user reads it before anything opens.
+     * through Shufflingway's affiliate link, once the user has read the disclosure and agreed.
      */
     private void onBuyDeck() {
         List<Object[]> cards = new ArrayList<>();
         for (List<Object[]> group : allDeckGroups()) cards.addAll(group);
-        int copies = sumQty(cards);
-        if (copies == 0) {
+        if (sumQty(cards) == 0) {
             JOptionPane.showMessageDialog(this, "Add some cards to the deck first.");
             return;
         }
-        Object[] options = { "Open TCGplayer", "Cancel" };
-        int pick = JOptionPane.showOptionDialog(this,
-                "Buy this deck on TCGplayer via Shufflingway's affiliate link?\n"
-                        + "(" + TcgPlayer.DISCLOSURE + ")",
-                "Buy Deck", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE,
-                null, options, options[0]);
-        if (pick != 0) return;
-        Browser.open(TcgPlayer.deckUrl(cards));
+        TcgPlayer.openAfterDisclosure(this, "Buy Deck", "this deck", TcgPlayer.deckUrl(cards));
     }
 
     // -------------------------------------------------------------------------
