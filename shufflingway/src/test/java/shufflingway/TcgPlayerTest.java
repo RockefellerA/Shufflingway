@@ -11,7 +11,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
-/** The links the Deck Manager's (for now commented-out) Buy Deck button would open. */
+/** The links the Deck Manager's Buy Deck button opens. */
 class TcgPlayerTest {
 
     /** A deck row as the Deck Manager holds it: copies, serial, name, type, Element, cost. */
@@ -23,12 +23,24 @@ class TcgPlayerTest {
         return Arrays.asList(rows);
     }
 
-    /** The decoded {@code c} parameter of {@code url}: the Mass Entry list. */
-    private static String massEntryList(String url) {
+    /** The decoded parameter {@code name} of {@code url}. */
+    private static String parameter(String url, String name) {
         String query = URI.create(url).getRawQuery();
         for (String part : query.split("&"))
-            if (part.startsWith("c=")) return URLDecoder.decode(part.substring(2), StandardCharsets.UTF_8);
-        throw new AssertionError("no c parameter in " + url);
+            if (part.startsWith(name + "="))
+                return URLDecoder.decode(part.substring(name.length() + 1), StandardCharsets.UTF_8);
+        throw new AssertionError("no " + name + " parameter in " + url);
+    }
+
+    /** Where the affiliate link {@code url} sends the browser on to. */
+    private static String destination(String url) {
+        assertTrue(url.startsWith(TcgPlayer.AFFILIATE_LINK + "?u="), url);
+        return parameter(url, "u");
+    }
+
+    /** The Mass Entry list a deck link fills in: the {@code c} parameter of its destination. */
+    private static String massEntryList(String url) {
+        return parameter(destination(url), "c");
     }
 
     // Serials no card has, so these read the deck's own names, whatever TCGplayer calls real cards.
@@ -38,7 +50,7 @@ class TcgPlayerTest {
                 row(3, "T-001", "Alpha"),
                 row(2, "T-002", "Beta Gamma"),
                 row(1, "T-003", "Delta")));
-        assertTrue(url.startsWith(TcgPlayer.MASS_ENTRY + "?productline=Final%20Fantasy%20TCG&c="), url);
+        assertTrue(destination(url).startsWith(TcgPlayer.MASS_ENTRY + "?productline=Final%20Fantasy%20TCG&c="), url);
         assertEquals("3 Alpha||2 Beta Gamma||1 Delta", massEntryList(url));
     }
 
@@ -74,10 +86,22 @@ class TcgPlayerTest {
         assertEquals("Alpha", TcgPlayer.tcgplayerName("T-001", "Alpha"));
     }
 
-    // Until the affiliate programme approves Shufflingway, its links pass through untouched.
+    // The programme's deep link: the affiliate link with the destination as its one parameter.
     @Test
-    void theAffiliateWrapperLeavesLinksAsTheyAreForNow() {
+    void theAffiliateLinkCarriesTheDestinationInItsUParameter() {
         String dest = "https://www.tcgplayer.com/product/132375";
-        assertEquals(dest, TcgPlayer.affiliate(dest));
+        String url = TcgPlayer.affiliate(dest);
+        assertEquals(TcgPlayer.AFFILIATE_LINK + "?u=https%3A%2F%2Fwww.tcgplayer.com%2Fproduct%2F132375", url);
+        assertEquals(dest, destination(url));
+    }
+
+    // The Mass Entry link already has a query of its own: its & and = must be encoded into u, or
+    // the affiliate link would read productline and c as its own parameters and drop them.
+    @Test
+    void aDestinationWithItsOwnQueryArrivesWhole() {
+        String url = TcgPlayer.deckUrl(deck(row(2, "T-001", "Alpha"), row(1, "T-002", "Beta Gamma")));
+        assertEquals(1, URI.create(url).getRawQuery().split("&").length, url);
+        assertEquals(TcgPlayer.MASS_ENTRY + "?productline=Final%20Fantasy%20TCG&c=2%20Alpha%7C%7C1%20Beta%20Gamma",
+                destination(url));
     }
 }

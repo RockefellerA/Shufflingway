@@ -681,24 +681,11 @@ public class DeckManager extends JPanel {
         // The charts on the left, the card count on the right, each in the flow it always sat in.
         JPanel chartsPanel = new JPanel(new FlowLayout(FlowLayout.LEFT));
         chartsPanel.add(chartsButton);
-        // Buy Deck: opens TCGplayer's Mass Entry with this deck's cards, Limit Break deck included,
-        // through the affiliate link, with the commission disclosure beside it in the tooltip.
-        // Commented out until Shufflingway is in TCGplayer's affiliate programme and
-        // TcgPlayer.affiliate wraps its links. The link itself was checked in a browser.
-        // JButton buyDeckBtn = new JButton("Buy Deck");
-        // buyDeckBtn.setIcon(new CartIcon(buyDeckBtn.getFontMetrics(buyDeckBtn.getFont()).getHeight()));
-        // buyDeckBtn.setToolTipText("<html>Open this deck's cards on TCGplayer<br>"
-        //         + TcgPlayer.DISCLOSURE + "</html>");
-        // buyDeckBtn.addActionListener(e -> {
-        //     List<Object[]> cards = new ArrayList<>();
-        //     for (List<Object[]> group : allDeckGroups()) cards.addAll(group);
-        //     if (cards.isEmpty()) {
-        //         JOptionPane.showMessageDialog(this, "Add some cards to the deck first.");
-        //         return;
-        //     }
-        //     Browser.open(TcgPlayer.deckUrl(cards));
-        // });
-        // chartsPanel.add(buyDeckBtn);
+        JButton buyDeckBtn = new JButton("Buy Deck");
+        buyDeckBtn.setIcon(new CartIcon(buyDeckBtn.getFontMetrics(buyDeckBtn.getFont()).getHeight()));
+        buyDeckBtn.setToolTipText("Open this deck's cards on TCGplayer");
+        buyDeckBtn.addActionListener(e -> onBuyDeck());
+        chartsPanel.add(buyDeckBtn);
         JPanel countPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         countPanel.add(countLabel);
         JPanel btnLabelsPanel = new JPanel(new BorderLayout());
@@ -1561,6 +1548,29 @@ public class DeckManager extends JPanel {
                     "Import Warning", JOptionPane.WARNING_MESSAGE);
         }
         return newId;
+    }
+
+    /**
+     * Opens TCGplayer's Mass Entry with the deck's cards filled in, Limit Break deck included,
+     * through Shufflingway's affiliate link. It asks first, and the question carries the
+     * commission disclosure, so the user reads it before anything opens.
+     */
+    private void onBuyDeck() {
+        List<Object[]> cards = new ArrayList<>();
+        for (List<Object[]> group : allDeckGroups()) cards.addAll(group);
+        int copies = sumQty(cards);
+        if (copies == 0) {
+            JOptionPane.showMessageDialog(this, "Add some cards to the deck first.");
+            return;
+        }
+        Object[] options = { "Open TCGplayer", "Cancel" };
+        int pick = JOptionPane.showOptionDialog(this,
+                "Buy this deck on TCGplayer via Shufflingway's affiliate link?\n"
+                        + "(" + TcgPlayer.DISCLOSURE + ")",
+                "Buy Deck", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE,
+                null, options, options[0]);
+        if (pick != 0) return;
+        Browser.open(TcgPlayer.deckUrl(cards));
     }
 
     // -------------------------------------------------------------------------

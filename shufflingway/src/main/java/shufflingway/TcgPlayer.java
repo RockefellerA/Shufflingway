@@ -14,9 +14,9 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * Links to TCGplayer, where the cards Shufflingway shows can be bought. Not yet in use: the Deck
- * Manager's Buy Deck button that opens {@link #deckUrl} is commented out until Shufflingway is
- * accepted into TCGplayer's affiliate programme and {@link #affiliate} can wrap its links.
+ * Links to TCGplayer, where the cards Shufflingway shows can be bought. Every one goes out through
+ * Shufflingway's affiliate link ({@link #affiliate}), so the user is shown {@link #DISCLOSURE}
+ * before it opens: the Deck Manager's Buy Deck button, which opens {@link #deckUrl}, asks first.
  *
  * <p>Mass Entry finds cards by TCGplayer's names, which are not always the card's own: TCGplayer
  * tells apart the printings that share a name ("Cloud (Common)", "Squire (Male Unit)",
@@ -34,11 +34,11 @@ public final class TcgPlayer {
     private TcgPlayer() {}
 
     /**
-     * Shown beside every link that could earn Shufflingway a commission, not only in About, so
-     * the user knows before they click.
+     * Shown to the user before any link that could earn Shufflingway a commission opens, so they
+     * know before they buy. It assumes the text around it says the link is an affiliate link.
      */
     public static final String DISCLOSURE =
-            "Shufflingway may earn a commission on purchases made through this link.";
+            "Any commission earned helps support server and development costs.";
 
     /** TCGplayer's Mass Entry page, which fills the cart from a typed list of cards. */
     static final String MASS_ENTRY = "https://www.tcgplayer.com/massentry";
@@ -78,15 +78,21 @@ public final class TcgPlayer {
     }
 
     /**
+     * Shufflingway's affiliate link, from TCGplayer's partner programme (run on impact.com). On
+     * its own it lands on TCGplayer's home page; {@link #affiliate} points it elsewhere.
+     */
+    static final String AFFILIATE_LINK = "https://partner.tcgplayer.com/c/8313368/1780961/21018";
+
+    /**
      * {@code destination} as an affiliate link, so the purchases it leads to are credited to
      * Shufflingway. Every link to TCGplayer goes out through here.
      *
-     * <p>Returns {@code destination} unchanged until the programme approves Shufflingway and its
-     * link format is known: typically the programme's tracking address with {@code destination}
-     * URL-encoded into one of its parameters.
+     * <p>It is {@link #AFFILIATE_LINK} with {@code destination} encoded whole into its {@code u}
+     * parameter, the programme's deep link: the click is recorded, then the browser is sent on to
+     * {@code destination} as it was given.
      */
     static String affiliate(String destination) {
-        return destination;
+        return AFFILIATE_LINK + "?u=" + encode(destination);
     }
 
     /**
