@@ -1,0 +1,75 @@
+name: TCGplayer prices
+
+# Publishes the day's TCGplayer prices for the cards, which the Card Browser's Show Prices column
+# shows. The app never asks TCGplayer or tcgcsv.com itself (tcgcsv forbids calls from user-facing
+# apps): this job pulls the prices once a day and force-pushes them as a single commit to the
+# prices branch, and the app downloads
+#   https://raw.githubusercontent.com/RockefellerA/Shufflingway/prices/prices.json
+# (TcgPlayerPrices.URL). Renaming the branch or the file breaks every installed copy's prices.
+#
+# tcgcsv publishes around 20:00 UTC. The 03:23 run catches up when the 21:23 one ran before
+# tcgcsv had published, or GitHub dropped it; when nothing is new it makes one request and stops.
+# GitHub disables a public repository's schedules after 60 days with no activity in it: if prices
+# stop coming, see whether the workflow needs enabling again on the Actions tab.
+on:
+  schedule:
+    - cron: '23 21 * * *'
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tcgplayer-prices
+  cancel-in-progress: false
+
+jobs:
+  prices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # The script and the mapping it prices; nothing else of the repository is needed.
+      - name: Check out the script and the mapping
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            .github/scripts
+            shufflingway/src/main/resources/data
+
+      # Absent on the first run, which then publishes regardless.
+      - name: Read the prices now published
+        run: |
+          if git fetch -q --depth=1 origin prices; then
+            git show FETCH_HEAD:prices.json > "$RUNNER_TEMP/previous.json"
+          fi
+
+      - name: Fetch the day's prices from tcgcsv
+        id: prices
+        run: |
+          python3 .github/scripts/tcgplayer_prices.py \
+            --previous "$RUNNER_TEMP/previous.json" \
+            --out "$RUNNER_TEMP/publish/prices.json"
+
+      # One commit, force-pushed: the branch holds today's prices and no history, so it stays the
+      # same small size in every clone.
+      - name: Publish to the prices branch
+        if: steps.prices.outputs.changed == 'true'
+        working-directory: ${{ runner.temp }}/publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AS_OF: ${{ steps.prices.outputs.as_of }}
+        run: |
+          cat > README.md <<'EOF'
+          # TCGplayer prices
+
+          Written each day by `.github/workflows/tcgplayer-prices.yml` on `main`, from tcgcsv.com's
+          daily mirror of TCGplayer's prices, for Shufflingway's Card Browser. Each push replaces the
+          last: this branch has one commit and no history. Do not commit here.
+          EOF
+          git init -q -b prices
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add prices.json README.md
+          git commit -q -m "TCGplayer prices as of $AS_OF"
+          git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" prices

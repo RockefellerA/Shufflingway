@@ -3,6 +3,7 @@ package shufflingway;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.function.BiFunction;
 
@@ -96,6 +97,22 @@ class BrowserSearchTest {
     @EnumSource(Browser.class)
     void aBlankSearchShowsEverything(Browser b) {
         assertEquals(ROWS.size(), shown(b, " ", b.category).size());
+    }
+
+    // Its prices column comes after the card's own: All Columns must not find a card by its price.
+    @Test
+    void theCardBrowsersAllColumnsSearchDoesNotReadPrices() {
+        DefaultTableModel model = new DefaultTableModel(new Object[] {
+                "Serial", "Name", "Type", "Element", "Cost", "Power", "Rarity", "Job",
+                "Category 1", "Category 2", "Card Text", "Price" }, 0);
+        Object[] cloud = Arrays.copyOf(row("Cloud", "VII", ""), CardBrowser.PRICE + 1);
+        cloud[CardBrowser.PRICE] = 0.99;
+        model.addRow(cloud);
+        TableRowSorter<DefaultTableModel> sorter = new TableRowSorter<>(model);
+        sorter.setRowFilter(CardBrowser.rowFilter("0.99", "All Columns"));
+        assertEquals(0, sorter.getViewRowCount());
+        sorter.setRowFilter(CardBrowser.rowFilter("cloud", "All Columns"));
+        assertEquals(1, sorter.getViewRowCount());
     }
 
     @Test

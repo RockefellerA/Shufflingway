@@ -346,6 +346,19 @@ public final class AppSettings {
         props.setProperty("startup.show.welcome", Boolean.toString(show));
     }
 
+    /**
+     * Whether the Card Browser shows its prices column, as its Show Prices toggle was last left.
+     * Defaults to {@code false}, so the Card Browser downloads no prices until asked to.
+     */
+    public static boolean isShowPrices() {
+        return Boolean.parseBoolean(props.getProperty("cardbrowser.show.prices", "false"));
+    }
+
+    /** Sets whether the Card Browser shows prices (call {@link #save()} to persist). */
+    public static void setShowPrices(boolean show) {
+        props.setProperty("cardbrowser.show.prices", Boolean.toString(show));
+    }
+
     /** Master switch for every sound the app plays. Defaults to {@code true}. */
     public static boolean isAudioEnabled() {
         return Boolean.parseBoolean(props.getProperty("audio.enabled", "true"));

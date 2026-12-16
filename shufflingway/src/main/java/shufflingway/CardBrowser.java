@@ -2,6 +2,7 @@ package shufflingway;
 
 import java.awt.BorderLayout;
 import java.awt.Color;
+import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Image;
@@ -15,12 +16,17 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.format.FormatStyle;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.regex.Pattern;
+import java.util.stream.IntStream;
 
 import javax.swing.BorderFactory;
 import javax.swing.ImageIcon;
@@ -37,12 +43,17 @@ import javax.swing.JTable;
 import javax.swing.JTextField;
 import javax.swing.KeyStroke;
 import javax.swing.ListSelectionModel;
+import javax.swing.JToggleButton;
 import javax.swing.RowFilter;
+import javax.swing.RowSorter;
+import javax.swing.SortOrder;
 import javax.swing.SwingConstants;
 import javax.swing.SwingWorker;
 import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.DefaultTableModel;
 import javax.swing.table.TableCellRenderer;
+import javax.swing.table.TableColumn;
+import javax.swing.table.TableColumnModel;
 import javax.swing.table.TableRowSorter;
 
 import scraper.CardScraper;
@@ -59,6 +70,18 @@ public class CardBrowser extends JDialog {
     static final String CATEGORY_SEARCH = "Category";
     private static final int CATEGORY_1 = 8;
     private static final int CATEGORY_2 = 9;
+
+    /**
+     * The prices column's model index, after the card's own columns: a price is no card data, so
+     * no search reads it (see {@link #rowFilter}). Its values come from {@link #prices}.
+     */
+    static final int PRICE = COLUMNS.length;
+    /** Where Show Prices puts the prices column in the table: after Rarity. */
+    private static final int PRICE_VIEW_INDEX = 7;
+    /** The Show Prices toggle's tooltip, except while the prices load. */
+    private static final String PRICES_TIP = "Show each card's TCGplayer market price";
+    /** The table's order on opening, and again when the prices column it was sorted by is hidden. */
+    private static final List<RowSorter.SortKey> SERIAL_SORT = List.of(new RowSorter.SortKey(0, SortOrder.ASCENDING));
 
     private static final Color LB_BG = new Color(50, 50, 50);
     private static final Color LB_FG = new Color(0xFF, 0xD7, 0x00);
@@ -96,6 +119,15 @@ public class CardBrowser extends JDialog {
     private final Set<String> lbSerials = new HashSet<>();
     private final CardBinderView binderView;
 
+    /** Shows and hides {@link #priceColumn}, downloading the prices the first time. */
+    private final JToggleButton pricesToggle;
+    /** The prices column, held while it is out of the table so Show Prices can put it back. */
+    private final TableColumn priceColumn;
+    /** Under the table while prices show: where they are from and as of when. */
+    private final JLabel pricesLabel;
+    /** The prices the column shows; null until loaded. EDT only. */
+    private TcgPlayerPrices.Snapshot prices;
+
     /** A loaded preview: the full-size icon, where it came from and a binder-size copy. */
     private record Preview(ImageIcon icon, String url, BufferedImage thumb) {}
 
@@ -118,9 +150,24 @@ public class CardBrowser extends JDialog {
         setLayout(new BorderLayout());
 
         // --- Card table ---
-        tableModel = new DefaultTableModel(COLUMNS, 0) {
+        String[] modelColumns = Arrays.copyOf(COLUMNS, PRICE + 1);
+        modelColumns[PRICE] = "Price";
+        tableModel = new DefaultTableModel(modelColumns, 0) {
             @Override
             public boolean isCellEditable(int row, int col) { return false; }
+
+            // A Double, so the column sorts by amount rather than as text.
+            @Override
+            public Class<?> getColumnClass(int col) {
+                return col == PRICE ? Double.class : super.getColumnClass(col);
+            }
+
+            @Override
+            public Object getValueAt(int row, int col) {
+                if (col != PRICE) return super.getValueAt(row, col);
+                TcgPlayerPrices.CardPrice price = cardPrice((String) super.getValueAt(row, 0));
+                return price == null ? null : price.shown();
+            }
         };
 
         JTable cardTable = new JTable(tableModel) {
@@ -146,10 +193,17 @@ public class CardBrowser extends JDialog {
 
         sorter = new TableRowSorter<>(tableModel);
         sorter.setComparator(0, SERIAL_ORDER);
-        sorter.setSortKeys(java.util.List.of(new javax.swing.RowSorter.SortKey(0, javax.swing.SortOrder.ASCENDING)));
+        sorter.setSortKeys(SERIAL_SORT);
         cardTable.setRowSorter(sorter);
         // Hide the Card Text column from the view (still searchable via model index 10)
         cardTable.removeColumn(cardTable.getColumnModel().getColumn(10));
+
+        // Out of the table until Show Prices puts it in.
+        priceColumn = cardTable.getColumnModel().getColumn(cardTable.convertColumnIndexToView(PRICE));
+        priceColumn.setCellRenderer(priceRenderer());
+        priceColumn.setPreferredWidth(60);
+        priceColumn.setMaxWidth(80);
+        cardTable.removeColumn(priceColumn);
 
         // Widen Name (1), shrink Type (2), narrow Cost/Power/Rarity
         cardTable.getColumnModel().getColumn(1).setPreferredWidth(86);
@@ -236,6 +290,10 @@ public class CardBrowser extends JDialog {
             runScrape(updateButton, spinner);
         });
 
+        pricesToggle = new JToggleButton("Show Prices");
+        pricesToggle.setToolTipText(PRICES_TIP);
+        pricesToggle.addActionListener(e -> onShowPrices(cardTable));
+
         JPanel searchPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 4));
         searchPanel.add(new JLabel("Search:"));
         searchPanel.add(columnDropdown);
@@ -244,6 +302,7 @@ public class CardBrowser extends JDialog {
         searchPanel.add(clearButton);
         searchPanel.add(updateButton);
         searchPanel.add(spinner);
+        searchPanel.add(pricesToggle);
 
         // --- Full-size card image preview ---
         cardImageLabel = new JLabel("Select a card to preview", SwingConstants.CENTER);
@@ -269,8 +328,11 @@ public class CardBrowser extends JDialog {
         // --- Status bar ---
         countLabel = new JLabel("", SwingConstants.RIGHT);
         countLabel.setBorder(BorderFactory.createEmptyBorder(4, 0, 4, 8));
+        pricesLabel = new JLabel("");
+        pricesLabel.setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 0));
 
         JPanel southPanel = new JPanel(new BorderLayout());
+        southPanel.add(pricesLabel, BorderLayout.WEST);
         southPanel.add(countLabel, BorderLayout.EAST);
 
         // List / binder views of the same rows, sharing the table's selection and so its preview.
@@ -294,6 +356,12 @@ public class CardBrowser extends JDialog {
                 binderView.shutdown();
             }
         });
+
+        // Left showing last time: load the prices now, and the column shows once they are in.
+        if (AppSettings.isShowPrices()) {
+            pricesToggle.setSelected(true);
+            loadPrices(cardTable, false);
+        }
 
         SwingWorker<Boolean, Void> initWorker = new SwingWorker<Boolean, Void>() {
             @Override
@@ -372,6 +440,102 @@ public class CardBrowser extends JDialog {
                 tableModel.getValueAt(modelRow, 1) + " (" + serial + ")", url);
     }
 
+    /** {@code serial}'s prices, or null: none loaded yet, or none for it. */
+    private TcgPlayerPrices.CardPrice cardPrice(String serial) {
+        return prices == null ? null : prices.forSerial(serial);
+    }
+
+    /**
+     * Prices in dollars, right-aligned, each printing's market price and lowest listing in the
+     * tooltip. A card with no price greys like the other empty cells.
+     */
+    private TableCellRenderer priceRenderer() {
+        DefaultTableCellRenderer renderer = new DefaultTableCellRenderer() {
+            @Override
+            public Component getTableCellRendererComponent(
+                    JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
+                Double price = (Double) value;
+                super.getTableCellRendererComponent(table, price == null ? null : TcgPlayerPrices.dollars(price),
+                        isSelected, hasFocus, row, column);
+                TcgPlayerPrices.CardPrice p = cardPrice((String) tableModel.getValueAt(table.convertRowIndexToModel(row), 0));
+                setToolTipText(p == null ? "No TCGplayer price for this card"
+                        : "<html>" + String.join("<br>", TcgPlayerPrices.describe(p)) + "</html>");
+                if (!isSelected) setBackground(price == null ? ThemeColors.emptyCell(table) : table.getBackground());
+                return this;
+            }
+        };
+        renderer.setHorizontalAlignment(SwingConstants.RIGHT);
+        return renderer;
+    }
+
+    /** Shows or hides the prices as the toggle now stands, loading them first if need be. */
+    private void onShowPrices(JTable table) {
+        boolean show = pricesToggle.isSelected();
+        AppSettings.setShowPrices(show);
+        AppSettings.save();
+        if (show && prices == null) loadPrices(table, true);
+        else showPrices(table, show);
+    }
+
+    /**
+     * Loads the prices off the EDT, then shows them if the toggle is still pressed. If there are
+     * none to be had, the toggle pops back out; {@code asked}, the user is told why.
+     */
+    private void loadPrices(JTable table, boolean asked) {
+        pricesToggle.setEnabled(false);
+        pricesToggle.setToolTipText("Loading prices…");
+        new SwingWorker<TcgPlayerPrices.Snapshot, Void>() {
+            @Override
+            protected TcgPlayerPrices.Snapshot doInBackground() {
+                return TcgPlayerPrices.load();
+            }
+
+            @Override
+            protected void done() {
+                pricesToggle.setEnabled(true);
+                pricesToggle.setToolTipText(PRICES_TIP);
+                try {
+                    prices = get();
+                } catch (InterruptedException | ExecutionException e) {
+                    prices = null;
+                }
+                if (prices == null) {
+                    pricesToggle.setSelected(false);
+                    if (asked) {
+                        JOptionPane.showMessageDialog(CardBrowser.this,
+                                "Card prices couldn't be downloaded. Check your internet connection and try again.",
+                                "Show Prices", JOptionPane.WARNING_MESSAGE);
+                    } else {
+                        pricesToggle.setToolTipText("Card prices couldn't be downloaded. " + PRICES_TIP + ".");
+                    }
+                    return;
+                }
+                int rows = tableModel.getRowCount();
+                if (rows > 0) tableModel.fireTableRowsUpdated(0, rows - 1);
+                showPrices(table, pricesToggle.isSelected());
+            }
+        }.execute();
+    }
+
+    /** Puts the prices column into the table after Rarity, or takes it out, with its as-of line under the table. */
+    private void showPrices(JTable table, boolean show) {
+        TableColumnModel columns = table.getColumnModel();
+        boolean shown = table.convertColumnIndexToView(PRICE) >= 0;
+        if (show && !shown) {
+            columns.addColumn(priceColumn);
+            columns.moveColumn(columns.getColumnCount() - 1, PRICE_VIEW_INDEX);
+        } else if (!show && shown) {
+            columns.removeColumn(priceColumn);
+            // Sorted by a column no longer there, the rows would be in an order nothing on screen explains.
+            List<? extends RowSorter.SortKey> keys = sorter.getSortKeys();
+            if (!keys.isEmpty() && keys.get(0).getColumn() == PRICE) sorter.setSortKeys(SERIAL_SORT);
+        }
+        pricesLabel.setText(show && prices != null
+                ? "TCGplayer market prices (USD) as of " + prices.asOfDate(ZoneId.systemDefault())
+                        .format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
+                : "");
+    }
+
     private void applyFilter(String text, String column) {
         sorter.setRowFilter(rowFilter(text, column));
         updateCount();
@@ -396,7 +560,9 @@ public class CardBrowser extends JDialog {
             return RowFilter.regexFilter("(?i)(?s)^\\s*" + body + "\\s*$", CATEGORY_1, CATEGORY_2);
         String regex = "(?i)(?s)" + body;
         int index = List.of(COLUMNS).indexOf(column);
-        return index < 0 ? RowFilter.regexFilter(regex) : RowFilter.regexFilter(regex, index);
+        // All Columns means the card's own, not the prices after them.
+        return index >= 0 ? RowFilter.regexFilter(regex, index)
+                : RowFilter.regexFilter(regex, IntStream.range(0, COLUMNS.length).toArray());
     }
 
     private void updateCount() {
