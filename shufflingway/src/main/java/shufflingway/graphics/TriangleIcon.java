@@ -18,7 +18,8 @@ import javax.swing.UIManager;
  * renders as an empty box there. Drawing the shape sidesteps font coverage entirely.
  *
  * <p>The icon follows its component: painted in the component's foreground colour, or the look and
- * feel's disabled-text colour while that component is disabled.
+ * feel's disabled-text colour while that component is disabled. A subclass can choose its own colour
+ * by overriding {@link #colorFor}.
  */
 public class TriangleIcon implements Icon {
 
@@ -49,7 +50,8 @@ public class TriangleIcon implements Icon {
         g2.dispose();
     }
 
-    private static Color colorFor(Component c) {
+    /** The colour to paint in on {@code c}, read at each paint. */
+    protected Color colorFor(Component c) {
         if (c == null) return Color.BLACK;
         if (c.isEnabled()) return c.getForeground();
         Color disabled = UIManager.getColor("Button.disabledText");

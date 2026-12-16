@@ -5,6 +5,7 @@ import java.awt.Color;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.awt.Graphics;
 import java.awt.Image;
 import java.awt.event.KeyEvent;
 import java.awt.event.WindowAdapter;
@@ -16,6 +17,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.FormatStyle;
@@ -29,6 +31,7 @@ import java.util.regex.Pattern;
 import java.util.stream.IntStream;
 
 import javax.swing.BorderFactory;
+import javax.swing.Icon;
 import javax.swing.ImageIcon;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
@@ -58,6 +61,7 @@ import javax.swing.table.TableRowSorter;
 
 import scraper.CardScraper;
 import shufflingway.graphics.CardAnimation;
+import shufflingway.graphics.TriangleIcon;
 
 public class CardBrowser extends JDialog {
 
@@ -76,8 +80,10 @@ public class CardBrowser extends JDialog {
      * no search reads it (see {@link #rowFilter}). Its values come from {@link #prices}.
      */
     static final int PRICE = COLUMNS.length;
-    /** Where Show Prices puts the prices column in the table: after Rarity. */
-    private static final int PRICE_VIEW_INDEX = 7;
+    /** A price that rose since the file before: its arrow's green. */
+    private static final Color PRICE_UP = new Color(0x1E8E3E);
+    /** A price that fell since the file before: its arrow's red. */
+    private static final Color PRICE_DOWN = new Color(0xC62828);
     /** The Show Prices toggle's tooltip, except while the prices load. */
     private static final String PRICES_TIP = "Show each card's TCGplayer market price";
     /** The table's order on opening, and again when the prices column it was sorted by is hidden. */
@@ -201,8 +207,8 @@ public class CardBrowser extends JDialog {
         // Out of the table until Show Prices puts it in.
         priceColumn = cardTable.getColumnModel().getColumn(cardTable.convertColumnIndexToView(PRICE));
         priceColumn.setCellRenderer(priceRenderer());
-        priceColumn.setPreferredWidth(60);
-        priceColumn.setMaxWidth(80);
+        priceColumn.setPreferredWidth(70);
+        priceColumn.setMaxWidth(90);
         cardTable.removeColumn(priceColumn);
 
         // Widen Name (1), shrink Type (2), narrow Cost/Power/Rarity
@@ -302,7 +308,6 @@ public class CardBrowser extends JDialog {
         searchPanel.add(clearButton);
         searchPanel.add(updateButton);
         searchPanel.add(spinner);
-        searchPanel.add(pricesToggle);
 
         // --- Full-size card image preview ---
         cardImageLabel = new JLabel("Select a card to preview", SwingConstants.CENTER);
@@ -339,7 +344,27 @@ public class CardBrowser extends JDialog {
         CardBinderView.Switchable views = CardBinderView.around(cardTable, 0, 1, 3);
         binderView = views.binder();
 
-        add(views.barWithToggle(searchPanel), BorderLayout.NORTH);
+        // The bar over the table and the preview: the search at the left, Show Prices flush with the
+        // table's right edge, over the prices column it adds, and the list/binder switch over the
+        // preview. The switch's part is as wide as the preview, so the table's part ends where the
+        // table does.
+        JPanel pricesPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 4));
+        pricesPanel.add(pricesToggle);
+        JPanel tableBar = new JPanel(new BorderLayout());
+        tableBar.add(searchPanel, BorderLayout.CENTER);
+        tableBar.add(pricesPanel, BorderLayout.EAST);
+        JPanel viewBar = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 4)) {
+            @Override
+            public Dimension getPreferredSize() {
+                return new Dimension(imagePanel.getPreferredSize().width, super.getPreferredSize().height);
+            }
+        };
+        viewBar.add(views.toggle());
+        JPanel bar = new JPanel(new BorderLayout());
+        bar.add(tableBar, BorderLayout.CENTER);
+        bar.add(viewBar, BorderLayout.EAST);
+
+        add(bar, BorderLayout.NORTH);
         add(views.content(), BorderLayout.CENTER);
         add(imagePanel, BorderLayout.EAST);
         add(southPanel, BorderLayout.SOUTH);
@@ -446,10 +471,20 @@ public class CardBrowser extends JDialog {
     }
 
     /**
-     * Prices in dollars, right-aligned, each printing's market price and lowest listing in the
-     * tooltip. A card with no price greys like the other empty cells.
+     * Prices in dollars, right-aligned, each followed by a green up arrow if it rose since the file
+     * before or a red down arrow if it fell; each printing's market price, its change and its lowest
+     * listing in the tooltip. A card with no price greys like the other empty cells.
      */
     private TableCellRenderer priceRenderer() {
+        int size = UiScale.scale(7);
+        Icon up = trendIcon(TriangleIcon.Direction.UP, size, PRICE_UP);
+        Icon down = trendIcon(TriangleIcon.Direction.DOWN, size, PRICE_DOWN);
+        // Where neither arrow is, so the prices still line up with those beside one.
+        Icon still = new Icon() {
+            @Override public void paintIcon(Component c, Graphics g, int x, int y) {}
+            @Override public int getIconWidth()  { return size; }
+            @Override public int getIconHeight() { return size; }
+        };
         DefaultTableCellRenderer renderer = new DefaultTableCellRenderer() {
             @Override
             public Component getTableCellRendererComponent(
@@ -458,6 +493,11 @@ public class CardBrowser extends JDialog {
                 super.getTableCellRendererComponent(table, price == null ? null : TcgPlayerPrices.dollars(price),
                         isSelected, hasFocus, row, column);
                 TcgPlayerPrices.CardPrice p = cardPrice((String) tableModel.getValueAt(table.convertRowIndexToModel(row), 0));
+                setIcon(price == null || p == null ? null : switch (p.trend()) {
+                    case UP -> up;
+                    case DOWN -> down;
+                    case NONE -> still;
+                });
                 setToolTipText(p == null ? "No TCGplayer price for this card"
                         : "<html>" + String.join("<br>", TcgPlayerPrices.describe(p)) + "</html>");
                 if (!isSelected) setBackground(price == null ? ThemeColors.emptyCell(table) : table.getBackground());
@@ -465,7 +505,31 @@ public class CardBrowser extends JDialog {
             }
         };
         renderer.setHorizontalAlignment(SwingConstants.RIGHT);
+        renderer.setHorizontalTextPosition(SwingConstants.LEADING);  // the arrow after the price
+        renderer.setIconTextGap(UiScale.scale(3));
         return renderer;
+    }
+
+    /** A {@code direction} arrow in {@code color}, lightened on a dark theme as text colours are. */
+    private static Icon trendIcon(TriangleIcon.Direction direction, int size, Color color) {
+        return new TriangleIcon(direction, size) {
+            @Override
+            protected Color colorFor(Component c) {
+                return ThemeColors.text(color);
+            }
+        };
+    }
+
+    /**
+     * The line under the table while prices show: where they are from and as of when, and the day
+     * the arrows compare them with, if the file has one.
+     */
+    private static String pricesCaption(TcgPlayerPrices.Snapshot prices) {
+        ZoneId zone = ZoneId.systemDefault();
+        DateTimeFormatter date = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM);
+        String caption = "TCGplayer market prices (USD) as of " + prices.asOfDate(zone).format(date);
+        LocalDate previous = prices.previousAsOfDate(zone);
+        return previous == null ? caption : caption + "; arrows show changes since " + previous.format(date);
     }
 
     /** Shows or hides the prices as the toggle now stands, loading them first if need be. */
@@ -517,23 +581,22 @@ public class CardBrowser extends JDialog {
         }.execute();
     }
 
-    /** Puts the prices column into the table after Rarity, or takes it out, with its as-of line under the table. */
+    /**
+     * Puts the prices column into the table as its last column, or takes it out, with its as-of
+     * line under the table. Last, so no other column moves.
+     */
     private void showPrices(JTable table, boolean show) {
         TableColumnModel columns = table.getColumnModel();
         boolean shown = table.convertColumnIndexToView(PRICE) >= 0;
         if (show && !shown) {
             columns.addColumn(priceColumn);
-            columns.moveColumn(columns.getColumnCount() - 1, PRICE_VIEW_INDEX);
         } else if (!show && shown) {
             columns.removeColumn(priceColumn);
             // Sorted by a column no longer there, the rows would be in an order nothing on screen explains.
             List<? extends RowSorter.SortKey> keys = sorter.getSortKeys();
             if (!keys.isEmpty() && keys.get(0).getColumn() == PRICE) sorter.setSortKeys(SERIAL_SORT);
         }
-        pricesLabel.setText(show && prices != null
-                ? "TCGplayer market prices (USD) as of " + prices.asOfDate(ZoneId.systemDefault())
-                        .format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
-                : "");
+        pricesLabel.setText(show && prices != null ? pricesCaption(prices) : "");
     }
 
     private void applyFilter(String text, String column) {

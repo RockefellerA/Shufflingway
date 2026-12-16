@@ -20,12 +20,19 @@ The file, keyed by TCGplayer product ID, with each printing TCGplayer lists (FFT
 Foil) and its market and lowest listed prices in US dollars; market is null when there have been
 too few sales for one:
 
-    {"asOf": "2026-12-16T20:06:25+00:00", "currency": "USD",
-     "prices": {"132375": {"Normal": {"market": 0.99, "low": 0.52},
-                           "Foil": {"market": 8.05, "low": 8.05}}, ...}}
+    {"asOf": "2026-12-16T20:06:25+00:00", "previousAsOf": "2026-12-15T20:05:10+00:00",
+     "currency": "USD",
+     "prices": {"132375": {"Normal": {"market": 0.99, "low": 0.52, "previousMarket": 0.97},
+                           "Foil": {"market": 8.05, "low": 8.05, "previousMarket": 8.05}}, ...}}
 
-asOf is when tcgcsv took the prices. Exits non-zero, writing nothing, when the prices it fetched
-cover fewer than MIN_COVERAGE of the mapped products: the app then keeps the last good file.
+asOf is when tcgcsv took the prices. previousAsOf and previousMarket come from the file this one
+replaces, so the app can show which way each price moved: previousMarket is that file's market
+price for the printing, and is absent where that file did not have the printing. Both are absent
+when there is no earlier file. Usually the previous day's; older when a day's run was missed,
+which previousAsOf shows.
+
+Exits non-zero, writing nothing, when the prices it fetched cover fewer than MIN_COVERAGE of the
+mapped products: the app then keeps the last good file.
 """
 
 import argparse
@@ -66,12 +73,34 @@ def as_of(stamp):
     return datetime.strptime(stamp.strip(), "%Y-%m-%dT%H:%M:%S%z").isoformat()
 
 
-def published_as_of(path):
-    """The asOf of the file now published, or None if there is none or it cannot be read."""
+def read_published(path):
+    """The file now published, or None if there is none or it cannot be read."""
+    if path is None:
+        return None
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8")).get("asOf")
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+    return doc if isinstance(doc, dict) else None
+
+
+def is_earlier(previous_as_of, stamp):
+    """Whether previous_as_of names a time before stamp; False if it is missing or unreadable."""
+    try:
+        return datetime.fromisoformat(previous_as_of) < datetime.fromisoformat(stamp)
+    except (TypeError, ValueError):
+        return False
+
+
+def add_previous(prices, previous):
+    """Gives each printing previousMarket: its market price in previous, where previous has it."""
+    for pid, printings in prices.items():
+        before = previous.get(str(pid))
+        if not isinstance(before, dict):
+            continue
+        for sub, price in printings.items():
+            if isinstance(before.get(sub), dict):
+                price["previousMarket"] = before[sub].get("market")
 
 
 def fetch_prices(wanted):
@@ -106,7 +135,8 @@ def main():
     args = ap.parse_args()
 
     stamp = as_of(get(f"{BASE}/last-updated.txt", as_json=False))
-    if args.previous and published_as_of(args.previous) == stamp:
+    published = read_published(args.previous)
+    if published and published.get("asOf") == stamp:
         print(f"tcgcsv has published nothing since {stamp}; nothing to do")
         github_output(changed="false", as_of=stamp)
         return
@@ -118,8 +148,14 @@ def main():
     if coverage < MIN_COVERAGE:
         sys.exit(f"coverage under {MIN_COVERAGE:.0%}: not publishing")
 
-    doc = {"asOf": stamp, "currency": "USD",
-           "prices": {str(pid): prices[pid] for pid in sorted(prices)}}
+    doc = {"asOf": stamp}
+    # Only an earlier file: compared with a later one, every arrow would point the wrong way.
+    if published and is_earlier(published.get("asOf"), stamp) and isinstance(published.get("prices"), dict):
+        add_previous(prices, published["prices"])
+        doc["previousAsOf"] = published["asOf"]
+        print(f"compared with the prices as of {published['asOf']}")
+    doc["currency"] = "USD"
+    doc["prices"] = {str(pid): prices[pid] for pid in sorted(prices)}
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with open(args.out, "w", encoding="utf-8", newline="\n") as f:
         f.write(json.dumps(doc, separators=(",", ":")))

@@ -9,6 +9,7 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.FileTime;
 import java.text.NumberFormat;
 import java.time.Duration;
 import java.time.Instant;
@@ -38,7 +39,9 @@ import scraper.AppPaths;
  * {@link TcgPlayer#productId}, the product its Buy button opens.
  *
  * <p>Prices show with the date tcgcsv took them ({@link Snapshot#asOf}), and nothing here says
- * more about them than that they are TCGplayer's on that date.
+ * more about them than that they are TCGplayer's on that date. Each file also carries the market
+ * prices of the file it replaced, usually the day before ({@link Snapshot#previousAsOf}), so every
+ * copy of the app shows the same day's change, however long since it last downloaded.
  */
 final class TcgPlayerPrices {
 
@@ -50,21 +53,48 @@ final class TcgPlayerPrices {
      */
     static final String URL = "https://raw.githubusercontent.com/RockefellerA/Shufflingway/prices/prices.json";
 
-    /** The last good download, in the app's data folder. */
+    /**
+     * The last good download, in the app's data folder. Its modified time is when the app last
+     * looked for a newer one, whether or not it found one.
+     */
     static final String CACHE_FILE = "tcgplayer_prices.json";
 
     /**
-     * How long a download serves before the Card Browser asks for a newer one. The workflow
-     * publishes once a day; an hour keeps a Card Browser opened all evening from downloading on
-     * every opening, and still catches the new day's prices soon after they appear.
+     * How long after a file's {@link Snapshot#asOf} the next one can appear. tcgcsv takes prices
+     * once a day, so until then the saved file is the newest there is, and the app does not look.
      */
-    static final Duration REFRESH = Duration.ofHours(1);
+    static final Duration NEXT_FILE = Duration.ofHours(24);
+
+    /**
+     * Once the next file is due, how long to wait between looks while it has not appeared: the
+     * workflow publishes it an hour or so after tcgcsv takes the prices, or later if a run is late.
+     * GitHub serves the file from a cache that holds it up to 5 minutes, so looking more often
+     * would not see a newer one any sooner.
+     */
+    static final Duration RECHECK = Duration.ofMinutes(5);
 
     /**
      * One printing's prices in US dollars: TCGplayer's market price, null when there have been
-     * too few sales for one, and its lowest listing.
+     * too few sales for one, and its lowest listing. {@code previousMarket} is the market price in
+     * the file before this one ({@link Snapshot#previousAsOf}); null if that file had none for the
+     * printing, or there was no such file.
      */
-    record Price(Double market, Double low) {}
+    record Price(Double market, Double low, Double previousMarket) {
+        /** Which way the market price moved since {@code previousMarket}, to the cent. */
+        Trend trend() {
+            if (market == null || previousMarket == null) return Trend.NONE;
+            return Trend.of(Long.compare(Math.round(market * 100), Math.round(previousMarket * 100)));
+        }
+    }
+
+    /** Which way a price moved: {@link #NONE} when it did not, or there is nothing to compare it with. */
+    enum Trend {
+        UP, DOWN, NONE;
+
+        static Trend of(int comparison) {
+            return comparison > 0 ? UP : comparison < 0 ? DOWN : NONE;
+        }
+    }
 
     /** A card's prices: its normal printing's and its foil's, either null if TCGplayer lists none. */
     record CardPrice(Price normal, Price foil) {
@@ -74,13 +104,26 @@ final class TcgPlayerPrices {
          * the column then shows nothing rather than a price of another kind.
          */
         Double shown() {
-            Price p = normal != null ? normal : foil;
+            Price p = shownPrinting();
             return p == null ? null : p.market();
+        }
+
+        /** Which way {@link #shown} moved since the file before. */
+        Trend trend() {
+            Price p = shownPrinting();
+            return p == null ? Trend.NONE : p.trend();
+        }
+
+        private Price shownPrinting() {
+            return normal != null ? normal : foil;
         }
     }
 
-    /** One day's prices, by product ID, and when tcgcsv took them. */
-    record Snapshot(OffsetDateTime asOf, Map<Integer, CardPrice> byProduct) {
+    /**
+     * One day's prices, by product ID, and when tcgcsv took them; {@code previousAsOf} is when it
+     * took the ones each {@link Price#previousMarket} comes from, or null if there were none.
+     */
+    record Snapshot(OffsetDateTime asOf, OffsetDateTime previousAsOf, Map<Integer, CardPrice> byProduct) {
         /** {@code serial}'s prices, or null: it has no TCGplayer product, or the product no price. */
         CardPrice forSerial(String serial) {
             Integer id = TcgPlayer.productId(serial);
@@ -91,6 +134,11 @@ final class TcgPlayerPrices {
         LocalDate asOfDate(ZoneId zone) {
             return asOf.atZoneSameInstant(zone).toLocalDate();
         }
+
+        /** The day {@link #previousAsOf} falls on in {@code zone}, or null if there is none. */
+        LocalDate previousAsOfDate(ZoneId zone) {
+            return previousAsOf == null ? null : previousAsOf.atZoneSameInstant(zone).toLocalDate();
+        }
     }
 
     /** {@code dollars} as US dollars, as "$1,234.50". */
@@ -98,7 +146,10 @@ final class TcgPlayerPrices {
         return NumberFormat.getCurrencyInstance(Locale.US).format(dollars);
     }
 
-    /** {@code price}'s printings, a line each, as "Foil: $8.05 market, $7.50 lowest listing". */
+    /**
+     * {@code price}'s printings, a line each, as "Foil: $8.05 market (up from $7.90), $7.50 lowest
+     * listing". The change in brackets is since the file before, where it had the printing.
+     */
     static List<String> describe(CardPrice price) {
         List<String> lines = new ArrayList<>();
         if (price.normal() != null) lines.add(describe("Normal", price.normal()));
@@ -107,9 +158,19 @@ final class TcgPlayerPrices {
     }
 
     private static String describe(String printing, Price p) {
-        String market = p.market() == null ? "no market price" : dollars(p.market()) + " market";
+        String market = p.market() == null ? "no market price" : dollars(p.market()) + " market" + change(p);
         String low = p.low() == null ? "" : ", " + dollars(p.low()) + " lowest listing";
         return printing + ": " + market + low;
+    }
+
+    /** The market price's change since the file before, in brackets after it; "" if there is nothing to compare. */
+    private static String change(Price p) {
+        if (p.previousMarket() == null) return "";
+        return switch (p.trend()) {
+            case UP -> " (up from " + dollars(p.previousMarket()) + ")";
+            case DOWN -> " (down from " + dollars(p.previousMarket()) + ")";
+            case NONE -> " (unchanged)";
+        };
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -127,6 +188,7 @@ final class TcgPlayerPrices {
         JSONObject root = new JSONObject(json);
         if (!"USD".equals(root.optString("currency"))) throw new JSONException("not in US dollars");
         OffsetDateTime asOf = OffsetDateTime.parse(root.getString("asOf"));
+        OffsetDateTime previousAsOf = root.isNull("previousAsOf") ? null : OffsetDateTime.parse(root.getString("previousAsOf"));
         JSONObject prices = root.getJSONObject("prices");
         Map<Integer, CardPrice> byProduct = new HashMap<>();
         for (String id : prices.keySet()) {
@@ -134,11 +196,11 @@ final class TcgPlayerPrices {
             byProduct.put(Integer.valueOf(id), new CardPrice(price(p.optJSONObject("Normal")),
                     price(p.optJSONObject("Foil"))));
         }
-        return new Snapshot(asOf, Map.copyOf(byProduct));
+        return new Snapshot(asOf, previousAsOf, Map.copyOf(byProduct));
     }
 
     private static Price price(JSONObject o) {
-        return o == null ? null : new Price(number(o, "market"), number(o, "low"));
+        return o == null ? null : new Price(number(o, "market"), number(o, "low"), number(o, "previousMarket"));
     }
 
     /** {@code key}'s number, or null if it is absent or null. */
@@ -165,31 +227,54 @@ final class TcgPlayerPrices {
     }
 
     /**
-     * The newest prices to be had: those saved in {@code cache} if they were downloaded less than
-     * {@link #REFRESH} ago, and otherwise a fresh download from {@code source}, which replaces them.
-     * When the download fails or is not a file the workflow writes, the saved prices however old,
+     * The newest prices to be had. The prices saved in {@code cache} serve until the next file is
+     * due ({@link #NEXT_FILE}), with no download at all. After that the app downloads from
+     * {@code source} at most every {@link #RECHECK}, and saves whatever it gets that is not older
+     * than what it has; a newer file moves the next due time on a day.
+     *
+     * <p>When a download fails or is not a file the workflow writes, the saved prices however old,
      * which carry their own date. Null only when there are none at all.
      */
     static Snapshot load(Path cache, Instant now, Source source) {
-        if (downloadedSince(cache, now.minus(REFRESH))) {
-            Snapshot saved = read(cache);
-            if (saved != null) return saved;
-        }
+        Snapshot saved = read(cache);
+        if (saved != null && !shouldLook(saved, cache, now)) return saved;
         try {
             String body = source.fetch();
             Snapshot fresh = parse(body);
+            if (saved != null && fresh.asOf().isBefore(saved.asOf())) {
+                // GitHub's cache serving the file before the saved one: keep the newer prices.
+                lookedAt(cache, now);
+                return saved;
+            }
             save(cache, body);
+            lookedAt(cache, now);
             return fresh;
         } catch (IOException | JSONException | DateTimeParseException | NumberFormatException e) {
-            return read(cache);
+            return saved;
         }
     }
 
-    private static boolean downloadedSince(Path cache, Instant since) {
+    /**
+     * Whether to look for a file newer than {@code saved}: once the next is due, and not within
+     * {@link #RECHECK} of the last look. Also when {@code saved} is dated after {@code now}, which
+     * means the computer's clock is behind; waiting a day from then could mean never looking again.
+     */
+    private static boolean shouldLook(Snapshot saved, Path cache, Instant now) {
+        Instant asOf = saved.asOf().toInstant();
+        if (!asOf.isAfter(now) && now.isBefore(asOf.plus(NEXT_FILE))) return false;
         try {
-            return Files.getLastModifiedTime(cache).toInstant().isAfter(since);
+            return !Files.getLastModifiedTime(cache).toInstant().isAfter(now.minus(RECHECK));
         } catch (IOException e) {
-            return false;
+            return true;
+        }
+    }
+
+    /** Records {@code now} as when the app last looked for a newer file, in {@code cache}'s modified time. */
+    private static void lookedAt(Path cache, Instant now) {
+        try {
+            Files.setLastModifiedTime(cache, FileTime.from(now));
+        } catch (IOException ignored) {
+            // Then the next opening looks again a little sooner than it need.
         }
     }
 
