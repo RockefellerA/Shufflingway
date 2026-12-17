@@ -31,7 +31,7 @@ jobs:
     steps:
       # The script and the mapping it prices; nothing else of the repository is needed.
       - name: Check out the script and the mapping
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           sparse-checkout: |
             .github/scripts
