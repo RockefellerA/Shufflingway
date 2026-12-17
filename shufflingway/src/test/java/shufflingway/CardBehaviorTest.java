@@ -5021,8 +5021,9 @@ public class CardBehaviorTest {
     @Test
     void cyanGainsTheCrystalsHerPaymentBoughtFromThePayoffsOwnEntry() {
         // 21-004L: "you may pay 《X》. When you do so, gain 《C》 for each CP paid as X." X travels on
-        // the payoff's entry. The AI buys one unit of X with its one active Backup.
+        // the payoff's entry. The AI buys X with every Backup it can spare: here, its one.
         MainWindow mw = new MainWindow();
+        mw.opponent = new ComputerPlayer(mw);
         CardData backup = makePlainBackup("Payer", "Water", 2);
         mw.gameState.getIdentity().put(backup, false);
         mw.placeP2CardInFirstBackupSlot(backup);
@@ -5039,6 +5040,37 @@ public class CardBehaviorTest {
 
         mw.resolveTopOfStack();
         assertEquals(crystalsBefore + 1, mw.gameState.getP2Crystals());
+    }
+
+    @Test
+    void cyanGainsNoMoreThanFiveCrystalsHoweverMuchCpIsProducedForX() {
+        // 21-004L: "The maximum you can pay for 《X》 is 5." Any amount of CP may be produced, and what
+        // is not spent is lost (11.2.2.3.1): 3 Backups and 2 discards make 7 CP and buy X = 5. A
+        // remote seat's answer never passes the payment dialog's cap, so the clamp at resolution is
+        // all that holds it here.
+        MainWindow mw = new MainWindow();
+        RemoteOpponent remote = seatAgainstRemote(mw);
+        for (int i = 0; i < 3; i++) {
+            CardData backup = makePlainBackup("Payer " + i, "Water", 2);
+            mw.gameState.getIdentity().put(backup, false);
+            mw.p2BackupCards[i]  = backup;
+            mw.p2BackupStates[i] = CardState.ACTIVE;
+        }
+        inP2Hand(mw, makeForward("First", "Fire", 2, 5000));
+        inP2Hand(mw, makeForward("Second", "Fire", 2, 5000));
+        remote.onActionReceived(RemoteOpponent.choiceAction(ChoiceKind.MAY, List.of(1)));
+        remote.onActionReceived(RemoteOpponent.choiceAction(ChoiceKind.CP_PAYMENT, List.of(3, 0, 1, 2, 0, 1)));
+        CardData cyan = makeForwardWithText("Cyan", "Water", 3, 7000, "When Cyan enters the field, you may pay 《X》. "
+                + "When you do so, gain 《C》 for each CP paid as X. The maximum you can pay for 《X》 is 5.");
+        placeP2Forward(mw, cyan);
+        int crystalsBefore = mw.gameState.getP2Crystals();
+
+        mw.resolveTopOfStack();
+        assertTrue(mw.gameState.getP2Hand().isEmpty(), "both cards were discarded for CP");
+        assertEquals(5, mw.gameState.peekStack().xValue(), "7 CP produced, 5 of them paid as X");
+
+        mw.resolveTopOfStack();
+        assertEquals(crystalsBefore + 5, mw.gameState.getP2Crystals());
     }
 
     @Test
@@ -31843,6 +31875,21 @@ public class CardBehaviorTest {
 		CardData computed = makeTraitCard("Titan", "Earth", "Backup",
 				"《Dull》, put Titan into the Break Zone: Choose 1 Forward. Deal it damage equal to its power.");
 		assertFalse(cpu.p2ShouldHoldDamageAbility(computed.actionAbilities().get(0)));
+	}
+
+	@Test
+	void aSweepThatSpendsACardHoldsItselfWhenNothingWouldBreak() {
+		// 27-008C Gladiator puts himself into the Break Zone for 2000 to each of P1's Forwards.
+		MainWindow mw = new MainWindow();
+		ComputerPlayer cpu = new ComputerPlayer(mw);
+		ActionAbility sweep = makeTraitCard("Gladiator", "Fire", "Backup",
+				"《Dull》, put Gladiator into the Break Zone: Deal 2000 damage to all the Forwards opponent controls.")
+				.actionAbilities().get(0);
+		placeP1Forward(mw, makeForward("Sturdy", "Water", 3, 5000));
+		assertTrue(cpu.p2ShouldHoldDamageAbility(sweep), "2000 breaks nothing of 5000, and Gladiator is gone");
+
+		placeP1Forward(mw, makeForward("Moogle", "Wind", 1, 2000));
+		assertFalse(cpu.p2ShouldHoldDamageAbility(sweep), "now it breaks Moogle");
 	}
 
 	// =========================================================================================

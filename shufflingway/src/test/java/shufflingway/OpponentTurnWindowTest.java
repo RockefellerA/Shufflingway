@@ -9,6 +9,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 import javax.swing.SwingUtilities;
 
@@ -2058,5 +2059,202 @@ class OpponentTurnWindowTest {
 		assertTrue(mw.gameLogText().contains("[P2] Combat trick — Rosa's ability to save Striker"));
 		assertTrue(mw.p2ForwardCards.contains(striker), "8000 survives 7500");
 		assertTrue(mw.gameState.getP1BreakZone().contains(blocker));
+	}
+
+	// ---- 21-004L Cyan's Crystals: bought with spare Backups, spent where they break -----------
+
+	private static final String CYAN_TEXT = "When Cyan enters the field, you may pay 《X》. When you do so, gain 《C》 "
+			+ "for each CP paid as X. The maximum you can pay for 《X》 is 5.[[br]]   《C》: Cyan gains +3000 power "
+			+ "until the end of the turn.[[br]]   《C》: Choose 1 Forward. Deal it 3000 damage.[[br]]   "
+			+ "《C》《C》《C》《C》《C》: Deal 9000 damage to all the Forwards opponent controls.";
+
+	private static CardData cyan() {
+		return makeTextCard("Cyan", "Fire", "Forward", 3, 7000, "Samurai", CYAN_TEXT);
+	}
+
+	/** Cyan enters P2's field, her offer and its payoff resolve; returns the Crystals P2 gained. */
+	private static int cyanArrives(MainWindow mw) {
+		int before = mw.gameState.getP2Crystals();
+		placeP2Forward(mw, cyan());
+		mw.resolveTopOfStack();
+		if (!mw.gameState.getStack().isEmpty()) mw.resolveTopOfStack();
+		return mw.gameState.getP2Crystals() - before;
+	}
+
+	@Test
+	void theCpuBuysCyansCrystalsWithTheBackupsItsNextPlayLeaves() {
+		// Five Backups, two of them for the Forward it would cast next: three Crystals, not one.
+		MainWindow mw = p2sMainPhaseWith(5);
+		mw.opponent = new ComputerPlayer(mw);
+		CardData next = makeForward("Next", "Fire", 2, 5000);
+		p2Draws(mw, next);
+
+		assertEquals(3, cyanArrives(mw));
+		assertEquals(2, activeP2Backups(mw), "the two that cast Next");
+		assertTrue(mw.gameState.getP2Hand().contains(next));
+	}
+
+	@Test
+	void theCpuTurnsCyanDownWhenItsNextPlayNeedsEveryBackup() {
+		MainWindow mw = p2sMainPhaseWith(2);
+		mw.opponent = new ComputerPlayer(mw);
+		p2Draws(mw, makeForward("Next", "Fire", 2, 5000));
+
+		assertEquals(0, cyanArrives(mw));
+		assertEquals(2, activeP2Backups(mw));
+		assertTrue(mw.gameLogText().contains("no Backup to spare for 《X》"));
+	}
+
+	@Test
+	void theCpuDiscardsNothingForCyansCrystals() {
+		// No Backup at all. It used to discard a card for 2 CP and take two Crystals for it.
+		MainWindow mw = p2sMainPhaseWith(0);
+		mw.opponent = new ComputerPlayer(mw);
+		p2Draws(mw, makeForward("Dear", "Fire", 7, 10000));
+
+		assertEquals(0, cyanArrives(mw));
+		assertEquals(1, mw.gameState.getP2Hand().size());
+	}
+
+	@Test
+	void theBackupsHeldForABackAttackForwardBuyNoCrystals() {
+		// HANDOFF-cpu-backlog.md item 11, on this payment: the three that cast the Ambusher on your
+		// turn stay set aside.
+		MainWindow mw = p2sMainPhaseWith(5);
+		mw.opponent = new ComputerPlayer(mw);
+		p2Draws(mw, ambusher());
+
+		assertEquals(2, cyanArrives(mw));
+		assertEquals(3, activeP2Backups(mw));
+	}
+
+	@Test
+	void cyansCrystalsGoOnlyOnDamageThatBreaksSomething() {
+		MainWindow mw = p2sMainPhaseWith(0);
+		ComputerPlayer cpu = new ComputerPlayer(mw);
+		CardData cyan = cyan();
+		placeP2Forward(mw, cyan);
+		mw.gameState.addP2Crystals(5);
+		ActionAbility shot = cyan.actionAbilities().get(1), sweep = cyan.actionAbilities().get(2);
+		placeP1Forward(mw, makeForward("Big", "Water", 5, 16000));
+
+		assertTrue(cpu.p2HoldsAbility(shot, cyan, CardState.ACTIVE, -1),
+				"3000 breaks nothing of 16000, nor do the five shots the Crystals buy");
+		assertTrue(cpu.p2HoldsAbility(sweep, cyan, CardState.ACTIVE, -1), "nor does 9000");
+
+		placeP1Forward(mw, makeForward("Small", "Water", 1, 3000));
+		assertFalse(cpu.p2HoldsAbility(shot, cyan, CardState.ACTIVE, -1),
+				"3000 breaks Small, and the sweep would break nothing more");
+		assertFalse(cpu.p2HoldsAbility(sweep, cyan, CardState.ACTIVE, -1));
+	}
+
+	@Test
+	void cyanKeepsHerCrystalsForTheSweepWhenItBreaksMore() {
+		MainWindow mw = p2sMainPhaseWith(0);
+		ComputerPlayer cpu = new ComputerPlayer(mw);
+		CardData cyan = cyan();
+		placeP2Forward(mw, cyan);
+		mw.gameState.addP2Crystals(5);
+		ActionAbility shot = cyan.actionAbilities().get(1);
+		placeP1Forward(mw, makeForward("Small", "Water", 1, 3000));
+		placeP1Forward(mw, makeForward("Other", "Water", 1, 3000));
+
+		assertTrue(cpu.p2HoldsAbility(shot, cyan, CardState.ACTIVE, -1),
+				"one Crystal on Small leaves four, short of the sweep that breaks both");
+
+		mw.gameState.addP2Crystals(1);
+		assertFalse(cpu.p2HoldsAbility(shot, cyan, CardState.ACTIVE, -1), "with six, both can be had");
+	}
+
+	/** Cyan with only her one-Forward shot, on P2's field and unable to attack this turn, and {@code crystals} Crystals. */
+	private static CardData cyanWithShots(MainWindow mw, int crystals) {
+		CardData shooter = makeTextCard("Cyan", "Fire", "Forward", 3, 7000, "Samurai",
+				"《C》: Choose 1 Forward. Deal it 3000 damage.");
+		placeP2Forward(mw, shooter);
+		mw.p2ForwardPlayedOnTurn.set(mw.p2ForwardCards.indexOf(shooter), mw.gameState.getTurnNumber());
+		mw.gameState.addP2Crystals(crystals);
+		return shooter;
+	}
+
+	@Test
+	void cyanShootsAForwardYouCannotSaveUntilItBreaks() throws Exception {
+		// Three Crystals at 3000 a shot: no one shot breaks Nine, three together do. Wall would take
+		// four, one more than there are, so every shot goes at Nine.
+		MainWindow mw = p2sAttackPhase();
+		mw.attackSubStep = 0;
+		cyanWithShots(mw, 3);
+		CardData nine = p1Blocker(mw, "Nine", 9000);
+		CardData wall = p1Blocker(mw, "Wall", 12000);
+		boolean[] over = { false };
+
+		onEdt(() -> ((ComputerPlayer) mw.opponent).doAttackPhase(() -> over[0] = true));
+		playOut(mw, () -> over[0], "the CPU's Attack Phase to end");
+
+		assertTrue(mw.gameState.getP1BreakZone().contains(nine));
+		assertEquals(0, mw.gameState.getP2Crystals());
+		assertEquals(0, (int) mw.p1ForwardDamage.get(mw.p1ForwardCards.indexOf(wall)));
+		assertTrue(mw.gameLogText().contains("(3 shots break Nine)"));
+	}
+
+	@Test
+	void cyanHoldsHerShotsWhenTheyCannotAddUpToABreak() {
+		MainWindow mw = p2sMainPhaseWith(0);
+		ComputerPlayer cpu = new ComputerPlayer(mw);
+		CardData cyan = cyanWithShots(mw, 2);
+		placeP1Forward(mw, makeForward("Nine", "Water", 5, 9000));
+
+		assertTrue(cpu.p2HoldsAbility(cyan.actionAbilities().get(0), cyan, CardState.ACTIVE, -1), "two shots make 6000");
+	}
+
+	/** The shots Cyan, with three Crystals, would plan at your 9000 Nine once {@code board} is set up. */
+	private static ComputerPlayer.Shots shotsAtNine(Consumer<MainWindow> board) {
+		MainWindow mw = p2sMainPhaseWith(0);
+		CardData cyan = cyanWithShots(mw, 3);
+		placeP1Forward(mw, makeForward("Nine", "Water", 5, 9000));
+		board.accept(mw);
+		return new ComputerPlayer(mw).shotsBreakTogether(cyan.actionAbilities().get(0), cyan);
+	}
+
+	@Test
+	void cyanPlansNoShotsYourBoardCouldStop() {
+		assertEquals(3, shotsAtNine(mw -> {}).count());
+		assertNull(shotsAtNine(mw -> placeP1Backup(mw, makeTextCard("Guardian", "Water", "Backup", 2, 0, null,
+				"《Dull》: Choose 1 Forward you control. It gains +2000 power until the end of the turn."))),
+				"a face-up boost lifts Nine out of reach after the first shot");
+		assertNull(shotsAtNine(mw -> placeP1Backup(mw, makeTextCard("Sniper", "Water", "Backup", 2, 0, null,
+				"《Dull》: Choose 1 Forward. Deal it 8000 damage."))),
+				"a face-up removal breaks Cyan before her last shot");
+		assertNull(shotsAtNine(mw -> placeP1Backup(mw, makeTextCard("Warden", "Water", "Backup", 2, 0, null,
+				"《Dull》: Choose 1 action ability. Cancel its effect."))),
+				"a face-up cancel stops a shot");
+		assertNull(shotsAtNine(mw -> placeP1Backup(mw, makeTextCard("Keeper", "Water", "Backup", 2, 0, null,
+				"《Dull》: Choose 1 ability that is choosing only 1 Forward you control. Cancel its effect."))),
+				"so does one that cancels only what chooses your own Forward");
+		assertEquals(3, shotsAtNine(mw -> placeP1Backup(mw, makeTextCard("Idle", "Water", "Backup", 2, 0, null,
+				"《Dull》: Choose 1 Summon. Cancel its effect."))).count(),
+				"a cancel that reaches only Summons leaves the shots alone");
+		assertNull(shotsAtNine(mw -> mw.nullifyAbilityDmgSet.add(mw.p1ForwardCards.get(0))),
+				"a damage shield already stands on Nine");
+	}
+
+	@Test
+	void cyanReadsOnlyTheCardsYouHaveShownHer() {
+		// A boost in your hand would save Nine; the CPU does not know it is there until you show it.
+		MainWindow mw = p2sMainPhaseWith(0);
+		ComputerPlayer cpu = new ComputerPlayer(mw);
+		CardData cyan = cyanWithShots(mw, 3);
+		ActionAbility shot = cyan.actionAbilities().get(0);
+		placeP1Forward(mw, makeForward("Nine", "Water", 5, 9000));
+		CardData boost = makeSummon("Boost", "Water", 1,
+				"Choose 1 Forward you control. It gains +5000 power until the end of the turn.");
+		for (CardData c : List.of(boost, makeForward("Other", "Water", 2, 5000))) {
+			mw.gameState.getIdentity().put(c, true);
+			mw.gameState.getP1Hand().add(c);
+		}
+
+		assertFalse(cpu.p2HoldsAbility(shot, cyan, CardState.ACTIVE, -1), "unseen, it is no reason to hold");
+
+		mw.noteShownInHand(true, List.of(boost));
+		assertTrue(cpu.p2HoldsAbility(shot, cyan, CardState.ACTIVE, -1), "shown, it could undo every shot before it");
 	}
 }

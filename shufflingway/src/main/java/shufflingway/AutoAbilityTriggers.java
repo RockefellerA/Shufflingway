@@ -4092,6 +4092,13 @@ final class AutoAbilityTriggers {
 	private static final Pattern EFFECT_DAMAGES_ALL_OPPOSING = Pattern.compile(
 			"(?is)^deal\\s+(?<n>\\d+)\\s+damage\\s+to\\s+all\\s+the\\s+Forwards\\s+opponent\\s+controls\\s*\\.?$");
 
+	/** The N of an effect that is "deal N damage to all the Forwards opponent controls." and nothing else; 0 otherwise. */
+	static int damageToAllOpposing(String effect) {
+		if (effect == null) return 0;
+		Matcher m = EFFECT_DAMAGES_ALL_OPPOSING.matcher(effect.trim());
+		return m.matches() ? Integer.parseInt(m.group("n")) : 0;
+	}
+
 	/** {@code card}'s own enters-the-field abilities' effects. */
 	static List<String> ownArrivalEffects(CardData card) {
 		List<String> out = new ArrayList<>();
@@ -7391,6 +7398,29 @@ final class AutoAbilityTriggers {
 	}
 
 	/**
+	 * The Backup slots the AI dulls for an 《X》 that gains a Crystal per unit — 21-004L Cyan — as
+	 * many whole units as its spare Backups buy, up to {@code maxCp}; empty when they buy none.
+	 * {@code null} for any other payoff, a cost that names an Element, or a payer that is not the
+	 * built-in CPU.
+	 *
+	 * <p>Spare Backups only ({@link ComputerPlayer#spareBackupsForX}), never a card from hand: a
+	 * Crystal is worth a Backup with nothing else to pay for this turn, not a card, nor the CP of the
+	 * play the CPU would make next. Crystals keep from turn to turn, so a Backup that would stand idle
+	 * until the next Active Phase buys them for nothing.
+	 */
+	private List<Integer> aiCrystalBackupsForX(boolean payerIsP1, String subEffect, int fixedCost, int xPerUnit,
+			int maxCp, Map<String, Integer> elementNeeds, Predicate<CardData> cpSource) {
+		if (payerIsP1 || xPerUnit == 0 || !elementNeeds.isEmpty() || !ActionResolver.isGainCrystalPerX(subEffect))
+			return null;
+		if (!(mw.opponent instanceof ComputerPlayer cpu)) return null;
+		CardData[] row = mw.playerBackupCards(false);
+		List<Integer> spare = new ArrayList<>();
+		for (int bi : cpu.spareBackupsForX()) if (cpSource == null || cpSource.test(row[bi])) spare.add(bi);
+		int units = xBoughtBy(Math.min(spare.size(), maxCp), fixedCost, xPerUnit);
+		return units < 1 ? List.of() : List.copyOf(spare.subList(0, fixedCost + units * xPerUnit));
+	}
+
+	/**
 	 * A rule on which cards may produce the CP paid for 《X》, as a test of the card producing it —
 	 * the Backup dulled or the card discarded. {@code null} when the text states none.
 	 * <ul>
@@ -7495,7 +7525,8 @@ final class AutoAbilityTriggers {
 		// The AI buys one unit of X, which is what it has always done for a plain 《X》. A payoff that
 		// takes a card by a cost measured in X is bought the X that card costs (aiXFor), read
 		// against what this payment can draw on (cpSource): one unit of Rinoa's "of cost X or less"
-		// reached nothing, and a discard for it then paid 2 for nothing at all.
+		// reached nothing, and a discard for it then paid 2 for nothing at all. A Crystal per unit
+		// is bought with every Backup the AI can spare (aiCrystalBackupsForX).
 		Integer xPick = null;
 		if (isXCost && PAYOFF_COST_X.matcher(subEffect).find()) {
 			int mostCp = aiPlanCp(effectIsP1, Integer.MAX_VALUE, elementNeeds, cpSource, false) instanceof CpPlan all
@@ -7503,14 +7534,17 @@ final class AutoAbilityTriggers {
 			xPick = aiXFor(subEffect, source, effectIsP1, xBoughtBy(mostCp, fixedCost, xPerUnit));
 		}
 		boolean nothingInReach = xPick != null && xPick < 0;
+		List<Integer> crystalBackups = aiCrystalBackupsForX(effectIsP1, subEffect, fixedCost, xPerUnit, maxCp,
+				elementNeeds, cpSource);
+		boolean noBackupToSpare = crystalBackups != null && crystalBackups.isEmpty();
 
 		// The payer is asked, then pays. A CPU payer turns down a payoff with nothing to act on
-		// (CPUOptional, from nothingToActOn), or nothing the 《X》 it can pay reaches, and otherwise
-		// takes the offer.
+		// (CPUOptional, from nothingToActOn), nothing the 《X》 it can pay reaches, or Crystals it has
+		// no Backup to spare for, and otherwise takes the offer.
 		String finalSubEffect = subEffect;
 		if (!acceptsOptional(fa, isP1, source, source.name() + " — " + optionalPrompt(fa, fa.effectText()),
-				() -> nothingInReach
-						? aiDeclines("optional ability", "nothing the 《X》 it can pay reaches")
+				() -> nothingInReach ? aiDeclines("optional ability", "nothing the 《X》 it can pay reaches")
+						: noBackupToSpare ? aiDeclines("optional ability", "no Backup to spare for 《X》")
 						: aiAccepts("optional ability"))) {
 			mw.logEntry("[AutoAbility] " + source.name() + " — optional effect declined");
 			return;
@@ -7523,6 +7557,7 @@ final class AutoAbilityTriggers {
 		int aiTarget = isXCost ? fixedCost + aiX * xPerUnit : fixedCost;
 		payCpAtResolution(source.name(), fixedCost, maxCp, effectIsP1, 0, elementNeeds, cpSource,
 				() -> {
+					if (crystalBackups != null) return CpPlan.of(crystalBackups, List.of());
 					CpPlan plan = aiPlanCp(effectIsP1, aiTarget, elementNeeds, cpSource, false);
 					if (plan == null || plan.produced() < fixedCost) {
 						mw.logEntry("[AutoAbility] " + source.name() + " — [AI] could not pay " + costRun);
@@ -8318,11 +8353,13 @@ final class AutoAbilityTriggers {
 				canAddBackup[0]  = true;
 				canAddDiscard[0] = true;
 			} else {
-				// Variable X cost: maxCp is the effect's own "up to N" bound on X, not the
-				// overpayment rule, so it still caps what can be produced here.
+				// Variable X cost: maxCp is the effect's own "up to N" bound on X. It bounds what is
+				// paid, not what is produced (11.2.2.3.1), so a discard may carry the total past it
+				// and payCpAtResolution clamps the surplus away. Once the bound is reached, nothing
+				// more is offered: anything further would be produced only to be lost.
 				boolean atMax = maxCp != Integer.MAX_VALUE && total >= maxCp;
 				canAddBackup[0]  = !atMax;
-				canAddDiscard[0] = maxCp == Integer.MAX_VALUE || total + 2 <= maxCp;
+				canAddDiscard[0] = !atMax;
 			}
 			List<CardData> dulled    = selectedBackups.stream().map(i -> bkpCards[i]).toList();
 			List<CardData> discarded = selectedDiscards.stream().map(hand::get).toList();

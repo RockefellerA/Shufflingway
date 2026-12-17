@@ -721,18 +721,30 @@ class ComputerPlayer implements OpponentController {
 	 */
 	private List<KnownTrick> knownP1Tricks(ForwardTarget blocker, ForwardTarget attacker) {
 		List<KnownTrick> out = new ArrayList<>();
+		forEachKnownP1Play((what, text, source, special) ->
+				addKnownTrick(out, what, text, source, special, blocker, attacker));
+		return out;
+	}
+
+	/** One play P1 is known to have: what to call it, its effect, the card that makes it, and whether it is a special ability. */
+	private interface KnownPlayVisitor { void visit(String what, String text, CardData source, boolean special); }
+
+	/**
+	 * Visits every play P1 is known to have now, as {@link #knownP1Tricks} reads them: the action
+	 * abilities on its field that it could use and pay for, and the Summons it has revealed in hand
+	 * ({@link MainWindow#shownInHand}) that it could cast and pay for — never a card P2 has not seen.
+	 */
+	private void forEachKnownP1Play(KnownPlayVisitor visitor) {
 		int hand = mw.gameState.getP1Hand().size();
 		if (!mw.p1CastLimitReached() && !mw.summonCastingBanned(true))
 			for (CardData c : mw.shownInHand(true)) {
 				if (!c.isSummon() || mw.summonCastBlocked(c, true) || !mw.castRestrictionMet(c, true)) continue;
-				if (p1CouldPay(mw.castCostFor(c, true), hand - 1))
-					addKnownTrick(out, c.name(), c.summonEffect(), c, false, blocker, attacker);
+				if (p1CouldPay(mw.castCostFor(c, true), hand - 1)) visitor.visit(c.name(), c.summonEffect(), c, false);
 			}
 		forEachFieldAbility(true, (slot, card, ability) -> {
 			if (p1CouldPay(ability.cpCost().size(), hand))
-				addKnownTrick(out, card.name() + "'s ability", ability.effectText(), card, ability.isSpecial(), blocker, attacker);
+				visitor.visit(card.name() + "'s ability", ability.effectText(), card, ability.isSpecial());
 		});
-		return out;
 	}
 
 	private void addKnownTrick(List<KnownTrick> out, String what, String text, CardData source, boolean special,
@@ -2259,15 +2271,16 @@ class ComputerPlayer implements OpponentController {
 		return r != null && choiceReaches(text, source, target, special) && removalBreaks(r, target, extraDamage);
 	}
 
-	/** Whether {@code r}, once it reaches P1's Forward at {@code target}, breaks it outright: {@link #removalBreaks}. */
+	/** Whether {@code r}, once it reaches the Forward at {@code target} (either side's), breaks it outright: {@link #removalBreaks}. */
 	private boolean removalBreaks(Removal r, ForwardTarget target, int extraDamage) {
-		if (mw.fieldForwardBreakableBy(true, target.zone(), target.idx(), extraDamage)) return false;
+		boolean isP1 = target.isP1();
+		if (mw.fieldForwardBreakableBy(isP1, target.zone(), target.idx(), extraDamage)) return false;
 		boolean unbreakable = target.zone() == ForwardTarget.CardZone.FORWARD
-				&& mw.effectiveHasTrait(true, target.idx(), CardData.Trait.CANNOT_BE_BROKEN);
+				&& mw.effectiveHasTrait(isP1, target.idx(), CardData.Trait.CANNOT_BE_BROKEN);
 		return switch (r.kind()) {
 			case BREAK      -> !unbreakable;
-			case DAMAGE     -> !unbreakable && mw.fieldForwardBreakableBy(true, target.zone(), target.idx(), r.amount() + extraDamage);
-			case POWER_LOSS -> mw.fieldForwardBreakableBy(true, target.zone(), target.idx(), r.amount() + extraDamage);
+			case DAMAGE     -> !unbreakable && mw.fieldForwardBreakableBy(isP1, target.zone(), target.idx(), r.amount() + extraDamage);
+			case POWER_LOSS -> mw.fieldForwardBreakableBy(isP1, target.zone(), target.idx(), r.amount() + extraDamage);
 		};
 	}
 
@@ -3261,9 +3274,21 @@ class ComputerPlayer implements OpponentController {
 				if (xValue < 1) continue; // skip if no remaining backups for X
 			}
 
-			mw.logEntry("[P2] Activates ability: " + card.name() + " — " + ability.effectText());
-			if (!mw.autoAbilityTriggers.executeP2AbilityActivation(ability, card, applyDull,
-					backupDullIndices, discardIndices, xValue)) {
+			// A shot that breaks nothing alone was kept only for the shots that break a Forward
+			// together (shotsBreakTogether); it goes at that Forward, as the ones after it will.
+			ActionAbility own = ability.withEffectText(ActionResolver.withoutGrantedClauses(ability.effectText()));
+			Shots shots = p2ShouldHoldDamageAbility(own) ? shotsBreakTogether(own, card) : null;
+			mw.logEntry("[P2] Activates ability: " + card.name() + " — " + ability.effectText()
+					+ (shots == null ? "" : reasoning(" (" + shots.count() + " shots break " + shots.target().name() + ")")));
+			if (shots != null) mw.aiAimedTarget = shots.target();
+			boolean activated;
+			try {
+				activated = mw.autoAbilityTriggers.executeP2AbilityActivation(ability, card, applyDull,
+						backupDullIndices, discardIndices, xValue);
+			} finally {
+				if (shots != null) mw.aiAimedTarget = null;
+			}
+			if (!activated) {
 				logAbandonedActivation(card);
 				continue;
 			}
@@ -3354,8 +3379,11 @@ class ComputerPlayer implements OpponentController {
 		// A self-boost with nothing to show for it — a keyword the source already carries, or
 		// a boost no block on the board would turn.
 		if (p2ShouldHoldSelfBoost(own, card)) return true;
-		// A card-for-damage trade that breaks nothing is worth holding for a later board.
-		if (p2ShouldHoldDamageAbility(own)) return true;
+		// A card-for-damage trade that breaks nothing is worth holding for a later board — unless it
+		// is paid in Crystals, and the shots they buy break a Forward P1 has no known way to save.
+		if (p2ShouldHoldDamageAbility(own) && shotsBreakTogether(own, card) == null) return true;
+		// Crystals a sweep on the same card would break more with are not spent on one Forward.
+		if (p2SavesCrystalsForSweep(own, card, state, playedTurn)) return true;
 		// Activating an already-active source changes nothing, and can now loop forever.
 		if (p2ShouldHoldActivateSelf(own, card, state)) return true;
 		// Bouncing the source to play a card from hand is a swap, worth only a dearer card.
@@ -3861,7 +3889,12 @@ class ComputerPlayer implements OpponentController {
 	private boolean cancels(String text, StackEntry entry) {
 		if (text == null || text.matches("(?is).*\\b(?:doesn't|does\\s+not|unless)\\b.*")) return false;
 		Predicate<StackEntry> filter = ActionResolver.stackCancelFilter(text, false);
-		if (filter == null || !filter.test(entry) || mw.stackEntryProtectedFromCancel(entry)) return false;
+		return filter != null && filter.test(entry) && cancelCanTake(text, entry);
+	}
+
+	/** Whether nothing keeps a cancel reading {@code text} from {@code entry}: a printed cost bound, or the entry protected from cancels. */
+	private boolean cancelCanTake(String text, StackEntry entry) {
+		if (mw.stackEntryProtectedFromCancel(entry)) return false;
 		Matcher bound = CANCEL_COST_BOUND.matcher(text);
 		if (bound.find()) {
 			int n = Integer.parseInt(bound.group(1));
@@ -4126,25 +4159,53 @@ class ComputerPlayer implements OpponentController {
 
 	/**
 	 * True when {@code ability} deals a fixed amount of damage to a Forward it chooses, pays for it
-	 * by putting a card into the Break Zone, and no P1 Forward on the board would break under that
-	 * damage — in which case P2 holds the ability rather than activating it.
+	 * with a card put into the Break Zone or with Crystals, and no P1 Forward on the board would break
+	 * under that damage — in which case P2 holds the ability rather than activating it. A sweep of
+	 * P1's Forwards bought with either is held the same way: 21-004L Cyan's 《C》×5 "Deal 9000 damage
+	 * to all the Forwards opponent controls.", 27-008C Gladiator putting himself into the Break Zone
+	 * for 2000 to each.
 	 *
 	 * <p>The trade is what makes it worth holding: damage short of lethal is wiped at the end of the
-	 * turn, so a card has been spent to change nothing, while the same number becomes lethal on a
-	 * later board (a power boost expiring, a Forward already damaged in combat). Only the
+	 * turn, so a card or a Crystal has been spent to change nothing, while the same number becomes
+	 * lethal on a later board (a power boost expiring, a Forward already damaged in combat). Only the
 	 * irrecoverable costs are gated this way — an ability that costs no more than a Dull is free to
 	 * soften a Forward up for the attack phase that follows, and a Dull spent is a Dull recovered
-	 * next turn.
+	 * next turn. A Crystal spent is gone: only effects give them.
 	 *
 	 * <p>Targeting is judged by {@link #abilityHarmsChosenTarget}, which already excludes the
 	 * "Forward you control" printings: an ability aimed at P2's own board is not one being held back
 	 * for a better target.
 	 */
 	boolean p2ShouldHoldDamageAbility(ActionAbility ability) {
+		if (ability.breakZoneCosts().isEmpty() && ability.crystalCost() <= 0) return false;
 		int damage = ActionResolver.chooseTargetDamageAmount(ability.effectText());
-		if (damage <= 0 || ability.breakZoneCosts().isEmpty()) return false;
-		if (!abilityHarmsChosenTarget(ability)) return false;
-		return !p1HasForwardBreakableBy(damage);
+		if (damage > 0) return abilityHarmsChosenTarget(ability) && !p1HasForwardBreakableBy(damage);
+		int sweep = AutoAbilityTriggers.damageToAllOpposing(ability.effectText());
+		return sweep > 0 && !p1HasForwardBreakableBy(sweep);
+	}
+
+	/**
+	 * True when {@code ability} would spend Crystals on one Forward that a sweep on the same card
+	 * could spend better: 21-004L Cyan's 《C》 "Choose 1 Forward. Deal it 3000 damage." beside her
+	 * 《C》×5 "Deal 9000 damage to all the Forwards opponent controls." Held while the sweep can be
+	 * used now, would break more of P1's Forwards than the one shot can (two or more), and the shot
+	 * would leave too few Crystals to pay for it. A shot that leaves enough is not held: both can be
+	 * had.
+	 *
+	 * <p>The sweep's other costs are read off {@link MainWindow#canActivateAbility} as if the source
+	 * were not frozen, which no Crystal sweep in the corpus has reason to care about.
+	 */
+	boolean p2SavesCrystalsForSweep(ActionAbility ability, CardData card, CardState state, int playedTurn) {
+		if (ability.crystalCost() <= 0 || ActionResolver.chooseTargetDamageAmount(ability.effectText()) <= 0)
+			return false;
+		int left = mw.playerCrystals(false) - ability.crystalCost();
+		for (ActionAbility other : card.actionAbilities()) {
+			int sweep = AutoAbilityTriggers.damageToAllOpposing(other.effectText());
+			if (sweep <= 0 || other.crystalCost() <= 0 || left >= other.crystalCost()) continue;
+			if (!mw.canActivateAbility(other, false, state, playedTurn, card, false)) continue;
+			if (p1ForwardsBreakableBy(sweep) >= 2) return true;
+		}
+		return false;
 	}
 
 	/**
@@ -4153,16 +4214,189 @@ class ComputerPlayer implements OpponentController {
 	 * ({@link MainWindow#fieldForwardBreakableBy}), so a shielded Forward still counts as a kill.
 	 */
 	private boolean p1HasForwardBreakableBy(int damage) {
-		for (int i = 0; i < mw.p1ForwardCards.size(); i++) {
-			if (mw.p1ForwardCards.get(i) == null) continue;
-			if (mw.fieldForwardBreakableBy(true, ForwardTarget.CardZone.FORWARD, i, damage)) return true;
+		return p1ForwardsBreakableBy(damage) > 0;
+	}
+
+	/** How many P1 Forwards (and Monsters acting as one) {@code damage} would break; as optimistic as {@link #p1HasForwardBreakableBy}. */
+	private int p1ForwardsBreakableBy(int damage) {
+		int n = 0;
+		for (ForwardTarget t : p1Combatants())
+			if (mw.fieldForwardBreakableBy(true, t.zone(), t.idx(), damage)) n++;
+		return n;
+	}
+
+	/** P1's Forwards, and its Monsters acting as one, as targets. */
+	private List<ForwardTarget> p1Combatants() {
+		List<ForwardTarget> out = new ArrayList<>();
+		for (int i = 0; i < mw.p1ForwardCards.size(); i++)
+			if (mw.p1ForwardCards.get(i) != null) out.add(new ForwardTarget(true, i, ForwardTarget.CardZone.FORWARD));
+		for (int i = 0; i < mw.p1MonsterCards.size(); i++)
+			if (mw.p1MonsterCards.get(i) != null && mw.isP1MonsterTemporarilyForward(i))
+				out.add(new ForwardTarget(true, i, ForwardTarget.CardZone.MONSTER));
+		return out;
+	}
+
+	// ── Shots that break together: a Crystal-cost damage ability used more than once ──
+
+	/** {@code count} shots of one damage ability, which break {@code target} between them. */
+	record Shots(CardData target, int count) {}
+
+	/**
+	 * The P1 Forward that {@code ability}'s shots break between them this turn though one alone does
+	 * not — 21-004L Cyan's 《C》 "Choose 1 Forward. Deal it 3000 damage.", three times into a 9000 —
+	 * with how many it takes; or {@code null}. Damage stays until the end of the turn, so the shots
+	 * add up.
+	 *
+	 * <p>Only an ability paid for in Crystals alone and usable more than once a turn, so each shot
+	 * costs the same and the Crystals P2 holds say how many it has; and only a Forward P1 has no way
+	 * to save as far as P2 can see ({@link #p1CanAvoidShots}): an answer after the first shot loses
+	 * every Crystal spent before it. The dearest such Forward, then the one the fewest shots break.
+	 * As optimistic as {@link #p1HasForwardBreakableBy} about what each shot deals, but a Forward
+	 * with any damage protection standing on it is never one.
+	 */
+	Shots shotsBreakTogether(ActionAbility ability, CardData source) {
+		int damage = ActionResolver.chooseTargetDamageAmount(ability.effectText());
+		if (damage <= 0 || ability.oncePerTurn() || !paidInCrystalsAlone(ability)) return null;
+		if (!abilityHarmsChosenTarget(ability)) return null;
+		int most = mw.playerCrystals(false) / ability.crystalCost();
+		if (most < 2) return null;
+		ForwardTarget shooter = mw.findFieldTarget(source, false);
+		Shots best = null;
+		for (ForwardTarget t : p1Combatants()) {
+			if (mw.fieldForwardBreakableBy(true, t.zone(), t.idx(), damage)) continue;   // one shot is enough
+			int needed = 2;
+			while (needed <= most && !mw.fieldForwardBreakableBy(true, t.zone(), t.idx(), needed * damage)) needed++;
+			if (needed > most) continue;
+			CardData card = mw.autoAbilityTriggers.fieldCardData(t);
+			if (card == null) continue;
+			if (best != null && (card.cost() < best.target().cost()
+					|| (card.cost() == best.target().cost() && needed >= best.count()))) continue;
+			if (!choiceReaches(ability.effectText(), source, t, ability.isSpecial())) continue;
+			if (p1CanAvoidShots(t, shooter, new StackEntry(source, ability, false, 0, List.of(t)))) continue;
+			best = new Shots(card, needed);
 		}
-		for (int i = 0; i < mw.p1MonsterCards.size(); i++) {
-			if (mw.p1MonsterCards.get(i) == null || !mw.isP1MonsterTemporarilyForward(i)) continue;
-			if (mw.fieldForwardBreakableBy(true, ForwardTarget.CardZone.MONSTER, i, damage)) return true;
+		return best;
+	}
+
+	/** Whether {@code a} costs Crystals and nothing else — no CP, no Dull, no card. */
+	private static boolean paidInCrystalsAlone(ActionAbility a) {
+		return a.crystalCost() > 0 && !a.requiresDull() && !a.isSpecial() && a.selfMillCost() == 0 && !a.hasXCost()
+				&& a.cpCost().isEmpty() && a.breakZoneCosts().isEmpty() && a.discardCosts().isEmpty()
+				&& a.removeFromGameCosts().isEmpty() && a.returnToHandCosts().isEmpty() && a.counterCosts().isEmpty()
+				&& a.dullForwardCosts().isEmpty() && a.bottomOfDeckCostCardName() == null && a.revealCost() == null;
+	}
+
+	/**
+	 * Whether P1 has a way to keep shots at its Forward at {@code target} from breaking it, as far as
+	 * P2 can see: the board, and the plays {@link #forEachKnownP1Play} knows of, never a card P2 has
+	 * not seen. Read wide on purpose, since a way missed costs every Crystal spent before it:
+	 * <ul>
+	 *   <li>on the Forward: "cannot be broken", or any damage protection standing on it
+	 *       ({@link DamageResolver#protections}), even one the shots would pass through;</li>
+	 *   <li>on P1's field: an auto-ability that answers its Forward being chosen by P2 ("When … is
+	 *       chosen by your opponent's Summon or ability, …"), on the Forward itself or for every
+	 *       Forward P1 controls;</li>
+	 *   <li>a known play that reaches the Forward with power, a damage shield, "cannot be broken" or a
+	 *       return to hand, or that breaks the {@code shooter}, so no shot follows;</li>
+	 *   <li>a cancel that would take {@code shot} once it is on the Stack ({@link #p1CouldCancel}).</li>
+	 * </ul>
+	 */
+	private boolean p1CanAvoidShots(ForwardTarget target, ForwardTarget shooter, StackEntry shot) {
+		CardData card = mw.autoAbilityTriggers.fieldCardData(target);
+		if (card == null) return true;
+		if (target.zone() == ForwardTarget.CardZone.FORWARD
+				&& mw.effectiveHasTrait(true, target.idx(), CardData.Trait.CANNOT_BE_BROKEN)) return true;
+		DamageResolver.DamageProtections shields = mw.damageResolver.protections(true, target.zone(), target.idx());
+		if (!shields.zeroed().isEmpty() || !shields.reduced().isEmpty()) return true;
+		for (CardData c : p1FieldCards()) {
+			String text = c.textEn();
+			if (text != null && ANSWERS_BEING_CHOSEN.matcher(text).find()
+					&& (c == card || EVERY_FORWARD_CHOSEN.matcher(text).find())) return true;
+		}
+		boolean[] avoids = { false };
+		forEachKnownP1Play((what, text, source, special) -> {
+			if (avoids[0] || text == null) return;
+			boolean saves = SAVES_FROM_DAMAGE.matcher(text).find()
+					&& (ALL_YOUR_FORWARDS.matcher(text).find() || choiceReaches(text, source, target, special, true));
+			boolean stopsShooter = shooter != null && Removal.of(text) instanceof Removal r
+					&& choiceReaches(text, source, shooter, special, true) && removalBreaks(r, shooter, 0);
+			if (saves || stopsShooter) avoids[0] = true;
+		});
+		return avoids[0] || p1CouldCancel(shot);
+	}
+
+	/**
+	 * Whether P1 could cancel {@code shot} once it is on the Stack, as far as P2 can see: an action
+	 * ability on its field, or a Summon it has revealed, whose cancel would take it — read with the
+	 * predicates the activation gate itself applies ({@link MainWindow#canActivateAbility}) — and that
+	 * it could pay for. Asked apart from {@link #forEachKnownP1Play}, which visits only what P1 could
+	 * use now: a cancel is usable only once something is on the Stack for it to take.
+	 */
+	private boolean p1CouldCancel(StackEntry shot) {
+		int hand = mw.gameState.getP1Hand().size();
+		if (!mw.p1CastLimitReached() && !mw.summonCastingBanned(true))
+			for (CardData c : mw.shownInHand(true))
+				if (c.isSummon() && p1Cancels(c.summonEffect(), c, shot) && !mw.summonCastBlocked(c, true)
+						&& p1CouldPay(mw.castCostFor(c, true), hand - 1)) return true;
+		for (int i = 0; i < mw.p1ForwardCards.size(); i++)
+			if (fieldCardCouldCancel(mw.p1ForwardCards.get(i), mw.p1ForwardStates.get(i), shot, hand)) return true;
+		for (int i = 0; i < mw.p1BackupCards.length; i++)
+			if (fieldCardCouldCancel(mw.p1BackupCards[i], mw.p1BackupStates[i], shot, hand)) return true;
+		for (int i = 0; i < mw.p1MonsterCards.size(); i++)
+			if (fieldCardCouldCancel(mw.p1MonsterCards.get(i), mw.p1MonsterStates.get(i), shot, hand)) return true;
+		return false;
+	}
+
+	/** Whether an action ability of P1's {@code card}, in {@code state}, could cancel {@code shot}; {@code hand} is P1's hand size. */
+	private boolean fieldCardCouldCancel(CardData card, CardState state, StackEntry shot, int hand) {
+		if (card == null || mw.lostAbilitiesCards.contains(card)) return false;
+		for (ActionAbility a : card.actionAbilities()) {
+			if (!p1Cancels(a.effectText(), card, shot)) continue;
+			if (a.requiresDull() && state != CardState.ACTIVE) continue;
+			if (a.crystalCost() > mw.playerCrystals(true)) continue;
+			if (p1CouldPay(a.cpCost().size(), hand)) return true;
 		}
 		return false;
 	}
+
+	/**
+	 * Whether {@code text}, P1's cancel on {@code source}, would take {@code shot}. A cancel P2 could
+	 * pay to keep ("unless …") still counts: it would cost P2 more than the shot.
+	 */
+	private boolean p1Cancels(String text, CardData source, StackEntry shot) {
+		if (text == null || !cancelCanTake(text, shot)) return false;
+		Predicate<StackEntry> filter = ActionResolver.stackCancelFilter(text, true);
+		if (filter != null) {
+			ActionResolver.ChoosingOnlyOwnForward onlyOwn = ActionResolver.cancelChoosingOnlyOwnForward(text);
+			if (onlyOwn != null) filter = filter.and(mw.choosingOnlyOwnForward(onlyOwn, true));
+			if (filter.test(shot)) return true;
+		}
+		Predicate<StackEntry> choosingSelf = ActionResolver.opponentAbilityChoosingSelf(text, source, true);
+		return choosingSelf != null && choosingSelf.and(mw.stackEntryChoosing(source)).test(shot);
+	}
+
+	/** The cards on P1's field, every zone. */
+	private List<CardData> p1FieldCards() {
+		List<CardData> out = new ArrayList<>();
+		for (CardData c : mw.p1ForwardCards) if (c != null) out.add(c);
+		for (CardData c : mw.p1BackupCards)  if (c != null) out.add(c);
+		for (CardData c : mw.p1MonsterCards) if (c != null) out.add(c);
+		return out;
+	}
+
+	/** "… is/are chosen by your opponent's …" — an auto-ability that answers a choice of P2's. */
+	private static final Pattern ANSWERS_BEING_CHOSEN =
+			Pattern.compile("(?i)\\b(?:is|are)\\s+chosen\\s+by\\s+your\\s+opponent'?s\\b");
+
+	/** "… Forwards you control are chosen …" — the answer covers every Forward its controller has. */
+	private static final Pattern EVERY_FORWARD_CHOSEN = Pattern.compile("(?i)\\bForwards\\s+you\\s+control\\s+are\\s+chosen\\b");
+
+	/** Words of a play that would keep a Forward from being broken by damage. */
+	private static final Pattern SAVES_FROM_DAMAGE = Pattern.compile("(?i)\\+\\d+\\s+power|damage\\b[^.]*?\\bbecomes\\s+0"
+			+ "|reduce\\s+the\\s+damage|cannot\\s+be\\s+broken|return\\s+(?:it|them)\\s+to\\s+(?:its|their)\\s+owners?'?\\s+hands?");
+
+	/** "All the Forwards you control …" — a play that reaches every Forward P1 has without choosing. */
+	private static final Pattern ALL_YOUR_FORWARDS = Pattern.compile("(?i)\\ball\\s+the\\s+Forwards\\s+you\\s+control\\b");
 
 	/** True if P1 has at least one Forward (or temp-forward Monster) on the field. */
 	private boolean p1HasAnyForward() {
@@ -4390,6 +4624,27 @@ class ComputerPlayer implements OpponentController {
 		// A Backup a sacrifice is about to put into the Break Zone pays for nothing after it.
 		for (int bi = 0; bi < open.length; bi++) if (open[bi] == spentByTheOffer) open[bi] = null;
 		return open;
+	}
+
+	/**
+	 * The Backup slots P2 can spare for an 《X》 that buys something by the unit as an effect resolves
+	 * — 21-004L Cyan's Crystals — in slot order. Active and not frozen, read through
+	 * {@link #p2CpBackups} so a held card's Backups stay set aside; and, on P2's own turn, none the
+	 * hand play it would make next dulls ({@link #findPlayPlan}). The main phase plans one play at a
+	 * time, so that next play is the only one protected.
+	 */
+	List<Integer> spareBackupsForX() {
+		CardData[] payable = p2CpBackups();
+		Set<Integer> nextPlay = Set.of();
+		if (mw.gameState.getCurrentPlayer() == GameState.Player.P2) {
+			P2Plan next = findPlayPlan();
+			if (next != null) nextPlay = Set.copyOf(next.dullBackups());
+		}
+		List<Integer> spare = new ArrayList<>();
+		for (int bi = 0; bi < payable.length; bi++)
+			if (payable[bi] != null && mw.p2BackupStates[bi] == CardState.ACTIVE && !mw.p2BackupFrozen[bi]
+					&& !nextPlay.contains(bi)) spare.add(bi);
+		return spare;
 	}
 
 	/** Returns unique non-empty CP cost elements, in encounter order. */
