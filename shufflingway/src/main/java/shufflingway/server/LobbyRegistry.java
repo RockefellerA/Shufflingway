@@ -11,6 +11,7 @@ import shufflingway.net.RemoteLobbyExchange;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -22,9 +23,10 @@ import java.util.function.Consumer;
 /**
  * Every lobby and match on the server, behind one lock.
  *
- * <p>A lobby is listed from the moment its creator opens it until a second player takes the other
- * seat; it is then unlisted, but keeps its name, until both players have confirmed a deck and the
- * match starts. From then on it is a {@link Match}, filed under its id, and the two sessions relay
+ * <p>A lobby is listed as open from the moment its creator opens it until a second player takes the
+ * other seat; it then keeps its name, listed as full to a browser and not at all to an older
+ * client, until both players have confirmed a deck and the match starts. From then on it is a
+ * {@link Match}, filed under its id and listed to a browser as playing, and the two sessions relay
  * to each other directly (see {@link ClientSession#peer()}) without consulting the registry.
  *
  * <p>State changes happen under the lock; the messages they produce are sent after it is released,
@@ -60,8 +62,13 @@ final class LobbyRegistry {
         }
     }
 
-    /** A started game: the creator holds the host seat. */
-    record Match(UUID id, String lobbyName, ClientSession host, ClientSession joiner) {}
+    /** A started game, in the lobby it started from: the creator holds the host seat. */
+    record Match(UUID id, Lobby lobby, ClientSession host, ClientSession joiner) {
+        String lobbyName() { return lobby.name; }
+    }
+
+    /** Most matches under way listed to one browser, so a busy server's list stays a sane size. */
+    static final int MAX_LISTED_MATCHES = 100;
 
     private final Map<String, Lobby> lobbies = new HashMap<>();
     private final Map<ClientSession, Lobby> lobbyOf = new HashMap<>();
@@ -101,22 +108,53 @@ final class LobbyRegistry {
     // Browsing
     // ---------------------------------------------------------------------------------------------
 
-    /** The lobbies {@code s} could join: waiting for a second player, and compatible with it. */
+    /**
+     * The lobbies {@code s} could join: waiting for a second player, and compatible with it. A
+     * browser ({@link ClientSession#browses()}) is also listed the full lobbies, its own, and up to
+     * {@link #MAX_LISTED_MATCHES} matches under way, each with its state; still only those on its
+     * version and card database.
+     */
     GameAction listFor(ClientSession s) {
-        JSONArray out = new JSONArray();
+        List<JSONObject> rows = new ArrayList<>();
         synchronized (this) {
-            lobbies.values().stream()
-                    .filter(l -> l.joiner == null && l.creator != s && incompatibility(l.creator, s) == null)
-                    .sorted((a, b) -> a.name.compareToIgnoreCase(b.name))
-                    .forEach(l -> out.put(new JSONObject()
-                            .put("name", l.name)
-                            .put("creator", l.creator.username())
-                            .put("password", !l.password.isEmpty())
-                            .put("banlist", l.banlist)
-                            .put("debug", l.debug)
-                            .put("format", l.format.id())));
+            if (!s.browses()) {
+                for (Lobby l : lobbies.values()) {
+                    if (l.joiner == null && l.creator != s && incompatibility(l.creator, s) == null) rows.add(entry(l));
+                }
+            } else {
+                Lobby mine = lobbyOf.get(s);
+                for (Lobby l : lobbies.values()) {
+                    if (incompatibility(l.creator, s) != null) continue;
+                    rows.add(entry(l, l.joiner == null ? RemoteLobbyExchange.LobbyState.OPEN
+                            : RemoteLobbyExchange.LobbyState.FULL, l.joiner, l == mine));
+                }
+                matches.values().stream()
+                        .filter(m -> incompatibility(m.host(), s) == null)
+                        .limit(MAX_LISTED_MATCHES)
+                        .forEach(m -> rows.add(entry(m.lobby(), RemoteLobbyExchange.LobbyState.PLAYING, m.joiner(), false)));
+            }
         }
-        return GameAction.of(ActionType.LOBBY_LIST, new JSONObject().put("lobbies", out));
+        rows.sort((a, b) -> a.getString("name").compareToIgnoreCase(b.getString("name")));
+        return GameAction.of(ActionType.LOBBY_LIST, new JSONObject().put("lobbies", new JSONArray(rows)));
+    }
+
+    /** {@code l} as an older client is listed it. */
+    private static JSONObject entry(Lobby l) {
+        return new JSONObject()
+                .put("name", l.name)
+                .put("creator", l.creator.username())
+                .put("password", !l.password.isEmpty())
+                .put("banlist", l.banlist)
+                .put("debug", l.debug)
+                .put("format", l.format.id());
+    }
+
+    /** {@code l} as a browser is listed it: with its state, who holds its second seat, and whether it is the browser's. */
+    private static JSONObject entry(Lobby l, RemoteLobbyExchange.LobbyState state, ClientSession second, boolean yours) {
+        return entry(l)
+                .put("state", state.id())
+                .put("opponent", second == null ? "" : second.username())
+                .put("yours", yours);
     }
 
     synchronized boolean inLobby(ClientSession s) {
@@ -201,7 +239,7 @@ final class LobbyRegistry {
                 else lobby.joinerDeck = deck;
                 if (lobby.joiner == null || lobby.creatorDeck == null || lobby.joinerDeck == null) return;
 
-                match = new Match(UUID.randomUUID(), lobby.name, lobby.creator, lobby.joiner);
+                match = new Match(UUID.randomUUID(), lobby, lobby.creator, lobby.joiner);
                 hostDeck = lobby.creatorDeck;
                 joinerDeck = lobby.joinerDeck;
                 lobbies.remove(key(lobby.name));
@@ -253,45 +291,57 @@ final class LobbyRegistry {
     // ---------------------------------------------------------------------------------------------
 
     /**
-     * Forgets {@code s}, which has disconnected, and hangs up whoever it leaves behind. A joiner
-     * leaving a lobby before the start re-lists it for its creator; a creator leaving closes it.
+     * Forgets {@code s}, which has disconnected, and hangs up whoever it leaves behind in a match.
+     * Its lobby, if it was in one, it leaves as {@link #leaveLobby} does.
      *
      * @param saidGoodbye whether {@code s} already told its opponent it was leaving, in which case
      *                    the opponent is not told a second time
      */
     void leave(ClientSession s, boolean saidGoodbye) {
         ClientSession hangUp = null;
-        String reason = null;
-        ClientSession leftBehind = null;   // a creator whose joiner left before the start
         synchronized (this) {
             Match match = matchOf.remove(s);
             if (match != null) {
                 matches.remove(match.id());
                 hangUp = match.host() == s ? match.joiner() : match.host();
                 matchOf.remove(hangUp);
-                reason = "Opponent disconnected";
                 log.accept("match " + match.id() + " ended: " + s + " left");
             }
+        }
+        if (hangUp != null) hangUp.hangUp(saidGoodbye ? null : "Opponent disconnected");
+        leaveLobby(s);
+    }
+
+    /**
+     * Takes {@code s} out of the lobby it is in, if any. A joiner leaving re-lists the lobby and
+     * tells its creator; a creator leaving closes it, and its joiner is put back to browsing or,
+     * if it is an older client, hung up ({@link ClientSession#lobbyClosed}).
+     *
+     * @return whether {@code s} was in a lobby
+     */
+    boolean leaveLobby(ClientSession s) {
+        ClientSession closedOn = null;     // a joiner whose lobby's creator left
+        ClientSession leftBehind = null;   // a creator whose joiner left before the start
+        synchronized (this) {
             Lobby lobby = lobbyOf.remove(s);
-            if (lobby != null) {
-                if (lobby.creator == s) {
-                    lobbies.remove(key(lobby.name));
-                    if (lobby.joiner != null) {
-                        lobbyOf.remove(lobby.joiner);
-                        hangUp = lobby.joiner;
-                        reason = "The lobby's creator left";
-                    }
-                    log.accept("lobby '" + lobby.name + "' closed: " + s + " left");
-                } else {
-                    lobby.joiner = null;
-                    lobby.joinerDeck = null;
-                    leftBehind = lobby.creator;
-                    log.accept(s + " left lobby '" + lobby.name + "'; it is open again");
+            if (lobby == null) return false;
+            if (lobby.creator == s) {
+                lobbies.remove(key(lobby.name));
+                if (lobby.joiner != null) {
+                    lobbyOf.remove(lobby.joiner);
+                    closedOn = lobby.joiner;
                 }
+                log.accept("lobby '" + lobby.name + "' closed: " + s + " left");
+            } else {
+                lobby.joiner = null;
+                lobby.joinerDeck = null;
+                leftBehind = lobby.creator;
+                log.accept(s + " left lobby '" + lobby.name + "'; it is open again");
             }
         }
-        if (hangUp != null) hangUp.hangUp(saidGoodbye ? null : reason);
+        if (closedOn != null) closedOn.lobbyClosed();
         if (leftBehind != null) leftBehind.tellOpponent(s.username(), false);
+        return true;
     }
 
     synchronized int lobbyCount() {

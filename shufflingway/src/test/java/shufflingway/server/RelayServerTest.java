@@ -316,6 +316,169 @@ class RelayServerTest {
     }
 
     // ---------------------------------------------------------------------------------------------
+    // The lobby browser (LOBBY_BROWSER, LOBBY_LEAVE)
+    // ---------------------------------------------------------------------------------------------
+
+    /** A client that says, as the app's own HELLO does, that it is a lobby browser and wants the notices. */
+    private GameConnection connectBrowsing(String username) throws IOException {
+        GameConnection c = rawConnect();
+        c.send(GameAction.of(ActionType.HELLO, new JSONObject()
+                .put("version", VERSION).put("cardChecksum", CHECKSUM).put("username", username)
+                .put(RemoteLobbyExchange.LOBBY_NOTICES, true)
+                .put(RemoteLobbyExchange.LOBBY_BROWSER, true)));
+        assertTrue(RemoteLobbyExchange.awaitWelcome(c), "the server says it browses");
+        return c;
+    }
+
+    private static RemoteLobbyExchange.LobbyInfo listed(String name, String creator, RemoteLobbyExchange.LobbyState state,
+                                                        String opponent, boolean yours) {
+        return new RemoteLobbyExchange.LobbyInfo(name, creator, false, false, false, DeckFormat.STANDARD,
+                state, opponent, yours);
+    }
+
+    private static void assertLeft(GameAction a, String reason) {
+        assertEquals(ActionType.LOBBY_LEAVE, a.type());
+        assertEquals(reason, a.payload().getString("reason"));
+    }
+
+    @Test
+    void aBrowserIsListedEveryGameItCouldPlayWithWhereEachStands() throws IOException {
+        GameConnection alice = connectBrowsing("Alice");
+        alice.send(RemoteLobbyExchange.createAction("Den", "", false, false));
+        alice.receiveSync();
+        assertEquals(List.of(listed("Den", "Alice", RemoteLobbyExchange.LobbyState.OPEN, "", true)), list(alice),
+                "listed to its creator, in it, as theirs");
+
+        GameConnection bob = connectBrowsing("Bob");
+        assertEquals(List.of(listed("Den", "Alice", RemoteLobbyExchange.LobbyState.OPEN, "", false)), list(bob));
+        bob.send(RemoteLobbyExchange.joinAction("Den", ""));
+        assertEquals(ActionType.LOBBY_SETTINGS, bob.receiveSync().type());
+        assertOpponent(bob.receiveSync(), "Alice", true);
+        assertOpponent(alice.receiveSync(), "Bob", true);
+
+        GameConnection carol = connectBrowsing("Carol");
+        carol.send(RemoteLobbyExchange.createAction("Attic", "", false, false));
+        carol.receiveSync();
+        GameConnection dave = connectBrowsing("Dave");
+        assertEquals(List.of(
+                listed("Attic", "Carol", RemoteLobbyExchange.LobbyState.OPEN, "", false),
+                listed("Den", "Alice", RemoteLobbyExchange.LobbyState.FULL, "Bob", false)), list(dave));
+
+        alice.send(deck("deck-a", "1-001H"));
+        bob.send(deck("deck-b", "2-002R"));
+        RemoteLobbyExchange.awaitMatch(alice, IGNORE);
+        assertEquals(List.of(
+                listed("Attic", "Carol", RemoteLobbyExchange.LobbyState.OPEN, "", true),
+                listed("Den", "Alice", RemoteLobbyExchange.LobbyState.PLAYING, "Bob", false)), list(carol));
+
+        // An older client is listed only what it could join, as before.
+        assertEquals(List.of(new RemoteLobbyExchange.LobbyInfo("Attic", "Carol", false, false, false)), list(connect("Old")));
+    }
+
+    @Test
+    void aBrowserOnAnotherCardDatabaseIsListedNothing() throws IOException {
+        GameConnection alice = connectBrowsing("Alice");
+        alice.send(RemoteLobbyExchange.createAction("Den", "", false, false));
+        alice.receiveSync();
+        pair("Hall");
+
+        GameConnection eve = rawConnect();
+        eve.send(GameAction.of(ActionType.HELLO, new JSONObject()
+                .put("version", VERSION).put("cardChecksum", "different").put("username", "Eve")
+                .put(RemoteLobbyExchange.LOBBY_BROWSER, true)));
+        RemoteLobbyExchange.awaitWelcome(eve);
+        assertEquals(List.of(), list(eve), "neither the open lobby nor the match under way");
+    }
+
+    @Test
+    void aJoinerWhoLeavesIsBackOnTheListAndTheLobbyOpenForItsCreator() throws IOException {
+        GameConnection alice = connectBrowsing("Alice");
+        alice.send(RemoteLobbyExchange.createAction("Den", "", false, false));
+        alice.receiveSync();
+        GameConnection bob = connectBrowsing("Bob");
+        bob.send(RemoteLobbyExchange.joinAction("Den", ""));
+        bob.receiveSync();
+        bob.receiveSync();
+        assertOpponent(alice.receiveSync(), "Bob", true);
+
+        bob.send(RemoteLobbyExchange.leaveAction());
+        assertLeft(bob.receiveSync(), "");
+        GameAction fresh = bob.receiveSync();
+        assertEquals(ActionType.LOBBY_LIST, fresh.type(), "a fresh list follows the leave");
+        assertEquals(List.of(listed("Den", "Alice", RemoteLobbyExchange.LobbyState.OPEN, "", false)),
+                RemoteLobbyExchange.lobbiesOf(fresh));
+        assertOpponent(alice.receiveSync(), "Bob", false);
+
+        // Still connected, and browsing: free to join again.
+        bob.send(RemoteLobbyExchange.joinAction("Den", ""));
+        assertEquals(ActionType.LOBBY_SETTINGS, bob.receiveSync().type());
+    }
+
+    @Test
+    void aCreatorWhoLeavesClosesTheLobbyAndPutsItsJoinerBackToBrowsing() throws IOException {
+        GameConnection alice = connectBrowsing("Alice");
+        alice.send(RemoteLobbyExchange.createAction("Den", "", false, false));
+        alice.receiveSync();
+        GameConnection bob = connectBrowsing("Bob");
+        bob.send(RemoteLobbyExchange.joinAction("Den", ""));
+        bob.receiveSync();
+        bob.receiveSync();
+        alice.receiveSync();
+
+        alice.send(RemoteLobbyExchange.leaveAction());
+        assertLeft(alice.receiveSync(), "");
+        assertEquals(List.of(), RemoteLobbyExchange.lobbiesOf(alice.receiveSync()));
+        assertLeft(bob.receiveSync(), "The lobby's creator left");
+        assertEquals(0, server.registry().lobbyCount());
+
+        // Both stay connected, and either may open a lobby of the same name again.
+        bob.send(RemoteLobbyExchange.createAction("Den", "", false, false));
+        assertEquals(ActionType.LOBBY_SETTINGS, bob.receiveSync().type());
+        assertEquals(List.of(listed("Den", "Bob", RemoteLobbyExchange.LobbyState.OPEN, "", false)), list(alice));
+    }
+
+    @Test
+    void aCreatorWhoLeavesStillHangsUpAnOlderJoiner() throws IOException {
+        // An older client knows no LOBBY_LEAVE, so it is hung up with the reason, as before.
+        GameConnection alice = connectBrowsing("Alice");
+        alice.send(RemoteLobbyExchange.createAction("Den", "", false, false));
+        alice.receiveSync();
+        GameConnection old = connect("Old");
+        old.send(RemoteLobbyExchange.joinAction("Den", ""));
+        old.receiveSync();
+
+        alice.send(RemoteLobbyExchange.leaveAction());
+        GameAction bye = old.receiveSync();
+        assertEquals(ActionType.DISCONNECT, bye.type());
+        assertEquals("The lobby's creator left", bye.payload().getString("reason"));
+    }
+
+    @Test
+    void aBrowsingJoinerWhoseCreatorDisconnectsIsPutBackToBrowsing() throws IOException {
+        GameConnection alice = connectBrowsing("Alice");
+        alice.send(RemoteLobbyExchange.createAction("Den", "", false, false));
+        alice.receiveSync();
+        GameConnection bob = connectBrowsing("Bob");
+        bob.send(RemoteLobbyExchange.joinAction("Den", ""));
+        bob.receiveSync();
+        bob.receiveSync();
+
+        alice.close();
+        assertLeft(bob.receiveSync(), "The lobby's creator left");
+        assertEquals(List.of(), list(bob));
+    }
+
+    @Test
+    void leavingWhenInNoLobbyIsStillAnswered() throws IOException {
+        // The lobby can close under a player as they leave it; they must still hear they are out.
+        GameConnection bob = connectBrowsing("Bob");
+        bob.send(RemoteLobbyExchange.leaveAction());
+        assertLeft(bob.receiveSync(), "");
+        bob.send(chat("not a lobby message"));
+        assertEquals(ActionType.DISCONNECT, bob.receiveSync().type(), "no list came between");
+    }
+
+    // ---------------------------------------------------------------------------------------------
     // Matches
     // ---------------------------------------------------------------------------------------------
 
@@ -408,6 +571,8 @@ class RelayServerTest {
         Pair p = pair("Den");
         p.host().send(GameAction.of(ActionType.PING));
         p.host().send(RemoteLobbyExchange.listAction());
+        // A Leave Lobby that crossed the match start on the wire: the match goes ahead.
+        p.host().send(RemoteLobbyExchange.leaveAction());
         p.host().send(chat("only this"));
         assertEquals(ActionType.CHAT, p.joiner().receiveSync().type());
     }

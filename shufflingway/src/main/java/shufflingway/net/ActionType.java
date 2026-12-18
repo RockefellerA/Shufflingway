@@ -55,9 +55,13 @@ public enum ActionType {
     LOBBY_LIST,     // client → server: {}
                     // server → client: { "lobbies": [{ "name": "...", "creator": "...",
                     //                    "password": <bool>, "banlist": <bool>, "debug": <bool>,
-                    //                    "format": "..." }] }
+                    //                    "format": "...", "state": "open|full|playing",
+                    //                    "opponent": "...", "yours": <bool> }] }
                     //   Relay server only. The open lobbies this client could join: those still
-                    //   waiting for a second player, on the same version and card database.
+                    //   waiting for a second player, on the same version and card database. A
+                    //   client whose HELLO said "lobbyBrowser": true is also sent the full lobbies
+                    //   and the matches being played ("state", with "opponent" the second seat),
+                    //   its own lobby ("yours"), and a list while it sits in a lobby.
     LOBBY_CREATE,   // payload: { "name": "...", "password": "...", "banlist": <bool>, "debug": <bool>,
                     //            "format": "..." }
                     //   Relay server only: open a lobby and wait in it. Answered with
@@ -74,6 +78,13 @@ public enum ActionType {
                     //   when that joiner leaves before the match starts. Only to a client whose
                     //   HELLO asked for it ("lobbyNotices": true): one that did not would drop the
                     //   connection on a message it does not know.
+    LOBBY_LEAVE,    // client → server: {}
+                    // server → client: { "reason": "..." }
+                    //   Relay server only. A client leaves its lobby without hanging up; the
+                    //   server answers LOBBY_LEAVE ("reason" blank) and a fresh LOBBY_LIST. Also
+                    //   sent, with a reason, to a joiner whose lobby's creator left. Only sent to,
+                    //   and only sent by, a client and server that both said "lobbyBrowser" in
+                    //   their HELLOs: either one without it would hang up on it.
     STATE_CHECKSUM, // payload: { "label": "...", "checksum": "..." }
                     //   Desync detection: a hash of state both clients must agree on.
 

@@ -6,6 +6,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import shufflingway.DeckFormat;
+
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
@@ -29,6 +31,7 @@ class RemoteLobbyExchangeTest {
         @Override public void onLobbies(List<RemoteLobbyExchange.LobbyInfo> lobbies) { events.add(lobbies); }
         @Override public void onError(String reason) { events.add(reason); }
         @Override public void onSettings(LobbyExchange.LobbySettings settings) { events.add(settings); }
+        @Override public void onLeft(String reason) { events.add("left: " + reason); }
     }
 
     @BeforeEach
@@ -104,6 +107,46 @@ class RemoteLobbyExchangeTest {
         assertTrue(setup.banlistEnabled());
         // The joiner seat shuffles its own deck from the joiner stream, as on LAN.
         assertEquals(new Random(43).nextLong(), setup.localDeckRandom().nextLong());
+    }
+
+    @Test
+    void theWelcomeSaysWhetherTheServerBrowses() throws IOException {
+        server.send(GameAction.of(ActionType.HELLO, new JSONObject().put(RemoteLobbyExchange.LOBBY_BROWSER, true)));
+        assertTrue(RemoteLobbyExchange.awaitWelcome(client));
+        server.send(GameAction.of(ActionType.HELLO));
+        assertFalse(RemoteLobbyExchange.awaitWelcome(client), "an older server says nothing of it");
+    }
+
+    @Test
+    void aBrowserServersListSaysWhereEachGameStandsAndAnOlderOnesIsAllOpen() {
+        GameAction list = GameAction.of(ActionType.LOBBY_LIST, new JSONObject().put("lobbies", new JSONArray()
+                .put(new JSONObject().put("name", "Den").put("creator", "Zidane").put("password", true)
+                        .put("state", "playing").put("opponent", "Garnet").put("yours", false))
+                .put(new JSONObject().put("name", "Nook").put("creator", "Vivi")
+                        .put("state", "open").put("yours", true))
+                .put(new JSONObject().put("name", "Old").put("creator", "Steiner"))));
+        List<RemoteLobbyExchange.LobbyInfo> lobbies = RemoteLobbyExchange.lobbiesOf(list);
+
+        assertEquals(new RemoteLobbyExchange.LobbyInfo("Den", "Zidane", true, false, false, DeckFormat.STANDARD,
+                RemoteLobbyExchange.LobbyState.PLAYING, "Garnet", false), lobbies.get(0));
+        assertFalse(lobbies.get(0).joinable());
+        assertFalse(lobbies.get(1).joinable(), "the player's own lobby");
+        assertEquals(new RemoteLobbyExchange.LobbyInfo("Old", "Steiner", false, false, false), lobbies.get(2));
+        assertTrue(lobbies.get(2).joinable());
+    }
+
+    @Test
+    void leavingIsHandedToTheListenerAndTheWaitGoesOn() throws IOException {
+        Recorder rec = new Recorder();
+        server.send(LobbyExchange.lobbySettingsAction(new LobbyExchange.LobbySettings(false, false, 0)));
+        server.send(RemoteLobbyExchange.leftAction("The lobby's creator left"));
+        server.send(GameAction.of(ActionType.LOBBY_LIST, new JSONObject().put("lobbies", new JSONArray())));
+        server.send(opponentDeck());
+        server.send(gameSetup("joiner"));
+
+        RemoteLobbyExchange.awaitMatch(client, rec);
+        assertEquals(List.of(new LobbyExchange.LobbySettings(false, false, 0), "left: The lobby's creator left", List.of()),
+                rec.events);
     }
 
     @Test

@@ -25,11 +25,12 @@ import shufflingway.DeckFormat;
  * <pre>
  *   client → server : HELLO          (version, card checksum, username)
  *   server → client : HELLO          (accepted) or DISCONNECT (rejected, with a reason)
- *   client → server : LOBBY_LIST     (any number of times while not in a lobby)
- *   server → client : LOBBY_LIST     (the lobbies this client could join)
+ *   client → server : LOBBY_LIST     (any number of times; while in a lobby, only to a browser server)
+ *   server → client : LOBBY_LIST     (the lobbies this client could join, and to a browser the rest)
  *   client → server : LOBBY_CREATE or LOBBY_JOIN
  *   server → client : LOBBY_SETTINGS (now in the lobby) or LOBBY_ERROR (still browsing)
  *   server → client : LOBBY_OPPONENT (whenever someone takes or leaves the seat opposite)
+ *   client → server : LOBBY_LEAVE    (browser server only: back out to the list; answered in kind)
  *   client → server : DECK_LIST      (the confirmed deck, plus the "resets" it was confirmed under)
  *   server → client : DECK_LIST      (the opponent's deck, once both are in)
  *   server → client : GAME_SETUP     (seed, coin flip, final settings, "seat", "matchId")
@@ -49,18 +50,37 @@ public final class RemoteLobbyExchange {
 
 	/**
 	 * Client → server: who this client is, so the server can list it and pair it with a match — and
-	 * that it understands LOBBY_OPPONENT, which a server sends only to a client that says so.
+	 * that it understands LOBBY_OPPONENT and the lobby browser, which a server uses only with a
+	 * client that says so.
 	 */
 	public static GameAction helloAction(String version, String cardChecksum) {
 		return GameAction.of(ActionType.HELLO, new JSONObject()
 				.put("version", version)
 				.put("cardChecksum", cardChecksum)
 				.put("username", AppSettings.getUsername())
-				.put(LOBBY_NOTICES, true));
+				.put(LOBBY_NOTICES, true)
+				.put(LOBBY_BROWSER, true));
 	}
 
 	/** The HELLO field a client sets to be sent LOBBY_OPPONENT. */
 	public static final String LOBBY_NOTICES = "lobbyNotices";
+
+	/**
+	 * The HELLO field each side sets to use the lobby browser: on the client's, to be listed every
+	 * lobby and match and to be sent LOBBY_LEAVE; on the server's, that it takes LOBBY_LEAVE. Either
+	 * side without it hangs up on a LOBBY_LEAVE, so neither sends one to the other.
+	 */
+	public static final String LOBBY_BROWSER = "lobbyBrowser";
+
+	/** Client → server: leave the lobby this client is in, and go back to the list. */
+	public static GameAction leaveAction() {
+		return GameAction.of(ActionType.LOBBY_LEAVE);
+	}
+
+	/** Server → client: the client is out of its lobby; {@code reason} is blank if it asked to leave. */
+	public static GameAction leftAction(String reason) {
+		return GameAction.of(ActionType.LOBBY_LEAVE, new JSONObject().put("reason", reason));
+	}
 
 	/** Server → client: {@code username} has taken the seat opposite ({@code present}), or left it. */
 	public static GameAction opponentAction(String username, boolean present) {
@@ -113,10 +133,12 @@ public final class RemoteLobbyExchange {
 	/**
 	 * Reads the server's answer to {@link #helloAction}.
 	 *
+	 * @return whether the server offers the lobby browser ({@link #LOBBY_BROWSER}); an older one
+	 *         lists only open lobbies, and only to a client in none, and has no LOBBY_LEAVE
 	 * @throws IOException carrying the server's reason if it rejected this client, or if it answered
 	 *                     with anything else
 	 */
-	public static void awaitWelcome(GameConnection conn) throws IOException {
+	public static boolean awaitWelcome(GameConnection conn) throws IOException {
 		GameAction response = conn.receiveSync();
 		if (response.type() == ActionType.DISCONNECT) {
 			throw new IOException(response.payload().optString("reason", "Rejected by server"));
@@ -124,14 +146,48 @@ public final class RemoteLobbyExchange {
 		if (response.type() != ActionType.HELLO) {
 			throw new IOException("Unexpected " + response.type() + " from server");
 		}
+		return response.payload().optBoolean(LOBBY_BROWSER, false);
 	}
 
-	/** One joinable lobby, as the server lists it; a server that sends no format means Standard. */
+	/** Where a listed lobby stands: a seat open, both taken but not started, or its match under way. */
+	public enum LobbyState {
+		OPEN("open"), FULL("full"), PLAYING("playing");
+
+		private final String id;
+
+		LobbyState(String id) { this.id = id; }
+
+		public String id() { return id; }
+
+		/** The state {@code id} names; a server that sends none, or one this client does not know, means open. */
+		public static LobbyState of(String id) {
+			for (LobbyState s : values()) if (s.id.equals(id)) return s;
+			return OPEN;
+		}
+	}
+
+	/**
+	 * One listed lobby. An older server lists only open lobbies, with no {@code state}, {@code
+	 * opponent} or {@code yours}, and sends no format for Standard.
+	 *
+	 * @param opponent who holds the second seat, blank if no one does (or they set no name)
+	 * @param yours    whether this client sits in it
+	 */
 	public record LobbyInfo(String name, String creator, boolean hasPassword, boolean banlist, boolean debug,
-			DeckFormat format) {
+			DeckFormat format, LobbyState state, String opponent, boolean yours) {
+
+		public LobbyInfo(String name, String creator, boolean hasPassword, boolean banlist, boolean debug,
+				DeckFormat format) {
+			this(name, creator, hasPassword, banlist, debug, format, LobbyState.OPEN, "", false);
+		}
 
 		public LobbyInfo(String name, String creator, boolean hasPassword, boolean banlist, boolean debug) {
 			this(name, creator, hasPassword, banlist, debug, DeckFormat.STANDARD);
+		}
+
+		/** Whether this client could ask to take its open seat. */
+		public boolean joinable() {
+			return state == LobbyState.OPEN && !yours;
 		}
 	}
 
@@ -144,7 +200,8 @@ public final class RemoteLobbyExchange {
 			if (o == null) continue;
 			out.add(new LobbyInfo(o.optString("name"), o.optString("creator"),
 					o.optBoolean("password"), o.optBoolean("banlist"), o.optBoolean("debug"),
-					LobbyExchange.formatOf(o)));
+					LobbyExchange.formatOf(o), LobbyState.of(o.optString("state")),
+					o.optString("opponent"), o.optBoolean("yours")));
 		}
 		return out;
 	}
@@ -161,6 +218,11 @@ public final class RemoteLobbyExchange {
 		 * ({@code present} false). Never sent by a server that predates it.
 		 */
 		default void onOpponent(String username, boolean present) { }
+		/**
+		 * This client is out of its lobby and browsing again: it asked to leave ({@code reason}
+		 * blank), or the lobby's creator left. Sent only by a browser server.
+		 */
+		default void onLeft(String reason) { }
 	}
 
 	/** What the server sent to start the match: the opponent's deck and the GAME_SETUP. */
@@ -204,6 +266,7 @@ public final class RemoteLobbyExchange {
 				case LOBBY_SETTINGS -> listener.onSettings(LobbyExchange.settingsOf(action));
 				case LOBBY_OPPONENT -> listener.onOpponent(action.payload().optString("username", ""),
 						action.payload().optBoolean("present", true));
+				case LOBBY_LEAVE -> listener.onLeft(action.payload().optString("reason", ""));
 				case DECK_LIST -> opponent = LobbyExchange.remoteDeckOf(action);
 				case GAME_SETUP -> {
 					if (opponent == null) throw new IOException("Server started the match without an opponent's deck");

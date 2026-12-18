@@ -70,6 +70,8 @@ final class ClientSession implements Runnable {
     private String cardChecksum = "";
     /** Whether the client's HELLO asked for LOBBY_OPPONENT; one that did not would hang up on it. */
     private boolean wantsLobbyNotices;
+    /** Whether the client's HELLO asked for the lobby browser ({@link RemoteLobbyExchange#LOBBY_BROWSER}). */
+    private boolean browses;
 
     /** The opponent, once the registry pairs this session into a match. */
     private volatile ClientSession peer;
@@ -100,6 +102,23 @@ final class ClientSession implements Runnable {
     void tellOpponent(String username, boolean present) {
         if (wantsLobbyNotices) send(RemoteLobbyExchange.opponentAction(username, present));
     }
+
+    /**
+     * Whether this client is a lobby browser: listed every lobby and match, listed while it sits in
+     * a lobby, and put back to browsing rather than hung up when its lobby closes.
+     */
+    boolean browses()     { return browses; }
+
+    /**
+     * The creator of the lobby this client had joined left, which closed it. A browser goes back to
+     * the list; an older client knows no LOBBY_LEAVE, so it is hung up with the reason.
+     */
+    void lobbyClosed() {
+        if (browses) send(RemoteLobbyExchange.leftAction(LOBBY_CLOSED));
+        else hangUp(LOBBY_CLOSED);
+    }
+
+    static final String LOBBY_CLOSED = "The lobby's creator left";
     ClientSession peer()  { return peer; }
     InetAddress address() { return socket.getInetAddress(); }
 
@@ -183,7 +202,7 @@ final class ClientSession implements Runnable {
      */
     private static boolean serverOnly(ActionType type) {
         return switch (type) {
-            case HELLO, PING, LOBBY_LIST, LOBBY_CREATE, LOBBY_JOIN, LOBBY_ERROR -> true;
+            case HELLO, PING, LOBBY_LIST, LOBBY_CREATE, LOBBY_JOIN, LOBBY_ERROR, LOBBY_LEAVE -> true;
             default -> false;
         };
     }
@@ -220,11 +239,14 @@ final class ClientSession implements Runnable {
         cardChecksum = clean(p.optString("cardChecksum"), 128);
         username     = clean(p.optString("username"), 8);
         wantsLobbyNotices = p.optBoolean(RemoteLobbyExchange.LOBBY_NOTICES, false);
+        browses      = p.optBoolean(RemoteLobbyExchange.LOBBY_BROWSER, false);
         if (version.isEmpty() || cardChecksum.isEmpty()) {
             hangUp("Missing version or card checksum");
             return false;
         }
-        send(GameAction.of(ActionType.HELLO, new JSONObject().put("server", "Shufflingway relay")));
+        send(GameAction.of(ActionType.HELLO, new JSONObject()
+                .put("server", "Shufflingway relay")
+                .put(RemoteLobbyExchange.LOBBY_BROWSER, true)));
         return true;
     }
 
@@ -239,8 +261,21 @@ final class ClientSession implements Runnable {
                 long now = System.nanoTime();
                 if (now - lastLobbyListNanos < lobbyListIntervalNanos) return true;
                 lastLobbyListNanos = now;
-                // A poll sent just before joining arrives after; the lobby screen is gone by then.
-                if (!registry.inLobby(this)) send(registry.listFor(this));
+                // An older client's lobby screen is gone once it is in a lobby, so a poll it sent
+                // just before joining goes unanswered; a browser keeps its list in view.
+                if (browses || !registry.inLobby(this)) send(registry.listFor(this));
+            }
+            case LOBBY_LEAVE -> {
+                // Answered even when the lobby has already closed under the client, so it always
+                // hears that it is browsing. A fresh list follows if one is due, as for a poll:
+                // leaving must not be a way round the list interval.
+                boolean left = registry.leaveLobby(this);
+                send(RemoteLobbyExchange.leftAction(""));
+                long now = System.nanoTime();
+                if (left && now - lastLobbyListNanos >= lobbyListIntervalNanos) {
+                    lastLobbyListNanos = now;
+                    send(registry.listFor(this));
+                }
             }
             case LOBBY_CREATE -> {
                 String name = clean(p.optString("name"), Integer.MAX_VALUE);
