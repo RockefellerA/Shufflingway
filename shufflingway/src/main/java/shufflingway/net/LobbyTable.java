@@ -1,6 +1,7 @@
 package shufflingway.net;
 
 import java.awt.BasicStroke;
+import java.awt.Color;
 import java.awt.Component;
 import java.awt.Cursor;
 import java.awt.Dimension;
@@ -38,6 +39,7 @@ import javax.swing.SwingConstants;
 import javax.swing.plaf.basic.BasicGraphicsUtils;
 import javax.swing.table.AbstractTableModel;
 import javax.swing.table.DefaultTableCellRenderer;
+import javax.swing.table.JTableHeader;
 import javax.swing.table.TableCellRenderer;
 import javax.swing.table.TableColumn;
 
@@ -88,6 +90,18 @@ final class LobbyTable extends JScrollPane {
     LobbyTable(Consumer<LobbyInfo> onJoin) {
         this.onJoin = onJoin;
         table = new JTable(model) {
+            // Greyed while disabled, as a disabled text field is, so a list with no server behind it
+            // yet reads as out of use. Asked of the theme each paint, so a theme switch reaches it.
+            @Override public Color getBackground() {
+                return isEnabled() ? super.getBackground() : ThemeColors.disabledField();
+            }
+            @Override protected JTableHeader createDefaultTableHeader() {
+                return new JTableHeader(columnModel) {
+                    @Override public Color getForeground() {
+                        return isEnabled() ? super.getForeground() : ThemeColors.dimText();
+                    }
+                };
+            }
             @Override protected void paintComponent(Graphics g) {
                 super.paintComponent(g);
                 if (getRowCount() == 0 && !emptyText.isEmpty()) paintEmptyText((Graphics2D) g);
@@ -209,10 +223,14 @@ final class LobbyTable extends JScrollPane {
         table.repaint();
     }
 
+    /** Greys the list out, header and all, while there is no server to list; its rows cannot be chosen. */
     @Override
     public void setEnabled(boolean enabled) {
         super.setEnabled(enabled);
         table.setEnabled(enabled);
+        table.getTableHeader().setEnabled(enabled);
+        table.repaint();
+        table.getTableHeader().repaint();
     }
 
     // ---------------------------------------------------------------------------------------------

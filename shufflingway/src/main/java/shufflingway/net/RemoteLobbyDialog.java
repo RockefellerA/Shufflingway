@@ -256,6 +256,8 @@ public class RemoteLobbyDialog extends JDialog {
         portField.setEnabled(disconnected);
         connectBtn.setEnabled(disconnected);
 
+        // Greyed out until a server has accepted this client, connecting included.
+        lobbyTable.setEnabled(!disconnected && welcomed);
         lobbyTable.setJoinsAllowed(browsing);
         lobbyTable.setHosting(createdLobby);
         createBtn.setEnabled(browsing);

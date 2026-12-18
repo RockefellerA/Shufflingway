@@ -85,6 +85,16 @@ public final class ThemeColors {
 	}
 
 	/**
+	 * The background of an input that cannot be used yet, as a disabled text field is drawn: the
+	 * theme's own disabled shade, or in Classic Metal's inactive grey.
+	 */
+	public static Color disabledField() {
+		if (isFlat()) return uiColor("TextField.disabledBackground", Color.LIGHT_GRAY);
+		Color c = UIManager.getColor("TextField.inactiveBackground");
+		return c != null ? new Color(c.getRGB(), true) : Color.LIGHT_GRAY;
+	}
+
+	/**
 	 * A text colour picked against a light background — a format's blue, a ban's red, a muted grey
 	 * — kept readable on a dark theme's background by mirroring its lightness, so the hue survives
 	 * and a dark shade becomes the matching light one. Unchanged in Classic and FlatLaf Light, and
