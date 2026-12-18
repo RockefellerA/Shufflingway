@@ -31,6 +31,7 @@ import java.util.regex.Pattern;
 import java.util.stream.IntStream;
 
 import javax.swing.BorderFactory;
+import javax.swing.Box;
 import javax.swing.Icon;
 import javax.swing.ImageIcon;
 import javax.swing.JButton;
@@ -51,6 +52,7 @@ import javax.swing.RowFilter;
 import javax.swing.RowSorter;
 import javax.swing.SortOrder;
 import javax.swing.SwingConstants;
+import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.DefaultTableModel;
@@ -127,6 +129,8 @@ public class CardBrowser extends JDialog {
 
     /** Shows and hides {@link #priceColumn}, downloading the prices the first time. */
     private final JToggleButton pricesToggle;
+    /** Beside {@link #pricesToggle} while new prices download; hidden when the saved ones serve. */
+    private final JComponent pricesSpinner;
     /** The prices column, held while it is out of the table so Show Prices can put it back. */
     private final TableColumn priceColumn;
     /** Under the table while prices show: where they are from and as of when. */
@@ -299,6 +303,15 @@ public class CardBrowser extends JDialog {
         pricesToggle = new JToggleButton("Show Prices");
         pricesToggle.setToolTipText(PRICES_TIP);
         pricesToggle.addActionListener(e -> onShowPrices(cardTable));
+        // Update Cards' spinner at half its width, with the gap to the toggle shown and hidden with it.
+        JProgressBar pricesBar = new JProgressBar();
+        pricesBar.setIndeterminate(true);
+        pricesBar.setToolTipText("Downloading the latest prices…");
+        pricesBar.setPreferredSize(new Dimension(60, pricesToggle.getPreferredSize().height));
+        pricesSpinner = Box.createHorizontalBox();
+        pricesSpinner.add(pricesBar);
+        pricesSpinner.add(Box.createHorizontalStrut(6));
+        pricesSpinner.setVisible(false);
 
         JPanel searchPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 4));
         searchPanel.add(new JLabel("Search:"));
@@ -349,6 +362,7 @@ public class CardBrowser extends JDialog {
         // preview. The switch's part is as wide as the preview, so the table's part ends where the
         // table does.
         JPanel pricesPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 4));
+        pricesPanel.add(pricesSpinner);
         pricesPanel.add(pricesToggle);
         JPanel tableBar = new JPanel(new BorderLayout());
         tableBar.add(searchPanel, BorderLayout.CENTER);
@@ -551,11 +565,12 @@ public class CardBrowser extends JDialog {
         new SwingWorker<TcgPlayerPrices.Snapshot, Void>() {
             @Override
             protected TcgPlayerPrices.Snapshot doInBackground() {
-                return TcgPlayerPrices.load();
+                return TcgPlayerPrices.load(() -> SwingUtilities.invokeLater(() -> pricesSpinner.setVisible(true)));
             }
 
             @Override
             protected void done() {
+                pricesSpinner.setVisible(false);
                 pricesToggle.setEnabled(true);
                 pricesToggle.setToolTipText(PRICES_TIP);
                 try {

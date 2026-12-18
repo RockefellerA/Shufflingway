@@ -223,7 +223,18 @@ final class TcgPlayerPrices {
      * off the EDT. See {@link #load(Path, Instant, Source)}.
      */
     static Snapshot load() {
-        return load(AppPaths.appDataDir().resolve(CACHE_FILE), Instant.now(), TcgPlayerPrices::download);
+        return load(() -> {});
+    }
+
+    /**
+     * {@link #load()}, running {@code onDownload} on the loading thread just before it goes to the
+     * network: not at all when the saved prices serve.
+     */
+    static Snapshot load(Runnable onDownload) {
+        return load(AppPaths.appDataDir().resolve(CACHE_FILE), Instant.now(), () -> {
+            onDownload.run();
+            return download();
+        });
     }
 
     /**
