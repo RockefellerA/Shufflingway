@@ -4203,6 +4203,7 @@ public record CardData(
     private static final Pattern ETF_OR_PHASE_TRIGGER_PATTERN = Pattern.compile(
         "(?i)When\\s+(?<card>[A-Z][A-Za-z0-9''\\-\\s\\(\\)]+?)\\s+enters\\s+the\\s+field\\s+or\\s+at\\s+the\\s+beginning\\s+of\\s+" +
         "(?<phase>(?:your\\s+)?Main\\s+Phase\\s+1|the\\s+Attack\\s+Phase)\\s+during\\s+each\\s+of\\s+your\\s+turns\\s*,\\s+" +
+        "(?<youmay>(?:you|your\\s+opponent)\\s+may\\s+)?" +
         "(?<effect>.+?)\\s*" +
         "(?=\\s*\\[\\[br\\]\\]|\\s*When\\s+[^,]+?\\s+(?:attacks?|blocks?|enters?|leaves?|is\\s+(?:put|removed|blocked))|\\s*(?:《[^》]+》)+\\s*:|\\s*$)",
         Pattern.DOTALL
@@ -4909,11 +4910,15 @@ public record CardData(
             String card      = efm.group("card").trim();
             String phaseRaw  = efm.group("phase").trim().toLowerCase(Locale.ROOT);
             String phaseTrigger = phaseRaw.contains("attack") ? "beginning of attack phase" : "beginning of main phase 1";
+            String youMayRaw = efm.group("youmay");
+            boolean opponentMay = youMayRaw != null
+                    && youMayRaw.trim().toLowerCase(Locale.ROOT).startsWith("your opponent");
+            boolean youMay = youMayRaw != null && !opponentMay;
             String effect = SUMMON_MARKUP.matcher(efm.group("effect").trim()).replaceAll("").trim();
             if (!effect.isEmpty()) {
-                AutoAbility etfFa = parseAutoAbilityRestrictions(card, "enters the field", false, false, false, false, effect, 0);
+                AutoAbility etfFa = parseAutoAbilityRestrictions(card, "enters the field", youMay, opponentMay, false, false, effect, 0);
                 if (etfFa != null) result.add(etfFa);
-                AutoAbility phaseFa = parseAutoAbilityRestrictions("", phaseTrigger, false, false, false, false, effect, 0);
+                AutoAbility phaseFa = parseAutoAbilityRestrictions("", phaseTrigger, youMay, opponentMay, false, false, effect, 0);
                 if (phaseFa != null) result.add(phaseFa);
             }
             efm.appendReplacement(efBuf, "");

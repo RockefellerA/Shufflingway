@@ -76904,7 +76904,9 @@ public class CardBehaviorTest {
 	// CPUOptional declines a priced offer whose payoff has nothing to act on, read by
 	// AutoAbilityTriggers.nothingToActOn: a choice is judged on the side the AI's target picker
 	// would aim it at, and every part of the payoff has to be empty — 28-032H Cecil's discard still
-	// lands with no Character to choose.
+	// lands with no Character to choose. The exception is an opening choice of opposing cards with
+	// nothing there to choose: it cancels the whole payoff (rule 11.11.2), so 30-116H Yiazmat's point
+	// of damage does not count against a board with neither a Forward nor a Monster.
 	// =========================================================================================
 
 	private static final String ANGEAL_28_060R = "When Angeal is put from the field into the Break Zone, you may "
@@ -77006,6 +77008,74 @@ public class CardBehaviorTest {
 				mw.autoAbilityTriggers.nothingToActOn(payoff, palom, false));
 		stackP2Deck(mw, makeForward("Porom", "Water", 1, 3000), makeForward("Palom", "Ice", 1, 3000));
 		assertNull(mw.autoAbilityTriggers.nothingToActOn(payoff, palom, false));
+	}
+
+	private static final String YIAZMAT_30_116H = "When Yiazmat enters the field or at the beginning of Main Phase 1 "
+			+ "during each of your turns, you may remove 5 Category MBM cards in your Break Zone from the game. When you "
+			+ "do so, choose up to 1 Forward opponent controls and up to 1 Monster opponent controls. Break them. "
+			+ "Yiazmat deals your opponent 1 point of damage.";
+
+	/** A CPU Yiazmat arriving with 5 Category MBM cards in its Break Zone, after {@code p1Field} sets P1's side. */
+	private static MainWindow cpuYiazmatArrivesAgainst(Consumer<MainWindow> p1Field) {
+		MainWindow mw = new MainWindow();
+		fillDeck(mw, true, "P1 Deck", 3);
+		for (int i = 0; i < 5; i++) mw.gameState.getP2BreakZone().add(makeCategoryForward("MBM " + i, "Water", "MBM"));
+		p1Field.accept(mw);
+		placeP2Forward(mw, makeTextCard("Yiazmat", "Lightning", "Forward", 5, 10000, "Dragon", YIAZMAT_30_116H));
+		resolveStack(mw);
+		return mw;
+	}
+
+	@Test
+	void bothOfYiazmatsTriggersOfferTheRemovalRatherThanMakeIt() {
+		// "When … enters the field or at the beginning of Main Phase 1 during each of your turns, you
+		// may …" — the "you may" belongs to both abilities the sentence makes, and comes off the effect.
+		CardData yiazmat = makeTextCard("Yiazmat", "Lightning", "Forward", 5, 10000, "Dragon", YIAZMAT_30_116H);
+		assertEquals(2, yiazmat.autoAbilities().size());
+		for (AutoAbility fa : yiazmat.autoAbilities()) {
+			assertTrue(fa.youMay(), fa.trigger());
+			assertTrue(fa.effectText().startsWith("remove 5 Category MBM cards"), fa.effectText());
+		}
+	}
+
+	@Test
+	void aCpuYiazmatKeepsItsBreakZoneWithNeitherAForwardNorAMonsterToChoose() {
+		MainWindow mw = cpuYiazmatArrivesAgainst(p1 -> { });
+		assertEquals(5, mw.gameState.getP2BreakZone().size());
+		assertTrue(mw.gameState.getP2RemovedFromGame().isEmpty());
+		assertTrue(mw.gameLogText().contains("[CPU] declines (its payoff opens on a choice with no opposing card to "
+				+ "choose, which cancels all of it)"));
+	}
+
+	@Test
+	void aCpuYiazmatPaysToBreakALoneMonsterAndDealItsDamage() {
+		CardData monster = TestCards.makeMonster("Ahriman", "Wind", 2);
+		MainWindow mw = cpuYiazmatArrivesAgainst(p1 -> TestCards.placeP1Monster(p1, monster));
+		assertEquals(5, mw.gameState.getP2RemovedFromGame().size());
+		assertTrue(mw.gameState.getP1BreakZone().contains(monster));
+		assertEquals(1, mw.gameState.getP1DamageZone().size());
+	}
+
+	@Test
+	void aCpuYiazmatPaysToBreakALoneForwardAndDealItsDamage() {
+		CardData rival = makeForward("Rival", "Fire", 3, 7000);
+		MainWindow mw = cpuYiazmatArrivesAgainst(p1 -> placeP1Forward(p1, rival));
+		assertEquals(5, mw.gameState.getP2RemovedFromGame().size());
+		assertTrue(mw.gameState.getP1BreakZone().contains(rival));
+		assertEquals(1, mw.gameState.getP1DamageZone().size());
+	}
+
+	@Test
+	void anOpeningChoiceOfOwnCardsStillLetsTheRestOfThePayoffCount() {
+		// The price can hand the payer's own side a target, so only an opposing choice is judged empty
+		// up front: with nothing of its own to boost, the draw after it is still worth the price.
+		MainWindow mw = new MainWindow();
+		CardData source = makeForward("Source", "Wind", 3, 7000);
+		assertNull(mw.autoAbilityTriggers.nothingToActOn(
+				"choose 1 Forward you control. It gains +2000 power until the end of the turn. Draw 1 card.", source, false));
+		assertEquals("its payoff opens on a choice with no opposing card to choose, which cancels all of it",
+				mw.autoAbilityTriggers.nothingToActOn(
+						"choose 1 Forward opponent controls. Deal it 5000 damage. Draw 1 card.", source, false));
 	}
 
 	// =========================================================================================

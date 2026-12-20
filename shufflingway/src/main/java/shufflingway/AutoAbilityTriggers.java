@@ -4562,11 +4562,19 @@ final class AutoAbilityTriggers {
 	 * the deck (2-016R Palom) — the deck's contents, not its order, which its owner can count.
 	 * Damage that would break nothing is not counted as nothing: it lasts the turn, and a damage
 	 * boost the printed amount does not show (28-001R Ursula's Damage 3) can make it break after all.
+	 *
+	 * <p>The parts after an opening choice count only while that choice has something to take. One
+	 * with nothing there to choose cancels the whole payoff ({@link #opposingChoiceFindsNothing}), so
+	 * 30-116H Yiazmat's "Yiazmat deals your opponent 1 point of damage." buys nothing against a board
+	 * with neither a Forward nor a Monster to choose.
 	 */
 	String nothingToActOn(String payoff, CardData source, boolean isP1) {
 		if (payoff == null) return null;
+		List<String> parts = payoffParts(payoff);
+		if (!parts.isEmpty() && opposingChoiceFindsNothing(parts.get(0), source, isP1))
+			return "its payoff opens on a choice with no opposing card to choose, which cancels all of it";
 		List<String> empty = new ArrayList<>();
-		for (String part : payoffParts(payoff)) {
+		for (String part : parts) {
 			String why = partActsOnNothing(part, source, isP1);
 			if (why == null) return null;
 			empty.add(why);
@@ -4654,6 +4662,47 @@ final class AutoAbilityTriggers {
 		String reach = xCost ? " of cost " + mostX + " or less" : "";
 		return choiceIsForOwn(part, spec) ? "no card of its own" + reach + " to choose"
 				: "no opposing card" + reach + " to choose";
+	}
+
+	/**
+	 * Whether the choice {@code part} opens on has nothing there to choose: every group of it reaches
+	 * only opposing cards on the field, and finds none. 30-116H Yiazmat's "choose up to 1 Forward
+	 * opponent controls and up to 1 Monster opponent controls" needs both a Forward and a Monster
+	 * missing. The engine cancels such a payoff whole (rule 11.11.2): {@link MainWindow#hasNoTargetLeft}
+	 * for a choice made as the payoff goes on the Stack, and
+	 * {@link ActionResolverChoose#tryParseChooseTwoJointAction} for a two-group one.
+	 *
+	 * <p>Opposing field choices only. The price is paid out of the payer's own cards, so paying it
+	 * cannot give the opponent a card to choose. A choice in a Break Zone, or among the payer's own
+	 * cards, can gain a target from the price itself (a card the price put into the Break Zone, a
+	 * Forward it dulled), and is left to {@link #partActsOnNothing}. A group this cannot read, or a
+	 * compound choice it cannot split into groups, is never called empty.
+	 */
+	private boolean opposingChoiceFindsNothing(String part, CardData source, boolean isP1) {
+		if (!PAYOFF_CHOICE.matcher(part).find()) return false;
+		String reach = PAYOFF_COST_X.matcher(part).find() ? withCostXAtMost(part, mostCpFor(isP1)) : part;
+		List<String> groups = new ArrayList<>();
+		Matcher pair = ActionResolverPatterns.CHOOSE_FORMER_LATTER_PATTERN.matcher(reach);
+		if (pair.find()) {
+			// Each group keeps the action after it: targetSpec reads a choice only with its effect.
+			String effects = pair.group("effects").trim();
+			for (int g = 1; g <= 2; g++) {
+				String desc = pair.group("desc" + g);
+				if (desc.indexOf('.') >= 0) return false;
+				groups.add("choose " + (pair.group("upTo" + g) != null ? "up to " : "")
+						+ pair.group("count" + g) + " " + desc + ". " + effects);
+			}
+		} else if (ActionResolverPatterns.CHOOSE_COMPOUND_SET.matcher(reach).find()) {
+			return false;
+		} else {
+			groups.add(reach);
+		}
+		for (String group : groups) {
+			TargetSpec spec = ActionResolver.targetSpec(group, source);
+			if (spec == null || !spec.opponentOnly() || spec.zone() != null) return false;
+			if (!mw.eligibleChoiceTargets(spec, source, isP1, false).isEmpty()) return false;
+		}
+		return true;
 	}
 
 	/** Whether a payoff's choice is aimed at the AI's own cards: a help, or a choice that names them. */
