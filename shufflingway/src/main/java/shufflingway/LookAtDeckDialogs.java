@@ -74,6 +74,8 @@ class LookAtDeckDialogs {
      *                      {@code MainWindow.addToBreakZoneFromDeck}, so the replacements on that
      *                      move (15-127H Ace's "remove it from the game instead") apply to a look's
      *                      discards as to any other card
+     * @param mayEnterField whether a revealed card may be played onto a seat's field beside the cards
+     *                      already picked to enter with it — {@code MainWindow.effectMayPlayAlongside}
      */
     record Callbacks(
             Consumer<String>  log,
@@ -89,12 +91,26 @@ class LookAtDeckDialogs {
             Consumer<Boolean> animateDraw,
             Consumer<Boolean> animateMill,
             Function<PlayerChoice, List<Integer>> decide,
-            Consumer<CardData> deckToBreakZone
+            Consumer<CardData> deckToBreakZone,
+            FieldEntry        mayEnterField
     ) {}
+
+    /** Whether {@code card} may enter {@code isP1}'s field together with {@code alongside}. */
+    @FunctionalInterface
+    interface FieldEntry {
+        boolean admits(CardData card, List<CardData> alongside, boolean isP1);
+    }
 
     private final JFrame     frame;
     private final GameState  gameState;
     private final Callbacks  cb;
+    /**
+     * The card the last look put into the Break Zone, or {@code null} when it put none there —
+     * 30-074C Garland's "If the card put into the Break Zone is a Job Princess".
+     */
+    private CardData lastPutIntoBreakZone;
+
+    CardData lastPutIntoBreakZone() { return lastPutIntoBreakZone; }
 
     LookAtDeckDialogs(JFrame frame, GameState gameState, Callbacks cb) {
         this.frame     = frame;
@@ -162,6 +178,7 @@ class LookAtDeckDialogs {
         boolean lookAtP1Deck = config.opponentDeck() != isP1;
         Deque<CardData> deck = lookAtP1Deck ? gameState.getP1MainDeck() : gameState.getP2MainDeck();
         int n = Math.min(config.count(), deck.size());
+        lastPutIntoBreakZone = null;
         if (n == 0) { log("Look at top: deck is empty."); return null; }
 
         List<CardData> peeked = new ArrayList<>();
@@ -216,7 +233,8 @@ class LookAtDeckDialogs {
             case BREAK_OR_KEEP      -> showBreakOrKeep(peeked.get(0));
             case BOTTOM_OR_KEEP     -> showBottomOrKeep(peeked.get(0));
             case RETURN_TOP_ORDERED -> showReturnTopOrdered(peeked);
-            case ADD_TO_HAND_REST_BOTTOM              -> showAddToHandRestBottom(peeked);
+            case ADD_TO_HAND_REST_BOTTOM              -> showOneRestBottom(peeked, false);
+            case ONE_TO_BREAK_REST_BOTTOM             -> showOneRestBottom(peeked, true);
             case ADD_TO_HAND_ONE_TO_BREAK_REST_BOTTOM -> showAddToHandOneToBreakRestBottom(peeked);
             case ADD_TO_HAND_ONE_TO_BOTTOM_REST_TOP   -> showAddToHandSlotted(peeked, config.action());
             case ADD_TO_HAND_REST_BREAK               -> showAddToHandRestBreak(peeked, config);
@@ -245,6 +263,19 @@ class LookAtDeckDialogs {
 
             case ADD_TO_HAND_REST_BOTTOM ->
                     new DeckLookDecision(List.of(0), List.of(), List.of(), range(1, n));
+
+            // The first card of the Job the payoff asks for (30-074C Garland's Job Princess draws a
+            // card), else the topmost: the rest all go to the bottom, so which one is broken matters
+            // only to the payoff.
+            case ONE_TO_BREAK_REST_BOTTOM -> {
+                int pick = 0;
+                if (config.breakJob() != null)
+                    for (int i = 0; i < n; i++)
+                        if (CardFilters.meetsJobFilter(peeked.get(i), config.breakJob())) { pick = i; break; }
+                List<Integer> bottom = new ArrayList<>();
+                for (int i = 0; i < n; i++) if (i != pick) bottom.add(i);
+                yield new DeckLookDecision(List.of(), List.of(pick), List.of(), bottom);
+            }
 
             case ADD_TO_HAND_ONE_TO_BREAK_REST_BOTTOM ->
                     new DeckLookDecision(List.of(0), n > 1 ? List.of(1) : List.of(),
@@ -322,8 +353,10 @@ class LookAtDeckDialogs {
             if (isP1) gameState.getP1Hand().add(c); else gameState.getP2Hand().add(c);
             if (name) log(c.name() + " → hand");
         }
+        lastPutIntoBreakZone = null;
         for (int i : decision.toBreak()) {
             CardData c = peeked.get(i);
+            if (lastPutIntoBreakZone == null) lastPutIntoBreakZone = c;
             // A card in a deck belongs to that deck's player, which is where the Break Zone send
             // finds its owner.
             gameState.getIdentity().putIfAbsent(c, isP1);
@@ -618,10 +651,17 @@ class LookAtDeckDialogs {
         return new DeckLookDecision(List.of(), List.of(), peekIndices(cards, order), List.of());
     }
 
-    /** @return the arrangement chosen; its {@code toHand} is the card the player took */
-    private DeckLookDecision showAddToHandRestBottom(List<CardData> cards) {
+    /**
+     * One card picked out, the rest ordered to the bottom: into hand, or with {@code toBreak} into
+     * the Break Zone (30-074C Garland).
+     *
+     * @return the arrangement chosen; its {@code toHand} or {@code toBreak} is the card picked
+     */
+    private DeckLookDecision showOneRestBottom(List<CardData> cards, boolean toBreak) {
         int n = cards.size();
-        JDialog dlg = new JDialog(frame, "Look — Add to Hand, Return Rest to Bottom", true);
+        String dest = toBreak ? "Break Zone" : "Hand";
+        JDialog dlg = new JDialog(frame, toBreak ? "Look — Put 1 into the Break Zone, Return Rest to Bottom"
+                : "Look — Add to Hand, Return Rest to Bottom", true);
         dlg.setResizable(false);
         dlg.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
 
@@ -678,7 +718,7 @@ class LookAtDeckDialogs {
             });
             cardLabels[i] = lbl;
 
-            JToggleButton handBtn = new JToggleButton(txt("→ Hand"));
+            JToggleButton handBtn = new JToggleButton(txt("→ " + dest));
             handBtn.setFont(FontLoader.loadPixelFont(9));
             handBtns[i] = handBtn;
             handBtn.addItemListener(ie -> {
@@ -716,7 +756,8 @@ class LookAtDeckDialogs {
         }
 
         JLabel instructions = new JLabel(
-                txt("Click '→ Hand' to pick the card for your hand. Swap the rest to order them (left = first at bottom)."),
+                txt(toBreak ? "Click '→ Break Zone' to pick the card to put into the Break Zone. Swap the rest to order them (left = first at bottom)."
+                        : "Click '→ Hand' to pick the card for your hand. Swap the rest to order them (left = first at bottom)."),
                 SwingConstants.CENTER);
         instructions.setFont(FontLoader.loadPixelFont(9));
         confirmBtn.addActionListener(ae -> { hideZoom(); dlg.dispose(); });
@@ -735,11 +776,13 @@ class LookAtDeckDialogs {
         dlg.setVisible(true);
 
         // Closing the dialog without choosing still takes a card: the first in the chosen order.
-        CardData handCard = handLblIdx[0] >= 0 ? order.get(handLblIdx[0]) : order.get(0);
+        CardData picked = handLblIdx[0] >= 0 ? order.get(handLblIdx[0]) : order.get(0);
         List<CardData> bottom = new ArrayList<>();
-        for (CardData c : order) if (c != handCard) bottom.add(c);
-        return new DeckLookDecision(List.of(peekIndexOf(cards, handCard)), List.of(),
-                List.of(), peekIndices(cards, bottom));
+        for (CardData c : order) if (c != picked) bottom.add(c);
+        List<Integer> pickedIdx = List.of(peekIndexOf(cards, picked));
+        return toBreak
+                ? new DeckLookDecision(List.of(), pickedIdx, List.of(), peekIndices(cards, bottom))
+                : new DeckLookDecision(pickedIdx, List.of(), List.of(), peekIndices(cards, bottom));
     }
 
     /** @return the arrangement chosen; {@code toHand} may be empty if the player placed none there */
@@ -2611,14 +2654,26 @@ class LookAtDeckDialogs {
      * Jayden Rundall 30-104H's overlapping two. {@code haulRule} answers whether the cards taken so
      * far plus one more are still a legal haul. Every other caller passes {@code null} and is
      * bounded by {@code maxPlay} alone.
+     *
+     * <p>A take onto the field also asks whether each card may enter, beside the ones already
+     * picked ({@link Callbacks#mayEnterField}): a card that cannot is not offered, to either seat.
      */
     private void resolveRevealPlayOntoField(List<CardData> cards, Deque<CardData> deck,
             boolean isP1, int maxPlay, int costBudget, String typeLabel,
             Predicate<CardData> eligible, RevealRest rest, Consumer<CardData> takeCard,
             RevealTake take, boolean mustPlay, BiPredicate<List<CardData>, CardData> haulRule) {
+        Predicate<CardData> offered = eligible;
+        BiPredicate<List<CardData>, CardData> haul = haulRule;
+        if (take == RevealTake.FIELD) {
+            offered = c -> eligible.test(c) && cb.mayEnterField().admits(c, List.of(), isP1);
+            haul = (taken, c) -> (haulRule == null || haulRule.test(taken, c))
+                    && cb.mayEnterField().admits(c, taken, isP1);
+        }
+        Predicate<CardData> offeredFinal = offered;
+        BiPredicate<List<CardData>, CardData> haulFinal = haul;
         resolveReveal(cards, deck, isP1,
-                () -> askRevealPlayOntoField(cards, maxPlay, costBudget, typeLabel, eligible, rest, take, mustPlay, haulRule),
-                () -> cpuRevealPlayOntoField(cards, maxPlay, costBudget, eligible, rest, haulRule),
+                () -> askRevealPlayOntoField(cards, maxPlay, costBudget, typeLabel, offeredFinal, rest, take, mustPlay, haulFinal),
+                () -> cpuRevealPlayOntoField(cards, maxPlay, costBudget, offeredFinal, rest, haulFinal),
                 takeCard, take);
     }
 
@@ -2948,9 +3003,11 @@ class LookAtDeckDialogs {
     void revealAddToHandOrPlayOntoField(List<CardData> cards, Deque<CardData> deck,
             boolean isP1, RevealBranch hand, RevealBranch field, RevealRest rest, boolean both,
             Consumer<CardData> playOntoField) {
+        // The field branch plays one card at most, so only whether it may enter on its own is asked.
+        Predicate<CardData> fieldOk = c -> field.accepts(c) && cb.mayEnterField().admits(c, List.of(), isP1);
         resolveReveal(cards, deck, isP1,
-                () -> askRevealAddToHandOrPlayOntoField(cards, hand, field, rest, both),
-                () -> cpuRevealAddToHandOrPlayOntoField(cards, hand, field, rest, both),
+                () -> askRevealAddToHandOrPlayOntoField(cards, hand, field, fieldOk, rest, both),
+                () -> cpuRevealAddToHandOrPlayOntoField(cards, hand, fieldOk, rest, both),
                 playOntoField);
     }
 
@@ -2966,8 +3023,14 @@ class LookAtDeckDialogs {
     /** As above; with {@code both} it takes the dearest playable card and then the dearest other one for hand. */
     static DeckLookDecision cpuRevealAddToHandOrPlayOntoField(List<CardData> cards,
             RevealBranch hand, RevealBranch field, RevealRest rest, boolean both) {
+        return cpuRevealAddToHandOrPlayOntoField(cards, hand, field::accepts, rest, both);
+    }
+
+    /** As above, with the field branch read as {@code fieldOk}: what it accepts and may enter. */
+    private static DeckLookDecision cpuRevealAddToHandOrPlayOntoField(List<CardData> cards,
+            RevealBranch hand, Predicate<CardData> fieldOk, RevealRest rest, boolean both) {
         if (both) {
-            int toField = dearestMatching(cards, field::accepts);
+            int toField = dearestMatching(cards, fieldOk);
             int toHand  = dearestMatching(cards, c -> hand.accepts(c)
                     && (toField < 0 || c != cards.get(toField)));
             List<Integer> leftover = new ArrayList<>();
@@ -2975,7 +3038,7 @@ class LookAtDeckDialogs {
             return arrangeRestAfterBothPicks(leftover, toHand < 0 ? List.of() : List.of(toHand),
                     toField < 0 ? List.of() : List.of(toField), rest);
         }
-        int pick = dearestMatching(cards, field::accepts);
+        int pick = dearestMatching(cards, fieldOk);
         boolean ontoField = pick >= 0;
         if (!ontoField) pick = dearestMatching(cards, hand::accepts);
 
@@ -3035,7 +3098,8 @@ class LookAtDeckDialogs {
     }
 
     private DeckLookDecision askRevealAddToHandOrPlayOntoField(List<CardData> cards,
-            RevealBranch hand, RevealBranch field, RevealRest rest, boolean both) {
+            RevealBranch hand, RevealBranch field, Predicate<CardData> fieldOk, RevealRest rest,
+            boolean both) {
         int n = cards.size();
         String title = "Reveal — Add " + hand.describe() + " to Hand  " + (both ? "AND" : "OR")
                 + "  Play " + field.describe() + " onto Field";
@@ -3070,7 +3134,7 @@ class LookAtDeckDialogs {
                 CardData c = order.get(j);
                 handBtns[j].setEnabled(hand.accepts(c) && (c == handPick[0]
                         || (handPick[0] == null && c != fieldPick[0] && (both || fieldPick[0] == null))));
-                fieldBtns[j].setEnabled(field.accepts(c) && (c == fieldPick[0]
+                fieldBtns[j].setEnabled(fieldOk.test(c) && (c == fieldPick[0]
                         || (fieldPick[0] == null && c != handPick[0] && (both || handPick[0] == null))));
             }
         };
@@ -3226,7 +3290,8 @@ class LookAtDeckDialogs {
     void revealPlayNamedOntoFieldRestBottom(List<CardData> cards, Deque<CardData> deck,
             boolean isP1, String cardName, int maxCost, Consumer<CardData> playOntoField) {
         Predicate<CardData> eligible = c -> c.name().equalsIgnoreCase(cardName)
-                && (maxCost < 0 || c.cost() <= maxCost);
+                && (maxCost < 0 || c.cost() <= maxCost)
+                && cb.mayEnterField().admits(c, List.of(), isP1);
         resolveReveal(cards, deck, isP1,
                 () -> askRevealPlayNamedOntoField(cards, cardName, maxCost, eligible),
                 () -> cpuRevealPlayNamedOntoField(cards, eligible),

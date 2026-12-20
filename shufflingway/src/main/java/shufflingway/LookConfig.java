@@ -14,10 +14,19 @@ package shufflingway;
  *                       Only the wording differs — the cards move the same way either way — so this
  *                       controls solely whether the card names reach the shared game log when the
  *                       opponent is the one looking
+ * @param breakJob       the Job a payoff asks of the card put into the Break Zone — 30-074C
+ *                       Garland's "If the card put into the Break Zone is a Job Princess" — so the
+ *                       AI puts such a card there when it has one; {@code null} for every other look
  */
 public record LookConfig(int count, LookConfig.LookAction action, String elementFilter,
                          String categoryFilter, boolean reveal, int handCount,
-                         boolean opponentDeck) {
+                         boolean opponentDeck, String breakJob) {
+
+    /** Every look but Garland's, which names no Job for its Break Zone pick. */
+    public LookConfig(int count, LookAction action, String elementFilter, String categoryFilter,
+            boolean reveal, int handCount, boolean opponentDeck) {
+        this(count, action, elementFilter, categoryFilter, reveal, handCount, opponentDeck, null);
+    }
 
     /**
      * The look with every option at its default: one card to hand, the controller's own deck.
@@ -61,6 +70,11 @@ public record LookConfig(int count, LookConfig.LookAction action, String element
     public boolean eligibleForHand(CardData card) {
         return CardFilters.meetsElementFilter(card, elementFilter)
             && CardFilters.meetsCategoryFilter(card, categoryFilter);
+    }
+
+    /** This look, with {@code job} as the Job its Break Zone pick pays off for. */
+    public LookConfig withBreakJob(String job) {
+        return new LookConfig(count, action, elementFilter, categoryFilter, reveal, handCount, opponentDeck, job);
     }
 
     /** Names the hand-add restriction for dialogs and logs; {@code null} when there is none. */
@@ -110,6 +124,14 @@ public record LookConfig(int count, LookConfig.LookAction action, String element
          * {@link #ADD_TO_HAND_ONE_TO_BREAK_REST_BOTTOM}; only the destinations differ.
          */
         ADD_TO_HAND_ONE_TO_BOTTOM_REST_TOP,
+
+        /**
+         * View N cards; the player picks 1 to put into the Break Zone, then orders the remaining
+         * cards to the bottom of the deck — 30-074C Garland. The card broken is remembered
+         * ({@code LookAtDeckDialogs.lastPutIntoBreakZone}) for his "If the card put into the Break
+         * Zone is a Job Princess".
+         */
+        ONE_TO_BREAK_REST_BOTTOM,
 
         /**
          * View N cards; the player drags each card to either a "Top of Deck" zone

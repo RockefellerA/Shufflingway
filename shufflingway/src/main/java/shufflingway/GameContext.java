@@ -1220,6 +1220,14 @@ public interface GameContext {
             int costReduction, boolean floorAtOne);
 
     /**
+     * {@link #removeTopCardsOfDeckFromGameCastableThisTurn(int, CardData, int, boolean)}, the cast
+     * permission given only to a card of {@code category} — 30-031C Mog (XIII-2)'s "If it is a
+     * Category XIII card, you can cast it …". Every card is removed either way.
+     */
+    void removeTopCardsOfDeckFromGameCastableThisTurn(int count, CardData source,
+            int costReduction, boolean floorAtOne, String category);
+
+    /**
      * Moves up to {@code count} of the cards {@code source} removed from the game into the ability
      * user's hand — "cards removed by the previous effect" (Libroarian 8-084R). P1 picks which when
      * there is a choice; the AI takes the costliest.
@@ -1673,6 +1681,12 @@ public interface GameContext {
      * {@link #triggerExBurstOfCardAddedToHand}.
      */
     void lookAtTopDeck(LookConfig config);
+
+    /**
+     * The card the last {@link #lookAtTopDeck} put into the Break Zone, or {@code null} when it put
+     * none there — 30-074C Garland's "If the card put into the Break Zone is a Job Princess".
+     */
+    CardData lastLookPutIntoBreakZone();
 
     /**
      * "Reveal the top card of your deck. If it is a [type], add it to your hand. If it is not a
@@ -2774,6 +2788,18 @@ public interface GameContext {
      * instead of asking again. {@code null} clears it.
      */
     void preloadSelectedActions(java.util.List<String> actions);
+
+    /** Whether {@link #preloadSelectedActions} has loaded options the next choice will return. */
+    boolean hasPreloadedSelectedActions();
+
+    /**
+     * The options {@code source} has taken this turn from its menu of "actions that you have not
+     * selected this turn" — 30-032L Roca. Empty when it has taken none.
+     */
+    java.util.Set<String> menuActionsSelectedThisTurn(CardData source);
+
+    /** Records that {@code source} took {@code actions} from such a menu this turn. */
+    void noteMenuActionsSelectedThisTurn(CardData source, java.util.List<String> actions);
 
   /**
      * Returns the printed power of the Forward most recently discarded as part of resolving the

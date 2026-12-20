@@ -198,6 +198,26 @@ final class ActionResolverHand {
         };
     }
     /**
+     * Parses "if you have no cards in your hand, [effect]" — 30-018C Blue Mage. The hand is the
+     * controller's, read at resolution.
+     */
+    static Consumer<GameContext> tryParseIfSelfEmptyHand(String text, CardData source, int xValue) {
+        Matcher m = IF_SELF_EMPTY_HAND_GATE.matcher(text.trim());
+        if (!m.matches()) return null;
+        String innerText = m.group("effect").trim();
+        Consumer<GameContext> inner = parse(innerText, source, xValue);
+        if (inner == null) return null;
+        return ctx -> {
+            int yours = ctx.yourHandSize();
+            if (yours != 0) {
+                ctx.logEntry("Effect: you have " + yours + " card(s) in hand — skipped");
+                return;
+            }
+            ctx.logEntry("Effect: your hand is empty — " + innerText);
+            inner.accept(ctx);
+        };
+    }
+    /**
      * Parses "place [up to N | any number of] cards from your hand at the bottom of your deck in
      * any order. Then, draw the same number of cards [as were returned to your deck]." — 8-047C
      * Waltrill and 3-122C Artemicion. Returning nothing is a legal choice on both, in which case
@@ -690,6 +710,33 @@ final class ActionResolverHand {
             ctx.resetEffectProgress();
             head.accept(ctx);
             if (ctx.effectMadeProgress() && ctx.lastDiscardedCardIsCategory(cat)) {
+                ctx.logEntry("Discard conditional: discarded a Category " + cat + " card");
+                payoff.accept(ctx);
+            } else {
+                ctx.logEntry("Discard conditional: discarded card is not Category " + cat);
+            }
+        };
+    }
+    /**
+     * {@link ActionResolverPatterns#EFFECT_THEN_IF_DISCARDED_CATEGORY}: the head runs, then the payoff
+     * if the card discarded before it — the "When you do so" price, stood back up for the payoff —
+     * is of the Category. A head that discards is {@link #tryParseDiscardThenIfDiscardedCategory}'s.
+     * The payoff's "also" ("Zidane also gains") is the condition's, not part of the boost.
+     */
+    static Consumer<GameContext> tryParseEffectThenIfDiscardedCategory(String text, CardData source) {
+        Matcher m = EFFECT_THEN_IF_DISCARDED_CATEGORY.matcher(text.trim());
+        if (!m.matches()) return null;
+        String headText = m.group("head").trim();
+        if (headText.toLowerCase(Locale.ROOT).contains("discard")) return null;
+        String effText = m.group("eff").trim().replaceFirst("(?i)\\balso\\s+(?=gains?\\b)", "");
+        effText = Character.toUpperCase(effText.charAt(0)) + effText.substring(1) + ".";
+        Consumer<GameContext> head = parse(headText, source);
+        Consumer<GameContext> payoff = parse(effText, source);
+        if (head == null || payoff == null) return null;
+        String cat = m.group("cat").trim();
+        return ctx -> {
+            head.accept(ctx);
+            if (ctx.lastDiscardedCardIsCategory(cat)) {
                 ctx.logEntry("Discard conditional: discarded a Category " + cat + " card");
                 payoff.accept(ctx);
             } else {

@@ -558,6 +558,10 @@ public class ActionResolver {
         result = tryParseIfEachPlayerEmptyHand(effectText, source, xValue);
         if (result != null) return claim("IfEachPlayerEmptyHand", result);
 
+        // Must precede OpponentDiscard, which find()s 30-018C Blue Mage's discard past the condition.
+        result = tryParseIfSelfEmptyHand(effectText, source, xValue);
+        if (result != null) return claim("IfSelfEmptyHand", result);
+
         result = tryParseIfNDiffElements(effectText, source, xValue);
         if (result != null) return claim("IfNDiffElements", result);
 
@@ -925,6 +929,10 @@ public class ActionResolver {
         if (result != null) return claim("DiscardThenIfDiscardedType", result);
         result = tryParseDiscardThenIfAnyDiscardedCategory(effectText, source);
         if (result != null) return claim("DiscardThenIfAnyDiscardedCategory", result);
+        // The discard came before this text (30-008C Zidane's payoff). Must precede DrawCards for
+        // the same reason as its siblings above.
+        result = tryParseEffectThenIfDiscardedCategory(effectText, source);
+        if (result != null) return claim("EffectThenIfDiscardedCategory", result);
 
         result = tryParseIfPutFromFieldToBzThisTurnInstead(effectText, source);
         if (result != null) return claim("IfPutFromFieldToBzThisTurnInstead", result);
@@ -2233,6 +2241,10 @@ public class ActionResolver {
 
         result = tryParseLookTopDeckAddToHandOneToBreakRestBottom(effectText);
         if (result != null) return claim("LookTopDeckAddToHandOneToBreakRestBottom", result);
+
+        // Anchored, with its Job rider read whole (30-074C Garland).
+        result = tryParseLookTopDeckOneToBreakRestBottom(effectText, source);
+        if (result != null) return claim("LookTopDeckOneToBreakRestBottom", result);
 
         // Beside its Break-Zone sibling: the same two picks over different destinations, and
         // anchored, so neither can claim the other's sentence.

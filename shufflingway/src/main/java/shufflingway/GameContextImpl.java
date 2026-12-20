@@ -6885,12 +6885,22 @@ final class GameContextImpl implements GameContext {
 
 			@Override public void removeTopCardsOfDeckFromGameCastableThisTurn(int count,
 					CardData source, int costReduction, boolean floorAtOne) {
+				removeTopCardsOfDeckFromGameCastableThisTurn(count, source, costReduction, floorAtOne, null);
+			}
+
+			@Override public void removeTopCardsOfDeckFromGameCastableThisTurn(int count,
+					CardData source, int costReduction, boolean floorAtOne, String category) {
 				Deque<CardData> deck = isP1 ? mw.gameState.getP1MainDeck() : mw.gameState.getP2MainDeck();
 				for (int i = 0; i < count && !deck.isEmpty(); i++) {
 					CardData c = deck.pollFirst();
 					mw.gameState.addToPermanentRfpFromDeck(c, isP1);
 					if (source != null)
 						mw.cardsRemovedBySource.computeIfAbsent(source, k -> new ArrayList<>()).add(c);
+					if (category != null && !meetsCategoryFilter(c, category)) {
+						logEntry((isP1 ? "" : "[P2] ") + c.name() + " → Removed From Game (top of deck) — not Category "
+								+ category + ", so not castable");
+						continue;
+					}
 					// "It cannot become 0" is a floor on the price, and the card whose price it is
 					// is known right here — so the discount is trimmed to what this card can take
 					// rather than teaching PlayableEntry a rule only one printing states.
@@ -8039,6 +8049,10 @@ final class GameContextImpl implements GameContext {
 	// =========================================================================================
 	// Look at / reveal the top of the deck
 	// =========================================================================================
+			@Override public CardData lastLookPutIntoBreakZone() {
+				return mw.lookDialogs().lastPutIntoBreakZone();
+			}
+
 			@Override public void lookAtTopDeck(LookConfig config) {
 				// A private look adds a card nobody else saw; only a reveal makes it known.
 				if (!config.reveal() || config.opponentDeck()) {
@@ -8320,6 +8334,21 @@ final class GameContextImpl implements GameContext {
 
 			@Override public void preloadSelectedActions(List<String> actions) {
 				preloadedSelectedActions = actions == null ? null : List.copyOf(actions);
+			}
+
+			@Override public boolean hasPreloadedSelectedActions() {
+				return preloadedSelectedActions != null;
+			}
+
+			@Override public Set<String> menuActionsSelectedThisTurn(CardData source) {
+				Set<String> taken = mw.turn(isP1).menuActionsSelectedThisTurn.get(source);
+				return taken == null ? Set.of() : Set.copyOf(taken);
+			}
+
+			@Override public void noteMenuActionsSelectedThisTurn(CardData source, List<String> actions) {
+				if (source == null || actions == null || actions.isEmpty()) return;
+				mw.turn(isP1).menuActionsSelectedThisTurn
+						.computeIfAbsent(source, k -> new HashSet<>()).addAll(actions);
 			}
 
 			/**

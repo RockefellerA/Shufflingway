@@ -314,6 +314,24 @@ public record IfControlBoost(
                 chosenImmunitySourceCost);
     }
 
+    /**
+     * A copy gated on {@code condition} as well — the zone counts ({@link
+     * ControlCondition#isZoneCountMode}) that 30-052R Ardbert and 24-006C Clive print, attached to
+     * the grant {@code CardData.icbSelfGrant} builds. Through the canonical constructor, like its
+     * siblings, so no field is dropped on the way.
+     */
+    public IfControlBoost withCondition(ControlCondition condition) {
+        List<ControlCondition> all = new java.util.ArrayList<>(conditions);
+        all.add(condition);
+        return new IfControlBoost(all, exceptCardName, targetCardName, targetFilter,
+                powerBonus, grantedTraits, specialText, cannotBeChosenBySummons,
+                cannotBeChosenByAbilities, cannotBeBlocked, cannotBeBlockedByCost,
+                minRemovedFromGame, minDamageReceived, instead, maxOpponentHandSize,
+                minOpponentForwards, maxOwnHandSize, allBackupsDifferentElements,
+                chosenImmunityOpponentOnly, minOwnHandSize, minDifferentElementBackups,
+                chosenImmunitySourceType, chosenImmunitySourceCost);
+    }
+
     @Override
     public String toString() {
         StringBuilder sb = new StringBuilder("ICB[");
@@ -358,6 +376,16 @@ public record IfControlBoost(
         if (allBackupsDifferentElements) sb.append(" allBkpsDiffElem");
         sb.append(']');
         return sb.toString();
+    }
+
+    /**
+     * Whether anything gates this boost — a {@link #conditions} entry or one of the count fields
+     * beside them. One with none holds whenever its card is on the field.
+     */
+    public boolean hasCondition() {
+        return !conditions.isEmpty() || minRemovedFromGame > 0 || minDamageReceived > 0
+                || limitsOpponentHand() || minOpponentForwards > 0 || maxOwnHandSize > 0
+                || minOwnHandSize > 0 || minDifferentElementBackups > 0 || allBackupsDifferentElements;
     }
 
     /** Whether this boost holds only while the opponent's hand is at or under {@link #opponentHandLimit}. */

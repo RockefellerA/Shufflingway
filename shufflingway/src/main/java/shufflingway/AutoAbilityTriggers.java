@@ -2742,7 +2742,17 @@ final class AutoAbilityTriggers {
 	 * Returns true when {@code attacker} satisfies a {@link CardData#FILTER_FORWARD_SUBJECT}
 	 * subject — "[a | N or more] Job X [or a Card Name Y] [Forward(s)] [other than Z] you control".
 	 */
-	private boolean matchesFilteredForwardSubject(String triggerCard, CardData attacker) {
+	private boolean matchesFilteredForwardSubject(String triggerCard, CardData attacker, boolean isP1) {
+		Matcher am = CardData.ATTRIBUTE_FORWARD_SUBJECT.matcher(triggerCard.trim());
+		if (am.matches()) {
+			// A Monster or Backup acting as a Forward attacks as one.
+			if (!attacker.isForward() && !mw.actsAsForward(attacker, isP1)) return false;
+			if (am.group("trait") != null)
+				return mw.effectiveCardHasTrait(attacker, isP1, MainWindow.traitFromName(am.group("trait")));
+			ForwardTarget slot = mw.findFieldSlot(attacker, isP1);
+			return slot != null
+					&& mw.fieldForwardPower(isP1, slot.zone(), slot.idx()) >= Integer.parseInt(am.group("power"));
+		}
 		Matcher em = CardData.ELEMENT_FORWARD_SUBJECT.matcher(triggerCard.trim());
 		if (em.matches()) {
 			if (!attacker.isForward()) return false;
@@ -2763,15 +2773,15 @@ final class AutoAbilityTriggers {
 		String val1  = m.group("val1").trim();
 		String type2 = m.group("type2") != null ? m.group("type2").trim() : null;
 		String val2  = m.group("val2")  != null ? m.group("val2").trim()  : null;
-		boolean matches = type1.equalsIgnoreCase("Job")
-				? mw.meetsJobFilterEffective(attacker, val1)
-				: CardFilters.meetsCardNameFilter(attacker, val1);
-		if (!matches && type2 != null) {
-			matches = type2.equalsIgnoreCase("Job")
-					? mw.meetsJobFilterEffective(attacker, val2)
-					: CardFilters.meetsCardNameFilter(attacker, val2);
-		}
-		return matches;
+		return meetsSubjectFilter(attacker, type1, val1)
+				|| type2 != null && meetsSubjectFilter(attacker, type2, val2);
+	}
+
+	/** {@code card} against one "Job X", "Card Name X" or "Category X" filter of an attack subject. */
+	private boolean meetsSubjectFilter(CardData card, String type, String value) {
+		if (type.equalsIgnoreCase("Job"))      return mw.meetsJobFilterEffective(card, value);
+		if (type.equalsIgnoreCase("Category")) return meetsCategoryFilter(card, value);
+		return CardFilters.meetsCardNameFilter(card, value);
 	}
 
 	/**
@@ -3080,7 +3090,7 @@ final class AutoAbilityTriggers {
 					if (mw.lostAbilitiesCards.contains(watcherCard)) continue;
 					for (AutoAbility fa : mw.effectiveAutoAbilities(watcherCard)) {
 						if (!fa.trigger().equals("filtered forward attacks")) continue;
-						if (!matchesFilteredForwardSubject(fa.triggerCard(), card)) continue;
+						if (!matchesFilteredForwardSubject(fa.triggerCard(), card, isP1)) continue;
 						// A count-form subject ("1 or more …") is one event for the whole declaration:
 						// a party of three qualifying attackers still fires it once. This method runs
 						// per attacker, so the second and later members must be dropped here.
@@ -3722,6 +3732,8 @@ final class AutoAbilityTriggers {
 	 * 14-032R Proto fal'Cie Adam, 4-087R Delita, 21-076C Qun'mi, 22-068R Prishe), "chosen by a
 	 * Summon" (2-017R Bergan) and "chosen by a Forward's ability" (13-079L Behemoth K, 26-066L
 	 * Vincent), whose payoff acts on the Forward that chose — it is applied to that card directly.
+	 * 30-007L Jecht's "chosen by your opponent's ability of a Forward" is that last trigger with the
+	 * chooser's side checked.
 	 *
 	 * @param chosen     the Characters selected, all on {@code chosenSideIsP1}'s side
 	 * @param bySummon   whether a Summon is what chose them
@@ -3738,7 +3750,11 @@ final class AutoAbilityTriggers {
 		if (actingTarget == null) return;
 		for (CardData watcher : fieldCards(chosenSideIsP1))
 			for (AutoAbility fa : mw.effectiveAutoAbilities(watcher)) {
-				if (!fa.trigger().equals("chosen by forward ability")) continue;
+				// "… chosen by your opponent's ability of a Forward" (30-007L Jecht): the opponent's
+				// Forwards only.
+				boolean byOpponentsForward = fa.trigger().equals("chosen by opponent's forward ability")
+						&& actingIsP1 != chosenSideIsP1;
+				if (!fa.trigger().equals("chosen by forward ability") && !byOpponentsForward) continue;
 				if (chosenSubjectMatch(fa.triggerCard(), watcher, chosen) == null) continue;
 				BiConsumer<GameContext, List<ForwardTarget>> payoff = chosenByForwardPayoff(fa.effectText());
 				if (payoff == null) {
@@ -5570,10 +5586,10 @@ final class AutoAbilityTriggers {
 			part = part.substring(0, side.start()).trim();
 		}
 		// "1 or more dull Backups" names the same single card a watcher checks as "a dull Backup";
-		// how often it fires is the dispatcher's business.
-		Matcher oneOrMore = ONE_OR_MORE_SUBJECT.matcher(part);
-		if (oneOrMore.lookingAt())
-			part = "a " + part.substring(oneOrMore.end())
+		// how often it fires, and after how many, is the dispatcher's business.
+		Matcher nOrMore = N_OR_MORE_SUBJECT.matcher(part);
+		if (nOrMore.lookingAt())
+			part = "a " + part.substring(nOrMore.end())
 					.replaceFirst("(?i)\\b(Forward|Backup|Monster|Character)s\\b", "$1");
 		part = STATE_CHANGE_SUBJECT_STATE.matcher(part).replaceFirst("a ").trim();
 		return matchesSingleSubject(part, changed, watcher);
@@ -5601,11 +5617,15 @@ final class AutoAbilityTriggers {
 					if (!matchesStateChangeSubject(fa.triggerCard(), activated, activatedIsP1,
 							watcher, causerIsP1)) continue;
 					// "1 or more dull Backups … is activated" (12-114R Baralai): one event per effect,
-					// however many it wakes — the White Mage reading of "1 or more".
-					if (ONE_OR_MORE_SUBJECT.matcher(fa.triggerCard()).lookingAt()) {
-						Integer last = oneOrMoreActivatedSerial.get(watcher);
-						if (last != null && last == mw.resolutionSerial) continue;
-						oneOrMoreActivatedSerial.put(watcher, mw.resolutionSerial);
+					// however many it wakes — the White Mage reading of "1 or more". "2 or more dull
+					// Characters … are activated" (30-038R Gordon) fires as the same effect wakes its
+					// second, and not again for a third.
+					Matcher nOrMore = N_OR_MORE_SUBJECT.matcher(fa.triggerCard());
+					if (nOrMore.lookingAt()) {
+						ActivatedCount last = nOrMoreActivated.get(watcher);
+						int count = last != null && last.serial() == mw.resolutionSerial ? last.count() + 1 : 1;
+						nOrMoreActivated.put(watcher, new ActivatedCount(mw.resolutionSerial, count));
+						if (count != Integer.parseInt(nOrMore.group("n"))) continue;
 					}
 					executeAutoAbility(fa, watcher, causerIsP1);
 				}
@@ -5613,11 +5633,14 @@ final class AutoAbilityTriggers {
 		mw.showStackWindowIfNeeded();
 	}
 
-	/** "1 or more …" opening a subject — a trigger that fires once for however many cards. */
-	private static final Pattern ONE_OR_MORE_SUBJECT = Pattern.compile("(?i)^1\\s+or\\s+more\\s+");
+	/** "N or more …" opening a subject — a trigger that fires once an effect has changed N cards. */
+	private static final Pattern N_OR_MORE_SUBJECT = Pattern.compile("(?i)^(?<n>\\d+)\\s+or\\s+more\\s+");
 
-	/** The resolution each "1 or more … is activated" watcher last fired in, by watcher. */
-	private final Map<CardData, Integer> oneOrMoreActivatedSerial = new java.util.IdentityHashMap<>();
+	/** How many cards one resolution has activated for an "N or more … is activated" watcher. */
+	private record ActivatedCount(int serial, int count) {}
+
+	/** Each "N or more … is activated" watcher's count in the resolution it last counted in, by watcher. */
+	private final Map<CardData, ActivatedCount> nOrMoreActivated = new java.util.IdentityHashMap<>();
 
 	/**
 	 * Fires "opponent uses ex burst" abilities on the field cards of the player whose opponent
@@ -6109,7 +6132,9 @@ final class AutoAbilityTriggers {
 				Matcher m = FA_USES_SAME_ACTION_ABILITY.matcher(text.trim());
 				return m.matches() && m.group("name").trim().equalsIgnoreCase(source.name());
 			}
-			case "chosen by forward ability" -> { return chosenByForwardPayoff(text) != null; }
+			case "chosen by forward ability", "chosen by opponent's forward ability" -> {
+				return chosenByForwardPayoff(text) != null;
+			}
 			default -> { }
 		}
 		// A payoff about the dealer reaches executeAutoAbility rewritten by the dealer's side
@@ -9119,11 +9144,37 @@ final class AutoAbilityTriggers {
 		return result;
 	}
 
+	/**
+	 * A Break Zone cost's type read by Job or name: "Job Rebel other than Leila" (30-099H), "Job Monk
+	 * or Card Name Monk other than Ursula" (11-064L), "Job PSICOM" (23-027C Jihl Nabaat). Any
+	 * Character of that Job or name, less the cards named after "other than".
+	 */
+	private static final Pattern BZ_COST_JOB_OR_NAME = Pattern.compile(
+		"(?i)^(?:Job\\s+(?<job>.+?)(?:\\s+or\\s+Card\\s+Name\\s+(?<orName>.+?))?|Card\\s+Name\\s+(?<name>.+?))"
+		+ "(?:\\s+other\\s+than\\s+(?<except>.+))?$");
+
 	private List<ForwardTarget> eligibleBzFieldCards(BreakZoneCost bz, boolean isP1) {
 		List<ForwardTarget> result = new ArrayList<>();
 		List<CardData> fwds = mw.playerForwardCards(isP1);
 		List<CardData> mons = mw.playerMonsterCards(isP1);
 		CardData[]     bkps = mw.playerBackupCards(isP1);
+		Matcher jobOrName = bz.name().isEmpty() ? BZ_COST_JOB_OR_NAME.matcher(bz.cardType().trim()) : null;
+		if (jobOrName != null && jobOrName.matches()) {
+			String job    = jobOrName.group("job");
+			String name   = jobOrName.group("name") != null ? jobOrName.group("name") : jobOrName.group("orName");
+			String except = jobOrName.group("except");
+			Predicate<CardData> fits = c -> (job != null && mw.meetsJobFilterEffective(c, job.trim())
+					|| name != null && meetsCardNameFilter(c, name.trim()))
+					&& (except == null || !c.name().equalsIgnoreCase(except.trim()));
+			for (int i = 0; i < fwds.size(); i++)
+				if (fits.test(fwds.get(i))) result.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.FORWARD));
+			for (int i = 0; i < mons.size(); i++)
+				if (fits.test(mons.get(i))) result.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.MONSTER));
+			for (int i = 0; i < bkps.length; i++)
+				if (bkps[i] != null && fits.test(bkps[i]))
+					result.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.BACKUP));
+			return result;
+		}
 		if (!bz.name().isEmpty()) {
 			for (int i = 0; i < fwds.size(); i++)
 				if (meetsCardNameFilter(fwds.get(i), bz.name()))

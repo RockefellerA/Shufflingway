@@ -12,6 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.BiPredicate;
@@ -351,6 +352,7 @@ final class ActionResolverChoose {
         // the chooser changes; the options stay in the resolving player's context, because they are
         // written from that seat ("your opponent discards 2 cards" is the same hand either way).
         final boolean oppSelects    = m.group("opp") != null;
+        final boolean notYetThisTurn = m.group("notYet") != null;
         String actionsRaw = m.group("actions");
 
         // "If you selected N actions, the cost required to cast [Self] is increased by 《C》《C》."
@@ -498,9 +500,26 @@ final class ActionResolverChoose {
                 effSelect = stateUpgSelect;
                 effUpTo   = stateUpgUpTo;
             }
+            // "That you have not selected this turn" (30-032L Roca): the options this card took
+            // earlier this turn are off the menu. They are taken as the choice is made, which is
+            // as the ability goes on the Stack when it declares there; its resolution then returns
+            // that declaration, so it neither filters nor records a second time.
+            List<String> offered = actions;
+            boolean recordChoice = notYetThisTurn && !ctx.hasPreloadedSelectedActions();
+            if (recordChoice) {
+                Set<String> recorded = ctx.menuActionsSelectedThisTurn(source);
+                Set<String> taken = recorded == null ? Set.of() : recorded;
+                offered = actions.stream().filter(a -> !taken.contains(a)).toList();
+                if (offered.isEmpty()) {
+                    ctx.logEntry("Select actions — every option was already selected this turn");
+                    return null;
+                }
+                effSelect = Math.min(effSelect, offered.size());
+            }
             List<String> chosen = oppSelects
-                    ? ctx.chooseActionsByOpponent(source, actions, effSelect, effUpTo)
-                    : ctx.chooseActions(source, actions, effSelect, effUpTo);
+                    ? ctx.chooseActionsByOpponent(source, offered, effSelect, effUpTo)
+                    : ctx.chooseActions(source, offered, effSelect, effUpTo);
+            if (recordChoice && chosen != null) ctx.noteMenuActionsSelectedThisTurn(source, chosen);
             return chosen == null ? List.of() : chosen;
         }, oppSelects);
     }
@@ -5871,6 +5890,28 @@ final class ActionResolverChoose {
                     ctx.targetLoseAllAbilitiesPermanently(t);
                     ctx.makeTargetForwardPermanently(t, promotedPower);
                 }
+            };
+        }
+
+        // --- "Activate it and [Self]" followup (30-046C Firion) ---
+        // Must precede the plain Activate followup, which find()s "Activate it" and left the
+        // ability's own card dull. The name has to be the source's: a card it does not name is
+        // left unread rather than activated in its place.
+        Matcher activateAndNamedM = FOLLOWUP_ACTIVATE_AND_NAMED_CARD.matcher(primaryFollowup.trim());
+        if (activateAndNamedM.matches()) {
+            String named = activateAndNamedM.group("name").trim();
+            if (source == null || !named.equalsIgnoreCase(source.name())) return null;
+            return ctx -> {
+                ctx.logChooseHeader(choosePrefix + " — Activate (and " + named + ")");
+                List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
+                        opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
+                        costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
+                sortedByIdxDesc(ts, true) .forEach(t -> ctx.activateTarget(t));
+                sortedByIdxDesc(ts, false).forEach(t -> ctx.activateTarget(t));
+                ForwardTarget self = ctx.fieldSlotOf(source);
+                if (self != null) ctx.activateTarget(self);
+                else ctx.logEntry(named + " is no longer on the field — not activated");
+                if (secondary != null) secondary.accept(ctx);
             };
         }
 

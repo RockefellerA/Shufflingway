@@ -1431,6 +1431,37 @@ final class ActionResolverSearch {
             ctx.triggerExBurstOfCardAddedToHand();
         });
     }
+    /**
+     * {@link ActionResolverPatterns#LOOK_TOP_DECK_ONE_TO_BREAK_REST_BOTTOM}: the look, then the rider
+     * if the card put into the Break Zone is of the Job. Declines when the rider's effect does not
+     * parse, so the look is never run without it.
+     */
+    static Consumer<GameContext> tryParseLookTopDeckOneToBreakRestBottom(String text, CardData source) {
+        Matcher m = LOOK_TOP_DECK_ONE_TO_BREAK_REST_BOTTOM.matcher(text.trim());
+        if (!m.matches()) return null;
+        int count = Integer.parseInt(m.group("count"));
+        String job = m.group("job") != null ? m.group("job").trim() : null;
+        Consumer<GameContext> rider = null;
+        if (job != null) {
+            String eff = m.group("eff").trim();
+            rider = parse(Character.toUpperCase(eff.charAt(0)) + eff.substring(1) + ".", source);
+            if (rider == null) return null;
+        }
+        final Consumer<GameContext> payoff = rider;
+        return ctx -> {
+            ctx.logEntry("Effect: Look at top " + count + " card(s) — 1 to Break Zone, return rest to bottom");
+            ctx.lookAtTopDeck(new LookConfig(count, LookConfig.LookAction.ONE_TO_BREAK_REST_BOTTOM)
+                    .withBreakJob(job));
+            if (payoff == null) return;
+            CardData broken = ctx.lastLookPutIntoBreakZone();
+            if (broken != null && CardFilters.meetsJobFilter(broken, job)) {
+                ctx.logEntry("Effect: " + broken.name() + " is a Job " + job);
+                payoff.accept(ctx);
+            } else {
+                ctx.logEntry("Effect: the card put into the Break Zone is not a Job " + job);
+            }
+        };
+    }
     static Consumer<GameContext> tryParseLookTopDeckAddToHandOneToBreakRestBottom(String text) {
         Matcher m = LOOK_TOP_DECK_ADD_TO_HAND_ONE_TO_BREAK_REST_BOTTOM.matcher(text);
         if (!m.find()) return null;
@@ -1639,6 +1670,14 @@ final class ActionResolverSearch {
         final int count = countStr != null ? Integer.parseInt(countStr) : 1;
         final int reduction = m.group("reduction") != null ? Integer.parseInt(m.group("reduction")) : 0;
         final boolean floorAtOne = m.group("floor") != null;
+        final String category = m.group("cat");
+        if (category != null) {
+            return ctx -> {
+                ctx.logEntry("Effect: Remove top " + count + " card(s) of deck from game — castable"
+                        + " this turn if Category " + category);
+                ctx.removeTopCardsOfDeckFromGameCastableThisTurn(count, source, reduction, floorAtOne, category);
+            };
+        }
         return ctx -> {
             ctx.logEntry("Effect: Remove top " + count + " card(s) of deck from game — castable"
                     + " this turn" + (reduction > 0 ? " (cost -" + reduction

@@ -75977,13 +75977,13 @@ public class CardBehaviorTest {
 	@Test
 	void jaydenPlaysOneFfbeCharacterFromEachCostBand() {
 		MainWindow mw = new MainWindow();
-		CardData four   = categoryCard("Four", "Light", "Forward", 4, "FFBE");
-		CardData three  = categoryCard("Three", "Light", "Forward", 3, "FFBE");
-		CardData one    = categoryCard("One", "Light", "Backup", 1, "FFBE");
-		CardData other  = categoryCard("Other", "Light", "Forward", 1, "VII");
-		CardData summon = categoryCard("Summon", "Light", "Summon", 1, "FFBE");
-		CardData five   = categoryCard("Five", "Light", "Forward", 5, "FFBE");
-		CardData two    = categoryCard("Two", "Light", "Forward", 2, "FFBE");
+		CardData four   = categoryCard("Four", "Water", "Forward", 4, "FFBE");
+		CardData three  = categoryCard("Three", "Water", "Forward", 3, "FFBE");
+		CardData one    = categoryCard("One", "Water", "Backup", 1, "FFBE");
+		CardData other  = categoryCard("Other", "Water", "Forward", 1, "VII");
+		CardData summon = categoryCard("Summon", "Water", "Summon", 1, "FFBE");
+		CardData five   = categoryCard("Five", "Water", "Forward", 5, "FFBE");
+		CardData two    = categoryCard("Two", "Water", "Forward", 2, "FFBE");
 		CardData eighth = makeForward("Eighth", "Fire", 3, 7000);
 		stackP2Deck(mw, four, three, one, other, summon, five, two, eighth);
 
@@ -75994,6 +75994,85 @@ public class CardBehaviorTest {
 				+ "need a second cost-4-or-less slot");
 		assertSame(eighth, mw.gameState.getP2MainDeck().peekFirst(), "the other five went under it");
 		assertEquals(6, mw.gameState.getP2MainDeck().size());
+	}
+
+	// A revealed card is offered only if it may enter, and only beside the cards already picked
+	// (MainWindow.effectMayPlayAlongside): rule 7.7.3 forbids deploying two of a name or two Light or
+	// Dark Characters at once, and the reveal family follows 27-017R Luneth's FAQ, under which a card
+	// that cannot enter "cannot be played" rather than entering and being put into the Break Zone.
+
+	/** Jayden entering P2's field, with {@code deck} as the top of P2's deck; the CPU answers the reveal. */
+	private static MainWindow cpuJaydenArrives(MainWindow mw, CardData... deck) {
+		stackP2Deck(mw, deck);
+		placeP2Forward(mw, makeTextCard("Jayden Rundall", "Light", "Forward", 6, 8000, "King", JAYDEN_30_104H));
+		resolveStack(mw);
+		return mw;
+	}
+
+	@Test
+	void jaydenPassesOverALightCharacterBesideHimself() {
+		MainWindow mw = new MainWindow();
+		CardData elena = categoryCard("Elena", "Light", "Forward", 1, "FFBE");
+		CardData four  = categoryCard("Four", "Water", "Forward", 4, "FFBE");
+		cpuJaydenArrives(mw, elena, four, makeForward("Filler", "Fire", 3, 5000));
+
+		assertEquals(2, mw.p2ForwardCards.size(), "Jayden and the cost-4 Forward");
+		assertTrue(mw.p2ForwardCards.stream().anyMatch(c -> c == four));
+		assertTrue(mw.gameState.getP2MainDeck().stream().anyMatch(c -> c == elena),
+				"a second Light Character cannot enter, so it goes under the deck with the rest");
+	}
+
+	@Test
+	void jaydenPassesOverANameAlreadyOnTheField() {
+		MainWindow mw = new MainWindow();
+		CardData standing = categoryCard("Lasswell", "Ice", "Forward", 4, "FFBE");
+		placeP2Forward(mw, standing);
+		CardData copy = categoryCard("Lasswell", "Ice", "Forward", 2, "FFBE");
+		CardData one  = categoryCard("One", "Water", "Forward", 1, "FFBE");
+		cpuJaydenArrives(mw, copy, one, makeForward("Filler", "Fire", 3, 5000));
+
+		assertTrue(mw.p2ForwardCards.stream().anyMatch(c -> c == standing), "the Lasswell already there stays");
+		assertTrue(mw.p2ForwardCards.stream().anyMatch(c -> c == one));
+		assertTrue(mw.gameState.getP2BreakZone().isEmpty(), "nothing met the uniqueness rule");
+		assertTrue(mw.gameState.getP2MainDeck().stream().anyMatch(c -> c == copy));
+	}
+
+	@Test
+	void jaydenNeverPlaysTwoCopiesOfOneNameTogether() {
+		MainWindow mw = new MainWindow();
+		CardData first  = categoryCard("Lasswell", "Ice", "Forward", 2, "FFBE");
+		CardData second = categoryCard("Lasswell", "Ice", "Forward", 2, "FFBE");
+		cpuJaydenArrives(mw, first, second, makeForward("Filler", "Fire", 3, 5000));
+
+		assertEquals(1, mw.p2ForwardCards.stream().filter(c -> c.name().equals("Lasswell")).count(),
+				"both fit a cost band, but deploying two of a name at once is prohibited");
+		assertTrue(mw.gameState.getP2BreakZone().isEmpty());
+		assertEquals(2, mw.gameState.getP2MainDeck().size(), "the other Lasswell and the filler");
+	}
+
+	@Test
+	void jaydenPlaysNoMoreBackupsThanThereAreFreeSlots() {
+		MainWindow mw = new MainWindow();
+		for (int i = 0; i < 4; i++) TestCards.placeP2Backup(mw, TestCards.makeBackup("Backup " + i, "Fire", 2));
+		CardData two  = categoryCard("Kall", "Ice", "Backup", 2, "FFBE");
+		CardData four = categoryCard("Sakura", "Lightning", "Backup", 4, "FFBE");
+		cpuJaydenArrives(mw, two, four, makeForward("Filler", "Fire", 3, 5000));
+
+		assertEquals(5, Arrays.stream(mw.p2BackupCards).filter(Objects::nonNull).count(),
+				"one free slot, so one of the two Backups");
+		assertEquals(2, mw.gameState.getP2MainDeck().size(), "the other Backup is not lost: it goes under the deck");
+	}
+
+	@Test
+	void jaydenLeavesABackupInTheDeckWithEveryBackupSlotFull() {
+		MainWindow mw = new MainWindow();
+		for (int i = 0; i < 5; i++) TestCards.placeP2Backup(mw, TestCards.makeBackup("Backup " + i, "Fire", 2));
+		CardData kall = categoryCard("Kall", "Ice", "Backup", 2, "FFBE");
+		cpuJaydenArrives(mw, kall, makeForward("Filler", "Fire", 3, 5000));
+
+		assertTrue(Arrays.stream(mw.p2BackupCards).noneMatch(c -> c == kall));
+		assertTrue(mw.gameState.getP2MainDeck().stream().anyMatch(c -> c == kall),
+				"not offered, so not lost between the deck and a full Backup row");
 	}
 
 	// =========================================================================================
@@ -78636,6 +78715,198 @@ public class CardBehaviorTest {
 	}
 
 	// =========================================================================================
+	// "If [condition], [Monster] also becomes a Forward with N power." (Board behaviour.) The
+	// conditions beyond "you control N or more Monsters", read as an IfControlBoost's are
+	// (MainWindow.printedPromotionHolds): 30-094R Midgardsormr's removed cards, 30-020R Omega's
+	// damage, 14-017H Mom Bomb's Fire Backups, 29-003R Chimera's Backups, 30-004R Scorpion
+	// Sentinel's lone stand.
+	// =========================================================================================
+
+	private static final String MIDGARDSORMR_30_094R = "If any cards you own are removed from the game, "
+			+ "Midgardsormr also becomes a Forward with 8000 power.[[br]]" + MIDGARDSORMR_REDUCTION
+			+ "[[br]]When Midgardsormr attacks, choose 1 Forward opponent controls. It loses 3000 power until "
+			+ "the end of the turn.";
+
+	/** {@code text}'s Monster on P1's field, built as the database builds it. */
+	private static MainWindow p1Monster(String name, String element, int cost, int power, String text) {
+		MainWindow mw = new MainWindow();
+		TestCards.placeP1Monster(mw, dealt(name, element, "Monster", cost, power, null, null, text));
+		return mw;
+	}
+
+	/** A plain card owned by {@code isP1}, filed in its removed-from-game zone. */
+	private static void removeOwnedCard(MainWindow mw, boolean isP1) {
+		CardData gone = makeForward("Gone", "Fire", 2, 5000);
+		mw.gameState.getIdentity().put(gone, isP1);
+		mw.gameState.addToPermanentRfp(gone);
+	}
+
+	@Test
+	void midgardsormrBecomesAForwardOnceACardItsControllerOwnsIsRemoved() {
+		MainWindow mw = p1Monster("Midgardsormr", "Water", 2, 8000, MIDGARDSORMR_30_094R);
+		assertFalse(mw.isP1MonsterTemporarilyForward(0), "nothing removed");
+
+		removeOwnedCard(mw, false);
+		assertFalse(mw.isP1MonsterTemporarilyForward(0), "cards you own: the opponent's do not count");
+
+		removeOwnedCard(mw, true);
+		assertTrue(mw.isP1MonsterTemporarilyForward(0));
+		assertEquals(8000, mw.p1MonsterForwardPower(0));
+	}
+
+	@Test
+	void midgardsormrCountsAWarpedCardAsRemoved() {
+		MainWindow mw = p1Monster("Midgardsormr", "Water", 2, 8000, MIDGARDSORMR_30_094R);
+		CardData warped = makeForward("Warped", "Fire", 2, 5000);
+		mw.gameState.getIdentity().put(warped, true);
+		mw.gameState.addToP1WarpZone(warped, 2);
+
+		assertTrue(mw.isP1MonsterTemporarilyForward(0), "a card in the Warp zone is removed from the game");
+	}
+
+	@Test
+	void omegaBecomesAForwardOnceEitherPlayerHasFivePointsOfDamage() {
+		MainWindow mw = p1Monster("Omega", "Ice", 2, 10000, "If either player has received 5 points of damage "
+				+ "or more, Omega also becomes a Forward with 10000 power.");
+		for (int i = 0; i < 4; i++) mw.gameState.getP1DamageZone().add(makeForward("D" + i, "Fire", 2, 5000));
+		assertFalse(mw.isP1MonsterTemporarilyForward(0), "4 points");
+
+		for (int i = 0; i < 5; i++) mw.gameState.getP2DamageZone().add(makeForward("E" + i, "Fire", 2, 5000));
+		assertTrue(mw.isP1MonsterTemporarilyForward(0), "either player: the opponent's 5 count");
+		assertEquals(10000, mw.p1MonsterForwardPower(0));
+	}
+
+	@Test
+	void momBombBecomesAForwardWithThreeFireBackups() {
+		MainWindow mw = p1Monster("Mom Bomb", "Fire", 2, 8000, "If you control 3 or more Fire Backups, Mom Bomb "
+				+ "also becomes a Forward with 8000 power.");
+		TestCards.placeP1Backup(mw, TestCards.makeBackup("Fire 1", "Fire", 2));
+		TestCards.placeP1Backup(mw, TestCards.makeBackup("Fire 2", "Fire", 2));
+		TestCards.placeP1Backup(mw, TestCards.makeBackup("Ice", "Ice", 2));
+		assertFalse(mw.isP1MonsterTemporarilyForward(0), "two Fire Backups and an Ice one");
+
+		TestCards.placeP1Backup(mw, TestCards.makeBackup("Fire 3", "Fire", 2));
+		assertTrue(mw.isP1MonsterTemporarilyForward(0));
+	}
+
+	@Test
+	void chimeraBecomesAForwardWithFiveBackups() {
+		MainWindow mw = p1Monster("Chimera", "Fire", 3, 8000, "If you control 5 or more Backups, Chimera also "
+				+ "becomes a Forward with 8000 power.");
+		for (int i = 0; i < 4; i++) TestCards.placeP1Backup(mw, TestCards.makeBackup("B" + i, "Water", 2));
+		assertFalse(mw.isP1MonsterTemporarilyForward(0));
+
+		TestCards.placeP1Backup(mw, TestCards.makeBackup("B4", "Water", 2));
+		assertTrue(mw.isP1MonsterTemporarilyForward(0));
+	}
+
+	@Test
+	void scorpionSentinelBecomesAForwardOnlyWithNoOtherForward() {
+		MainWindow mw = p1Monster("Scorpion Sentinel", "Fire", 2, 9000, "If you don't control a Forward other "
+				+ "than Scorpion Sentinel, Scorpion Sentinel also becomes a Forward with 9000 power.");
+		placeP2Forward(mw, makeForward("Theirs", "Fire", 3, 7000));
+		assertTrue(mw.isP1MonsterTemporarilyForward(0), "the opponent's Forward is not one you control");
+
+		placeP1Forward(mw, makeForward("Mine", "Fire", 3, 7000));
+		assertFalse(mw.isP1MonsterTemporarilyForward(0));
+	}
+
+	private static final String SCORPION_SENTINEL_30_004R = "If you don't control a Forward other than "
+			+ "Scorpion Sentinel, Scorpion Sentinel also becomes a Forward with 9000 power.";
+
+	@Test
+	void scorpionSentinelCountsAMonsterPromotedByItsOwnText() {
+		MainWindow mw = p1Monster("Scorpion Sentinel", "Fire", 2, 9000, SCORPION_SENTINEL_30_004R);
+		TestCards.placeP1Monster(mw, dealt("Gogmagog", "Earth", "Monster", 3, 9000, null, null,
+				"If you control 2 or more Monsters, Gogmagog also becomes a Forward with 9000 power."));
+		assertTrue(mw.isP1MonsterTemporarilyForward(1), "two Monsters: Gogmagog is a Forward");
+		assertFalse(mw.isP1MonsterTemporarilyForward(0), "so Scorpion Sentinel does not stand alone");
+	}
+
+	@Test
+	void scorpionSentinelCountsAMonsterOrBackupMadeAForwardByAnEffect() {
+		MainWindow mw = p1Monster("Scorpion Sentinel", "Fire", 2, 9000, SCORPION_SENTINEL_30_004R);
+		CardData bat = dealt("Bat", "Fire", "Monster", 1, 0, null, null, "");
+		TestCards.placeP1Monster(mw, bat);
+		assertTrue(mw.isP1MonsterTemporarilyForward(0), "a Monster is not a Forward");
+
+		mw.p1MonsterTempForwardPower.put(bat, 5000);
+		assertFalse(mw.isP1MonsterTemporarilyForward(0), "until something makes it one");
+
+		mw.p1MonsterTempForwardPower.remove(bat);
+		CardData ally = TestCards.makeBackup("Ally", "Fire", 2);
+		TestCards.placeP1Backup(mw, ally);
+		assertTrue(mw.isP1MonsterTemporarilyForward(0), "nor is a Backup");
+		mw.p1BackupTempForwardPower.put(ally, 5000);
+		assertFalse(mw.isP1MonsterTemporarilyForward(0));
+	}
+
+	@Test
+	void kainLosesHisBoostBesideAMonsterActingAsAForward() {
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, dealt("Kain", "Water", "Forward", 3, 7000, "Dragoon", "IV",
+				"If you don't control a Forward other than Kain, Kain gains +1000 power and Haste."));
+		CardData bat = dealt("Bat", "Fire", "Monster", 1, 0, null, null, "");
+		TestCards.placeP1Monster(mw, bat);
+		assertEquals(8000, mw.effectiveP1ForwardPower(0), "a Monster is not a Forward");
+
+		mw.p1MonsterTempForwardPower.put(bat, 5000);
+		assertEquals(7000, mw.effectiveP1ForwardPower(0));
+	}
+
+	@Test
+	void twoLoneStandPromotionsDoNotAskEachOtherForever() {
+		MainWindow mw = p1Monster("Scorpion Sentinel", "Fire", 2, 9000, SCORPION_SENTINEL_30_004R);
+		TestCards.placeP1Monster(mw, dealt("Sentry", "Fire", "Monster", 2, 9000, null, null,
+				"If you don't control a Forward other than Sentry, Sentry also becomes a Forward with 9000 power."));
+		assertDoesNotThrow(() -> mw.isP1MonsterTemporarilyForward(0));
+		assertDoesNotThrow(() -> mw.isP1MonsterTemporarilyForward(1));
+	}
+
+	@Test
+	void anUnreadPromotionConditionLeavesTheMonsterAMonster() {
+		CardData odd = dealt("Odd", "Fire", "Monster", 2, 8000, null, null,
+				"If the moon is full, Odd also becomes a Forward with 8000 power.");
+		assertNull(odd.becomeForwardAbility(), "promoted without its condition it would always be a Forward");
+	}
+
+	// =========================================================================================
+	// 30-052R Ardbert: "If 10 or more cards you own are removed from the game, Ardbert gains +4000
+	// power." 24-006C Clive: "If any Job Eikon or Job Dominant you own are removed from the game, Clive
+	// gains +4000 power and Brave." (Board behaviour.) IfControlBoosts on a zone count.
+	// =========================================================================================
+
+	@Test
+	void ardbertGainsPowerOnceTenCardsHisControllerOwnsAreRemoved() {
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, dealt("Ardbert", "Earth", "Forward", 2, 5000, "Warrior", "XIV",
+				"If 10 or more cards you own are removed from the game, Ardbert gains +4000 power."));
+		for (int i = 0; i < 10; i++) removeOwnedCard(mw, false);
+		for (int i = 0; i < 9; i++) removeOwnedCard(mw, true);
+		assertEquals(5000, mw.effectiveP1ForwardPower(0), "9 of his own; the opponent's 10 do not count");
+
+		removeOwnedCard(mw, true);
+		assertEquals(9000, mw.effectiveP1ForwardPower(0));
+	}
+
+	@Test
+	void cliveGainsPowerAndBraveWithARemovedEikonOrDominant() {
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, dealt("Clive", "Fire", "Forward", 2, 5000, "Dominant", "XVI",
+				"If any Job Eikon or Job Dominant you own are removed from the game, Clive gains +4000 power "
+				+ "and Brave."));
+		removeOwnedCard(mw, true);
+		assertEquals(5000, mw.effectiveP1ForwardPower(0), "a card of neither Job");
+		assertFalse(mw.effectiveP1HasTrait(0, CardData.Trait.BRAVE));
+
+		CardData dominant = makeJobCard("Joshua", "Fire", "Forward", "Dominant");
+		mw.gameState.getIdentity().put(dominant, true);
+		mw.gameState.addToPermanentRfp(dominant);
+		assertEquals(9000, mw.effectiveP1ForwardPower(0), "a Job Dominant is either Job");
+		assertTrue(mw.effectiveP1HasTrait(0, CardData.Trait.BRAVE));
+	}
+
+	// =========================================================================================
 	// 30-096L Yuna: "If you control 2 or more Job Guardian Forwards, Yuna cannot be broken."
 	// (Board behaviour.) An IfControlBoost whose whole grant is the shield.
 	// =========================================================================================
@@ -79657,6 +79928,403 @@ public class CardBehaviorTest {
 
 		assertTrue(mw.breakWhenDealtDamageSet.contains(mine), "the Forward he chose breaks when it is dealt damage");
 		assertFalse(mw.breakWhenDealtDamageSet.contains(hades));
+	}
+
+
+	// =========================================================================================
+	// Opus 30 sweep: abilities that read more than their text allowed. 30-018C Blue Mage's discard
+	// waits on an empty hand; 30-032L Roca's menu takes each option once a turn; 30-118H Freya's
+	// discount is her own, never one she hands the other Freya from the field.
+	// =========================================================================================
+
+	private static final String BLUE_MAGE_30_018C =
+			"When Blue Mage enters the field, if you have no cards in your hand, your opponent discards 1 card.";
+
+	@Test
+	void blueMageMakesTheOpponentDiscardOnlyFromAnEmptyHand() {
+		CardData blueMage = dealt("Blue Mage", "Wind", "Backup", 2, 0, "Standard Unit", "XI", BLUE_MAGE_30_018C);
+		String effect = blueMage.autoAbilities().get(0).effectText();
+		assertEquals("IfSelfEmptyHand", ActionResolver.matchedPatternName(effect, blueMage));
+		Consumer<GameContext> fn = ActionResolver.parse(effect, blueMage);
+
+		GameContext holding = mock(GameContext.class);
+		when(holding.yourHandSize()).thenReturn(1);
+		fn.accept(holding);
+		verify(holding, never()).forceOpponentDiscard(anyInt());
+
+		GameContext empty = mock(GameContext.class);
+		when(empty.yourHandSize()).thenReturn(0);
+		fn.accept(empty);
+		verify(empty).forceOpponentDiscard(1);
+	}
+
+	private static final String ROCA_30_032L = "When an Earth Character enters your field, select 1 of the 3 "
+			+ "following actions that you have not selected this turn.[[br]]\"Choose 1 dull Forward. Break it.\""
+			+ "[[br]]\"Choose up to 2 Characters. Dull them and Freeze them.\"[[br]]\"Choose 1 Character other "
+			+ "than Card Name Roca in your Break Zone. Add it to your hand.\"";
+
+	/** A mocked context that keeps Roca's picks the way the turn state does, and always takes the first option offered. */
+	private static GameContext rocaContext(CardData roca, List<List<String>> offered) {
+		GameContext ctx = mock(GameContext.class);
+		Set<String> taken = new HashSet<>();
+		when(ctx.menuActionsSelectedThisTurn(roca)).thenAnswer(i -> Set.copyOf(taken));
+		doAnswer(i -> taken.addAll(i.getArgument(1))).when(ctx).noteMenuActionsSelectedThisTurn(eq(roca), anyList());
+		when(ctx.chooseActions(eq(roca), anyList(), anyInt(), anyBoolean())).thenAnswer(i -> {
+			List<String> options = i.getArgument(1);
+			offered.add(List.copyOf(options));
+			return List.of(options.get(0));
+		});
+		return ctx;
+	}
+
+	@Test
+	void rocaOffersOnlyTheActionsSheHasNotSelectedThisTurn() {
+		CardData roca = dealt("Roca", "Earth", "Forward", 4, 8000, "Time Mage", "FFBE", ROCA_30_032L);
+		String effect = roca.autoAbilities().get(0).effectText();
+		Consumer<GameContext> fn = ActionResolver.parse(effect, roca);
+		assertNotNull(fn);
+		List<List<String>> offered = new ArrayList<>();
+		GameContext ctx = rocaContext(roca, offered);
+
+		for (int i = 0; i < 4; i++) fn.accept(ctx);
+
+		assertEquals(3, offered.size(), "the fourth trigger has nothing left to offer, so nothing is asked");
+		assertEquals(List.of(3, 2, 1), offered.stream().map(List::size).toList());
+		assertFalse(offered.get(1).contains(offered.get(0).get(0)), "the first pick is off the second menu");
+		assertFalse(offered.get(2).contains(offered.get(1).get(0)));
+	}
+
+	@Test
+	void rocaResolvesTheActionSheDeclaredOnTheStackWithoutRecordingItTwice() {
+		CardData roca = dealt("Roca", "Earth", "Forward", 4, 8000, "Time Mage", "FFBE", ROCA_30_032L);
+		String effect = roca.autoAbilities().get(0).effectText();
+		List<List<String>> offered = new ArrayList<>();
+		GameContext ctx = rocaContext(roca, offered);
+
+		List<String> declared = ActionResolver.declareForStack(effect, roca, ctx);
+		assertEquals(1, declared.size());
+		verify(ctx).noteMenuActionsSelectedThisTurn(roca, declared);
+
+		// The resolution is answered from the declaration: the whole menu goes to the context, which
+		// returns what was preloaded, and the pick is not noted again.
+		when(ctx.hasPreloadedSelectedActions()).thenReturn(true);
+		ActionResolver.parse(effect, roca).accept(ctx);
+		assertEquals(3, offered.get(1).size());
+		verify(ctx, times(1)).noteMenuActionsSelectedThisTurn(eq(roca), anyList());
+	}
+
+	@Test
+	void eachRocaKeepsHerOwnPicksAndTheTurnClearsThem() {
+		MainWindow mw = new MainWindow();
+		CardData roca = dealt("Roca", "Earth", "Forward", 4, 8000, "Time Mage", "FFBE", ROCA_30_032L);
+		CardData other = dealt("Roca", "Earth", "Forward", 4, 8000, "Time Mage", "FFBE", ROCA_30_032L);
+		GameContextImpl ctx = new GameContextImpl(mw, true, false);
+
+		ctx.noteMenuActionsSelectedThisTurn(roca, List.of("Choose 1 dull Forward. Break it."));
+		assertEquals(Set.of("Choose 1 dull Forward. Break it."), ctx.menuActionsSelectedThisTurn(roca));
+		assertTrue(ctx.menuActionsSelectedThisTurn(other).isEmpty(), "a second copy is its own card");
+		assertTrue(new GameContextImpl(mw, false, false).menuActionsSelectedThisTurn(roca).isEmpty(),
+				"kept on its controller's side");
+	}
+
+	private static final String FREYA_30_118H = "If you control 3 or more Category IX Characters, the cost "
+			+ "required to cast Freya is reduced by 3.[[br]]Haste[[br]]When Freya attacks, choose 1 Forward "
+			+ "opponent controls. Until the end of the turn, it loses 2000 power for each Category IX Forward "
+			+ "you control.";
+
+	@Test
+	void freyaDiscountsOnlyHerOwnCastAndOnlyWithThreeCategoryIxCharacters() {
+		CardData freya = dealt("Freya", "Lightning", "Forward", 5, 9000, "Dragoon", "IX", FREYA_30_118H);
+		assertTrue(freya.fieldCostReductions().isEmpty(), "on the field she discounts nothing");
+		assertFalse(freya.selfCostModifiers().isEmpty());
+
+		MainWindow mw = new MainWindow();
+		CardData theirs = dealt("Freya", "Lightning", "Forward", 5, 9000, "Dragoon", "IX", FREYA_30_118H);
+		placeP2Forward(mw, theirs);
+		for (int i = 0; i < 3; i++)
+			placeP2Forward(mw, dealt("Nine" + i, "Lightning", "Forward", 2, 5000, null, "IX", ""));
+		assertEquals(5, mw.castCostFor(freya, true), "the opponent's Freya and Characters are not yours");
+		assertEquals(2, mw.castCostFor(freya, false), "her controller's own Freya, with three IX Characters");
+
+		for (int i = 0; i < 2; i++)
+			placeP1Forward(mw, dealt("Mine" + i, "Lightning", "Forward", 2, 5000, null, "IX", ""));
+		assertEquals(5, mw.castCostFor(freya, true), "two is short of three");
+		placeP1Forward(mw, dealt("Mine2", "Lightning", "Forward", 2, 5000, null, "IX", ""));
+		assertEquals(2, mw.castCostFor(freya, true));
+	}
+
+
+	// =========================================================================================
+	// Opus 30 sweep: abilities that read less than their text. Attack watchers named by keyword,
+	// power or Category (30-022C Glenn, 30-098H Lucia (XIV)); 30-038R Gordon's "2 or more … are
+	// activated"; 30-099H Leila's Job cost; 30-046C Firion activating himself; 30-008C Zidane's
+	// Category IX rider; 30-031C Mog (XIII-2)'s Category XIII cast; 30-074C Garland's look; 30-007L
+	// Jecht answering the opponent's Forward.
+	// =========================================================================================
+
+	/** P1's board with three cards in the deck to draw. */
+	private static MainWindow p1BoardWithDeck() {
+		MainWindow mw = new MainWindow();
+		for (int i = 0; i < 3; i++) mw.gameState.getP1MainDeck().addLast(makeForward("Deck" + i, "Fire", 1, 1000));
+		return mw;
+	}
+
+	@Test
+	void glennAndLuciaWatchAttackersByKeywordAndPower() {
+		CardData glenn = dealt("Glenn", "Fire", "Forward", 3, 7000, "Wutai Interim Government Leader", "VII",
+				"First Strike[[br]]When a Forward with First Strike you control attacks, choose 1 Character. "
+				+ "Dull it and Freeze it.");
+		CardData lucia = dealt("Lucia (XIV)", "Ice", "Forward", 4, 8000, "Temple Knight", "XIV",
+				"When a Forward of power 9000 or more you control attacks, draw 1 card.");
+		assertEquals("filtered forward attacks", glenn.autoAbilities().get(0).trigger());
+		assertEquals("filtered forward attacks", lucia.autoAbilities().get(0).trigger());
+	}
+
+	@Test
+	void aFirstStrikeWatcherFiresOnlyForAnAttackerWithFirstStrike() {
+		MainWindow mw = p1BoardWithDeck();
+		CardData watcher = dealt("Watcher", "Fire", "Forward", 3, 7000, null, null,
+				"First Strike[[br]]When a Forward with First Strike you control attacks, draw 1 card.");
+		CardData plain = dealt("Plain", "Fire", "Forward", 3, 7000, null, null, "");
+		placeP1Forward(mw, watcher);
+		placeP1Forward(mw, plain);
+
+		mw.autoAbilityTriggers.triggerAutoAbilitiesForAttack(plain, true);
+		resolveStack(mw);
+		assertTrue(mw.gameState.getP1Hand().isEmpty(), "no First Strike, no trigger");
+
+		mw.autoAbilityTriggers.triggerAutoAbilitiesForAttack(watcher, true);
+		resolveStack(mw);
+		assertEquals(1, mw.gameState.getP1Hand().size(), "Glenn's own attack is a First Strike Forward's");
+	}
+
+	@Test
+	void aPowerWatcherReadsTheAttackersPowerAsItAttacks() {
+		MainWindow mw = p1BoardWithDeck();
+		placeP1Forward(mw, dealt("Lucia (XIV)", "Ice", "Forward", 4, 8000, null, null,
+				"When a Forward of power 9000 or more you control attacks, draw 1 card."));
+		CardData small = dealt("Small", "Ice", "Forward", 2, 5000, null, null, "");
+		CardData big = dealt("Big", "Ice", "Forward", 5, 9000, null, null, "");
+		placeP1Forward(mw, small);
+		placeP1Forward(mw, big);
+
+		mw.autoAbilityTriggers.triggerAutoAbilitiesForAttack(small, true);
+		resolveStack(mw);
+		assertTrue(mw.gameState.getP1Hand().isEmpty());
+
+		mw.autoAbilityTriggers.triggerAutoAbilitiesForAttack(big, true);
+		resolveStack(mw);
+		assertEquals(1, mw.gameState.getP1Hand().size(), "9000 is \"9000 or more\"");
+	}
+
+	@Test
+	void aCategoryWatcherFiresForAnAttackerOfThatCategory() {
+		CardData reynn = dealt("Reynn", "Wind", "Forward", 3, 7000, null, "WOFF",
+				"When a Category WOFF Forward you control attacks, draw 1 card.");
+		assertEquals("filtered forward attacks", reynn.autoAbilities().get(0).trigger());
+		MainWindow mw = p1BoardWithDeck();
+		placeP1Forward(mw, reynn);
+		CardData outsider = dealt("Outsider", "Wind", "Forward", 3, 7000, null, "VII", "");
+		placeP1Forward(mw, outsider);
+
+		mw.autoAbilityTriggers.triggerAutoAbilitiesForAttack(outsider, true);
+		resolveStack(mw);
+		assertTrue(mw.gameState.getP1Hand().isEmpty());
+
+		mw.autoAbilityTriggers.triggerAutoAbilitiesForAttack(reynn, true);
+		resolveStack(mw);
+		assertEquals(1, mw.gameState.getP1Hand().size());
+	}
+
+	@Test
+	void gordonsWatcherFiresAsOneEffectActivatesItsSecondDullCharacter() {
+		MainWindow mw = p1BoardWithDeck();
+		placeP1Forward(mw, dealt("Gordon", "Wind", "Forward", 4, 8000, "Prince", "II",
+				"When 2 or more dull Characters you control are activated due to your Summons or abilities, "
+				+ "draw 1 card."));
+		for (int i = 0; i < 3; i++) placeP1Forward(mw, dealt("Ally" + i, "Wind", "Forward", 2, 5000, null, null, ""));
+		for (int i = 1; i <= 3; i++) mw.p1ForwardStates.set(i, CardState.DULL);
+		GameContextImpl ctx = new GameContextImpl(mw, true, false);
+
+		mw.resolutionSerial = mw.nextResolutionSerial();
+		ctx.activateTarget(new ForwardTarget(true, 1, ForwardTarget.CardZone.FORWARD));
+		ctx.activateTarget(new ForwardTarget(true, 2, ForwardTarget.CardZone.FORWARD));
+		ctx.activateTarget(new ForwardTarget(true, 3, ForwardTarget.CardZone.FORWARD));
+		resolveStack(mw);
+		assertEquals(1, mw.gameState.getP1Hand().size(), "once for the second, not again for the third");
+
+		mw.p1ForwardStates.set(1, CardState.DULL);
+		mw.resolutionSerial = mw.nextResolutionSerial();
+		ctx.activateTarget(new ForwardTarget(true, 1, ForwardTarget.CardZone.FORWARD));
+		resolveStack(mw);
+		assertEquals(1, mw.gameState.getP1Hand().size(), "one alone is short of 2");
+	}
+
+	@Test
+	void leilasCostTakesARebelOtherThanLeila() {
+		CardData leila = dealt("Leila", "Earth", "Forward", 4, 8000, "Pirate/Rebel", "II",
+				"When Leila enters the field, draw 1 card.[[br]]Put 1 Job Rebel other than Leila into the "
+				+ "Break Zone: Your opponent selects 1 Forward they control. Put it into the Break Zone. "
+				+ "You can only use this ability once per turn.");
+		BreakZoneCost cost = leila.actionAbilities().get(0).breakZoneCosts().get(0);
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, leila);
+		assertFalse(mw.autoAbilityTriggers.bzCostSatisfied(cost, true), "Leila cannot pay with herself");
+
+		placeP1Forward(mw, dealt("Pirate", "Earth", "Forward", 2, 5000, "Pirate", "II", ""));
+		assertFalse(mw.autoAbilityTriggers.bzCostSatisfied(cost, true), "nor with a Forward of another Job");
+
+		placeP1Forward(mw, dealt("Firion", "Fire", "Forward", 3, 7000, "Warrior/Rebel", "II", ""));
+		assertTrue(mw.autoAbilityTriggers.bzCostSatisfied(cost, true));
+	}
+
+	@Test
+	void aJobOrNameCostTakesEitherAndAJobCostTakesTheJob() {
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, dealt("Ursula", "Fire", "Forward", 3, 7000, "Monk", null, ""));
+		BreakZoneCost monk = new BreakZoneCost("", 1, "Job Monk or Card Name Monk other than Ursula");
+		BreakZoneCost psicom = new BreakZoneCost("", 1, "Job PSICOM");
+		assertFalse(mw.autoAbilityTriggers.bzCostSatisfied(monk, true));
+		assertFalse(mw.autoAbilityTriggers.bzCostSatisfied(psicom, true));
+
+		placeP1Forward(mw, dealt("Monk", "Fire", "Forward", 2, 5000, null, null, ""));
+		assertTrue(mw.autoAbilityTriggers.bzCostSatisfied(monk, true), "Card Name Monk, with no Job");
+		TestCards.placeP1Backup(mw, dealt("Soldier", "Lightning", "Backup", 2, 0, "PSICOM", null, ""));
+		assertTrue(mw.autoAbilityTriggers.bzCostSatisfied(psicom, true), "a Backup of the Job");
+	}
+
+	@Test
+	void firionActivatesTheCharacterHeChoosesAndHimself() {
+		MainWindow mw = new MainWindow();
+		CardData firion = dealt("Firion", "Fire", "Forward", 3, 7000, "Warrior/Rebel", "PICTLOGICA", "");
+		placeP1Forward(mw, firion);
+		placeP1Forward(mw, dealt("Ally", "Fire", "Forward", 2, 5000, null, null, ""));
+		mw.p1ForwardStates.set(0, CardState.DULL);
+		mw.p1ForwardStates.set(1, CardState.DULL);
+		Consumer<GameContext> fn = ActionResolver.parse("Choose 1 Character you control. Activate it and Firion.", firion);
+		assertNotNull(fn);
+		assertNull(ActionResolver.parse("Choose 1 Character you control. Activate it and Firion.",
+				dealt("Not Firion", "Fire", "Forward", 3, 7000, null, null, "")), "a name not its own is left unread");
+
+		GameContextImpl ctx = new GameContextImpl(mw, true, false);
+		ctx.preloadTargets(List.of(new ForwardTarget(true, 1, ForwardTarget.CardZone.FORWARD)));
+		fn.accept(ctx);
+		assertEquals(CardState.ACTIVE, mw.p1ForwardStates.get(1), "the chosen Character");
+		assertEquals(CardState.ACTIVE, mw.p1ForwardStates.get(0), "and Firion");
+	}
+
+	private static final String ZIDANE_30_008C_PAYOFF = "draw 1 card. If the discarded card is a Category IX "
+			+ "card, until the end of the turn, Zidane also gains +3000 power and Haste.";
+
+	@Test
+	void zidaneGainsPowerAndHasteOnlyForACategoryIxDiscard() {
+		CardData zidane = dealt("Zidane", "Wind", "Forward", 2, 5000, "Tantalus Member/Thief", "IX", "");
+		Consumer<GameContext> fn = ActionResolver.parse(ZIDANE_30_008C_PAYOFF, zidane);
+		assertEquals("EffectThenIfDiscardedCategory", ActionResolver.matchedPatternName(ZIDANE_30_008C_PAYOFF, zidane));
+
+		MainWindow other = p1BoardWithDeck();
+		placeP1Forward(other, zidane);
+		other.lastDiscardedCard = dealt("Seven", "Fire", "Forward", 2, 5000, null, "VII", "");
+		fn.accept(other.buildGameContext(true));
+		assertEquals(1, other.gameState.getP1Hand().size(), "the draw is not gated");
+		assertEquals(5000, other.effectiveP1ForwardPower(0));
+
+		MainWindow nine = p1BoardWithDeck();
+		placeP1Forward(nine, zidane);
+		nine.lastDiscardedCard = dealt("Vivi", "Fire", "Forward", 2, 5000, null, "IX", "");
+		fn.accept(nine.buildGameContext(true));
+		assertEquals(1, nine.gameState.getP1Hand().size());
+		assertEquals(8000, nine.effectiveP1ForwardPower(0));
+		assertTrue(nine.effectiveP1HasTrait(0, CardData.Trait.HASTE));
+	}
+
+	private static final String MOG_30_031C_EFFECT = "Remove the top card of your deck from the game. If it is a "
+			+ "Category XIII card, you can cast it at any time you could normally cast it this turn.";
+
+	@Test
+	void mogXiii2MakesOnlyACategoryXiiiCardCastable() {
+		CardData mog = dealt("Mog (XIII-2)", "Wind", "Backup", 2, 0, "Moogle", "XIII", "");
+		Consumer<GameContext> fn = ActionResolver.parse(MOG_30_031C_EFFECT, mog);
+		assertNotNull(fn);
+
+		MainWindow mw = new MainWindow();
+		CardData serah = dealt("Serah", "Wind", "Forward", 2, 5000, null, "XIII", "");
+		CardData other = dealt("Other", "Wind", "Forward", 2, 5000, null, "VII", "");
+		mw.gameState.getP1MainDeck().addLast(serah);
+		mw.gameState.getP1MainDeck().addLast(other);
+
+		fn.accept(mw.buildGameContext(true));
+		assertTrue(mw.gameState.getP1RemovedFromGame().stream().anyMatch(c -> c == serah));
+		assertTrue(mw.bzPlayableP1.containsKey(serah), "a Category XIII card can be cast");
+
+		fn.accept(mw.buildGameContext(true));
+		assertTrue(mw.gameState.getP1RemovedFromGame().stream().anyMatch(c -> c == other), "removed either way");
+		assertFalse(mw.bzPlayableP1.containsKey(other));
+	}
+
+	private static final String GARLAND_30_074C_EFFECT = "look at the top 5 cards of your deck. Put 1 card among "
+			+ "them into the Break Zone and return the other cards to the bottom of your deck in any order. If the "
+			+ "card put into the Break Zone is a Job Princess, draw 1 card.";
+
+	@Test
+	void garlandDrawsWhenTheCardHePutsIntoTheBreakZoneIsAPrincess() {
+		CardData garland = dealt("Garland", "Fire", "Forward", 3, 7000, "Knight", "I", "");
+		Consumer<GameContext> fn = ActionResolver.parse(GARLAND_30_074C_EFFECT, garland);
+		assertEquals("LookTopDeckOneToBreakRestBottom", ActionResolver.matchedPatternName(GARLAND_30_074C_EFFECT, garland));
+
+		// P2's, so the CPU decides the look: the top card goes to the Break Zone.
+		MainWindow mw = new MainWindow();
+		CardData sarah = dealt("Sarah", "Light", "Backup", 2, 0, "Princess", "I", "");
+		mw.gameState.getP2MainDeck().addLast(sarah);
+		for (int i = 0; i < 6; i++) mw.gameState.getP2MainDeck().addLast(makeForward("Deck" + i, "Fire", 1, 1000));
+		fn.accept(mw.buildGameContext(false));
+		assertTrue(mw.gameState.getP2BreakZone().contains(sarah));
+		assertEquals(1, mw.gameState.getP2Hand().size(), "a Job Princess draws");
+		assertEquals(5, mw.gameState.getP2MainDeck().size(), "4 to the bottom, 1 drawn off the top");
+		assertNotSame(sarah, mw.gameState.getP2MainDeck().peekLast());
+
+		fn.accept(mw.buildGameContext(false));
+		assertEquals(1, mw.gameState.getP2Hand().size(), "anyone else does not");
+		assertEquals(2, mw.gameState.getP2BreakZone().size());
+	}
+
+	@Test
+	void theCpuGarlandPutsAPrincessFromAnywhereInTheFiveIntoTheBreakZone() {
+		CardData garland = dealt("Garland", "Fire", "Forward", 3, 7000, "Knight", "I", "");
+		Consumer<GameContext> fn = ActionResolver.parse(GARLAND_30_074C_EFFECT, garland);
+		MainWindow mw = new MainWindow();
+		for (int i = 0; i < 3; i++) mw.gameState.getP2MainDeck().addLast(makeForward("Top" + i, "Fire", 1, 1000));
+		CardData sarah = dealt("Sarah", "Light", "Backup", 2, 0, "Princess", "I", "");
+		mw.gameState.getP2MainDeck().addLast(sarah);
+		for (int i = 0; i < 3; i++) mw.gameState.getP2MainDeck().addLast(makeForward("Deck" + i, "Fire", 1, 1000));
+
+		fn.accept(mw.buildGameContext(false));
+		assertEquals(List.of(sarah), mw.gameState.getP2BreakZone(), "the fourth card, not the top one");
+		assertEquals(1, mw.gameState.getP2Hand().size(), "and so a draw");
+		List<String> deck = mw.gameState.getP2MainDeck().stream().map(CardData::name).toList();
+		assertEquals(List.of("Top0", "Top1", "Top2", "Deck0"), deck.subList(deck.size() - 4, deck.size()),
+				"the other four go to the bottom in the order they were found");
+	}
+
+	@Test
+	void jechtDamagesTheOpponentsForwardThatChoseHim() {
+		CardData jecht = dealt("Jecht", "Water", "Forward", 5, 9000, "Guardian", "X",
+				"When Jecht is chosen by your opponent's ability of a Forward, deal that Forward 10000 damage.");
+		assertEquals("chosen by opponent's forward ability", jecht.autoAbilities().get(0).trigger());
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, jecht);
+		CardData ally = dealt("Ally", "Water", "Forward", 3, 9000, null, null, "");
+		placeP1Forward(mw, ally);
+		CardData foe = dealt("Foe", "Fire", "Forward", 3, 9000, null, null, "");
+		placeP2Forward(mw, foe);
+
+		mw.autoAbilityTriggers.triggerAutoAbilitiesForChosenByAnyone(true, List.of(jecht), false, ally, true);
+		resolveStack(mw);
+		assertEquals(0, mw.p1ForwardDamage.get(1), "his own Forward's ability is not the opponent's");
+
+		mw.autoAbilityTriggers.triggerAutoAbilitiesForChosenByAnyone(true, List.of(jecht), false, foe, false);
+		resolveStack(mw);
+		assertTrue(mw.p2ForwardCards.isEmpty(), "10000 damage breaks the 9000-power Forward that chose him");
 	}
 
 }

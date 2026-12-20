@@ -8,7 +8,9 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -3827,6 +3829,10 @@ public record CardData(
             // No ordering constraint against its sibling, which requires a literal "Summon" the
             // texts this reads do not have; a Summon is not an ability, so the two are disjoint
             // and normalise to different triggers.
+            // "… chosen by your opponent's ability of a Forward" — 30-007L Jecht, whose payoff acts on
+            // the Forward that chose. Read whole, ahead of the arm below, so the trigger keeps "of a
+            // Forward" rather than widening to every ability.
+            "|(?:is|are)\\s+chosen\\s+by\\s+your\\s+opponent's\\s+abilit(?:y|ies)\\s+of\\s+a\\s+Forward" +
             "|(?:is|are)\\s+chosen\\s+by\\s+your\\s+opponent's\\s+abilit(?:y|ies)" +
             // "is chosen by an ability of a Character your opponent controls" — 3-088L Delita, the
             // only printing, and the only chosen-by trigger that names the card doing the choosing
@@ -4320,19 +4326,6 @@ public record CardData(
         "(?i)^(?:the\\s+|an?\\s+|your\\s+)?opponent'?s\\s+"
     );
     /**
-     * "[a | N or more] Job X [or a Card Name Y] [Forward(s)] [other than Z] you control" — subject
-     * of a filtered-forward attack trigger.
-     *
-     * <p>The plain "a Job X you control" form fires once per qualifying attacker. The count form
-     * ("1 or more Job Member of the Turks Forwards other than Cissnei you control", Cissnei
-     * 22-028H) describes the whole declaration, so it fires once no matter how many members of the
-     * attacking party qualify — {@code count} is what tells the trigger code which it is.
-     *
-     * <p>Groups: {@code count}, {@code type1}/{@code val1}, {@code type2}/{@code val2},
-     * {@code fwdnoun}, {@code exclude}. This is the single definition — {@code AutoAbilityTriggers}
-     * matches against it too, so the classifier and the runtime check cannot drift apart.
-     */
-    /**
      * "a Fire [or Ice] Forward [other than X] you control" — the Element form of a filtered-forward
      * attack subject: 13-105R Lasswell, 14-122L Al-Cid, 18-008H Two-Headed Dragon, 21-118H Leila,
      * 26-085L Vrtra, 26-103L Azdaja. Without it these classified as the attacker's own "attacks"
@@ -4345,10 +4338,35 @@ public record CardData(
         "(?:\\s+other\\s+than\\s+(?<exclude>.+?))?\\s+you\\s+control$"
     );
 
+    /**
+     * "a Forward with First Strike you control" (30-022C Glenn, 25-025L Sephiroth) and "a Forward of
+     * power 9000 or more you control" (30-098H Lucia (XIV), 15-060R Leon) — a filtered-forward attack
+     * subject read off the attacker's keyword or power as it attacks. Groups: {@code trait},
+     * {@code power}.
+     */
+    static final Pattern ATTRIBUTE_FORWARD_SUBJECT = Pattern.compile(
+        "(?i)^a\\s+Forward\\s+(?:with\\s+(?<trait>First\\s+Strike|Haste|Brave)"
+        + "|of\\s+power\\s+(?<power>\\d+)\\s+or\\s+more)\\s+you\\s+control$"
+    );
+
+    /**
+     * "[a | N or more] Job X [or a Card Name Y] [Forward(s)] [other than Z] you control" — subject
+     * of a filtered-forward attack trigger. "Category X" reads as Job and Card Name do: 10-020L
+     * Reynn's "a Category WOFF Forward", 19-138S Lightning's "1 or more Category XIII Forwards".
+     *
+     * <p>The plain "a Job X you control" form fires once per qualifying attacker. The count form
+     * ("1 or more Job Member of the Turks Forwards other than Cissnei you control", Cissnei
+     * 22-028H) describes the whole declaration, so it fires once no matter how many members of the
+     * attacking party qualify — {@code count} is what tells the trigger code which it is.
+     *
+     * <p>Groups: {@code count}, {@code type1}/{@code val1}, {@code type2}/{@code val2},
+     * {@code fwdnoun}, {@code exclude}. This is the single definition — {@code AutoAbilityTriggers}
+     * matches against it too, so the classifier and the runtime check cannot drift apart.
+     */
     static final Pattern FILTER_FORWARD_SUBJECT = Pattern.compile(
         "(?i)^(?:a|(?<count>\\d+)\\s+or\\s+more)\\s+" +
-        "(?<type1>Job|Card\\s+Name)\\s+(?<val1>.+?)" +
-        "(?:\\s+or\\s+a\\s+(?<type2>Job|Card\\s+Name)\\s+(?<val2>.+?))?" +
+        "(?<type1>Job|Card\\s+Name|Category)\\s+(?<val1>.+?)" +
+        "(?:\\s+or\\s+a\\s+(?<type2>Job|Card\\s+Name|Category)\\s+(?<val2>.+?))?" +
         "(?<fwdnoun>\\s+Forwards?)?" +
         "(?:\\s+other\\s+than\\s+(?<exclude>.+?))?" +
         "\\s+you\\s+control$"
@@ -5050,7 +5068,8 @@ public record CardData(
             else if (triggerRaw.contains("enter") && triggerRaw.contains("either player's field"))                trigger = "enters either player's field";
             else if (triggerRaw.contains("attack")
                     && (FILTER_FORWARD_SUBJECT.matcher(card).matches()
-                        || ELEMENT_FORWARD_SUBJECT.matcher(card).matches()))                                 trigger = "filtered forward attacks";
+                        || ELEMENT_FORWARD_SUBJECT.matcher(card).matches()
+                        || ATTRIBUTE_FORWARD_SUBJECT.matcher(card).matches()))                               trigger = "filtered forward attacks";
             else if (triggerRaw.contains("attack")
                     && OTHER_FORWARD_SUBJECT.matcher(card).matches())                                        trigger = "other forward attacks";
             else if (triggerRaw.contains("attack")
@@ -5166,6 +5185,7 @@ public record CardData(
                 trigger = "chosen by opponent's summon or ability of cost " + cheap.group("cap") + " or less";
             }
             else if (triggerRaw.endsWith("chosen by a forward's ability"))                          trigger = "chosen by forward ability";
+            else if (triggerRaw.endsWith("chosen by your opponent's ability of a forward"))         trigger = "chosen by opponent's forward ability";
             else if (triggerRaw.endsWith("chosen by summons or abilities")
                     || triggerRaw.endsWith("chosen by a summon or an ability"))                     trigger = "chosen by summon or ability";
             else if (triggerRaw.endsWith("chosen by a summon"))                                     trigger = "chosen by summon";
@@ -5766,6 +5786,59 @@ public record CardData(
         "(?i)^If\\s+there\\s+are\\s+(?<count>\\d+)\\s+or\\s+more\\s+cards?\\s+removed\\s+from\\s+the\\s+game,\\s+" +
         "(?<target>.+?)\\s+gains?\\s+(?<effects>.+?)\\.?\\s*$"
     );
+
+    /**
+     * "If [condition], [target] gains [effects]." where the condition is a zone count
+     * ({@link #parseZoneCountCondition}) — 30-052R Ardbert, 24-006C Clive. The condition group is
+     * only a candidate: the sentence is claimed only when that reader accepts it.
+     */
+    private static final Pattern IF_ZONE_COUNT_BOOST = Pattern.compile(
+        "(?i)^If\\s+(?<cond>[^,]+),\\s+(?<target>.+?)\\s+gains?\\s+(?<effects>.+?)\\.?\\s*$"
+    );
+
+    /**
+     * The whole effects clause of {@link #IF_ZONE_COUNT_BOOST} when it is power and keywords alone —
+     * "+4000 power", "+4000 power and Brave". Anything else is a clause {@code icbSelfGrant} would
+     * drop, so such a sentence is left unread rather than granted in part.
+     */
+    private static final Pattern ZONE_COUNT_BOOST_EFFECTS = Pattern.compile(
+        "(?i)^(?:\\+\\d+\\s+power)?(?:(?:,\\s*|\\s*and\\s+|^)(?:Haste|Brave|First\\s+Strike|Back\\s+Attack))*$"
+    );
+
+    /**
+     * "any cards you own are removed from the game", "10 or more cards you own are …", "any Job
+     * Eikon or Job Dominant you own are …". Groups: {@code n} (absent for "any", which is 1),
+     * {@code job} (absent for "cards").
+     */
+    private static final Pattern ZONE_COND_OWN_RFG = Pattern.compile(
+        "(?i)^(?:any|(?<n>\\d+)\\s+or\\s+more)\\s+(?:cards?|Job\\s+(?<job>.+?))\\s+you\\s+own\\s+" +
+        "(?:are|is)\\s+removed\\s+from\\s+the\\s+game$"
+    );
+
+    /** "either player has received 5 points of damage or more" — 30-020R Omega. Group {@code n}. */
+    private static final Pattern ZONE_COND_EITHER_DAMAGE = Pattern.compile(
+        "(?i)^either\\s+player\\s+has\\s+received\\s+(?<n>\\d+)\\s+points?\\s+of\\s+damage\\s+or\\s+more$"
+    );
+
+    /**
+     * The condition of an "If [condition], …" passive when it is a count read off a zone rather
+     * than off the field ({@link ControlCondition#isZoneCountMode}), or {@code null} for any other
+     * condition.
+     */
+    static ControlCondition parseZoneCountCondition(String condition) {
+        String cond = condition.trim();
+        Matcher rfg = ZONE_COND_OWN_RFG.matcher(cond);
+        if (rfg.matches()) {
+            int min = rfg.group("n") != null ? Integer.parseInt(rfg.group("n")) : 1;
+            // "Job Eikon or Job Dominant" is a disjunction; meetsJobFilter reads it bar-separated.
+            String job = rfg.group("job") != null
+                    ? rfg.group("job").trim().replaceAll("(?i)\\s+or\\s+(?:Job\\s+)?", "|") : null;
+            return ControlCondition.forOwnRemovedFromGame(min, job);
+        }
+        Matcher dmg = ZONE_COND_EITHER_DAMAGE.matcher(cond);
+        if (dmg.matches()) return ControlCondition.forEitherPlayerDamage(Integer.parseInt(dmg.group("n")));
+        return null;
+    }
 
     /**
      * "If you have received N points of damage or more, [target] gains [effects]."
@@ -6705,6 +6778,21 @@ public record CardData(
                             powerBonus, EnumSet.noneOf(Trait.class), "", false, false, false, null, minRfp, 0, false));
                 }
                 continue;
+            }
+
+            // "If [zone count], [target] gains [effects]." — 30-052R Ardbert's own removed cards,
+            // 24-006C Clive's removed Eikons and Dominants. Claimed only when the condition is a
+            // zone count and the effects are power and keywords alone.
+            Matcher zoneM = IF_ZONE_COUNT_BOOST.matcher(seg);
+            if (zoneM.matches()) {
+                ControlCondition zoneCond = parseZoneCountCondition(zoneM.group("cond"));
+                String effectsStr = zoneM.group("effects").trim();
+                IfControlBoost grant = zoneCond == null || !ZONE_COUNT_BOOST_EFFECTS.matcher(effectsStr).matches()
+                        ? null : icbSelfGrant(zoneM.group("target").trim(), effectsStr);
+                if (grant != null) {
+                    result.add(grant.withCondition(zoneCond));
+                    continue;
+                }
             }
 
             // "If you have received N points of damage or more, [target] gains [effects]."
@@ -8979,7 +9067,12 @@ public record CardData(
         "\\s*\\.?$"
     );
 
-    /** Matches "If you control N or more [Category X] Y, the cost required to cast/play Name is reduced by N." */
+    /**
+     * Matches "If you control N or more [Category X] Y, the cost required to cast/play Name is reduced
+     * by N." Every printing names the card itself (30-118H Freya, 13-121R Ramza, 24-061L Basch), so
+     * it is a self cost modifier ({@code parseSelfCostModifiers}), not one the card applies to other
+     * casts from the field; this pattern only marks the segment as read.
+     */
     private static final Pattern FIELD_CONDITIONAL_COST_REDUCTION_PATTERN = Pattern.compile(
         "(?i)^If\\s+you\\s+control\\s+\\d+\\s+or\\s+more\\s+" +
         "(?:Category\\s+(?<cat>\\S+)\\s+)?" +
@@ -9153,16 +9246,6 @@ public record CardData(
                         branch.trim(), amount, floorAtOne, ownerOnly, scalingJob);
                 if (fcr != null) result.add(fcr);
             }
-            return result;
-        }
-
-        // Conditional reduction ("If you control N or more X, the cost … is reduced by N")
-        Matcher cm = FIELD_CONDITIONAL_COST_REDUCTION_PATTERN.matcher(seg);
-        if (cm.find()) {
-            int    amount   = Integer.parseInt(cm.group("amount"));
-            String cardName = cm.group("cardname").trim();
-            result.add(new FieldCostReduction(amount, false, false, false, true, true, true, true,
-                    null, null, cardName, null, null, false, null));
             return result;
         }
 
@@ -10135,6 +10218,48 @@ public record CardData(
     private static final Pattern BECOME_FORWARD_IF_CONTROL_N_MONSTERS_PATTERN = Pattern.compile(
         "(?i)^If\\s+you\\s+control\\s+(?<n>\\d+)\\s+or\\s+more\\s+Monsters?,\\s+.+?\\s+also\\s+becomes?\\s+a\\s+Forward\\s+with\\s+(?<power>\\d+)\\s+power"
     );
+
+    /**
+     * "If [condition], [CardName] also becomes a Forward with P power." with any other condition —
+     * 14-017H Mom Bomb's "3 or more Fire Backups", 29-003R Chimera's "5 or more Backups", 30-004R
+     * Scorpion Sentinel's "don't control a Forward other than …", 30-020R Omega's damage and 30-094R
+     * Midgardsormr's removed cards. Must follow
+     * {@link #BECOME_FORWARD_IF_CONTROL_N_MONSTERS_PATTERN}, which reads the Monster count its own
+     * way. Groups: {@code cond}, {@code name}, {@code power}.
+     */
+    private static final Pattern BECOME_FORWARD_IF_CONDITION_PATTERN = Pattern.compile(
+        "(?i)^If\\s+(?<cond>[^,]+),\\s+(?<name>.+?)\\s+also\\s+becomes?\\s+a\\s+Forward\\s+with\\s+(?<power>\\d+)\\s+power"
+    );
+
+    /** {@link #promotionCondition}'s answers, by condition and name: it is asked on every board read. */
+    private static final Map<String, Optional<IfControlBoost>> PROMOTION_CONDITIONS = new ConcurrentHashMap<>();
+
+    /**
+     * The condition of an "If [condition], [name] also becomes a Forward" promotion as an
+     * {@link IfControlBoost} whose conditions are the condition's — its gain is never applied — or
+     * {@code null} when no reader here covers it.
+     *
+     * <p>A zone count is read by {@link #parseZoneCountCondition}. Every other condition is one an
+     * "If [condition], [target] gains …" passive already prints, so it is put to that reader as a
+     * gain and only the conditions it finds are used: one reader for the condition, not a second
+     * copy of it here.
+     */
+    static IfControlBoost promotionCondition(String condition, String name) {
+        String cond = condition.trim();
+        return PROMOTION_CONDITIONS.computeIfAbsent(cond + '\u0000' + name,
+                k -> Optional.ofNullable(readPromotionCondition(cond, name))).orElse(null);
+    }
+
+    private static IfControlBoost readPromotionCondition(String cond, String name) {
+        ControlCondition zone = parseZoneCountCondition(cond);
+        if (zone != null)
+            return new IfControlBoost(List.of(zone), "", name, null, 0, EnumSet.noneOf(Trait.class),
+                    "", false, false, false, null, 0, 0, false, 0);
+        List<IfControlBoost> read = parseIfControlBoosts("If " + cond + ", " + name + " gains +1000 power.", "Monster");
+        // A boost holding no gate at all was not read as conditional, and promoting the Monster on
+        // it would make it a Forward the card does not always allow.
+        return read.size() == 1 && read.get(0).hasCondition() ? read.get(0) : null;
+    }
 
     /**
      * Matches "[CardName] also becomes a Forward with [X] power." with no leading condition.
@@ -11355,15 +11480,29 @@ public record CardData(
      * @param grantedClauses         the quoted abilities it hands that Forward, verbatim and in
      *                               printed order — 26-056C Gorger's block restriction and its
      *                               "When Gorger deals damage to your opponent, …"
+     * @param condition              non-null = active only while this boost's conditions hold — the
+     *                               "If [condition], …" printings beyond the Monster count (14-017H
+     *                               Mom Bomb's Fire Backups, 30-094R Midgardsormr's removed cards);
+     *                               read by {@code MainWindow.icbConditionsMetFor}, its gain ignored
      */
     public record BecomeForwardAbility(int power, int damageThreshold, int minControlledMonsters,
-            Set<Trait> traits, List<String> grantedClauses) {
+            Set<Trait> traits, List<String> grantedClauses, IfControlBoost condition) {
         BecomeForwardAbility(int power, int damageThreshold, int minControlledMonsters) {
             this(power, damageThreshold, minControlledMonsters, Set.of(), List.of());
         }
 
+        BecomeForwardAbility(int power, int damageThreshold, int minControlledMonsters,
+                Set<Trait> traits, List<String> grantedClauses) {
+            this(power, damageThreshold, minControlledMonsters, traits, grantedClauses, null);
+        }
+
         /** Whether the sentence hands its Forward anything beyond the body. */
         public boolean hasRider() { return !traits.isEmpty() || !grantedClauses.isEmpty(); }
+
+        BecomeForwardAbility withCondition(IfControlBoost gate) {
+            return new BecomeForwardAbility(power, damageThreshold, minControlledMonsters, traits,
+                    grantedClauses, gate);
+        }
     }
 
     /**
@@ -11410,10 +11549,12 @@ public record CardData(
 
     /**
      * Returns the {@link BecomeForwardAbility} for this card, or {@code null} if it has none.
-     * Recognises three forms:
+     * Recognises four forms:
      * <ul>
      *   <li>"If you control N or more Monsters, [name] also becomes a Forward with P power"
      *       → {@code minControlledMonsters=N}</li>
+     *   <li>"If [any other condition], [name] also becomes a Forward with P power" → {@code condition}
+     *       ({@link #promotionCondition})</li>
      *   <li>"During your turn, [name] also becomes a Forward with N power" → {@code damageThreshold=0}</li>
      *   <li>"Damage N -- [name] also becomes a Forward with M power" → {@code damageThreshold=N}</li>
      * </ul>
@@ -11423,6 +11564,15 @@ public record CardData(
             Matcher mc = BECOME_FORWARD_IF_CONTROL_N_MONSTERS_PATTERN.matcher(seg);
             if (mc.find()) return withRider(Integer.parseInt(mc.group("power")), 0,
                     Integer.parseInt(mc.group("n")), seg.substring(mc.end()));
+
+            // Any other condition: promoted only when the condition is read, never without it.
+            Matcher ci = BECOME_FORWARD_IF_CONDITION_PATTERN.matcher(seg);
+            if (ci.find()) {
+                IfControlBoost gate = promotionCondition(ci.group("cond"), ci.group("name").trim());
+                if (gate != null) return withRider(Integer.parseInt(ci.group("power")), 0, 0,
+                        seg.substring(ci.end())).withCondition(gate);
+                continue;
+            }
 
             Matcher m = BECOME_FORWARD_DURING_TURN_PATTERN.matcher(seg);
             if (m.find()) return withRider(Integer.parseInt(m.group("power")), 0, 0, seg.substring(m.end()));

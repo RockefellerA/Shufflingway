@@ -11833,6 +11833,48 @@ public class MainWindow {
 		return effectMayPlay(card, isP1, fromHand);
 	}
 
+	/**
+	 * {@link #effectMayPlayOntoField} for a card out of a deck that one effect plays together with
+	 * {@code alongside}, the cards already picked to enter with it. Besides entering on its own, it
+	 * may not clash with any of them: rule 7.7.3 prohibits "the simultaneous deployment of more
+	 * Characters of the same name or Element than the limit allows", so two copies of a name, or two
+	 * Light or Dark Characters, cannot be picked together. Each Backup among them needs a free slot of
+	 * its own (rule 7.7.4).
+	 */
+	boolean effectMayPlayAlongside(CardData card, List<CardData> alongside, boolean isP1) {
+		if (!effectMayPlayOntoField(card, isP1, false)) return false;
+		if (!card.isForward() && !card.isBackup() && !card.isMonster()) return true;
+		int backups = card.isBackup() ? 1 : 0;
+		for (CardData other : alongside) {
+			if (!card.multicard() && !other.multicard() && uniquenessClash(card, other)
+					&& !isMultiNameExceptionActive(card.name(), isP1)) return false;
+			if (lightDarkPairClash(card, other, isP1)) return false;
+			if (other.isBackup()) backups++;
+		}
+		if (backups <= 1) return true;
+		int free = 0;
+		for (CardData b : isP1 ? p1BackupCards : p2BackupCards) if (b == null) free++;
+		return backups <= free;
+	}
+
+	/**
+	 * Whether {@code card} and {@code other} entering {@code isP1}'s field together would break the
+	 * Light/Dark rule: the pairwise form of {@link #isLightDarkConflict}, with the same exceptions.
+	 */
+	private boolean lightDarkPairClash(CardData card, CardData other, boolean isP1) {
+		if (!card.isLightOrDark() || !other.isLightOrDark()) return false;
+		for (String elem : card.elements()) {
+			if (!"Light".equalsIgnoreCase(elem) && !"Dark".equalsIgnoreCase(elem)) continue;
+			String crossElem = "Dark".equalsIgnoreCase(elem) ? "Light" : "Dark";
+			for (String e : other.elements()) {
+				if (crossElem.equalsIgnoreCase(e)) return true;
+				if (elem.equalsIgnoreCase(e) && !(isP1 ? isLightDarkExceptionActive(elem, card)
+						: isP2LightDarkExceptionActive(elem, card))) return true;
+			}
+		}
+		return false;
+	}
+
 	/** Returns true if any on-field card grants {@code backup} any-element CP. */
 	boolean isGrantedAnyElementCp(CardData backup) {
 		for (CardData b : p1BackupCards) {
@@ -17614,6 +17656,7 @@ public class MainWindow {
 		// Diverted for the same reason: it reads no field pool, and the walk below would pass it.
 		if (cond.isDamageZoneMode())
 			return damageZoneHoldsDistinctNames(cond.damageZoneCardNames(), isP1);
+		if (cond.isZoneCountMode()) return zoneCountMet(cond.zoneCount(), isP1);
 		// "Neither player controls X" is one condition over the combined board, not two conditions
 		// over two boards, so the pools are merged rather than the sides being checked separately.
 		if (cond.bothFields()) {
@@ -17644,6 +17687,24 @@ public class MainWindow {
 		return assignDistinctCards(names, 0, zone, new boolean[zone.size()]);
 	}
 
+	/**
+	 * Whether a {@link ControlCondition.ZoneCount} holds for {@code isP1}: the cards {@code isP1}
+	 * owns removed from the game (the Warp zone included), or the damage of whichever player has
+	 * received more, reaching its minimum.
+	 */
+	boolean zoneCountMet(ControlCondition.ZoneCount count, boolean isP1) {
+		return switch (count.zone()) {
+			case OWN_REMOVED_FROM_GAME -> {
+				int owned = 0;
+				for (CardData c : isP1 ? gameState.getP1RemovedFromGame() : gameState.getP2RemovedFromGame())
+					if (CardFilters.meetsJobFilter(c, count.job())) owned++;
+				yield owned >= count.min();
+			}
+			case EITHER_PLAYER_DAMAGE -> Math.max(gameState.getP1DamageZone().size(),
+					gameState.getP2DamageZone().size()) >= count.min();
+		};
+	}
+
 	private static boolean assignDistinctCards(List<String> names, int next, List<CardData> zone, boolean[] used) {
 		if (next == names.size()) return true;
 		for (int i = 0; i < zone.size(); i++) {
@@ -17667,8 +17728,10 @@ public class MainWindow {
 		if (cond.isNamedMode()) {
 			String type = cond.cardType();
 			boolean anyType = type == null;
+			// With no type the Monsters and Backups are searched anyway, each by its own row.
+			List<CardData> forwards = !anyType && type.equalsIgnoreCase("Forward") ? forwardsCounted(fwds, bkps, mons) : fwds;
 			for (String name : cond.requiredCardNames()) {
-				boolean found = (anyType || type.equalsIgnoreCase("Forward")) && fwds.stream().anyMatch(c -> c.name().equalsIgnoreCase(name))
+				boolean found = (anyType || type.equalsIgnoreCase("Forward")) && forwards.stream().anyMatch(c -> c.name().equalsIgnoreCase(name))
 						|| (anyType || type.equalsIgnoreCase("Monster")) && mons.stream().anyMatch(c -> c.name().equalsIgnoreCase(name));
 				if (!found && (anyType || type.equalsIgnoreCase("Backup")))
 					for (CardData bkp : bkps) if (bkp != null && bkp.name().equalsIgnoreCase(name)) { found = true; break; }
@@ -17683,7 +17746,8 @@ public class MainWindow {
 		if (cond.allHave()) {
 			String ahType = cond.cardType() != null ? cond.cardType().toLowerCase() : null;
 			List<CardData> ahPool = new ArrayList<>();
-			if (ahType == null || ahType.equals("forward") || ahType.equals("character")) ahPool.addAll(fwds);
+			if ("forward".equals(ahType)) ahPool.addAll(forwardsCounted(fwds, bkps, mons));
+			if (ahType == null || ahType.equals("character")) ahPool.addAll(fwds);
 			if (ahType == null || ahType.equals("monster")  || ahType.equals("character")) ahPool.addAll(mons);
 			if (ahType == null || ahType.equals("backup")   || ahType.equals("character"))
 				for (CardData bkp : bkps) if (bkp != null) ahPool.add(bkp);
@@ -17698,9 +17762,15 @@ public class MainWindow {
 		// Count mode: collect field cards matching the type filter — plus the types any "and/or"
 		// alternative asks for, since those may name a different type ("Forwards and/or Backups").
 		List<CardData> pool = new ArrayList<>();
-		if (countPoolIncludes(cond, "forward")) pool.addAll(fwds);
-		if (countPoolIncludes(cond, "monster")) pool.addAll(mons);
-		if (countPoolIncludes(cond, "backup")) {
+		boolean monsters = countPoolIncludes(cond, "monster"), backups = countPoolIncludes(cond, "backup");
+		if (countPoolIncludes(cond, "forward")) {
+			pool.addAll(fwds);
+			// A Monster or Backup acting as a Forward is one: counted here when its own row is not.
+			if (!monsters) for (CardData mon : mons) if (actsAsForwardOnItsSide(mon)) pool.add(mon);
+			if (!backups) for (CardData bkp : bkps) if (bkp != null && actsAsForwardOnItsSide(bkp)) pool.add(bkp);
+		}
+		if (monsters) pool.addAll(mons);
+		if (backups) {
 			for (CardData bkp : bkps) if (bkp != null) pool.add(bkp);
 		}
 
@@ -17738,12 +17808,32 @@ public class MainWindow {
 	}
 
 	/**
+	 * The Forwards in a control pool: {@code fwds}, then every Monster and Backup in {@code mons} and
+	 * {@code bkps} acting as a Forward. 30-004R Scorpion Sentinel's "a Forward other than Scorpion
+	 * Sentinel" sees a promoted Soulcage as surely as a printed Forward.
+	 */
+	private List<CardData> forwardsCounted(List<CardData> fwds, CardData[] bkps, List<CardData> mons) {
+		List<CardData> out = new ArrayList<>(fwds);
+		for (CardData mon : mons) if (actsAsForwardOnItsSide(mon)) out.add(mon);
+		for (CardData bkp : bkps) if (bkp != null && actsAsForwardOnItsSide(bkp)) out.add(bkp);
+		return out;
+	}
+
+	/** {@link #actsAsForward(CardData, boolean)} on whichever side {@code c} is; a pool mixes both. */
+	private boolean actsAsForwardOnItsSide(CardData c) {
+		Boolean side = fieldSideOf(c);
+		return side != null && actsAsForward(c, side);
+	}
+
+	/**
 	 * True when a single card satisfies {@code cond}'s count-mode filters — including its card-type
 	 * filter, which the pool alone no longer guarantees once alternatives widen it.
 	 */
 	private boolean matchesCountFilter(ControlCondition cond, CardData card) {
 		String zone = card.isForward() ? "forward" : card.isBackup() ? "backup" : card.isMonster() ? "monster" : null;
-		if (zone == null || !typeAdmits(cond.cardType(), zone)) return false;
+		if (zone == null) return false;
+		if (!typeAdmits(cond.cardType(), zone)
+				&& !(typeAdmits(cond.cardType(), "forward") && actsAsForwardOnItsSide(card))) return false;
 		if (!cond.orCardNames().isEmpty()
 				&& cond.orCardNames().stream().anyMatch(n -> n.equalsIgnoreCase(card.name()))) return true;
 		if (cond.element()        != null && !effectiveContainsElement(card, cond.element()))        return false;
@@ -18267,6 +18357,8 @@ public class MainWindow {
 				if (!isNamedCardInState(cond.stateCardName(), cond.namedState(), isP1)) return false;
 			} else if (cond.isDamageZoneMode()) {
 				if (!damageZoneHoldsDistinctNames(cond.damageZoneCardNames(), isP1)) return false;
+			} else if (cond.isZoneCountMode()) {
+				if (!zoneCountMet(cond.zoneCount(), isP1)) return false;
 			} else if (departed != null && !cond.opponentControls() && !cond.bothFields()) {
 				String except = icb.exceptCardName();
 				List<CardData> fwds = new ArrayList<>(isP1 ? p1ForwardCards : p2ForwardCards);
@@ -19400,15 +19492,35 @@ public class MainWindow {
 		CardData.BecomeForwardAbility bfa = card.becomeForwardAbility();
 		if (bfa == null || !bfa.hasRider() || lostAbilitiesCards.contains(card)) return null;
 		Boolean side = fieldSideOf(card);
-		if (side == null || !printedPromotionHolds(side, bfa)) return null;
+		if (side == null || !printedPromotionHolds(side, card, bfa)) return null;
 		for (String clause : bfa.grantedClauses())
 			if (CardData.parseAutoAbilities(clause).isEmpty()
 					&& CardData.parseFieldCannotBeBlockedByCost(clause, card.name()) == null) return null;
 		return bfa;
 	}
 
-	/** Whether a printed promotion's condition holds for a card on {@code isP1}'s field. */
-	private boolean printedPromotionHolds(boolean isP1, CardData.BecomeForwardAbility bfa) {
+	/** The cards whose printed promotion {@link #printedPromotionHolds} is reading, by identity. */
+	private final Set<CardData> promotionsBeingRead = Collections.newSetFromMap(new IdentityHashMap<>());
+
+	/**
+	 * Whether {@code card}'s printed promotion's condition holds on {@code isP1}'s field. The one
+	 * reading of it: every place that asks whether a Monster or Backup is acting as a Forward by its
+	 * own text comes here.
+	 */
+	boolean printedPromotionHolds(boolean isP1, CardData card, CardData.BecomeForwardAbility bfa) {
+		// "If you control 3 or more Fire Backups, …", "If any cards you own are removed from the
+		// game, …": read as an IfControlBoost's conditions are, with card as the printer so that
+		// "other than [its own name]" leaves out the card alone.
+		if (bfa.condition() != null) {
+			// A count of Forwards asks each Monster whether it is one, so two promotions counting
+			// Forwards would ask each other forever. One asked again inside its own reading holds not.
+			if (!promotionsBeingRead.add(card)) return false;
+			try {
+				return icbConditionsMetFor(bfa.condition(), isP1, card);
+			} finally {
+				promotionsBeingRead.remove(card);
+			}
+		}
 		if (bfa.minControlledMonsters() > 0)
 			return (isP1 ? p1MonsterCards : p2MonsterCards).size() >= bfa.minControlledMonsters();
 		if (bfa.damageThreshold() > 0)
@@ -21101,10 +21213,7 @@ public class MainWindow {
 		boolean selected  = isSelectedAttacker(ForwardTarget.CardZone.MONSTER, idx) || p1BlockerMonsterIdx == idx;
 		Color   glow      = combatGlowFor(card, true);
 		int damage        = p1MonsterDamage.get(idx);
-		boolean bfaActive = bfa != null && (
-				bfa.minControlledMonsters() > 0 ? p1MonsterCards.size() >= bfa.minControlledMonsters() :
-				bfa.damageThreshold()       > 0 ? gameState.getP1DamageZone().size() >= bfa.damageThreshold() :
-				gameState.getCurrentPlayer() == GameState.Player.P1);
+		boolean bfaActive = bfa != null && printedPromotionHolds(true, card, bfa);
 		boolean actingForward = bfaActive || tempFwdPower != null;
 		int fwdPow = p1MonsterForwardPower(idx);
 		List<GameState.CounterPile> counters = gameState.getCounterPiles(card);
@@ -21200,10 +21309,7 @@ public class MainWindow {
 		CardData.BecomeForwardAbility bfa = card.becomeForwardAbility();
 		Integer tempFwdPower = p2MonsterTempForwardPower.get(card);
 		int damage        = p2MonsterDamage.get(idx);
-		boolean bfaActive = bfa != null && (
-				bfa.minControlledMonsters() > 0 ? p2MonsterCards.size() >= bfa.minControlledMonsters() :
-				bfa.damageThreshold()       > 0 ? gameState.getP2DamageZone().size() >= bfa.damageThreshold() :
-				gameState.getCurrentPlayer() == GameState.Player.P2);
+		boolean bfaActive = bfa != null && printedPromotionHolds(false, card, bfa);
 		boolean actingForward = bfaActive || tempFwdPower != null;
 		int fwdPow = p2MonsterForwardPower(idx);
 		List<GameState.CounterPile> counters = gameState.getCounterPiles(card);
@@ -23479,10 +23585,7 @@ public class MainWindow {
 		CardData card = p1MonsterCards.get(idx);
 		if (p1MonsterTempForwardPower.containsKey(card)) return true;
 		CardData.BecomeForwardAbility bfa = card.becomeForwardAbility();
-		if (bfa == null) return false;
-		if (bfa.minControlledMonsters() > 0) return p1MonsterCards.size() >= bfa.minControlledMonsters();
-		if (bfa.damageThreshold()       > 0) return gameState.getP1DamageZone().size() >= bfa.damageThreshold();
-		return gameState.getCurrentPlayer() == GameState.Player.P1;
+		return bfa != null && printedPromotionHolds(true, card, bfa);
 	}
 
 	/** Returns true when the P2 monster at {@code idx} currently has the Forward type. */
@@ -23491,10 +23594,7 @@ public class MainWindow {
 		CardData card = p2MonsterCards.get(idx);
 		if (p2MonsterTempForwardPower.containsKey(card)) return true;
 		CardData.BecomeForwardAbility bfa = card.becomeForwardAbility();
-		if (bfa == null) return false;
-		if (bfa.minControlledMonsters() > 0) return p2MonsterCards.size() >= bfa.minControlledMonsters();
-		if (bfa.damageThreshold()       > 0) return gameState.getP2DamageZone().size() >= bfa.damageThreshold();
-		return gameState.getCurrentPlayer() == GameState.Player.P2;
+		return bfa != null && printedPromotionHolds(false, card, bfa);
 	}
 
 	/** Returns true when the P1 monster at {@code idx} can attack as a Forward this turn. */
@@ -23508,8 +23608,7 @@ public class MainWindow {
 		if (card.cannotAttackOrBlock() || isFieldAbilityCannotAttackOrBlock(card, true)) return false;
 		if (!p1MonsterTempForwardPower.containsKey(card)) {
 			CardData.BecomeForwardAbility bfa = card.becomeForwardAbility();
-			if (bfa == null) return false;
-			if (bfa.damageThreshold() > 0 && gameState.getP1DamageZone().size() < bfa.damageThreshold()) return false;
+			if (bfa == null || !printedPromotionHolds(true, card, bfa)) return false;
 		}
 		return effectiveMonsterHasTrait(true, idx, CardData.Trait.HASTE)
 				|| p1MonsterPlayedOnTurn.get(idx) != gameState.getTurnNumber();
@@ -23874,9 +23973,7 @@ public class MainWindow {
 		if (c == null) return false;
 		if (p1BackupTempForwardPower.containsKey(c)) return true;
 		CardData.BecomeForwardAbility bfa = c.becomeForwardAbility();
-		if (bfa == null) return false;
-		if (bfa.damageThreshold() > 0) return gameState.getP1DamageZone().size() >= bfa.damageThreshold();
-		return gameState.getCurrentPlayer() == GameState.Player.P1;
+		return bfa != null && printedPromotionHolds(true, c, bfa);
 	}
 
 	boolean isP2BackupTemporarilyForward(int idx) {
@@ -23885,9 +23982,7 @@ public class MainWindow {
 		if (c == null) return false;
 		if (p2BackupTempForwardPower.containsKey(c)) return true;
 		CardData.BecomeForwardAbility bfa = c.becomeForwardAbility();
-		if (bfa == null) return false;
-		if (bfa.damageThreshold() > 0) return gameState.getP2DamageZone().size() >= bfa.damageThreshold();
-		return gameState.getCurrentPlayer() == GameState.Player.P2;
+		return bfa != null && printedPromotionHolds(false, c, bfa);
 	}
 
 	/** True when the backup at idx has {@code trait} innately or granted while acting as a Forward. */
@@ -25453,7 +25548,8 @@ public class MainWindow {
 					isP1 -> animateCardDraw(isP1, 1),
 					this::animateMillOneCard,
 					this::decide,
-					this::addToBreakZoneFromDeck));
+					this::addToBreakZoneFromDeck,
+					this::effectMayPlayAlongside));
 		return lookDialogsInstance;
 	}
 

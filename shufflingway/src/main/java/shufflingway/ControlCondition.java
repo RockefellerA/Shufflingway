@@ -26,6 +26,10 @@ import java.util.stream.Collectors;
  *   <li><b>Damage-zone mode</b> ({@link #isDamageZoneMode()}): every name in
  *       {@link #damageZoneCardNames} is matched by a different card in the controlling player's
  *       Damage Zone ({@link #forDamageZoneCardNames}).</li>
+ *   <li><b>Zone-count mode</b> ({@link #isZoneCountMode()}): a count read off a zone rather than
+ *       the field reaches {@link ZoneCount#min} — the cards the controlling player owns removed from
+ *       the game ({@link #forOwnRemovedFromGame}), or either player's damage
+ *       ({@link #forEitherPlayerDamage}).</li>
  * </ul>
  */
 public record ControlCondition(
@@ -50,10 +54,27 @@ public record ControlCondition(
         int          maxCost,           // 0 = no cost ceiling; > 0 = card cost must be <= this
         NamedCardState namedState,      // which state stateCardName must be in; DULL when unset
         List<ControlCondition> andConditions, // whole-condition AND: every one must hold, each on its own card
-        List<String> damageZoneCardNames // damage-zone mode: each name on a different card in the Damage Zone
+        List<String> damageZoneCardNames, // damage-zone mode: each name on a different card in the Damage Zone
+        ZoneCount    zoneCount          // zone-count mode: non-null = a count read off a zone, not the field
 ) {
     /** The state a named card has to be in for a named-state condition to hold. */
     public enum NamedCardState { DULL, ACTIVE, ATTACKING }
+
+    /** What a {@link ZoneCount} counts. */
+    public enum Zone {
+        /** The cards the controlling player owns that are removed from the game, Warp zone included. */
+        OWN_REMOVED_FROM_GAME,
+        /** The points of damage received by whichever player has received more. */
+        EITHER_PLAYER_DAMAGE
+    }
+
+    /**
+     * A condition met when the count of {@code zone} is at least {@code min}.
+     *
+     * @param job a bar-separated Job filter the counted cards must meet ("Eikon|Dominant"), or
+     *            {@code null}; read only for a zone of cards
+     */
+    public record ZoneCount(Zone zone, int min, String job) {}
 
     public ControlCondition {
         requiredCardNames   = List.copyOf(requiredCardNames);
@@ -105,6 +126,43 @@ public record ControlCondition(
         return new ControlCondition(List.of(), 0, false, null, null, null, null, 0,
                 List.of(), false, null, null, false, false, false, 0, List.of(), false, 0, null,
                 List.of(), names);
+    }
+
+    /**
+     * "If any cards you own are removed from the game" (30-094R Midgardsormr), "If 10 or more cards
+     * you own are …" (30-052R Ardbert), "If any Job Eikon or Job Dominant you own are …" (24-006C
+     * Clive). Counts the controlling player's own removed cards, Warp zone included; the opponent
+     * filling theirs does not count.
+     *
+     * @param jobFilter bar-separated Jobs a counted card must have one of, or {@code null} for any card
+     */
+    public static ControlCondition forOwnRemovedFromGame(int min, String jobFilter) {
+        return forZoneCount(new ZoneCount(Zone.OWN_REMOVED_FROM_GAME, min, jobFilter));
+    }
+
+    /** "If either player has received N points of damage or more" — 30-020R Omega. */
+    public static ControlCondition forEitherPlayerDamage(int min) {
+        return forZoneCount(new ZoneCount(Zone.EITHER_PLAYER_DAMAGE, min, null));
+    }
+
+    private static ControlCondition forZoneCount(ZoneCount zoneCount) {
+        return new ControlCondition(List.of(), 0, false, null, null, null, null, 0,
+                List.of(), false, null, null, false, false, false, 0, List.of(), false, 0, null,
+                List.of(), List.of(), zoneCount);
+    }
+
+    /** Compatibility constructor preserving the prior 22-arg signature; defaults {@code zoneCount} to {@code null}. */
+    public ControlCondition(List<String> requiredCardNames, int minCount, boolean exactCount,
+            String cardType, String element, String job, String category, int minPower,
+            List<String> orCardNames, boolean anyOf, String excludeElement, String stateCardName,
+            boolean requiresCrystal, boolean allHave, boolean opponentControls, int minCost,
+            List<ControlCondition> orAlternatives, boolean bothFields, int maxCost,
+            NamedCardState namedState, List<ControlCondition> andConditions,
+            List<String> damageZoneCardNames) {
+        this(requiredCardNames, minCount, exactCount, cardType, element, job, category, minPower,
+                orCardNames, anyOf, excludeElement, stateCardName, requiresCrystal, allHave,
+                opponentControls, minCost, orAlternatives, bothFields, maxCost, namedState,
+                andConditions, damageZoneCardNames, null);
     }
 
     /** Compatibility constructor preserving the prior 21-arg signature; defaults {@code damageZoneCardNames} to empty. */
@@ -276,6 +334,9 @@ public record ControlCondition(
     /** Returns {@code true} when this condition reads the Damage Zone rather than the field. */
     public boolean isDamageZoneMode() { return !damageZoneCardNames.isEmpty(); }
 
+    /** Returns {@code true} when this condition is a count read off a zone ({@link #zoneCount}). */
+    public boolean isZoneCountMode() { return zoneCount != null; }
+
     /**
      * Whether this condition, or any part it is built from, asks about a card's power — "a Forward
      * of power 9000 or more". Power moves with the boosts such a condition can switch on, so a
@@ -292,6 +353,12 @@ public record ControlCondition(
     @Override
     public String toString() {
         if (isDamageZoneMode()) return "damageZone(" + String.join(" & ", damageZoneCardNames) + ")";
+        if (isZoneCountMode())
+            return switch (zoneCount.zone()) {
+                case OWN_REMOVED_FROM_GAME -> "ownRfg>=" + zoneCount.min()
+                        + (zoneCount.job() != null ? " job=" + zoneCount.job() : "");
+                case EITHER_PLAYER_DAMAGE  -> "eitherDmg>=" + zoneCount.min();
+            };
         if (!andConditions.isEmpty())
             return andConditions.stream().map(ControlCondition::toString)
                     .collect(Collectors.joining(" & "));

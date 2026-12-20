@@ -1442,6 +1442,17 @@ final class ActionResolverPatterns {
     static final Pattern FOLLOWUP_ACTIVATE = Pattern.compile(
         "(?i)Activate\\s+(?:it|them)\\.?"
     );
+    /**
+     * "Activate it/them and [Name]." — the chosen card(s) and the ability's own card (30-046C
+     * Firion). Shaped as {@link #FOLLOWUP_BREAK_AND_NAMED_CARD} is: the name starts with a capital
+     * and is not a verb, so "Activate it and it gains +2000 power" stays with the plain arm.
+     * Group {@code name}.
+     */
+    static final Pattern FOLLOWUP_ACTIVATE_AND_NAMED_CARD = Pattern.compile(
+        "(?i)^activate\\s+(?:it|them)\\s+and\\s+" +
+        "(?<name>(?-i:[A-Z])(?!(?i:it|they|negate|gain|draw|deal|dull|freeze|return|remove|put|play|choose|select|discard)\\b)[^.!]*?)" +
+        "[.!]?$"
+    );
     /** Matches "Dull it or activate it." / "Dull them or activate them." — toggle dull/active. */
     static final Pattern FOLLOWUP_DULL_OR_ACTIVATE = Pattern.compile(
         "(?i)Dulls?\\s+(?:it|them)\\s+or\\s+activates?\\s+(?:it|them)[.!]?"
@@ -2863,11 +2874,14 @@ final class ActionResolverPatterns {
      * gets. Requiring them dropped this pattern's description back to the bare removal it replaces.
      *
      * <p>Groups: {@code count} (absent means 1), {@code reduction} and {@code floor} — the latter
-     * present for Mog's "(it cannot become 0)".
+     * present for Mog's "(it cannot become 0)" — and {@code cat}, 30-031C Mog (XIII-2)'s "If it is
+     * a Category XIII card, you can cast it …": the card is removed whatever it is, and castable
+     * only if it is of the Category.
      */
     static final Pattern REMOVE_TOP_OF_DECK_RFG_CASTABLE_THIS_TURN = Pattern.compile(
         "(?i)^\\s*Remove\\s+the\\s+top\\s+(?:(?<count>\\d+)\\s+cards?|card)\\s+of\\s+your\\s+deck\\s+" +
         "from\\s+(?:the\\s+)?game[.!]\\s+" +
+        "(?:If\\s+it\\s+is\\s+an?\\s+Category\\s+(?<cat>\\S+)\\s+card,\\s+)?" +
         "You\\s+can\\s+cast\\s+(?:it|them)\\s+" +
         "(?:at\\s+any\\s+time\\s+you\\s+could\\s+normally\\s+cast\\s+(?:it|them)\\s+)?this\\s+turn[.!]?" +
         "(?:\\s+The\\s+cost\\s+required\\s+to\\s+cast\\s+(?:it|them)\\s+is\\s+reduced\\s+by\\s+" +
@@ -10185,6 +10199,19 @@ final class ActionResolverPatterns {
         "(?:\\s*\\([^)]*\\))?\\s*$"
     );
     /**
+     * "Look at the top N cards of your deck. Put 1 card among them into the Break Zone and return
+     * the other cards to the bottom of your deck in any order. If the card put into the Break Zone
+     * is a Job X, &lt;effect&gt;." — 30-074C Garland. Anchored end to end; the rider is optional.
+     * Groups: {@code count}, {@code job}, {@code eff}.
+     */
+    static final Pattern LOOK_TOP_DECK_ONE_TO_BREAK_REST_BOTTOM = Pattern.compile(
+        "(?i)^Look\\s+at\\s+the\\s+top\\s+(?<count>\\d+)\\s+cards?\\s+of\\s+your\\s+deck[.!]\\s*" +
+        "Put\\s+1\\s+card\\s+among\\s+them\\s+into\\s+the\\s+Break\\s+Zone\\s+and\\s+" +
+        "return\\s+the\\s+other\\s+cards?\\s+to\\s+the\\s+bottom\\s+of\\s+your\\s+deck\\s+in\\s+any\\s+order[.!]?" +
+        "(?:\\s*If\\s+the\\s+card\\s+put\\s+into\\s+the\\s+Break\\s+Zone\\s+is\\s+an?\\s+Job\\s+(?<job>[^,]+?)\\s*,\\s*" +
+        "(?<eff>[^.]+?)[.!]?)?\\s*$"
+    );
+    /**
      * Matches "Look at the top N cards of your deck. Add 1 card among them to your hand,
      * put 1 card into the Break Zone and return the other cards to the bottom of your deck
      * in any order."
@@ -10410,11 +10437,15 @@ final class ActionResolverPatterns {
      * It lands in {@code selectFrom} rather than {@code select} because Java forbids two groups of
      * one name; {@code ActionResolverChoose.selectActionsPrintedCount} is what reads whichever of
      * the two the text filled, so no caller has to know which spelling it got.
+     *
+     * <p>{@code notYet} is "… following actions that you have not selected this turn" (30-032L
+     * Roca): the menu offers only the options this card has not yet taken this turn.
      */
     static final Pattern SELECT_FOLLOWING_ACTIONS = Pattern.compile(
         "(?i)^(?:if\\s+[^,]+,\\s+)?(?<opp>your\\s+opponent\\s+)?selects?\\s+(?<upTo>up\\s+to\\s+)?"
         + "(?:(?:(?<select>\\d+)\\s+of\\s+the|the\\s+same\\s+number\\s+of\\s+the)\\s+"
         + "(?<total>\\d+)\\s+following\\s+actions?"
+        + "(?<notYet>\\s+that\\s+you\\s+have\\s+not\\s+selected\\s+this\\s+turn)?"
         + "|(?<selectFrom>\\d+)\\s+from\\s+the\\s+following)"
         + "(?:\\s+as\\s+(?<countSrc>[^.!]+))?[.!]?\\s*(?<actions>.+)$",
         Pattern.DOTALL
@@ -13383,6 +13414,17 @@ final class ActionResolverPatterns {
         "(?<effect>.+)$"
     );
     /** Matches "if each player has no cards in their hand(s), [effect]." — both hands must be empty. */
+    /**
+     * Matches "if you have no cards in your hand, [effect]" — 30-018C Blue Mage.
+     * <ul>
+     *   <li>Group {@code effect} — what it guards, which has to parse whole</li>
+     * </ul>
+     */
+    static final Pattern IF_SELF_EMPTY_HAND_GATE = Pattern.compile(
+        "(?i)^if\\s+you\\s+have\\s+no\\s+cards\\s+in\\s+your\\s+hand,\\s*(?<effect>\\S.*?)\\s*$",
+        Pattern.DOTALL
+    );
+
     static final Pattern IF_EACH_PLAYER_EMPTY_HAND_GATE = Pattern.compile(
         "(?i)^[Ii]f\\s+each\\s+player\\s+has\\s+no\\s+cards?\\s+in\\s+" +
         "(?:their|his/her|his\\s+or\\s+her)\\s+hands?,\\s*(?<effect>.+)$",
@@ -13528,6 +13570,18 @@ final class ActionResolverPatterns {
      * also gain 《C》." Anchored end to end; the one-sided sibling of
      * {@link #DISCARD_CONDITIONAL_CATEGORY_BRANCHES}. Groups: {@code head}, {@code cat}, {@code eff}.
      */
+    /**
+     * "&lt;effect&gt;. If the discarded card is a Category X card, &lt;effect&gt;." where the card was
+     * discarded before this text — 30-008C Zidane's "When you do so" payoff, "draw 1 card. If the
+     * discarded card is a Category IX card, until the end of the turn, Zidane also gains +3000 power
+     * and Haste." The head is one sentence; anchored end to end. Groups: {@code head}, {@code cat},
+     * {@code eff}.
+     */
+    static final Pattern EFFECT_THEN_IF_DISCARDED_CATEGORY = Pattern.compile(
+        "(?is)^(?<head>[^.]+[.!])\\s+" +
+        "If\\s+the\\s+discarded\\s+card\\s+is\\s+(?:an?\\s+)?Category\\s+(?<cat>\\S+?)(?:\\s+card)?\\s*,\\s*" +
+        "(?:also\\s+)?(?<eff>[^.]+?)[.!]?\\s*$");
+
     static final Pattern DISCARD_THEN_IF_DISCARDED_CATEGORY = Pattern.compile(
         "(?is)^(?<head>.*\\bdiscard\\s+1\\s+card\\b[^.]*[.!])\\s+" +
         "If\\s+the\\s+discarded\\s+card\\s+is\\s+(?:an?\\s+)?Category\\s+(?<cat>\\S+?)(?:\\s+card)?\\s*,\\s*" +

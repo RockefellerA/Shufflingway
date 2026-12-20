@@ -259,6 +259,14 @@ class PlayerTurnState {
 			java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
 
 	/**
+	 * The options each of this player's cards has taken this turn from a menu offering only the
+	 * "actions that you have not selected this turn" — 30-032L Roca. Keyed on the card by identity,
+	 * so two copies keep separate lists; cleared at every turn boundary, since the opponent's turn
+	 * is a new turn too.
+	 */
+	final Map<CardData, Set<String>> menuActionsSelectedThisTurn = new IdentityHashMap<>();
+
+	/**
 	 * Clears this player's cast tracking at a turn boundary.
 	 *
 	 * <p>Every "this turn" cast condition — Ace's "You can only cast up to 2 cards per turn",
