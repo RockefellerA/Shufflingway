@@ -816,25 +816,15 @@ public class MainWindow {
 	// (attack selection, context menus) are suppressed so clicks pick effect targets.
 	private boolean fieldTargetingActive = false;
 
-	// Temporary attack triggers registered by action abilities (cleared at end of turn)
-	final Map<CardData, List<Consumer<GameContext>>> p1TempAttackTriggers = new IdentityHashMap<>();
-	final Map<CardData, List<Consumer<GameContext>>> p2TempAttackTriggers = new IdentityHashMap<>();
-	final Map<CardData, List<Consumer<GameContext>>> p1TempBlockTriggers  = new IdentityHashMap<>();
-	final Map<CardData, List<Consumer<GameContext>>> p2TempBlockTriggers  = new IdentityHashMap<>();
 	/**
-	 * The other half of a granted "blocks or is blocked" trigger (4-142R Malboro), kept apart from
-	 * the block maps above because the two events fire from different places.
+	 * "When [card] is put from the field into the Break Zone during this turn, …" — a delayed auto
+	 * ability registered by an action ability (3-082R Scarmiglione), put on the Stack once by the
+	 * Break Zone dispatcher and cleared at end of turn. Keyed by identity: the delayed trigger
+	 * belongs to the card that used the ability, not to a second copy of it. The map is the side
+	 * of the player who used the ability, who controls the trigger.
 	 */
-	final Map<CardData, List<Consumer<GameContext>>> p1TempIsBlockedTriggers = new IdentityHashMap<>();
-	final Map<CardData, List<Consumer<GameContext>>> p2TempIsBlockedTriggers = new IdentityHashMap<>();
-	/**
-	 * "When [card] is put from the field into the Break Zone during this turn, …" — registered by
-	 * an action ability (3-082R Scarmiglione), fired once from the Break Zone dispatcher and
-	 * cleared at end of turn. Keyed by identity: the delayed trigger belongs to the card that used
-	 * the ability, not to a second copy of it.
-	 */
-	final Map<CardData, List<Consumer<GameContext>>> p1TempBreakZoneTriggers = new java.util.IdentityHashMap<>();
-	final Map<CardData, List<Consumer<GameContext>>> p2TempBreakZoneTriggers = new java.util.IdentityHashMap<>();
+	final Map<CardData, List<AutoAbility>> p1TempBreakZoneTriggers = new java.util.IdentityHashMap<>();
+	final Map<CardData, List<AutoAbility>> p2TempBreakZoneTriggers = new java.util.IdentityHashMap<>();
 
 	// Attack phase sub-step (0=Prep, 1=Declare, 2=Block, 3=Damage; -1=not in attack phase)
 	int attackSubStep = -1;
@@ -1653,16 +1643,23 @@ public class MainWindow {
 	 */
 	final Map<CardData, List<PendingBzEffect>> effectOnFieldToBzThisTurn = new IdentityHashMap<>();
 	/**
+	 * One debt in {@link #putIntoBzWhenLeavesFieldThisTurn}: {@code lender} goes to the Break Zone
+	 * when the marked card leaves the field, by a delayed auto ability {@code controllerIsP1}
+	 * controls, the player who used the ability that set it up.
+	 */
+	record LeaveFieldDebt(CardData lender, boolean controllerIsP1) {}
+	/**
 	 * Cards marked so that when they leave the field this turn, the cards listed against them are
 	 * put into the Break Zone — 7-055R Chocobo, which lends a Forward +3000 power and follows it
-	 * into the Break Zone if that Forward goes.
+	 * into the Break Zone if that Forward goes. The put waits on the Stack as a delayed auto
+	 * ability ({@link AutoAbilityTriggers#triggerDelayedAutoAbility}).
 	 *
 	 * <p>Keyed by the marked card and holding a list, like the draw marks above, so two Chocobos
 	 * lending to the same Forward both pay. Distinct from that map in when it fires: this one
 	 * hangs off <em>leaving the field</em> by any route, not only the Break Zone one, so returning
 	 * the borrower to hand or removing it from the game collects the debt just the same.
 	 */
-	final Map<CardData, List<CardData>> putIntoBzWhenLeavesFieldThisTurn = new IdentityHashMap<>();
+	final Map<CardData, List<LeaveFieldDebt>> putIntoBzWhenLeavesFieldThisTurn = new IdentityHashMap<>();
 	/**
 	 * Cards that are removed from the game instead, whenever and however they leave the field —
 	 * 14-019R Red XIII's "If it leaves the field for any reason, remove it from the game instead."
@@ -1978,13 +1975,13 @@ public class MainWindow {
 	}
 
 	/**
-	 * What resolves each "When you do so" payoff waiting on the Stack as its own delayed auto
-	 * ability ({@link AutoAbilityTriggers#triggerWhenYouDoSo}). It was built as the price was paid,
-	 * holding what the payment settled, because a response in between could overwrite the fields
-	 * it would otherwise read. Keyed on the entry by identity, and moved with a redirect as
-	 * {@link #declaredSelectActions} is.
+	 * What resolves each delayed auto ability waiting on the Stack
+	 * ({@link AutoAbilityTriggers#triggerDelayedAutoAbility}): a "When you do so" payoff, built as
+	 * the price was paid and holding what the payment settled, because a response in between could
+	 * overwrite the fields it would otherwise read; and 7-055R Chocobo's debt. Keyed on the entry
+	 * by identity, and moved with a redirect as {@link #declaredSelectActions} is.
 	 */
-	final Map<StackEntry, Consumer<GameContext>> whenYouDoSoPayoffs = new IdentityHashMap<>();
+	final Map<StackEntry, Consumer<GameContext>> delayedAbilityPayoffs = new IdentityHashMap<>();
 	/**
 	 * The card whose departure fired the "put into the Break Zone" trigger now resolving, or
 	 * {@code null} outside one — Lunafreya 8-132L's "play the Forward placed in the Break Zone onto
@@ -3112,14 +3109,8 @@ public class MainWindow {
 		forwardsCannotBeChosenByExBurstThisTurn = false;
 		cannotBeChosenByExBurstThisTurn.clear();
 		cannotBeChosenByElement.clear();
-		p1TempAttackTriggers.clear();
-		p2TempAttackTriggers.clear();
 		p1TempBreakZoneTriggers.clear();
 		p2TempBreakZoneTriggers.clear();
-		p1TempBlockTriggers.clear();
-		p2TempBlockTriggers.clear();
-		p1TempIsBlockedTriggers.clear();
-		p2TempIsBlockedTriggers.clear();
 		p1CannotBlock.clear();
 		p2CannotBlock.clear();
 		cannotUseActionAbilitiesThisTurn.clear();
@@ -4540,10 +4531,7 @@ public class MainWindow {
                                 cannotUseActionAbilitiesThisTurn.clear();
                                 attacksMadeThisTurn.clear();            extraAttacksThisTurn.clear();
                                 grantedFieldAbilities.clear();          grantedMaxAttacks.clear();
-                                p1TempAttackTriggers.clear();           p2TempAttackTriggers.clear();
                                 p1TempBreakZoneTriggers.clear();        p2TempBreakZoneTriggers.clear();
-                                p1TempBlockTriggers.clear();            p2TempBlockTriggers.clear();
-                                p1TempIsBlockedTriggers.clear();        p2TempIsBlockedTriggers.clear();
                                 nextIncomingDmgZeroSet.clear();   allIncomingDmgZeroThisTurnSet.clear();   nextOppEffectDmgZeroSet.clear();   nextIncomingDmgRedirectMap.clear();   nextIncomingDmgReduceMap.clear();   nextAbilityDmgReduceMap.clear();
                                 nextIncomingDmgReduceKickbackMap.clear();  pendingShieldKickbacks.clear();
                                 incomingDmgIncreaseMap.clear();   globalForwardIncomingDmgIncrease = 0;   nullifyAbilityDmgSet.clear();
@@ -4720,7 +4708,7 @@ public class MainWindow {
 		declaredSelectActions.clear();
 		stackDivisions.clear();
 		lastKnownPower.clear();
-		whenYouDoSoPayoffs.clear();
+		delayedAbilityPayoffs.clear();
 
 		// Damage zone
 		p1ExBurstGlow.stop();
@@ -14881,7 +14869,7 @@ public class MainWindow {
 		if (cancelledStackEntries.remove(entry) || noTargetLeft) {
 			declaredSelectActions.remove(entry);
 			stackDivisions.remove(entry);
-			whenYouDoSoPayoffs.remove(entry);
+			delayedAbilityPayoffs.remove(entry);
 			String pfx = entry.isP1() ? "" : "[P2] ";
 			logEntry(pfx + "\"" + entry.source().name() + "\" — "
 					+ (noTargetLeft ? "none of its targets remain, effect cancelled" : "effect cancelled"));
@@ -15046,12 +15034,13 @@ public class MainWindow {
 				}
 				refreshP1HandLabel();
 				refreshP1BreakLabel();
-			} else if (entry.isAutoAbility() && whenYouDoSoPayoffs.containsKey(entry)) {
-				// A "When you do so" payoff, put here as its own delayed auto ability once its price
-				// was paid (rule 11.8.17), resolved by what was built then.
-				Consumer<GameContext> payoff = whenYouDoSoPayoffs.remove(entry);
-				logEntry("[AutoAbility] Resolving \"" + entry.source().name() + "\" (when you do so): "
-						+ entry.autoAbility().effectText());
+			} else if (entry.isAutoAbility() && delayedAbilityPayoffs.containsKey(entry)) {
+				// A delayed auto ability (rule 11.8.17) — a "When you do so" payoff once its price
+				// was paid, or a debt like 7-055R Chocobo's come due — resolved by what was built
+				// as it went on the Stack.
+				Consumer<GameContext> payoff = delayedAbilityPayoffs.remove(entry);
+				logEntry("[AutoAbility] Resolving \"" + entry.source().name() + "\" ("
+						+ entry.autoAbility().trigger() + "): " + entry.autoAbility().effectText());
 				if (entry.preSelectedTargets() != null) ctx.preloadTargets(liveTargets(entry));
 				preloadDeclaredActions(entry, ctx);
 				preloadSettledDivision(entry, ctx);
@@ -17369,8 +17358,8 @@ public class MainWindow {
 		if (declared != null) declaredSelectActions.put(updated, declared);
 		List<Integer> division = stackDivisions.remove(entry);
 		if (division != null) stackDivisions.put(updated, division);
-		Consumer<GameContext> payoff = whenYouDoSoPayoffs.remove(entry);
-		if (payoff != null) whenYouDoSoPayoffs.put(updated, payoff);
+		Consumer<GameContext> payoff = delayedAbilityPayoffs.remove(entry);
+		if (payoff != null) delayedAbilityPayoffs.put(updated, payoff);
 	}
 
 	// -------------------------------------------------------------------------
@@ -19841,7 +19830,20 @@ public class MainWindow {
 		int dmg = (sideIsP1 ? gameState.getP1DamageZone() : gameState.getP2DamageZone()).size();
 		for (FieldAbility fa : effectiveFieldAbilities(c)) {
 			if (fa.damageThreshold() > 0 && dmg < fa.damageThreshold()) continue;
-			String text = fieldGrantCalculator.openSelfGateRemainder(fa.effectText(), c, sideIsP1, true);
+			String text = oppDullCharsGrantRemainder(fa.effectText(), sideIsP1);
+			if (text == null) continue;
+			// Behind that gate the shield is printed bare as often as quoted: 29-030H Celes's
+			// "…, Celes cannot be chosen by your opponent's Summons or abilities." The ungated bare
+			// sentence is ActionResolver.hasCannotBeChosenByOppFieldAbility's.
+			if (!text.equals(fa.effectText())) {
+				String bare = CardData.selfCannotBeChosenByOppScope(text, c.name());
+				if (bare != null) {
+					String s = bare.toLowerCase(Locale.ROOT);
+					if (bySummon ? s.contains("summon") : s.contains("abilit")) return true;
+					continue;
+				}
+			}
+			text = fieldGrantCalculator.openSelfGateRemainder(text, c, sideIsP1, true);
 			if (text == null) continue;
 			CardData.SelfGainsQuotedGrant g = CardData.parseSelfGainsQuotedGrant(text, c.name());
 			if (g == null) continue;
@@ -19991,7 +19993,15 @@ public class MainWindow {
 	String oppDullCharsGrantRemainder(String text, boolean isP1) {
 		CardData.OppDullCharsGatedGrant gate = CardData.parseOppDullCharsGatedGrant(text);
 		if (gate == null) return text;
-		return opposingDullCharacterCount(isP1) >= gate.minDullCharacters() ? gate.remainder() : null;
+		int dull = gate.forwardsOnly() ? opposingDullForwardCount(isP1) : opposingDullCharacterCount(isP1);
+		return dull >= gate.minDullCharacters() ? gate.remainder() : null;
+	}
+
+	/** How many dull Forwards the given player's opponent controls — 29-030H Celes, 8-091H Alba. */
+	int opposingDullForwardCount(boolean isP1) {
+		int n = 0;
+		for (CardState s : isP1 ? p2ForwardStates : p1ForwardStates) if (s == CardState.DULL) n++;
+		return n;
 	}
 
 	/**

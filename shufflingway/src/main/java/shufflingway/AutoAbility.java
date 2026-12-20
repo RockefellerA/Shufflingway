@@ -184,7 +184,18 @@ public record AutoAbility(
      * it and none of the firing restrictions apply. It is created only to go on the Stack.
      */
     public static AutoAbility whenYouDoSo(String payoffText) {
-        return new AutoAbility("", WHEN_YOU_DO_SO, false, false, payoffText,
+        return delayed("", WHEN_YOU_DO_SO, payoffText);
+    }
+
+    /**
+     * A delayed auto ability (rule 11.8.17): one an effect set up rather than one a card prints —
+     * 7-055R Chocobo's "When that Forward leaves the field this turn, put Chocobo into the Break
+     * Zone", with {@code triggerCard} the Forward and {@code trigger} its event. Like
+     * {@link #whenYouDoSo} it is created only to go on the Stack, so no event dispatches it and
+     * none of the firing restrictions apply.
+     */
+    public static AutoAbility delayed(String triggerCard, String trigger, String effectText) {
+        return new AutoAbility(triggerCard, trigger, false, false, effectText,
                 false, false, false, "", "", "", 0, false, false, false, 0,
                 0, null, null, List.of());
     }

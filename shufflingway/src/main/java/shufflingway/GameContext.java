@@ -714,6 +714,27 @@ public interface GameContext {
             boolean suppressAutoAbility, String withTrait);
 
     /**
+     * One half of a "play 1 A or 1 B from your hand onto the field" union: the filters of
+     * {@link #playCharacterFromHand}, each with the same meaning, bundled so that two can be passed
+     * to {@link #playCharacterFromHandEither}.
+     */
+    record HandPlayFilter(boolean inclForwards, boolean inclBackups, boolean inclMonsters,
+            int costVal, String costCmp, int costVal2, String jobFilter, String cardNameFilter,
+            String categoryFilter, String elementFilter, String excludeName, String excludeElement,
+            String withTrait) {}
+
+    /**
+     * Plays 1 card from the resolving player's hand that either filter admits — 29-067C Krile:
+     * "Play 1 Card Name Galuf of cost 6 or less or 1 Earth Forward of cost 4 or less from your hand
+     * onto the field." One choice over the union, so each half keeps its own cost cap: a 6-cost
+     * Galuf qualifies under the first, a 5-cost Earth Forward under neither. Declined the way
+     * {@link #playCharacterFromHand} is, by cancelling the choice.
+     *
+     * @return the card played, or {@code null} if none was
+     */
+    CardData playCharacterFromHandEither(HandPlayFilter first, HandPlayFilter second);
+
+    /**
      * Whether {@code card} is in either player's Break Zone, by identity — "if that Forward is put
      * into the Break Zone" read after the break, which a protection or a replacement (removed from
      * the game instead) may have stopped (3-071H Chaos, Walker of the Wheel).
@@ -2123,7 +2144,8 @@ public interface GameContext {
     /**
      * Marks the Forward at {@code t} so that when it leaves the field this turn, {@code source} is
      * put into the Break Zone — 7-055R Chocobo, which lends +3000 power and follows the borrower
-     * off the field if it goes.
+     * off the field if it goes. The put is a delayed auto ability of the ability user's, and waits
+     * on the Stack.
      *
      * <p>Fires on leaving the field by any route, not just the Break Zone one, which is what the
      * printed "leaves the field" says and what separates it from
@@ -4806,6 +4828,18 @@ public interface GameContext {
             String destination, int count, boolean entersDull, CardData.Trait requireTrait);
 
     /**
+     * As {@link #searchDeckForCard}, returning the cards the search actually moved rather than
+     * whether it moved any — for a followup that asks what was found: 29-093L Meia's "search for
+     * 1 Category MOBIUS Character and add it to your hand. <b>If it is a Card Name Wol</b>, also
+     * gain 《C》." Empty when the search came up empty in any of the three ways.
+     */
+    List<CardData> searchDeckForCardCollecting(boolean inclForwards, boolean inclBackups,
+            boolean inclMonsters, boolean inclSummons,
+            int costVal, String costCmp, String cardNameFilter, String jobFilter,
+            String categoryFilter, String elementFilter, String excludeName, String excludeElem,
+            String destination, int count, boolean entersDull, CardData.Trait requireTrait);
+
+    /**
      * As {@link #searchDeckForCard}, with the two riders a multi-card search can print.
      *
      * <p>{@code gate} is the constraint on which cards may be taken <em>together</em> — "with
@@ -5103,36 +5137,13 @@ public interface GameContext {
     boolean promptPayToAvert(String prompt);
 
     /**
-     * Registers {@code effect} as a temporary "when this card attacks" trigger that fires
-     * once this turn (cleared at end of turn).  Used by action abilities that grant a
-     * temporary attack auto-ability (e.g. "Until end of turn, X gains +N power and
-     * 'When X attacks, ...'").
+     * Registers {@code trigger}, a delayed auto ability of the ability user's, to go on the Stack
+     * the next time {@code card} is put from the field into the Break Zone this turn — 3-082R
+     * Scarmiglione's "When Scarmiglione is put from the field into the Break Zone during this
+     * turn, return Scarmiglione to the field." Triggers at most once, and is cleared at end of turn
+     * if it never does.
      */
-    void addTempAttackTrigger(CardData card, Consumer<GameContext> effect);
-
-    /**
-     * Registers {@code effect} as a temporary "when this card blocks or is blocked" trigger
-     * that fires once this turn (cleared at end of turn).
-     */
-    void addTempBlockTrigger(CardData card, Consumer<GameContext> effect);
-
-    /**
-     * Registers {@code effect} to fire when {@code card} <em>is blocked</em> this turn — the other
-     * half of a granted "When [card] blocks or is blocked, …" trigger (4-142R Malboro).
-     *
-     * <p>Held apart from {@link #addTempBlockTrigger} because the two events are fired from
-     * different places: a grant registered only as a block trigger never reaches a Forward that
-     * attacked and was blocked, which is half of what Malboro's clause says.
-     */
-    void addTempIsBlockedTrigger(CardData card, Consumer<GameContext> effect);
-
-    /**
-     * Registers {@code effect} to fire the next time {@code card} is put from the field into the
-     * Break Zone this turn — 3-082R Scarmiglione's "When Scarmiglione is put from the field into
-     * the Break Zone during this turn, return Scarmiglione to the field." Fires at most once, and
-     * is cleared at end of turn if it never does.
-     */
-    void addTempBreakZoneTrigger(CardData card, Consumer<GameContext> effect);
+    void addTempBreakZoneTrigger(CardData card, AutoAbility trigger);
 
     /**
      * Registers {@code effect} to execute at the start of the ability user's own next Main Phase 1

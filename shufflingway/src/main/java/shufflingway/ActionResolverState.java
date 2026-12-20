@@ -1434,7 +1434,8 @@ final class ActionResolverState {
      * "Until the end of the turn, it gains +N power and Haste." as the whole effect of an
      * enters-field watcher — 30-082H Barbara's "When a Job Dragoon Forward or a Card Name Dragoon
      * Forward other than Barbara enters your field, until the end of the turn, it gains +2000 power
-     * and Haste." "It" is the Forward that arrived, which {@code AutoAbilityTriggers} preloads.
+     * and Haste." "It" is the Forward that arrived, which {@code AutoAbilityTriggers} puts on the
+     * Stack as the entry's target.
      *
      * <p>The sentence is the Choose family's followup wording too, and three printings reach
      * {@link ActionResolver#parse} with it as a choose secondary (see
@@ -1448,9 +1449,77 @@ final class ActionResolverState {
     }
 
     /**
+     * "It gains [+N power][ and] [keywords] until the end of the turn." as the whole effect of
+     * {@code source}'s own watcher of another card's arrival — 26-006C Zack, 29-093L Meia. "It" is
+     * the Forward that arrived.
+     *
+     * <p>Reads the arrival back through {@link GameContext#triggeringEnteredForwardTarget} as
+     * 14-038H Lugae does. Nothing is granted if the Forward has left.
+     */
+    static Consumer<GameContext> tryParseWatcherEnteredForwardGrant(String text, CardData source) {
+        String t = text.trim();
+        if (!isOwnEntersWatcherEffect(t, source)) return null;
+        Matcher m = WATCHER_SUBJECT_GRANT_DURATION_LAST.matcher(t);
+        if (!m.matches()) return null;
+        int boost = m.group("amount") != null ? Integer.parseInt(m.group("amount")) : 0;
+        EnumSet<CardData.Trait> traits = parseTraits(m.group("traits"));
+        if (boost == 0 && traits.isEmpty()) return null;
+        return ctx -> {
+            ForwardTarget entered = ctx.triggeringEnteredForwardTarget();
+            if (entered == null) {
+                ctx.logEntry("Effect: the entering Forward is no longer on the field — no grant");
+                return;
+            }
+            ctx.logEntry("Effect: " + t + " (on the Forward that entered)");
+            ctx.boostTarget(entered, boost, traits);
+        };
+    }
+
+    /**
+     * "It gains [+N power][ and] [keywords] until the end of the turn." as the whole effect of
+     * {@code source}'s own watcher of another Forward's attack — 1-187S Cloud, 14-120H Tifa, 26-020C
+     * Lanista. "It" is the Forward that attacked, which {@code AutoAbilityTriggers} puts on the Stack
+     * as the entry's target; nothing is granted if it has left the field by then.
+     *
+     * <p>Claimed only in that position, as its enters-field sibling
+     * {@link #tryParseWatcherEnteredForwardGrant} is: anywhere else the sentence is the Choose
+     * family's followup, or the self-grant {@code tryParseStandaloneItPowerBoostUntil} reads.
+     */
+    static Consumer<GameContext> tryParseWatcherAttackerGrant(String text, CardData source) {
+        String t = text.trim();
+        if (!isOwnAttackWatcherEffect(t, source)) return null;
+        Matcher m = WATCHER_SUBJECT_GRANT_DURATION_LAST.matcher(t);
+        if (!m.matches()) return null;
+        int boost = m.group("amount") != null ? Integer.parseInt(m.group("amount")) : 0;
+        EnumSet<CardData.Trait> traits = parseTraits(m.group("traits"));
+        if (boost == 0 && traits.isEmpty()) return null;
+        return ctx -> {
+            List<ForwardTarget> ts = ctx.consumePreloadedTargets();
+            if (ts == null || ts.isEmpty()) {
+                ctx.logEntry("Effect: the attacking Forward is no longer on the field — no grant");
+                return;
+            }
+            ctx.logEntry("Effect: " + t + " (on the attacking Forward)");
+            for (ForwardTarget ft : ts) ctx.boostTarget(ft, boost, traits);
+        };
+    }
+
+    /**
+     * Whether {@code text} is the entire effect of one of {@code source}'s own watchers of another
+     * Forward's attack ("When a Forward [other than X] you control attacks, …").
+     */
+    private static boolean isOwnAttackWatcherEffect(String text, CardData source) {
+        if (source == null) return false;
+        return source.autoAbilities().stream().anyMatch(aa ->
+                (aa.trigger().equals("other forward attacks") || aa.trigger().equals("filtered forward attacks"))
+                        && aa.effectText().trim().equalsIgnoreCase(text));
+    }
+
+    /**
      * "Break that Forward." as the whole effect of an enters-field watcher — 30-108R Lightning's
      * "When a Forward enters your opponent's field other than from their hand, break that Forward."
-     * "That Forward" is the one that arrived, which {@code AutoAbilityTriggers} preloads.
+     * "That Forward" is the one that arrived, which {@code AutoAbilityTriggers} puts on the Stack as
+     * the entry's target.
      *
      * <p>Not an arm of {@link ActionResolverPatterns#TRIGGERED_TARGET_ACTION_BARE}: the sentence is
      * Breaktouch's printed wording too, and {@code DamageResolver} tells Breaktouch apart by asking

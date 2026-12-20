@@ -55,8 +55,9 @@ final class ActionResolverPower {
     }
     /**
      * Parses "Until end of turn, &lt;subject&gt; gains +N power and
-     * 'When &lt;subject&gt; attacks, &lt;effect&gt;.'"
-     * Applies the power boost and registers a temporary one-turn attack trigger.
+     * 'When &lt;subject&gt; attacks, &lt;effect&gt;.'" — Black Mage 21-005C.
+     * Applies the power boost and grants the quoted clause whole for the turn, so it fires as the
+     * card's own auto ability and goes on the Stack (see {@link ActionResolver#grantableSelfTrigger}).
      * Must be tried before {@link #tryParseStandalonePowerBoostUntil} because it is more specific.
      */
     static Consumer<GameContext> tryParseStandalonePowerBoostAndAttackTrigger(
@@ -67,14 +68,12 @@ final class ActionResolverPower {
         String subject = m.group("subject").trim();
         if (!subject.equalsIgnoreCase(source.name())) return null;
         int boost = Integer.parseInt(m.group("amount"));
-        String attackEffectText = m.group("attackEffect").trim();
-        Consumer<GameContext> attackEffect = parse(attackEffectText, source);
-        if (attackEffect == null) return null;
+        String clause = grantableSelfTrigger(m.group("clause").trim(), source, ATTACK_GRANT_TRIGGERS);
+        if (clause == null) return null;
         return ctx -> {
-            ctx.logEntry(source.name() + " — +" + boost + " power until end of turn"
-                    + " and gains 'When attacks: " + attackEffectText + "'");
+            ctx.logEntry(source.name() + " — +" + boost + " power until end of turn");
             ctx.boostSourceForward(source, boost, EnumSet.noneOf(CardData.Trait.class));
-            ctx.addTempAttackTrigger(source, attackEffect);
+            ctx.grantSelfAutoAbilityUntilEndOfTurn(source, clause);
         };
     }
     /**

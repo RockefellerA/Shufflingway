@@ -109,8 +109,11 @@ class CostCalculator {
 			}
 			case IF_CONTROL_NAME -> {
 				String name = mod.param1();
-				yield fwds.stream().anyMatch(f -> f.name().equalsIgnoreCase(name))
-					|| Arrays.stream(bkps).filter(b -> b != null)
+				String type = mod.param2();
+				boolean fwdOk = type == null || "Forward".equalsIgnoreCase(type);
+				boolean bkpOk = type == null || "Backup".equalsIgnoreCase(type);
+				yield fwdOk && fwds.stream().anyMatch(f -> f.name().equalsIgnoreCase(name))
+					|| bkpOk && Arrays.stream(bkps).filter(b -> b != null)
 					         .anyMatch(b -> b.name().equalsIgnoreCase(name))
 					? 1 : 0;
 			}
@@ -348,6 +351,18 @@ class CostCalculator {
 				String job = mod.param2();
 				long count = fwds.stream().filter(f -> f.hasJob(job)).count()
 						+ Arrays.stream(bkps).filter(b -> b != null && b.hasJob(job)).count();
+				yield count >= n ? 1 : 0;
+			}
+		case IF_CONTROL_N_OR_MORE_JOB_TYPE -> {
+				int n = Integer.parseInt(mod.param1());
+				String[] parts = mod.param2().split("\\|", 2);
+				String job  = parts[0];
+				String type = parts.length > 1 ? parts[1] : "Forward";
+				long count = 0;
+				if ("Forward".equalsIgnoreCase(type) || "Character".equalsIgnoreCase(type))
+					count += fwds.stream().filter(f -> f.hasJob(job)).count();
+				if ("Backup".equalsIgnoreCase(type) || "Character".equalsIgnoreCase(type))
+					count += Arrays.stream(bkps).filter(b -> b != null && b.hasJob(job)).count();
 				yield count >= n ? 1 : 0;
 			}
 		case IF_ELEMENT_FORWARD_ENTERED_FIELD_THIS_TURN -> {

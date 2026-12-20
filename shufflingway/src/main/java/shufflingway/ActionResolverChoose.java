@@ -6400,6 +6400,28 @@ final class ActionResolverChoose {
             };
         }
 
+        // --- "Until the end of the turn, it loses all its abilities and N power." (The Emperor
+        //      27-098L, Jed 29-099H) ---
+        Matcher loseAndReduceM = FOLLOWUP_LOSE_ABILITIES_AND_POWER_REDUCE.matcher(primaryFollowup.trim());
+        if (loseAndReduceM.matches()) {
+            int loss = Integer.parseInt(loseAndReduceM.group("amount"));
+            EnumSet<CardData.Trait> noTraits = EnumSet.noneOf(CardData.Trait.class);
+            return ctx -> {
+                ctx.logChooseHeader(choosePrefix + " — Lose all abilities and " + loss
+                        + " power until end of turn");
+                List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
+                        opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
+                        costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
+                sortedByIdxDesc(ts, true) .forEach(ctx::targetLoseAllAbilitiesUntilEndOfTurn);
+                sortedByIdxDesc(ts, false).forEach(ctx::targetLoseAllAbilitiesUntilEndOfTurn);
+                // Descending order: the power loss can break a Forward, which shifts the indices
+                // of every target above it in the same zone.
+                sortedByIdxDesc(ts, true) .forEach(t -> ctx.reduceTarget(t, loss, noTraits));
+                sortedByIdxDesc(ts, false).forEach(t -> ctx.reduceTarget(t, loss, noTraits));
+                if (secondary != null) secondary.accept(ctx);
+            };
+        }
+
         // --- Lose all abilities for as long as the source stays on the field ---
         // Ahead of the until-end-of-turn branch below, which reads the same "loses all its
         // abilities" phrase; see the note on the pattern.

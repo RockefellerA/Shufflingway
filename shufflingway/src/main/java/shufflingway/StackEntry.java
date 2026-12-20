@@ -28,9 +28,11 @@ import java.util.List;
  *                                   {@code extraCostRemovedCardPower} is: the cost is paid at
  *                                   activation, and another activation can happen before this one
  *                                   comes off the stack
- * @param triggerCard                for an auto ability fired by a card's departure, the card whose
- *                                   event fired it — what "it" and "the Forward placed in the Break
- *                                   Zone" point at; {@code null} for every other entry. Carried on
+ * @param triggerCard                for an auto ability fired by another card's event, the card whose
+ *                                   event fired it — the card whose departure "it" and "the Forward
+ *                                   placed in the Break Zone" point at, the dealer of an "is dealt
+ *                                   damage by" trigger, the attacker an attack watcher saw;
+ *                                   {@code null} for every other entry. Carried on
  *                                   the entry because the field the trigger dispatcher sets is
  *                                   restored as soon as the ability is <em>pushed</em>, which is
  *                                   long before it resolves: read off that field, the effect saw

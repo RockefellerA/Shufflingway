@@ -711,13 +711,14 @@ final class ActionResolverPatterns {
      *
      * <p>Both sentences in one pattern: the second one's "It" is the card the first returns, and
      * read alone it would boost the card as the ability resolves, before anything has broken.
-     * Groups: {@code name}, {@code name2} — both the source's own name; {@code dull};
+     * Groups: {@code event} — the trigger without its duration; {@code effect} — what the trigger
+     * does; {@code name}, {@code name2} — both the source's own name; {@code dull};
      * {@code amount} — the boost, when printed.
      */
     static final Pattern DELAYED_RETURN_SELF_FROM_BREAK_ZONE = Pattern.compile(
-        "(?i)^When\\s+(?<name>.+?)\\s+is\\s+put\\s+from\\s+the\\s+field\\s+into\\s+the\\s+Break\\s+Zone\\s+" +
-        "during\\s+this\\s+turn,\\s*return\\s+(?<name2>.+?)\\s+to\\s+the\\s+field(?<dull>\\s+dull)?[.!]" +
-        "(?:\\s*It\\s+gains\\s+\\+(?<amount>\\d+)\\s+power\\s+until\\s+the\\s+end\\s+of\\s+the\\s+turn[.!]?)?\\s*$"
+        "(?i)^(?<event>When\\s+(?<name>.+?)\\s+is\\s+put\\s+from\\s+the\\s+field\\s+into\\s+the\\s+Break\\s+Zone)\\s+" +
+        "during\\s+this\\s+turn,\\s*(?<effect>return\\s+(?<name2>.+?)\\s+to\\s+the\\s+field(?<dull>\\s+dull)?[.!]" +
+        "(?:\\s*It\\s+gains\\s+\\+(?<amount>\\d+)\\s+power\\s+until\\s+the\\s+end\\s+of\\s+the\\s+turn[.!]?)?)\\s*$"
     );
 
     /**
@@ -1617,6 +1618,22 @@ final class ActionResolverPatterns {
         "(?:it|they)\\s+gains?\\s+\\+(?<amount>\\d+)\\s+power" +
         "(?<traits>(?:\\s*,?\\s*(?:and\\s+)?(?:Haste|First\\s+Strike|Brave))*)\\s*[.!]?$"
     );
+    /**
+     * "It gains [+N power][ and] [Haste/First Strike/Brave] until the end of the turn." — the
+     * duration-last order of {@link #PAY_GATED_ENTERING_CARD_GRANT}, printed as the whole effect of
+     * a watcher whose "it" is the card it watched: the Forward that entered for 26-006C Zack (+2000
+     * power) and 29-093L Meia (Haste), the Forward that attacked for 1-187S Cloud, 14-120H Tifa and
+     * 26-020C Lanista. Claimed only as the whole effect of the printing card's own watcher, for the
+     * same reason: see {@link ActionResolverState#tryParseWatcherEnteredForwardGrant} and
+     * {@link ActionResolverState#tryParseWatcherAttackerGrant}.
+     *
+     * <p>Groups {@code amount} (absent for a keyword-only grant) and {@code traits}.
+     */
+    static final Pattern WATCHER_SUBJECT_GRANT_DURATION_LAST = Pattern.compile(
+        "(?i)^(?:it|they)\\s+gains?\\s+(?:\\+(?<amount>\\d+)\\s+power)?" +
+        "(?<traits>(?:\\s*,?\\s*(?:and\\s+)?(?:Haste|First\\s+Strike|Brave))*)" +
+        "\\s+until\\s+(?:the\\s+)?end\\s+of\\s+(?:the\\s+)?turn\\s*[.!]?$"
+    );
 
     /**
      * The demonstrative subject of a triggered-target sentence — "that Forward", "that Character".
@@ -2216,6 +2233,23 @@ final class ActionResolverPatterns {
         "(?:it|they)\\s+loses?\\s+all\\s+(?:(?:its|their)\\s+)?abilities\\s+and\\s+" +
         "(?:its|their)\\s+power\\s+becomes?\\s+(?<power>\\d+)" +
         "(?:\\s+until\\s+(?:the\\s+)?end\\s+of\\s+(?:the\\s+)?turn)?[.!]?"
+    );
+    /**
+     * Matches "[Until the end of the turn, ]it loses all its abilities and N power[ until the end
+     * of the turn]." — 27-098L The Emperor and 29-099H Jed: a power loss where Wakka's sibling
+     * above has a new base power.
+     *
+     * <p>Read with {@code matches()}, and ahead of {@link #FOLLOWUP_POWER_REDUCE_UNTIL} for the
+     * reason given on that sibling: the latter matches "Until …, it loses" with empty groups and
+     * runs a 0-power reduction.
+     *
+     * <p>Group {@code amount} — the power lost.
+     */
+    static final Pattern FOLLOWUP_LOSE_ABILITIES_AND_POWER_REDUCE = Pattern.compile(
+        "(?i)^(?:Until\\s+(?:the\\s+)?end\\s+of\\s+(?:the\\s+)?turn\\s*,\\s+)?" +
+        "(?:it|they)\\s+loses?\\s+all\\s+(?:(?:its|their)\\s+)?abilities\\s+and\\s+" +
+        "(?<amount>\\d+)\\s+power" +
+        "(?:\\s+until\\s+(?:the\\s+)?end\\s+of\\s+(?:the\\s+)?turn)?[.!]?\\s*$"
     );
     /** Matches "Remove it/them from the game". */
     static final Pattern FOLLOWUP_REMOVE_FROM_GAME = Pattern.compile(
@@ -7736,6 +7770,22 @@ final class ActionResolverPatterns {
         "[.!]?"
     );
     /**
+     * "Play 1 [A] of cost N or less or 1 [B] of cost M or less from your hand onto the field." —
+     * 29-067C Krile. Two filters, each with its own cost cap, offering one card between them.
+     *
+     * <p>Both halves must state a cost. 3-010R Gekkou's "1 Job Ninja or 1 Card Name Ninja of cost 4
+     * or less" puts one cap after the pair, which {@link #PLAY_FROM_HAND_PATTERN}'s job-or-name arm
+     * reads as covering both; splitting it here would lift the cap off the Job half. Anchored end to
+     * end, with an action ability's use restriction tolerated at the tail. Groups {@code first},
+     * {@code second}: each the filter alone, read again as its own single-card play.
+     */
+    static final Pattern PLAY_FROM_HAND_EITHER = Pattern.compile(
+        "(?i)^(?:you\\s+may\\s+)?play\\s+1\\s+(?<first>[^.!]+?\\s+of\\s+cost\\s+\\d+\\s+or\\s+(?:less|more))" +
+        "\\s+or\\s+1\\s+(?<second>[^.!]+?\\s+of\\s+cost\\s+\\d+\\s+or\\s+(?:less|more))" +
+        "\\s+from\\s+your\\s+hand\\s+onto\\s+the\\s+field[.!]?" +
+        "(?:\\s+You\\s+can\\s+only\\s+use\\s+this\\s+ability\\b[^.!]*[.!]?)?\\s*$"
+    );
+    /**
      * Matches "play any number of [Job X] [type] from your hand onto [the] field", or "… of Card
      * Name X from your hand …" (B-036 Shinra Soldier).
      */
@@ -7902,6 +7952,16 @@ final class ActionResolverPatterns {
      */
     static final Pattern SEARCH_WITH_TOTAL_COST = Pattern.compile(
         "(?i)\\s+with\\s+a\\s+total\\s+cost\\s+of\\s+(?<totalcost>\\d+)\\s+or\\s+less\\b"
+    );
+    /**
+     * The followup "If it is a Card Name X, also &lt;effect&gt;." after a search, where "it" is the
+     * card found — 29-093L Meia. Read by the search parser rather than handed to {@code parse()},
+     * whose find() parsers claimed "gain 《C》" out of it and paid it on any find.
+     *
+     * <p>Groups {@code name} and {@code effect}.
+     */
+    static final Pattern SEARCH_FOLLOWUP_IF_FOUND_NAMED_ALSO = Pattern.compile(
+        "(?i)^If\\s+it\\s+is\\s+(?:an?\\s+)?Card\\s+Name\\s+(?<name>[^,.]+?),\\s+also\\s+(?<effect>.+?)\\s*$"
     );
     /**
      * The "each of a different Element" constraint on a multi-card search — 1-135L Golbez.
@@ -8866,7 +8926,7 @@ final class ActionResolverPatterns {
     static final Pattern STANDALONE_POWER_BOOST_AND_ATTACK_TRIGGER = Pattern.compile(
         "(?i)Until\\s+(?:the\\s+)?end\\s+of\\s+(?:the\\s+)?turn\\s*,\\s+" +
         "(?<subject>.+?)\\s+gains?\\s+\\+(?<amount>\\d+)\\s+[Pp]ower\\s+and\\s+" +
-        "\"When\\s+[^\"]+?\\s+attacks?\\s*,\\s+(?<attackEffect>[^\"]+?)\"\\s*[.!]?\\s*$",
+        "\"(?<clause>When\\s+[^\"]+?\\s+attacks?\\s*,\\s+(?<attackEffect>[^\"]+?))\"\\s*[.!]?\\s*$",
         Pattern.DOTALL
     );
     /**
@@ -11732,7 +11792,7 @@ final class ActionResolverPatterns {
     static final Pattern SELF_GAINS_WHEN_ATTACKS_EOT = Pattern.compile(
         "(?i)^Until\\s+the\\s+end\\s+of\\s+(?:the\\s+)?turn,?\\s+(?<subject>[^\"]+?)\\s+gains?\\s+" +
         "(?<traits>(?:Haste|First\\s+Strike|Brave)(?:\\s*,?\\s*(?:and\\s+)?(?:Haste|First\\s+Strike|Brave))*\\s+and\\s+)?" +
-        "\"When\\s+.+?\\s+attacks?,\\s+(?<inner>.+?)\"[.!]?$"
+        "\"(?<clause>When\\s+.+?\\s+attacks?,\\s+(?<inner>.+?))\"[.!]?$"
     );
     /**
      * Matches "Deal [N] damage to the Forward that blocks [CardName][.]"
@@ -12308,7 +12368,7 @@ final class ActionResolverPatterns {
      */
     static final Pattern BECOME_FORWARD_AND_BLOCK_TRIGGER = Pattern.compile(
         "(?i)^Until\\s+the\\s+end\\s+of\\s+the\\s+turn,\\s+.+?\\s+also\\s+becomes?\\s+a\\s+Forward\\s+with\\s+(?<power>\\d+)\\s+power" +
-        "\\s+and\\s+\"When\\s+(?:(?!\\battacks?\\s+or\\b)[^\"])+?\\s+blocks?(?<isblocked>\\s+or\\s+is\\s+blocked)?\\s*,\\s+(?<blockEffect>[^\"]+?)\"\\s*[.!]?",
+        "\\s+and\\s+\"(?<clause>When\\s+(?:(?!\\battacks?\\s+or\\b)[^\"])+?\\s+blocks?(?<isblocked>\\s+or\\s+is\\s+blocked)?\\s*,\\s+(?<blockEffect>[^\"]+?))\"\\s*[.!]?",
         Pattern.DOTALL
     );
     /**

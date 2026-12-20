@@ -1214,6 +1214,37 @@ final class ActionResolverHand {
     }
 
     /**
+     * {@link ActionResolverPatterns#PLAY_FROM_HAND_EITHER} — 29-067C Krile. Each half is read as
+     * its own "Play 1 … from your hand onto the field" and must match that wording in full, or
+     * neither is claimed; one card is then chosen from the union, since "1 A or 1 B" is one card.
+     * {@link #tryParsePlayFromHand} used to take the sentence under {@code find()} and read the
+     * whole disjunction as one card name, so nothing in any hand qualified.
+     */
+    static Consumer<GameContext> tryParsePlayFromHandEither(String text, CardData source, int xValue) {
+        Matcher m = PLAY_FROM_HAND_EITHER.matcher(text.trim());
+        if (!m.matches()) return null;
+        PlaySpec first  = playBranch(m.group("first"), xValue);
+        PlaySpec second = playBranch(m.group("second"), xValue);
+        if (first == null || second == null) return null;
+        return ctx -> {
+            ctx.logEntry("Effect: Play 1" + first.label().replaceFirst(" from hand$", "") + " or 1" + second.label());
+            ctx.playCharacterFromHandEither(first.filter(), second.filter());
+        };
+    }
+
+    /**
+     * One half of {@link #tryParsePlayFromHandEither}, as the single-card play it would be printed
+     * alone, or {@code null} when that sentence does not read in full. A count-dependent cost is
+     * declined: the union is filtered once, with no context to count in.
+     */
+    private static PlaySpec playBranch(String filter, int xValue) {
+        String alone = "Play 1 " + filter.trim() + " from your hand onto the field.";
+        if (!PLAY_FROM_HAND_PATTERN.matcher(alone).matches()) return null;
+        PlaySpec s = playSpec(alone, xValue);
+        return s == null || s.dynamic() ? null : s;
+    }
+
+    /**
      * {@link ActionResolverPatterns#BREAK_THEN_OPPONENT_MAY_PLAY_IF_BROKEN} — 3-071H Chaos, Walker
      * of the Wheel. The opponent's play is offered only when the break put the chosen Forward into
      * the Break Zone: a Forward that cannot be broken, or one removed from the game instead, earns
@@ -1414,6 +1445,12 @@ final class ActionResolverHand {
         }
 
         String resolvedCmp() { return dynamic ? "less" : costCmp; }
+
+        /** The filters alone, for {@link GameContext#playCharacterFromHandEither}; a fixed cost only. */
+        GameContext.HandPlayFilter filter() {
+            return new GameContext.HandPlayFilter(inclForwards, inclBackups, inclMonsters, costVal, costCmp,
+                    costVal2, job, name, category, element, excludeName, excludeElement, withTrait);
+        }
     }
 
     private static PlaySpec playSpec(String text, int xValue) {

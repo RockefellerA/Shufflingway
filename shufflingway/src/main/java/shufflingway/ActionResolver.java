@@ -6,6 +6,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -1096,6 +1097,14 @@ public class ActionResolver {
         // parser for why it cannot stand on the chain unqualified.
         result = tryParseWatcherEnteringCardGrant(effectText, source);
         if (result != null) return claim("WatcherEnteringCardGrant", result);
+        // Must precede tryParseStandaloneItPowerBoostUntil, which reads "it" as the source and
+        // boosted 26-006C Zack himself rather than the Forward that arrived.
+        result = tryParseWatcherEnteredForwardGrant(effectText, source);
+        if (result != null) return claim("WatcherEnteredForwardGrant", result);
+        // Must precede tryParseStandaloneItPowerBoostUntil for the same reason: "it" is the Forward
+        // that attacked (1-187S Cloud), not the watcher.
+        result = tryParseWatcherAttackerGrant(effectText, source);
+        if (result != null) return claim("WatcherAttackerGrant", result);
         result = tryParseWatcherBreakEnteringForward(effectText, source);
         if (result != null) return claim("WatcherBreakEnteringForward", result);
 
@@ -1970,6 +1979,11 @@ public class ActionResolver {
         // guard, so this is the only reading of it, and the pair is clearer kept adjacent.
         result = tryParseEachPlayerMayPlayFromHand(effectText, source, xValue);
         if (result != null) return claim("EachPlayerMayPlayFromHand", result);
+
+        // Must precede tryParsePlayFromHand, whose find() reads "Galuf of cost 6 or less or 1 Earth
+        // Forward" as one card name (29-067C Krile).
+        result = tryParsePlayFromHandEither(effectText, source, xValue);
+        if (result != null) return claim("PlayFromHandEither", result);
 
         result = tryParsePlayFromHand(effectText, source, xValue);
         if (result != null) return claim("PlayFromHand", result);
@@ -2967,6 +2981,8 @@ public class ActionResolver {
             return "BreakIfPowerChanged";
         if (FOLLOWUP_BREAK.matcher(followupText).find())                              return "Break";
         if (FOLLOWUP_LOSE_ABILITIES_AND_POWER_BECOMES.matcher(followupText).find())    return "LoseAllAbilitiesAndPowerBecomes";
+        if (FOLLOWUP_LOSE_ABILITIES_AND_POWER_REDUCE.matcher(followupText.trim()).matches())
+            return "LoseAllAbilitiesAndPowerReduce";
         // Mirrors the choose chain: the standing silence is checked ahead of the until-end-of-turn
         // one, and carries the same source check — the branch there only fires when the card named
         // is the ability's own printing, so naming it without that would report an effect parse
@@ -4548,31 +4564,56 @@ public class ActionResolver {
      * [effect]"." — Heretical Knight Garland 9-061R for the bare form, Lightning 1-141L's Army of
      * One for the one that hands over Haste and First Strike in the same breath.
      *
-     * <p>The inner effect is read by the damage parser first and by the full chain second. The
-     * order is deliberate rather than redundant: Garland's "deal 6000 damage to all the Forwards
-     * opponent controls" has resolved through the damage parser since this was written, and the
-     * fallback is there for the inner texts that one declines — Lightning's is a choose whose
-     * followup compels the chosen Forward to block her.
+     * <p>The quoted clause is granted whole for the turn, so it fires as the card's own auto ability
+     * and goes on the Stack, choosing as it goes there (see {@link #grantableSelfTrigger}).
      */
     private static Consumer<GameContext> tryParseSelfGainsWhenAttacksEOT(String text, CardData source) {
         if (source == null) return null;
         Matcher m = SELF_GAINS_WHEN_ATTACKS_EOT.matcher(text);
         if (!m.matches()) return null;
         if (!m.group("subject").trim().equalsIgnoreCase(source.name())) return null;
-        String innerText = m.group("inner").trim();
-        Consumer<GameContext> innerEffect = tryParseDealDamageToForwards(innerText);
-        if (innerEffect == null) innerEffect = parse(innerText, source);
-        if (innerEffect == null) return null;
-        final Consumer<GameContext> attackEffect = innerEffect;
+        String clause = grantableSelfTrigger(m.group("clause").trim(), source, ATTACK_GRANT_TRIGGERS);
+        if (clause == null) return null;
         EnumSet<CardData.Trait> traits = parseTraits(m.group("traits"));
         return ctx -> {
             if (!traits.isEmpty()) {
                 ctx.logEntry(source.name() + " gains " + traitNamesOnly(traits) + " until end of turn");
                 ctx.boostSourceForward(source, 0, traits);
             }
-            ctx.logEntry("Effect: " + source.name() + " gains 'When attacks, [effect]' until EOT");
-            ctx.addTempAttackTrigger(source, attackEffect);
+            ctx.grantSelfAutoAbilityUntilEndOfTurn(source, clause);
         };
+    }
+
+    /** The triggers a granted "When [Self] attacks, …" clause may parse to. */
+    static final Set<String> ATTACK_GRANT_TRIGGERS = Set.of("attacks");
+    /** The triggers a granted "When [Self] blocks [or is blocked], …" clause may parse to. */
+    static final Set<String> BLOCK_GRANT_TRIGGERS = Set.of("blocks", "blocks or is blocked");
+
+    /**
+     * {@code clause} when it can be granted to {@code source} for the turn and fire as its own auto
+     * ability — one ability, on one of {@code triggers}, naming {@code source}, whose effect the
+     * trigger layer reads — or {@code null}, in which case the text granting it declines whole.
+     *
+     * <p>The card's own trigger loops fire it, so it goes on the Stack like any auto ability and
+     * chooses as it goes there: Lightning 1-141L's Army of One, Black Mage 21-005C, Heretical Knight
+     * Garland 9-061R, 4-142R Malboro. The name has to be the card's because those loops match the
+     * trigger's subject against the card's name.
+     */
+    static String grantableSelfTrigger(String clause, CardData source, Set<String> triggers) {
+        return selfTrigger(clause, source, triggers) != null ? clause : null;
+    }
+
+    /**
+     * {@code clause} read as one auto ability of {@code source}'s, on one of {@code triggers},
+     * naming {@code source}, whose effect the trigger layer reads; {@code null} otherwise.
+     */
+    static AutoAbility selfTrigger(String clause, CardData source, Set<String> triggers) {
+        List<AutoAbility> parsed = CardData.parseAutoAbilities(clause);
+        if (parsed.size() != 1) return null;
+        AutoAbility ability = parsed.get(0);
+        if (!triggers.contains(ability.trigger())) return null;
+        if (!ability.triggerCard().trim().equalsIgnoreCase(source.name())) return null;
+        return parse(ability.effectText(), source) != null ? ability : null;
     }
 
     static int halfPowerDamage(int power) {
@@ -7170,10 +7211,11 @@ public class ActionResolver {
      * during this turn, return Scarmiglione to the field. It gains +2000 power until the end of
      * the turn."
      *
-     * <p>Resolving it does nothing to the board: it leaves a trigger on the card for the rest of
-     * the turn, which the Break Zone dispatcher fires once if the card is put there. The return is
-     * by identity ({@link GameContext#returnSourceFromBreakZoneToField}), so a second copy already
-     * in the Break Zone stays put, and the boost lands on the card that came back.
+     * <p>Resolving it does nothing to the board: it leaves a delayed auto ability on the card for
+     * the rest of the turn, which the Break Zone dispatcher puts on the Stack once if the card is
+     * put there. The trigger's effect is read as a printed one would be: the return is by identity
+     * ({@link ActionResolverSearch#tryParseReturnSourceOntoField}), so a second copy already in
+     * the Break Zone stays put, and "It" boosts the card that came back.
      */
     private static Consumer<GameContext> tryParseDelayedReturnSelfFromBreakZone(String text, CardData source) {
         if (source == null) return null;
@@ -7181,17 +7223,15 @@ public class ActionResolver {
         if (!m.matches()) return null;
         if (!m.group("name").trim().equalsIgnoreCase(source.name())
                 || !m.group("name2").trim().equalsIgnoreCase(source.name())) return null;
+        AutoAbility delayed = selfTrigger(m.group("event") + ", " + m.group("effect"), source,
+                Set.of("put into break zone"));
+        if (delayed == null) return null;
         boolean dull  = m.group("dull") != null;
         int     boost = m.group("amount") != null ? Integer.parseInt(m.group("amount")) : 0;
         return ctx -> {
             ctx.logEntry("Effect: If " + source.name() + " is put into the Break Zone this turn, return it"
                     + " to the field" + (dull ? " dull" : "") + (boost > 0 ? " with +" + boost + " power" : ""));
-            ctx.addTempBreakZoneTrigger(source, later -> {
-                later.logEntry("[AutoAbility] " + source.name() + " returns to the field");
-                later.returnSourceFromBreakZoneToField(source, dull);
-                if (boost > 0)
-                    later.boostSourceForward(source, boost, EnumSet.noneOf(CardData.Trait.class));
-            });
+            ctx.addTempBreakZoneTrigger(source, delayed);
         };
     }
 
@@ -7358,8 +7398,8 @@ public class ActionResolver {
     /**
      * True if {@code text} is a standalone "If your opponent doesn't pay 《N》, [target action]."
      * whose action is a recognised target action — the reactive "enters opponent's field not from
-     * hand" watcher effects (e.g. Remedi) that {@code AutoAbilityTriggers} runs inline with the
-     * entering card preloaded as the target.
+     * hand" watcher effects (e.g. Remedi), which {@code AutoAbilityTriggers} puts on the Stack with
+     * the entering card as their target.
      */
     static boolean isIfOppNotPayAction(String text) {
         return tryParseIfOppNotPayAction(text) != null;
@@ -7367,8 +7407,8 @@ public class ActionResolver {
 
     /**
      * True if {@code text} is a bare target action applied to the card that fired the trigger —
-     * the form {@code AutoAbilityTriggers} must run inline with that card preloaded as the target,
-     * since the effect names no target of its own.
+     * the form {@code AutoAbilityTriggers} puts on the Stack with that card as its target, since the
+     * effect names no target of its own.
      */
     static boolean isTriggeredTargetAction(String text) {
         return tryParseTriggeredTargetAction(text, 0) != null;
@@ -7399,6 +7439,27 @@ public class ActionResolver {
      */
     static boolean isEnteredUnpaidDamage(String text) {
         return tryParseTriggeredDamageInsteadIfEnteredUnpaid(text) != null;
+    }
+
+    /**
+     * Cid (FFBE) 10-052L's damage with its "instead" decided: "deal that Forward N damage." in the
+     * branch {@code enteredUnpaid} takes, which {@link #tryParseTriggeredTargetAction} reads against
+     * the same preloaded card. {@code null} for any other text. How the Forward arrived is a fact of
+     * the arrival, so it is settled as the ability triggers rather than read when it resolves.
+     */
+    static String settleEnteredUnpaidDamage(String text, boolean enteredUnpaid) {
+        Matcher m = TRIGGERED_DAMAGE_INSTEAD_IF_ENTERED_UNPAID.matcher(text.trim());
+        if (!m.matches()) return null;
+        return "deal that Forward " + m.group(enteredUnpaid ? "alt" : "base") + " damage.";
+    }
+
+    /**
+     * True for 1-187S Cloud's "it gains +1000 power until the end of the turn." as the whole effect
+     * of {@code source}'s attack watcher — a grant to the Forward that attacked, which goes on the
+     * Stack as the entry's target.
+     */
+    static boolean isWatcherAttackerGrant(String text, CardData source) {
+        return tryParseWatcherAttackerGrant(text, source) != null;
     }
 
     /**
@@ -8518,24 +8579,17 @@ public class ActionResolver {
         // A "When [name] attacks, …" clause is not read here: the rider below grants it whole, so it
         // fires as the card's own auto ability and goes on the Stack, choosing as it goes there
         // (6-030C Militesi Coeurl, 6-008C Goblin, 16-098H Spectral Keeper).
+        // The block clause (4-142R Malboro) is granted whole for the turn as well, so the block and
+        // is-blocked loops fire it as the card's own and it goes on the Stack.
         Matcher mBlk = BECOME_FORWARD_AND_BLOCK_TRIGGER.matcher(text);
         if (mBlk.find()) {
             int power = Integer.parseInt(mBlk.group("power"));
-            String blockEffectText = mBlk.group("blockEffect").trim();
-            Consumer<GameContext> blockEffect = parse(blockEffectText, source);
-            boolean alsoWhenBlocked = mBlk.group("isblocked") != null;
-            if (blockEffect != null) {
+            String clause = grantableSelfTrigger(mBlk.group("clause").trim(), source, BLOCK_GRANT_TRIGGERS);
+            if (clause != null) {
                 return ctx -> {
                     ctx.logEntry(source.name() + " becomes a Forward with " + power + " power until end of turn");
                     ctx.makeMonsterTemporaryForward(source, power);
-                    ctx.logEntry(source.name() + " gains 'When "
-                            + (alsoWhenBlocked ? "blocks or is blocked" : "blocks")
-                            + ": " + blockEffectText + "'");
-                    ctx.addTempBlockTrigger(source, blockEffect);
-                    // Registered on both events when the clause names both: they fire from
-                    // different places, and the block map alone never sees a Forward that
-                    // attacked and was blocked.
-                    if (alsoWhenBlocked) ctx.addTempIsBlockedTrigger(source, blockEffect);
+                    ctx.grantSelfAutoAbilityUntilEndOfTurn(source, clause);
                 };
             }
         }

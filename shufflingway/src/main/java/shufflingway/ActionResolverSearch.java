@@ -2095,7 +2095,20 @@ final class ActionResolverSearch {
 
         // Secondary effect: text following this search clause (e.g. ". Gain 《C》.")
         String afterSearch = text.substring(m.end()).trim().replaceAll("^[.!,]+\\s*", "").trim();
-        Consumer<GameContext> secondary = afterSearch.isEmpty() ? null : parse(afterSearch, source, xValue);
+        Matcher ifFound = SEARCH_FOLLOWUP_IF_FOUND_NAMED_ALSO.matcher(afterSearch);
+        String ifFoundName = null;
+        Consumer<GameContext> secondary;
+        if (ifFound.matches()) {
+            // Only the plain search reports what it moved; a rider search would run without the check.
+            if (gate != PickGate.ANY || suppressAutoAbilities || maxTotalCost >= 0
+                    || powerVal >= 0 || identityConjunctive) return null;
+            secondary = parse(ifFound.group("effect"), source, xValue);
+            if (secondary == null) return null;
+            ifFoundName = ifFound.group("name").trim();
+        } else {
+            secondary = afterSearch.isEmpty() ? null : parse(afterSearch, source, xValue);
+        }
+        final String fIfFoundName = ifFoundName;
 
         final String fName = cardNameFilter, fJob = jobFilter, fCat = categoryFilter;
         final String fElem = elementFilter, fExclude = excludeName, fExclElem = excludeElem;
@@ -2122,6 +2135,15 @@ final class ActionResolverSearch {
                     + (fTotalCost >= 0 ? " [total cost " + fTotalCost + " or less]" : "")
                     + (fSilent ? " [no auto-abilities]" : "")
                     + " → " + destination + (fDull ? " dull" : ""));
+            if (fIfFoundName != null) {
+                List<CardData> found = ctx.searchDeckForCardCollecting(fwd, bk, mn, sm, fCost, fCostCmp,
+                        fName, fJob, fCat, fElem, fExclude, fExclElem, destination, fCount, fDull, fTrait);
+                if (found.stream().anyMatch(c -> CardFilters.meetsCardNameFilter(c, fIfFoundName))) {
+                    ctx.logEntry("Effect: found a Card Name " + fIfFoundName + " — also");
+                    secondary.accept(ctx);
+                }
+                return;
+            }
             if (fGate != PickGate.ANY || fSilent || fTotalCost >= 0) {
                 ctx.searchDeckForCardWithRiders(fwd, bk, mn, sm, fCost, fCostCmp, fName, fJob,
                         fCat, fElem, fExclude, fExclElem, destination, fCount, fDull, fTrait,

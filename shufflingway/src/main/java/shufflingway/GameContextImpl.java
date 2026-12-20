@@ -1019,7 +1019,7 @@ final class GameContextImpl implements GameContext {
 				if (borrower == null) return;
 				mw.putIntoBzWhenLeavesFieldThisTurn
 						.computeIfAbsent(borrower, k -> new ArrayList<>())
-						.add(source);
+						.add(new MainWindow.LeaveFieldDebt(source, isP1));
 				logEntry((t.isP1() ? "" : "[P2] ") + borrower.name()
 						+ " — when it leaves the field this turn, " + source.name() + " → Break Zone");
 			}
@@ -2960,6 +2960,16 @@ final class GameContextImpl implements GameContext {
 					String destination, int count, boolean entersDull, CardData.Trait requireTrait) {
 				return mw.searchDeckForCard(isP1, inclForwards, inclBackups, inclMonsters, inclSummons,
 						costVal, costCmp, cardNameFilter, jobFilter, categoryFilter, elementFilter, excludeName, excludeElem, destination, count, entersDull, requireTrait);
+			}
+
+			@Override public List<CardData> searchDeckForCardCollecting(boolean inclForwards, boolean inclBackups,
+					boolean inclMonsters, boolean inclSummons,
+					int costVal, String costCmp, String cardNameFilter, String jobFilter,
+					String categoryFilter, String elementFilter, String excludeName, String excludeElem,
+					String destination, int count, boolean entersDull, CardData.Trait requireTrait) {
+				return mw.searchDeckCollecting(() -> mw.searchDeckForCard(isP1, inclForwards, inclBackups,
+						inclMonsters, inclSummons, costVal, costCmp, cardNameFilter, jobFilter, categoryFilter,
+						elementFilter, excludeName, excludeElem, destination, count, entersDull, requireTrait));
 			}
 
 			@Override public boolean searchDeckForCardWithPower(boolean inclForwards, boolean inclBackups,
@@ -5065,6 +5075,37 @@ final class GameContextImpl implements GameContext {
 					if (playableFromHand(forP1, hand.get(i), inclForwards, inclBackups, inclMonsters, costVal, costCmp,
 							costVal2, jobFilter, cardNameFilter, categoryFilter, elementFilter, excludeName,
 							excludeElement, withTrait, true)) eligible.add(i);
+				return playEligibleFromHand(forP1, hand, eligible, entersDull, suppressAutoAbility);
+			}
+
+			@Override public CardData playCharacterFromHandEither(HandPlayFilter first, HandPlayFilter second) {
+				List<CardData> hand = isP1 ? mw.gameState.getP1Hand() : mw.gameState.getP2Hand();
+				List<Integer> eligible = new ArrayList<>();
+				for (int i = 0; i < hand.size(); i++)
+					if (playableFromHand(isP1, hand.get(i), first) || playableFromHand(isP1, hand.get(i), second))
+						eligible.add(i);
+				CardData played = playEligibleFromHand(isP1, hand, eligible, false, false);
+				if (played == null) markEffectFizzled();
+				return played;
+			}
+
+			/** {@link #playableFromHand} asked of the play itself, under one half of a union. */
+			private boolean playableFromHand(boolean playerIsP1, CardData card, HandPlayFilter f) {
+				return playableFromHand(playerIsP1, card, f.inclForwards(), f.inclBackups(), f.inclMonsters(),
+						f.costVal(), f.costCmp(), f.costVal2(), f.jobFilter(), f.cardNameFilter(),
+						f.categoryFilter(), f.elementFilter(), f.excludeName(), f.excludeElement(),
+						f.withTrait(), true);
+			}
+
+			/**
+			 * Has {@code forP1} pick 1 of the hand cards {@code eligible} indexes and places it — the
+			 * choice and placement shared by every play-from-hand primitive, whatever decided which
+			 * cards are eligible.
+			 *
+			 * @return the card that was played, or {@code null} if none was
+			 */
+			private CardData playEligibleFromHand(boolean forP1, List<CardData> hand, List<Integer> eligible,
+					boolean entersDull, boolean suppressAutoAbility) {
 				if (eligible.isEmpty()) {
 					logEntry((forP1 ? "" : "[P2] ") + "No eligible cards in hand to play.");
 					return null;
@@ -11576,27 +11617,10 @@ final class GameContextImpl implements GameContext {
 				return !answer.isEmpty() && answer.get(0) == 1;
 			}
 
-			@Override public void addTempAttackTrigger(CardData card, Consumer<GameContext> effect) {
-				Map<CardData, List<Consumer<GameContext>>> triggers
-						= isP1 ? mw.p1TempAttackTriggers : mw.p2TempAttackTriggers;
-				triggers.computeIfAbsent(card, k -> new ArrayList<>()).add(effect);
-			}
-
-			@Override public void addTempBreakZoneTrigger(CardData card, Consumer<GameContext> effect) {
-				Map<CardData, List<Consumer<GameContext>>> map
+			@Override public void addTempBreakZoneTrigger(CardData card, AutoAbility trigger) {
+				Map<CardData, List<AutoAbility>> map
 						= isP1 ? mw.p1TempBreakZoneTriggers : mw.p2TempBreakZoneTriggers;
-				map.computeIfAbsent(card, k -> new ArrayList<>()).add(effect);
-			}
-
-			@Override public void addTempIsBlockedTrigger(CardData card, Consumer<GameContext> effect) {
-				Map<CardData, List<Consumer<GameContext>>> map
-						= isP1 ? mw.p1TempIsBlockedTriggers : mw.p2TempIsBlockedTriggers;
-				map.computeIfAbsent(card, k -> new ArrayList<>()).add(effect);
-			}
-			@Override public void addTempBlockTrigger(CardData card, Consumer<GameContext> effect) {
-				Map<CardData, List<Consumer<GameContext>>> triggers
-						= isP1 ? mw.p1TempBlockTriggers : mw.p2TempBlockTriggers;
-				triggers.computeIfAbsent(card, k -> new ArrayList<>()).add(effect);
+				map.computeIfAbsent(card, k -> new ArrayList<>()).add(trigger);
 			}
 
 			@Override public boolean abilityUserControlsCard(String cardName) {

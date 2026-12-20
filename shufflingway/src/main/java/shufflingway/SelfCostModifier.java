@@ -81,7 +81,11 @@ public record SelfCostModifier(
         IF_CAST_SUMMON_THIS_TURN,
         /** Flat delta (×1) if the controller has cast a card with job {@code param1} OR name {@code param2} this turn; 0 otherwise. */
         IF_CAST_JOB_OR_NAME_THIS_TURN,
-        /** Flat delta (×1) if you control a field card named {@code param1}; 0 otherwise. */
+        /**
+         * Flat delta (×1) if you control a field card named {@code param1}; 0 otherwise.
+         * {@code param2} is a singular card type ("Forward", "Backup") the named card must also be
+         * — Tifa 8-144S's "Card Name Cloud Forward" — or {@code null} for a Forward or Backup alike.
+         */
         IF_CONTROL_NAME,
         /**
          * Flat delta (×1) if you control a field card named {@code param1} <em>or</em> one named
@@ -136,6 +140,13 @@ public record SelfCostModifier(
         IF_N_OR_MORE_FORWARDS_LEFT_FIELD_THIS_TURN,
         /** Flat delta (×1) if the controller controls ≥ {@code Integer.parseInt(param1)} cards with job {@code param2}; 0 otherwise. */
         IF_CONTROL_N_OR_MORE_JOB,
+        /**
+         * Flat delta (×1) if the controller controls ≥ {@code Integer.parseInt(param1)} cards with
+         * the job and type in {@code param2}; 0 otherwise (Firion 6-019L's "a Job Rebel Forward").
+         * Encoding: {@code param2} = "job|type", type singular, as
+         * {@link #IF_CONTROL_N_OR_MORE_CATEGORY_TYPE} encodes its category.
+         */
+        IF_CONTROL_N_OR_MORE_JOB_TYPE,
         /** Flat delta (×1) if a Forward with element {@code param1} entered the controller's field this turn; 0 otherwise. */
         IF_ELEMENT_FORWARD_ENTERED_FIELD_THIS_TURN,
         /** Flat delta (×1) if the opponent controls ≥ {@code Integer.parseInt(param1)} cards of type {@code param2}; 0 otherwise. */

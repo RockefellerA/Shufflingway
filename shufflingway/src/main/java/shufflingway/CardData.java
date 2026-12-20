@@ -2258,16 +2258,20 @@ public record CardData(
      *
      * <p>"Characters" spans all three opposing rows, so a dull Backup counts as readily as a dull
      * Forward — the same reading {@link ScalingSelfPowerBoost}'s opponent-Character source uses.
-     * Groups: {@code count}, {@code rest}.
+     * The "dull Forwards" form counts the Forward row alone: 8-091H Alba's Haste and quoted shield,
+     * 29-030H Celes's printed one. Groups: {@code count}, {@code kind}, {@code rest}.
      */
     private static final Pattern IF_OPP_DULL_CHARACTERS_PREFIX = Pattern.compile(
-        "(?i)^If\\s+your\\s+opponent\\s+controls\\s+(?<count>\\d+)\\s+or\\s+more\\s+dull\\s+Characters,\\s+" +
-        "(?<rest>.+)$",
+        "(?i)^If\\s+your\\s+opponent\\s+controls\\s+(?<count>\\d+)\\s+or\\s+more\\s+dull\\s+" +
+        "(?<kind>Characters|Forwards),\\s+(?<rest>.+)$",
         Pattern.DOTALL
     );
 
-    /** The gate and grant halves of an {@link #IF_OPP_DULL_CHARACTERS_PREFIX} sentence. */
-    record OppDullCharsGatedGrant(int minDullCharacters, String remainder) {}
+    /**
+     * The gate and grant halves of an {@link #IF_OPP_DULL_CHARACTERS_PREFIX} sentence;
+     * {@code forwardsOnly} when the gate counts dull Forwards rather than dull Characters.
+     */
+    record OppDullCharsGatedGrant(int minDullCharacters, String remainder, boolean forwardsOnly) {}
 
     /**
      * Splits "If your opponent controls N or more dull Characters, [grant]" into its gate and its
@@ -2281,7 +2285,8 @@ public record CardData(
         if (text == null) return null;
         Matcher m = IF_OPP_DULL_CHARACTERS_PREFIX.matcher(text.trim());
         if (!m.matches()) return null;
-        return new OppDullCharsGatedGrant(Integer.parseInt(m.group("count")), m.group("rest").trim());
+        return new OppDullCharsGatedGrant(Integer.parseInt(m.group("count")), m.group("rest").trim(),
+                m.group("kind").equalsIgnoreCase("Forwards"));
     }
 
     /**
@@ -11776,6 +11781,25 @@ public record CardData(
         "(?i)^you\\s+control\\s+(?:an?\\s+)?Card\\s+Name\\s+(?<name1>.+?)" +
         "\\s+or\\s+(?:an?\\s+)?Card\\s+Name\\s+(?<name2>.+?)\\s*$"
     );
+    /**
+     * "you control a Card Name X or a Job Y" — 29-082R Kelger's Bartz or Dawn Warrior: the order
+     * {@link #SELF_COND_CONTROL_JOB_OR_NAME} reads reversed, and read into the same scaling type.
+     * Must be checked ahead of {@link #SELF_COND_CONTROL_NAME}, which would otherwise look for a
+     * card called "Bartz or a Job Dawn Warrior".
+     */
+    private static final Pattern SELF_COND_CONTROL_NAME_OR_JOB = Pattern.compile(
+        "(?i)^you\\s+control\\s+(?:an?\\s+)?Card\\s+Name\\s+(?<name>.+?)" +
+        "\\s+or\\s+(?:an?\\s+)?Job\\s+(?<job>.+?)\\s*$"
+    );
+    /**
+     * "you control a Card Name X Forward" — Tifa 8-144S and Fran 9-055C name the card and the type
+     * it must be. Must be checked ahead of {@link #SELF_COND_CONTROL_NAME}, which would otherwise
+     * look for a card called "Cloud Forward". No printed name ends in a card type, so the trailing
+     * word is never part of the name.
+     */
+    private static final Pattern SELF_COND_CONTROL_NAME_TYPE = Pattern.compile(
+        "(?i)^you\\s+control\\s+(?:an?\\s+)?Card\\s+Name\\s+(?<name>.+?)\\s+(?<type>Forward|Backup)\\s*$"
+    );
     private static final Pattern SELF_COND_RECEIVED_N_DAMAGE = Pattern.compile(
         "(?i)^you\\s+have\\s+received\\s+(?<n>\\d+)\\s+points?\\s+of\\s+damage\\s+or\\s+more$"
     );
@@ -11853,8 +11877,17 @@ public record CardData(
     private static final Pattern SELF_COND_OPPONENT_CONTROLS_N_MORE_THAN_ME = Pattern.compile(
         "(?i)^your\\s+opponent\\s+controls\\s+(?<n>\\d+)\\s+or\\s+more\\s+(?<type>Forwards?|Backups?|Monsters?|Characters?)\\s+more\\s+than\\s+you$"
     );
+    /** The second article is optional: Sosha 22-045C omits it, Dancer 21-044C prints "or a Card Name". */
     private static final Pattern SELF_COND_CONTROL_JOB_OR_NAME = Pattern.compile(
-        "(?i)^you\\s+control\\s+a\\s+Job\\s+(?<job>.+?)\\s+or\\s+Card\\s+Name\\s+(?<name>.+?)$"
+        "(?i)^you\\s+control\\s+a\\s+Job\\s+(?<job>.+?)\\s+or\\s+(?:an?\\s+)?Card\\s+Name\\s+(?<name>.+?)$"
+    );
+    /**
+     * "you control a Job X Forward" — Firion 6-019L, whose Job must be on a Forward. Must be
+     * checked ahead of {@link #SELF_COND_CONTROL_A_JOB}, which would look for the Job "Rebel
+     * Forward". No printed Job ends in a card type.
+     */
+    private static final Pattern SELF_COND_CONTROL_A_JOB_TYPE = Pattern.compile(
+        "(?i)^you\\s+control\\s+a\\s+Job\\s+(?<job>.+?)\\s+(?<type>Forward|Backup|Character)$"
     );
     /** Matches "you control a Job X" (no "or Card Name" — must be checked after CONTROL_JOB_OR_NAME). */
     private static final Pattern SELF_COND_CONTROL_A_JOB = Pattern.compile(
@@ -12067,6 +12100,24 @@ public record CardData(
                                 cm.group("name1").trim(), cm.group("name2").trim());
                     }
                 }
+                // Must precede SELF_COND_CONTROL_NAME — see that pattern's note.
+                if (mod == null) {
+                    cm = SELF_COND_CONTROL_NAME_OR_JOB.matcher(condRaw.trim());
+                    if (cm.find()) {
+                        mod = new SelfCostModifier(amount, minCost, isIncrease,
+                                SelfCostModifier.ScalingType.IF_CONTROL_JOB_OR_NAME,
+                                cm.group("job").trim(), cm.group("name").trim());
+                    }
+                }
+                // Must precede SELF_COND_CONTROL_NAME — see SELF_COND_CONTROL_NAME_TYPE's note.
+                if (mod == null) {
+                    cm = SELF_COND_CONTROL_NAME_TYPE.matcher(condRaw.trim());
+                    if (cm.find()) {
+                        mod = new SelfCostModifier(amount, minCost, isIncrease,
+                                SelfCostModifier.ScalingType.IF_CONTROL_NAME,
+                                cm.group("name").trim(), cm.group("type"));
+                    }
+                }
                 if (mod == null) {
                     cm = SELF_COND_CONTROL_NAME.matcher(condRaw.trim());
                     if (cm.find()) {
@@ -12225,6 +12276,15 @@ public record CardData(
                         mod = new SelfCostModifier(amount, minCost, isIncrease,
                                 SelfCostModifier.ScalingType.IF_CONTROL_JOB_OR_NAME,
                                 cm.group("job").trim(), cm.group("name").trim());
+                    }
+                }
+                // Must precede SELF_COND_CONTROL_A_JOB — see SELF_COND_CONTROL_A_JOB_TYPE's note.
+                if (mod == null) {
+                    cm = SELF_COND_CONTROL_A_JOB_TYPE.matcher(condRaw.trim());
+                    if (cm.find()) {
+                        mod = new SelfCostModifier(amount, minCost, isIncrease,
+                                SelfCostModifier.ScalingType.IF_CONTROL_N_OR_MORE_JOB_TYPE,
+                                "1", cm.group("job").trim() + "|" + cm.group("type"));
                     }
                 }
                 if (mod == null) {

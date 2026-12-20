@@ -2208,22 +2208,20 @@ final class AutoAbilityTriggers {
 
 	/**
 	 * Fires "a &lt;Type&gt; enters your opponent's field other than from their hand" watcher abilities
-	 * (Remedi) on the opposite side from {@code enteringCard}. Runs each matching effect inline with
-	 * the entering card preloaded as the target, so effects like "break it" act on the entering card.
+	 * (Remedi) on the opposite side from {@code enteringCard}. Each goes on the Stack with the
+	 * entering card as its target, so effects like "break it" act on the entering card.
 	 */
 	private void fireEntersOpponentFieldNotFromHandWatchers(CardData enteringCard, boolean enteringIsP1) {
 		boolean watcherIsP1 = !enteringIsP1;
-		ForwardTarget enteringTarget = enteringCardTarget(enteringCard, enteringIsP1);
 		List<CardData> fwds = new ArrayList<>(watcherIsP1 ? mw.p1ForwardCards : mw.p2ForwardCards);
 		CardData[]     bkps = watcherIsP1 ? mw.p1BackupCards : mw.p2BackupCards;
 		List<CardData> mons = new ArrayList<>(watcherIsP1 ? mw.p1MonsterCards : mw.p2MonsterCards);
-		for (CardData c : fwds) fireEntersOppNotFromHandWatcher(c, enteringCard, watcherIsP1, enteringTarget);
-		for (CardData c : bkps) if (c != null) fireEntersOppNotFromHandWatcher(c, enteringCard, watcherIsP1, enteringTarget);
-		for (CardData c : mons) fireEntersOppNotFromHandWatcher(c, enteringCard, watcherIsP1, enteringTarget);
+		for (CardData c : fwds) fireEntersOppNotFromHandWatcher(c, enteringCard, watcherIsP1);
+		for (CardData c : bkps) if (c != null) fireEntersOppNotFromHandWatcher(c, enteringCard, watcherIsP1);
+		for (CardData c : mons) fireEntersOppNotFromHandWatcher(c, enteringCard, watcherIsP1);
 	}
 
-	private void fireEntersOppNotFromHandWatcher(CardData watcher, CardData enteringCard,
-			boolean watcherIsP1, ForwardTarget enteringTarget) {
+	private void fireEntersOppNotFromHandWatcher(CardData watcher, CardData enteringCard, boolean watcherIsP1) {
 		if (mw.lostAbilitiesCards.contains(watcher)) return;
 		for (AutoAbility fa : mw.effectiveAutoAbilities(watcher)) {
 			if (!fa.trigger().equals("enters opponent's field not from hand")) continue;
@@ -2236,29 +2234,10 @@ final class AutoAbilityTriggers {
 				continue;
 			}
 			// Otherwise the "if your opponent doesn't pay 《N》, [action]" form (Remedi) and a bare
-			// action on the entering card (30-108R Lightning's "break that Forward") are wired,
-			// resolved inline with the entering card as their target; any other watcher stays dormant.
-			if (!ActionResolver.isIfOppNotPayAction(fa.effectText())
-					&& !ActionResolver.isWatcherBreakEnteringForward(fa.effectText(), watcher)) continue;
-			Consumer<GameContext> effect = ActionResolver.parse(fa.effectText(), watcher);
-			if (effect == null) continue;
-			if (enteringTarget == null) {
-				mw.logEntry("[AutoAbility] " + watcher.name() + " — entering card no longer on field; skipped");
-				continue;
-			}
-			GameContext ctx = mw.buildGameContext(watcherIsP1);
-			ctx.preloadTargets(List.of(enteringTarget));
-			CardData prevSource  = mw.currentAbilitySource;
-			boolean  prevSpecial = mw.currentAbilityIsSpecial;
-			mw.currentAbilitySource    = watcher;
-			mw.currentAbilityIsSpecial = false;
-			try {
-				mw.logEntry("[AutoAbility] " + watcher.name() + " — " + fa.effectText());
-				effect.accept(ctx);
-			} finally {
-				mw.currentAbilitySource    = prevSource;
-				mw.currentAbilityIsSpecial = prevSpecial;
-			}
+			// action on the entering card (30-108R Lightning's "break that Forward") are wired, with
+			// the entering card as their target; any other watcher stays dormant.
+			if (!actsOnEnteringCard(fa.effectText(), watcher)) continue;
+			executeWithEnteredCard(fa, watcher, watcherIsP1, enteringCard);
 		}
 	}
 
@@ -2340,26 +2319,11 @@ final class AutoAbilityTriggers {
 		for (AutoAbility fa : mw.effectiveAutoAbilities(watcher)) {
 			if (!fa.trigger().equals("enters your field")) continue;
 			if (!matchesEntersFieldSubject(fa.triggerCard(), enteringCard, watcher)) continue;
-			// "that Forward gains +4000 power until the end of the turn" (8-097H Jake) names no
-			// target of its own — it means the card that just arrived. Run it inline with that card
-			// preloaded, exactly as the "enters opponent's field" watchers already do for their own
-			// pronoun forms; everything else keeps the normal stack path.
-			// So does 30-082H Barbara's "until the end of the turn, it gains +2000 power and Haste."
-			if (ActionResolver.isTriggeredTargetAction(fa.effectText())
-					|| ActionResolver.isWatcherEnteringCardGrant(fa.effectText(), watcher)) {
-				runWithEnteringCardAsTarget(fa, watcher, enteringIsP1,
-						enteringCardTarget(enteringCard, enteringIsP1));
-				continue;
-			}
 			// The arriving card stands as the trigger's subject for the whole resolution, so an
-			// effect can name it alongside a target of its own — Noctis 18-139S.
-			CardData previousEntered = mw.triggeringEnteredCard;
-			mw.triggeringEnteredCard = enteringCard;
-			try {
-				executeAutoAbility(fa, watcher, enteringIsP1);
-			} finally {
-				mw.triggeringEnteredCard = previousEntered;
-			}
+			// effect can name it alongside a target of its own — Noctis 18-139S. An effect about
+			// that card alone (8-097H Jake's "that Forward gains +4000 power …", 30-082H Barbara's
+			// grant) takes it as its target as it goes on the Stack (see enteringCardStackTarget).
+			executeWithEnteredCard(fa, watcher, enteringIsP1, enteringCard);
 		}
 	}
 
@@ -2387,31 +2351,24 @@ final class AutoAbilityTriggers {
 	 */
 	private void fireEntersOpponentFieldWatchers(CardData enteringCard, boolean enteringIsP1) {
 		boolean watcherIsP1 = !enteringIsP1;
-		ForwardTarget enteringTarget = enteringCardTarget(enteringCard, enteringIsP1);
 		List<CardData> fwds = new ArrayList<>(watcherIsP1 ? mw.p1ForwardCards : mw.p2ForwardCards);
 		CardData[]     bkps = watcherIsP1 ? mw.p1BackupCards : mw.p2BackupCards;
 		List<CardData> mons = new ArrayList<>(watcherIsP1 ? mw.p1MonsterCards : mw.p2MonsterCards);
-		for (CardData c : fwds) fireEntersOpponentFieldWatcher(c, enteringCard, watcherIsP1, enteringTarget);
-		for (CardData c : bkps) if (c != null) fireEntersOpponentFieldWatcher(c, enteringCard, watcherIsP1, enteringTarget);
-		for (CardData c : mons) fireEntersOpponentFieldWatcher(c, enteringCard, watcherIsP1, enteringTarget);
+		for (CardData c : fwds) fireEntersOpponentFieldWatcher(c, enteringCard, watcherIsP1);
+		for (CardData c : bkps) if (c != null) fireEntersOpponentFieldWatcher(c, enteringCard, watcherIsP1);
+		for (CardData c : mons) fireEntersOpponentFieldWatcher(c, enteringCard, watcherIsP1);
 	}
 
-	private void fireEntersOpponentFieldWatcher(CardData watcher, CardData enteringCard,
-			boolean watcherIsP1, ForwardTarget enteringTarget) {
+	private void fireEntersOpponentFieldWatcher(CardData watcher, CardData enteringCard, boolean watcherIsP1) {
 		for (AutoAbility fa : mw.effectiveAutoAbilities(watcher)) {
 			if (!fa.trigger().equals("enters opponent's field")) continue;
 			if (!matchesEntersFieldSubject(fa.triggerCard(), enteringCard, watcher)) continue;
 			// "dull it and Freeze it" (26-032L Charlotte) names no target of its own — "it" is the
-			// card that entered. Run it inline with that card preloaded, as the Remedi-style
-			// not-from-hand watchers do; everything else keeps the normal stack path.
-			//
-			// The "if your opponent doesn't pay 《N》, [action]" form (4-035R Cid Randell) is the
-			// same shape and takes the same route: its action is applied to the preloaded target
-			// unless the opponent buys it off.
-			if (ActionResolver.isTriggeredTargetAction(fa.effectText())
-					|| ActionResolver.isIfOppNotPayAction(fa.effectText())
-					|| ActionResolver.isEnteredUnpaidDamage(fa.effectText())) {
-				runWithEnteringCardAsTarget(fa, watcher, watcherIsP1, enteringTarget);
+			// card that entered, which becomes its target as it goes on the Stack. So do the "if
+			// your opponent doesn't pay 《N》, [action]" form (4-035R Cid Randell), whose action is
+			// applied to that card unless the opponent buys it off, and 10-052L Cid (FFBE)'s damage.
+			if (actsOnEnteringCard(fa.effectText(), watcher)) {
+				executeWithEnteredCard(settledOnArrival(fa), watcher, watcherIsP1, enteringCard);
 				continue;
 			}
 			// A watcher that points at the entering card in some other way is left dormant rather
@@ -2453,29 +2410,41 @@ final class AutoAbilityTriggers {
 	private static final java.util.regex.Pattern REFERS_TO_ENTERING_CARD =
 			java.util.regex.Pattern.compile("(?i)\\bthat\\s+(?:Forward|Character|Backup|Monster)\\b");
 
-	/** Resolves {@code fa} immediately with {@code enteringTarget} preloaded as its target. */
-	private void runWithEnteringCardAsTarget(AutoAbility fa, CardData watcher,
-			boolean watcherIsP1, ForwardTarget enteringTarget) {
-		Consumer<GameContext> effect = ActionResolver.parse(fa.effectText(), watcher);
-		if (effect == null) return;
-		if (enteringTarget == null) {
-			mw.logEntry("[AutoAbility] " + watcher.name() + " — entering card no longer on field; skipped");
-			return;
-		}
-		GameContext ctx = mw.buildGameContext(watcherIsP1);
-		ctx.preloadTargets(List.of(enteringTarget));
-		CardData prevSource  = mw.currentAbilitySource;
-		boolean  prevSpecial = mw.currentAbilityIsSpecial;
-		mw.currentAbilitySource    = watcher;
-		mw.currentAbilityIsSpecial = false;
-		try {
-			mw.logEntry("[AutoAbility] " + watcher.name() + " — " + fa.effectText());
-			effect.accept(ctx);
-		} finally {
-			mw.currentAbilitySource    = prevSource;
-			mw.currentAbilityIsSpecial = prevSpecial;
-		}
+	/**
+	 * Whether {@code text}, as the whole effect of one of {@code watcher}'s arrival watchers, acts on
+	 * the card that arrived and nothing else: it names no target of its own, so that card is its
+	 * target. Jake 8-097H's "that Forward gains …", Barbara 30-082H's "until the end of the turn, it
+	 * gains …", Charlotte 26-032L's "dull it and Freeze it", the "if your opponent doesn't pay 《N》,
+	 * [action]" form (Remedi, Cid Randell 4-035R), Cid (FFBE) 10-052L's damage and Lightning
+	 * 30-108R's "break that Forward".
+	 */
+	private static boolean actsOnEnteringCard(String text, CardData watcher) {
+		return ActionResolver.isTriggeredTargetAction(text)
+				|| ActionResolver.isWatcherEnteringCardGrant(text, watcher)
+				|| ActionResolver.isIfOppNotPayAction(text)
+				|| ActionResolver.isEnteredUnpaidDamage(text)
+				|| ActionResolver.isWatcherBreakEnteringForward(text, watcher);
 	}
+
+	/**
+	 * {@code fa} with any choice its effect makes on how the card arrived settled now, while the
+	 * arrival flags still describe that card: 10-052L Cid (FFBE)'s "If the Forward entered play
+	 * without paying for its CP cost, deal it M damage instead." By the time the ability resolves off
+	 * the Stack those flags have been put back, and every arrival would read as unpaid — as
+	 * {@link #atDealer} rewrites a dealer payoff before it is pushed, and for the same reason.
+	 */
+	private AutoAbility settledOnArrival(AutoAbility fa) {
+		String settled = ActionResolver.settleEnteredUnpaidDamage(fa.effectText(), !mw.lastCardWasCast);
+		return settled == null ? fa : fa.withEffectText(settled);
+	}
+
+	/** The arrival watchers {@link #actsOnEnteringCard} is asked about. */
+	private static final Set<String> ARRIVAL_WATCHER_TRIGGERS = Set.of(
+			"enters your field", "enters opponent's field", "enters opponent's field not from hand");
+
+	/** The attack watchers whose attacker {@link #attackerTarget} can stand as an effect's target. */
+	private static final Set<String> ATTACK_WATCHER_TRIGGERS = Set.of(
+			"other forward attacks", "filtered forward attacks");
 
 
 	// =========================================================================================
@@ -3061,7 +3030,10 @@ final class AutoAbilityTriggers {
 					for (AutoAbility fa : mw.effectiveAutoAbilities(watcherCard))
 						if (fa.trigger().equals("opponent forward attacks")) executeAutoAbility(fa, watcherCard, !isP1);
 			}
-			// "When a Forward other than [watcherCard] you control attacks" — watcher on same-side field cards
+			// "When a Forward other than [watcherCard] you control attacks" — watcher on same-side field
+			// cards. On the Stack as the watcher's own ability, with the attacker as the card whose
+			// event fired it: "it gains +1000 power" (1-187S Cloud) is the attacker, which goes on
+			// the Stack as that entry's target (see attackerTarget).
 			if (card.isForward()) {
 				List<CardData> watchFwds = new ArrayList<>(isP1 ? mw.p1ForwardCards : mw.p2ForwardCards);
 				for (CardData watcherCard : watchFwds) {
@@ -3069,13 +3041,7 @@ final class AutoAbilityTriggers {
 					for (AutoAbility fa : mw.effectiveAutoAbilities(watcherCard)) {
 						if (!fa.trigger().equals("other forward attacks")) continue;
 						if (!matchesOtherForwardSubject(fa.triggerCard(), card)) continue;
-						Consumer<GameContext> effect = ActionResolver.parse(fa.effectText(), card);
-						if (effect == null) {
-							mw.logEntry("[AutoAbility] Unrecognized 'other forward attacks' effect: " + fa.effectText());
-							continue;
-						}
-						mw.logEntry("[AutoAbility] " + watcherCard.name() + " — " + card.name() + " attacks, effect: " + fa.effectText());
-						effect.accept(mw.buildGameContext(isP1));
+						executeAutoAbility(fa, watcherCard, isP1, false, card);
 					}
 				}
 			}
@@ -3097,17 +3063,14 @@ final class AutoAbilityTriggers {
 						if (isCountFormSubject(fa.triggerCard())
 								&& !firedThisDeclaration.add(new DeclarationFire(watcherCard, fa)))
 							continue;
-						Consumer<GameContext> effect = ActionResolver.parse(fa.effectText(), watcherCard);
-						if (effect == null) {
-							mw.logEntry("[AutoAbility] Unrecognized 'filtered forward attacks' effect: " + fa.effectText());
-							continue;
-						}
-						mw.logEntry("[AutoAbility] " + watcherCard.name() + " — " + card.name() + " attacks, effect: " + fa.effectText());
-						effect.accept(mw.buildGameContext(isP1));
+						executeAutoAbility(fa, watcherCard, isP1, false, card);
 					}
 				}
 			}
 			// ICB specialText — "When [name] attacks, [effect]" granted by conditional field boosts
+			// (12-111R Vayne, 9-101R Adel (VIII)). Read as an auto ability and fired as the card's own,
+			// so it goes on the Stack, and an optional or "when you do so" effect is offered as it
+			// resolves rather than read as one sentence.
 			List<CardData> icbOwners = new ArrayList<>();
 			for (CardData c : isP1 ? mw.p1ForwardCards : mw.p2ForwardCards) icbOwners.add(c);
 			for (CardData c : isP1 ? mw.p1BackupCards  : mw.p2BackupCards)  if (c != null) icbOwners.add(c);
@@ -3118,28 +3081,19 @@ final class AutoAbilityTriggers {
 					if (icb.specialText().isEmpty()) continue;
 					if (!icb.appliesToCard(card, owner, mw.actsAsForward(card, isP1), mw.jobsStripped(card))) continue;
 					if (!mw.icbConditionsMetFor(icb, isP1, owner)) continue;
-					Matcher stM = ICB_WHEN_ATTACKS.matcher(icb.specialText().trim());
-					if (!stM.find()) continue;
-					String effectText = stM.group("effect").trim();
-					Consumer<GameContext> effect = ActionResolver.parse(effectText, card);
-					if (effect == null) {
-						mw.logEntry("[AutoAbility] Unrecognized ICB specialText attack effect: " + effectText);
+					String special = icb.specialText().trim();
+					if (!ICB_WHEN_ATTACKS.matcher(special).find()) continue;
+					List<AutoAbility> granted = CardData.parseAutoAbilities(special);
+					if (granted.isEmpty()) {
+						mw.logEntry("[AutoAbility] Unrecognized ICB specialText attack ability: " + special);
 						continue;
 					}
-					mw.logEntry("[AutoAbility] " + card.name() + " attacks — " + effectText);
-					effect.accept(mw.buildGameContext(isP1));
+					for (AutoAbility fa : granted)
+						if (fa.trigger().contains("attack") && !fa.trigger().equals("party attacks"))
+							executeAutoAbility(fa, card, isP1);
 				}
 			}
 		});
-		// Fire any temporary attack triggers registered this turn by action abilities
-		Map<CardData, List<Consumer<GameContext>>> tempTriggers
-				= isP1 ? mw.p1TempAttackTriggers : mw.p2TempAttackTriggers;
-		List<Consumer<GameContext>> effects = tempTriggers.get(card);
-		if (effects != null) {
-			GameContext ctx = mw.buildGameContext(isP1);
-			for (Consumer<GameContext> effect : effects)
-				effect.accept(ctx);
-		}
 		mw.showStackWindowIfNeeded();
 	}
 
@@ -3152,14 +3106,6 @@ final class AutoAbilityTriggers {
 					executeAutoAbility(fa, card, isP1);
 			}
 		});
-		Map<CardData, List<Consumer<GameContext>>> tempTriggers
-				= isP1 ? mw.p1TempBlockTriggers : mw.p2TempBlockTriggers;
-		List<Consumer<GameContext>> effects = tempTriggers.get(card);
-		if (effects != null) {
-			GameContext ctx = mw.buildGameContext(isP1);
-			for (Consumer<GameContext> effect : effects)
-				effect.accept(ctx);
-		}
 		mw.showStackWindowIfNeeded();
 	}
 
@@ -3175,16 +3121,6 @@ final class AutoAbilityTriggers {
 					executeAutoAbility(fa, card, isP1);
 			}
 		});
-		// The granted half, which only the block path used to read: 4-142R Malboro's "When Malboro
-		// blocks or is blocked" fired when it blocked and never when it attacked and was blocked.
-		Map<CardData, List<Consumer<GameContext>>> tempTriggers
-				= isP1 ? mw.p1TempIsBlockedTriggers : mw.p2TempIsBlockedTriggers;
-		List<Consumer<GameContext>> effects = tempTriggers.get(card);
-		if (effects != null) {
-			GameContext ctx = mw.buildGameContext(isP1);
-			for (Consumer<GameContext> effect : effects)
-				effect.accept(ctx);
-		}
 		mw.showStackWindowIfNeeded();
 	}
 
@@ -3406,17 +3342,16 @@ final class AutoAbilityTriggers {
 					continue;
 				executeAutoAbility(fa, broken, brokenIsP1);
 			}
-			// Then the delayed ones an action ability left on this card for the turn. Removed as
-			// they fire: "when … during this turn" answers the first time, and a card returned to
-			// the field by its own trigger must not come back again from the same activation.
-			// Both maps are asked because the registrant is whoever used the ability, which need
-			// not be the side the card was on when it broke.
+			// Then the delayed ones an action ability left on this card for the turn, in the same
+			// batch as the triggers above. Removed as they trigger: "when … during this turn"
+			// answers the first time, and a card returned to the field by its own trigger must not
+			// come back again from the same activation. Both maps are asked because the controller
+			// is whoever used the ability, which need not be the side the card was on when it broke.
 			for (boolean registrantIsP1 : new boolean[] { true, false }) {
-				List<Consumer<GameContext>> pending = (registrantIsP1
+				List<AutoAbility> pending = (registrantIsP1
 						? mw.p1TempBreakZoneTriggers : mw.p2TempBreakZoneTriggers).remove(broken);
 				if (pending == null) continue;
-				GameContext ctx = mw.buildGameContext(registrantIsP1);
-				for (Consumer<GameContext> effect : pending) effect.accept(ctx);
+				for (AutoAbility fa : pending) executeAutoAbility(fa, broken, registrantIsP1);
 			}
 		});
 		mw.showStackWindowIfNeeded();
@@ -3528,30 +3463,46 @@ final class AutoAbilityTriggers {
 	}
 
 	/**
-	 * Puts into the Break Zone every card that lent {@code departing} something this turn on the
-	 * promise of following it off the field — 7-055R Chocobo's "When that Forward leaves the field
-	 * this turn, put Chocobo into the Break Zone."
+	 * Puts on the Stack, for every card that lent {@code departing} something this turn on the
+	 * promise of following it off the field, the delayed auto ability that collects the debt —
+	 * 7-055R Chocobo's "When that Forward leaves the field this turn, put Chocobo into the Break
+	 * Zone." It is controlled by the player who used the lending ability.
 	 *
 	 * <p>The mark is consumed on the way through: a Forward only leaves the field once, and if the
-	 * lender is replayed later it has no outstanding debt. Lenders that have already left by some
-	 * other route are skipped rather than resurrected into the Break Zone.
+	 * lender is replayed later it has no outstanding debt. A lender that has already left by some
+	 * other route is skipped rather than resurrected into the Break Zone, both here and as the
+	 * ability resolves.
 	 */
 	private void fireLeavesFieldPutIntoBzMarks(CardData departing) {
-		List<CardData> lenders = mw.putIntoBzWhenLeavesFieldThisTurn.remove(departing);
-		if (lenders == null) return;
-		for (CardData lender : lenders) {
-			int p1Idx = mw.p1ForwardCards.indexOf(lender);
-			int p2Idx = p1Idx >= 0 ? -1 : mw.p2ForwardCards.indexOf(lender);
-			if (p1Idx < 0 && p2Idx < 0) {
-				mw.logEntry(lender.name() + " already left the field — nothing to put into the Break Zone");
-				continue;
-			}
-			mw.logEntry(departing.name() + " left the field — " + lender.name() + " → Break Zone");
-			// A put, not a break: the printed wording is "put … into the Break Zone", so nothing
-			// watching for a break should fire.
-			if (p1Idx >= 0) mw.putP1ForwardIntoBreakZone(p1Idx);
-			else            mw.putP2ForwardIntoBreakZone(p2Idx);
+		List<MainWindow.LeaveFieldDebt> debts = mw.putIntoBzWhenLeavesFieldThisTurn.remove(departing);
+		if (debts == null) return;
+		for (MainWindow.LeaveFieldDebt debt : debts) {
+			CardData lender = debt.lender();
+			if (!lenderOnField(lender)) continue;
+			AutoAbility collect = AutoAbility.delayed(departing.name(), "leaves the field",
+					"put " + lender.name() + " into the Break Zone.");
+			triggerDelayedAutoAbility(lender, debt.controllerIsP1(), debt.controllerIsP1(), collect, 0, null,
+					ctx -> putLenderIntoBreakZone(departing, lender));
 		}
+	}
+
+	/** Whether {@code lender} is still a Forward on either field, logging when it is not. */
+	private boolean lenderOnField(CardData lender) {
+		if (MainWindow.identityIndexOf(mw.p1ForwardCards, lender) >= 0
+				|| MainWindow.identityIndexOf(mw.p2ForwardCards, lender) >= 0) return true;
+		mw.logEntry(lender.name() + " already left the field — nothing to put into the Break Zone");
+		return false;
+	}
+
+	/** Resolves a {@link #fireLeavesFieldPutIntoBzMarks} debt: {@code lender}, by identity, to the Break Zone. */
+	private void putLenderIntoBreakZone(CardData departing, CardData lender) {
+		if (!lenderOnField(lender)) return;
+		int p1Idx = MainWindow.identityIndexOf(mw.p1ForwardCards, lender);
+		mw.logEntry(departing.name() + " left the field — " + lender.name() + " → Break Zone");
+		// A put, not a break: the printed wording is "put … into the Break Zone", so nothing
+		// watching for a break should fire.
+		if (p1Idx >= 0) mw.putP1ForwardIntoBreakZone(p1Idx);
+		else            mw.putP2ForwardIntoBreakZone(MainWindow.identityIndexOf(mw.p2ForwardCards, lender));
 	}
 
 
@@ -5330,13 +5281,15 @@ final class AutoAbilityTriggers {
 	}
 
 	/**
-	 * The preloaded target of an "is dealt damage by …" payoff about the dealer — {@code dealer}
-	 * where it stands now, or {@code null} when it is off the field (or never stood there — a
-	 * Summon), in which case the payoff finds no target and does nothing.
+	 * The target an effect about the card whose event fired it goes on the Stack with: the dealer of
+	 * an "is dealt damage by …" payoff, the attacker an attack watcher grants power to, the card
+	 * whose arrival an arrival watcher acts on. {@code card} where it stands now, or {@code null}
+	 * when it is off the field (or never stood there — a Summon), in which case the effect finds no
+	 * target and does nothing.
 	 */
-	private List<ForwardTarget> dealerTarget(CardData dealer) {
-		Boolean side = mw.fieldSideOf(dealer);
-		ForwardTarget t = side == null ? null : findFieldTarget(dealer, side);
+	private List<ForwardTarget> triggerCardTarget(CardData card) {
+		Boolean side = mw.fieldSideOf(card);
+		ForwardTarget t = side == null ? null : findFieldTarget(card, side);
 		return t == null ? null : List.of(t);
 	}
 
@@ -6451,7 +6404,18 @@ final class AutoAbilityTriggers {
 		// trigger card (fireIsDealtDamageTriggers), and "that Forward" is it.
 		if (fa.trigger().equals("is dealt damage") && mw.triggeringBrokenCard != null
 				&& ActionResolver.isTriggeredTargetAction(effectText))
-			preTargets = dealerTarget(mw.triggeringBrokenCard);
+			preTargets = triggerCardTarget(mw.triggeringBrokenCard);
+		// An arrival watcher's effect that acts on the card that arrived (8-097H Jake, 26-032L
+		// Charlotte) takes that card as its target now, as a choice would: one that leaves the field
+		// in response is no longer a target, and the effect does nothing.
+		if (ARRIVAL_WATCHER_TRIGGERS.contains(fa.trigger()) && mw.triggeringEnteredCard != null
+				&& actsOnEnteringCard(effectText, source))
+			preTargets = triggerCardTarget(mw.triggeringEnteredCard);
+		// "When a Forward you control attacks, it gains +1000 power …" (1-187S Cloud): "it" is the
+		// attacker, which came down as the trigger card.
+		if (ATTACK_WATCHER_TRIGGERS.contains(fa.trigger()) && mw.triggeringBrokenCard != null
+				&& ActionResolver.isWatcherAttackerGrant(effectText, source))
+			preTargets = triggerCardTarget(mw.triggeringBrokenCard);
 		// The trigger's own card travels with the entry. The field it is read from here is unwound
 		// the moment this push returns — resolution comes later, off the Stack — so an effect that
 		// names the card back ("add it to your hand") found nothing there and fizzled.
@@ -6747,30 +6711,45 @@ final class AutoAbilityTriggers {
 
 	/**
 	 * Puts the payoff of "X. When you do so, Y" on the Stack as the delayed auto ability it is, now
-	 * that X is done — see {@link GameContext#triggerWhenYouDoSo}. The controller is
-	 * {@code controllerIsP1}, and {@code effectIsP1} is the side the payoff runs for, which differs
-	 * only for an "opponent may" ability. It chooses its targets now, as any auto ability does going
-	 * on the Stack, and {@code payoff} resolves it ({@link MainWindow#whenYouDoSoPayoffs}).
+	 * that X is done — see {@link GameContext#triggerWhenYouDoSo} and
+	 * {@link #triggerDelayedAutoAbility}, which this is with {@link AutoAbility#whenYouDoSo}.
+	 */
+	void triggerWhenYouDoSo(CardData source, boolean controllerIsP1, boolean effectIsP1, String payoffText,
+			int xValue, List<ForwardTarget> carried, Consumer<GameContext> payoff) {
+		triggerDelayedAutoAbility(source, controllerIsP1, effectIsP1, AutoAbility.whenYouDoSo(payoffText),
+				xValue, carried, payoff);
+	}
+
+	/**
+	 * Puts {@code ability}, a delayed auto ability an effect set up rather than one {@code source}
+	 * prints (rule 11.8.17), on the Stack, to be resolved by {@code payoff}
+	 * ({@link MainWindow#delayedAbilityPayoffs}): the payoff of "When you do so", and 7-055R
+	 * Chocobo's debt coming due. The controller is {@code controllerIsP1}, and {@code effectIsP1}
+	 * is the side the payoff runs for, which differs only for an "opponent may" ability. It chooses
+	 * its targets now, as any auto ability does going on the Stack.
 	 *
 	 * <p>{@code carried} are targets the parent settled for the payoff, which it takes instead of
 	 * choosing: "break that Character" in Mira 20-102L's payoff is the Forward whose arrival set
 	 * her off, preloaded by the parent. {@code null} when there are none. The card whose event
 	 * fired the parent rides on the entry too, as it does on any triggered entry.
 	 *
-	 * @param payoff resolves the payoff; in the {@link #resolvingAtTrigger} case it is given the
+	 * @param payoff resolves the ability; in the {@link #resolvingAtTrigger} case it is given the
 	 *               context {@code carried} came from, so those targets are still standing
 	 */
-	void triggerWhenYouDoSo(CardData source, boolean controllerIsP1, boolean effectIsP1, String payoffText,
-			int xValue, List<ForwardTarget> carried, Consumer<GameContext> payoff) {
+	void triggerDelayedAutoAbility(CardData source, boolean controllerIsP1, boolean effectIsP1,
+			AutoAbility ability, int xValue, List<ForwardTarget> carried, Consumer<GameContext> payoff) {
+		String payoffText = ability.effectText();
+		String when = ability.triggerCard().isEmpty() ? ability.trigger()
+				: "when " + ability.triggerCard() + " " + ability.trigger();
 		if (carried != null && carried.isEmpty()) carried = null;
 		if (resolvingAtTrigger > 0) {
-			mw.logEntry("[AutoAbility] " + source.name() + " — when you do so: " + payoffText);
+			mw.logEntry("[AutoAbility] " + source.name() + " — " + when + ": " + payoffText);
 			GameContext now = mw.buildGameContext(effectIsP1);
 			if (carried != null) now.preloadTargets(carried);
 			payoff.accept(now);
 			return;
 		}
-		mw.logEntry("[AutoAbility] " + source.name() + " — when you do so: " + payoffText + " — pushed to stack");
+		mw.logEntry("[AutoAbility] " + source.name() + " — " + when + ": " + payoffText + " — pushed to stack");
 		// Taken first, so a "when this is chosen" trigger the selection fires lands above this entry.
 		int depth = mw.gameState.stackSize();
 		GameContext selectCtx = mw.buildGameContext(effectIsP1);
@@ -6780,11 +6759,11 @@ final class AutoAbilityTriggers {
 						() -> ActionResolver.chooseForStack(payoffText, source, xValue, selectCtx)));
 		List<ForwardTarget> preTargets = carried != null ? carried
 				: targetsForStack(choices.targets(), choices.targetText(), source, selectCtx);
-		StackEntry entry = new StackEntry(source, null, AutoAbility.whenYouDoSo(payoffText), effectIsP1, xValue,
+		StackEntry entry = new StackEntry(source, null, ability, effectIsP1, xValue,
 				false, preTargets, false, false, 0, 0, mw.triggeringBrokenCard, mw.triggeringEnteredCard);
 		mw.gameState.insertStack(depth, entry);
 		PriceRecord paid = PriceRecord.capture(mw);
-		mw.whenYouDoSoPayoffs.put(entry, ctx -> {
+		mw.delayedAbilityPayoffs.put(entry, ctx -> {
 			PriceRecord since = PriceRecord.capture(mw);
 			paid.restore(mw);
 			try { payoff.accept(ctx); } finally { since.restore(mw); }
