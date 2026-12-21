@@ -528,8 +528,10 @@ public class RemoteLobbyDialog extends JDialog {
                 try (CardDatabase db = new CardDatabase(AppPaths.dbPath())) {
                     localChecksum = db.computeCardChecksum();
                 }
-                conn.send(RemoteLobbyExchange.helloAction(UpdateChecker.currentVersion(), localChecksum));
-                boolean browses = RemoteLobbyExchange.awaitWelcome(conn);
+                GameAction hello = RemoteLobbyExchange.helloAction(UpdateChecker.currentVersion(), localChecksum);
+                conn.send(hello);
+                RemoteLobbyExchange.Welcome welcome = RemoteLobbyExchange.awaitWelcomeOffer(conn);
+                boolean browses = welcome.browses();
                 conn.send(RemoteLobbyExchange.listAction());
 
                 SwingUtilities.invokeLater(() -> {
@@ -566,6 +568,12 @@ public class RemoteLobbyDialog extends JDialog {
                 int[] deck = {-1};
                 onEdt(() -> deck[0] = confirmedDeckId);
                 if (deck[0] < 0) throw new IOException("Server started the match before your deck was confirmed");
+                // The relay gives a match a resume secret only when both clients can rejoin, so
+                // both sides number their messages or neither does.
+                GameAction resume = match.resumeAction();
+                if (welcome.rejoins() && resume != null) {
+                    conn.enableRejoin(new RejoinDialer(server, port, hello, resume, false));
+                }
                 setup = match.toSetup(deck[0]);
                 SwingUtilities.invokeLater(this::dispose);
             } catch (IOException | SQLException | RuntimeException ex) {

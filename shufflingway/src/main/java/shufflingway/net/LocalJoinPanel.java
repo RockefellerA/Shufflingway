@@ -281,9 +281,11 @@ final class LocalJoinPanel extends LocalLobbyDialog.Role {
                 try (CardDatabase db = new CardDatabase(AppPaths.dbPath())) {
                     localChecksum = db.computeCardChecksum();
                 }
-                conn.send(GameAction.of(ActionType.HELLO, new JSONObject()
+                GameAction hello = GameAction.of(ActionType.HELLO, new JSONObject()
                         .put("version", localVersion)
-                        .put("cardChecksum", localChecksum)));
+                        .put("cardChecksum", localChecksum)
+                        .put(RemoteLobbyExchange.REJOIN, true));
+                conn.send(hello);
 
                 GameAction response = conn.receiveSync();
                 if (response.type() == ActionType.DISCONNECT) {
@@ -310,6 +312,15 @@ final class LocalJoinPanel extends LocalLobbyDialog.Role {
                         settings -> onEdt(() -> applySettings(settings)),
                         this::answerStart);
                 GameAction setupAction = LobbyExchange.awaitGameSetup(conn);
+                // The host sends a ticket only when both sides can rejoin, so both number their
+                // messages or neither does. A drop then dials the host back on the same address.
+                GameAction resume = RemoteLobbyExchange.resumeAction(
+                        setupAction.payload().optString("matchId", ""),
+                        setupAction.payload().optString(RemoteLobbyExchange.RESUME_SECRET, ""),
+                        RemoteLobbyExchange.SEAT_JOINER);
+                if (response.payload().optBoolean(RemoteLobbyExchange.REJOIN, false) && resume != null) {
+                    conn.enableRejoin(new RejoinDialer(host, port, hello, resume, true));
+                }
 
                 MatchSetup setup = new MatchSetup(startDeckId, remote.serials(), remote.name(), remote.username(),
                         setupAction.payload().getLong("seed"),

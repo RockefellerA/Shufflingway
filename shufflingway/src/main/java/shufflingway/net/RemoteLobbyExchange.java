@@ -59,8 +59,17 @@ public final class RemoteLobbyExchange {
 				.put("cardChecksum", cardChecksum)
 				.put("username", AppSettings.getUsername())
 				.put(LOBBY_NOTICES, true)
-				.put(LOBBY_BROWSER, true));
+				.put(LOBBY_BROWSER, true)
+				.put(HEARTBEAT, true)
+				.put(REJOIN, true));
 	}
+
+	/**
+	 * The HELLO field a client sets to say it beats in a match: it sends a PING every
+	 * {@link GameConnection#HEARTBEAT_MS} and swallows the ones it is sent. A server relays PINGs
+	 * only to a client that says so, and gives up on one that says so and then goes silent.
+	 */
+	public static final String HEARTBEAT = "heartbeat";
 
 	/** The HELLO field a client sets to be sent LOBBY_OPPONENT. */
 	public static final String LOBBY_NOTICES = "lobbyNotices";
@@ -139,14 +148,7 @@ public final class RemoteLobbyExchange {
 	 *                     with anything else
 	 */
 	public static boolean awaitWelcome(GameConnection conn) throws IOException {
-		GameAction response = conn.receiveSync();
-		if (response.type() == ActionType.DISCONNECT) {
-			throw new IOException(response.payload().optString("reason", "Rejected by server"));
-		}
-		if (response.type() != ActionType.HELLO) {
-			throw new IOException("Unexpected " + response.type() + " from server");
-		}
-		return response.payload().optBoolean(LOBBY_BROWSER, false);
+		return awaitWelcomeOffer(conn).browses();
 	}
 
 	/** Where a listed lobby stands: a seat open, both taken but not started, or its match under way. */
@@ -245,6 +247,83 @@ public final class RemoteLobbyExchange {
 		public String matchId() {
 			return gameSetup.payload().optString("matchId", "");
 		}
+
+		/** Which seat this client holds: {@link #SEAT_HOST} or {@link #SEAT_JOINER}. */
+		public String seat() {
+			return gameSetup.payload().optString("seat", "");
+		}
+
+		/**
+		 * The secret that lets this client back into the game after its connection drops, shared
+		 * only with the two players; {@code ""} from a server that does not offer rejoining.
+		 */
+		public String resumeSecret() {
+			return gameSetup.payload().optString(RESUME_SECRET, "");
+		}
+
+		/**
+		 * The RESUME that puts a new connection back in this client's seat, or {@code null} when
+		 * this match cannot be rejoined.
+		 */
+		public GameAction resumeAction() {
+			return RemoteLobbyExchange.resumeAction(matchId(), resumeSecret(), seat());
+		}
+	}
+
+	/**
+	 * The RESUME that puts a new connection back in {@code seat} of match {@code matchId}, or
+	 * {@code null} if any part is missing, so that the match cannot be rejoined.
+	 */
+	public static GameAction resumeAction(String matchId, String secret, String seat) {
+		if (matchId.isEmpty() || secret.isEmpty() || seat.isEmpty()) return null;
+		return GameAction.of(ActionType.RESUME, new JSONObject()
+				.put("matchId", matchId)
+				.put("secret", secret)
+				.put("seat", seat));
+	}
+
+	/** GAME_SETUP's field for {@link RemoteMatch#resumeSecret()}. */
+	public static final String RESUME_SECRET = "resumeSecret";
+
+	/**
+	 * The HELLO field each side sets to say it can rejoin a match: the client, that it sends
+	 * RESUME after a drop and numbers its game messages; the server, that it holds a dropped
+	 * player's seat open and takes a RESUME. A match is held open only when both players' clients
+	 * said so. One that did not keeps the old rule: a drop ends the game.
+	 */
+	public static final String REJOIN = "rejoin";
+
+	/**
+	 * The value of {@link #REJOIN} on a DISCONNECT that answers a RESUME the server will not take:
+	 * the game is over, and the client stops trying to rejoin it.
+	 */
+	public static final String REFUSED = "refused";
+
+	/**
+	 * The RESUME field of a player who has left while apart from the game, carrying the reason
+	 * their goodbye gave. The far side ends the game with that reason instead of putting them back:
+	 * its opponent is told at once, rather than waiting out the time a dropped player is given.
+	 */
+	public static final String GOODBYE = "goodbye";
+
+	/** The server's answer to {@link #helloAction}: what it offers. */
+	public record Welcome(boolean browses, boolean rejoins) {}
+
+	/**
+	 * Reads the server's answer to {@link #helloAction}.
+	 *
+	 * @throws IOException as {@link #awaitWelcome} does
+	 */
+	public static Welcome awaitWelcomeOffer(GameConnection conn) throws IOException {
+		GameAction response = conn.receiveSync();
+		if (response.type() == ActionType.DISCONNECT) {
+			throw new IOException(response.payload().optString("reason", "Rejected by server"));
+		}
+		if (response.type() != ActionType.HELLO) {
+			throw new IOException("Unexpected " + response.type() + " from server");
+		}
+		return new Welcome(response.payload().optBoolean(LOBBY_BROWSER, false),
+				response.payload().optBoolean(REJOIN, false));
 	}
 
 	/**

@@ -2191,6 +2191,7 @@ public class MainWindow {
 							logEntry("[Net] Ignored unsupported action: " + action.type());
 					}
 				});
+		multiplayerMenu.setInterruptionHandlers(this::onConnectionInterrupted, this::onConnectionResumed);
 		menuBar.add(multiplayerMenu);
 		menuBar.add(new HelpMenu(frame));
 
@@ -23157,55 +23158,72 @@ public class MainWindow {
 	 * Next as they always have, but a wrong no advances the phase past a play they wanted.
 	 */
 	boolean p1HasAnyPlay() {
+		return p1AvailablePlay() != null;
+	}
+
+	/**
+	 * The first play {@link #p1HasAnyPlay} finds, worded for the log ("play Shiva from your hand"),
+	 * or {@code null} when there is none. With Debug on, a priority window that stays open names it
+	 * ({@link #couldPlayHint}), so a stop that should not have happened shows what was taken for a
+	 * play.
+	 */
+	String p1AvailablePlay() {
 		List<CardData> hand = gameState.getP1Hand();
 		for (int i = 0; i < hand.size(); i++)
-			if (p1HandCardHasAnyPlay(hand.get(i), i)) return true;
+			if (p1HandCardHasAnyPlay(hand.get(i), i)) return "play " + hand.get(i).name() + " from your hand";
 
 		for (int i = 0; i < p1ForwardCards.size(); i++) {
 			CardData effective = p1ForwardPrimedTop.get(i) != null ? p1ForwardPrimedTop.get(i) : p1ForwardCards.get(i);
 			if (autoAbilityTriggers.hasUsableFieldAbility(effective, p1ForwardFrozen.get(i),
-					p1ForwardStates.get(i), p1ForwardPlayedOnTurn.get(i), true)) return true;
-			if (canPrimeP1Forward(i)) return true;
+					p1ForwardStates.get(i), p1ForwardPlayedOnTurn.get(i), true)) return "use " + effective.name() + "'s ability";
+			if (canPrimeP1Forward(i)) return "prime " + p1ForwardCards.get(i).name();
 		}
 		for (int i = 0; i < p1BackupCards.length; i++)
 			if (p1BackupCards[i] != null && autoAbilityTriggers.hasUsableFieldAbility(p1BackupCards[i],
-					p1BackupFrozen[i], p1BackupStates[i], p1BackupPlayedOnTurn[i], true)) return true;
+					p1BackupFrozen[i], p1BackupStates[i], p1BackupPlayedOnTurn[i], true))
+				return "use " + p1BackupCards[i].name() + "'s ability";
 		for (int i = 0; i < p1MonsterCards.size(); i++)
 			if (autoAbilityTriggers.hasUsableFieldAbility(p1MonsterCards.get(i), p1MonsterFrozen.get(i),
-					p1MonsterStates.get(i), p1MonsterPlayedOnTurn.get(i), true)) return true;
+					p1MonsterStates.get(i), p1MonsterPlayedOnTurn.get(i), true))
+				return "use " + p1MonsterCards.get(i).name() + "'s ability";
 
 		// The opponent's side counts only for abilities either player may use; hasUsableFieldAbility
 		// filters to those. Played-on-turn values mirror what each P2 menu passes.
+		String eitherPlayer = "'s ability, which either player can use";
 		for (int i = 0; i < p2ForwardCards.size(); i++) {
 			CardData effective = p2ForwardPrimedTop.get(i) != null ? p2ForwardPrimedTop.get(i) : p2ForwardCards.get(i);
 			if (autoAbilityTriggers.hasUsableFieldAbility(effective, p2ForwardFrozen.get(i),
-					p2ForwardStates.get(i), p2ForwardPlayedOnTurn.get(i), false)) return true;
+					p2ForwardStates.get(i), p2ForwardPlayedOnTurn.get(i), false)) return "use " + effective.name() + eitherPlayer;
 		}
 		for (int i = 0; i < p2BackupCards.length; i++)
 			if (p2BackupCards[i] != null && autoAbilityTriggers.hasUsableFieldAbility(p2BackupCards[i],
-					p2BackupFrozen[i], p2BackupStates[i], p2BackupPlayedOnTurn[i], false)) return true;
+					p2BackupFrozen[i], p2BackupStates[i], p2BackupPlayedOnTurn[i], false))
+				return "use " + p2BackupCards[i].name() + eitherPlayer;
 		for (int i = 0; i < p2MonsterCards.size(); i++)
 			if (autoAbilityTriggers.hasUsableFieldAbility(p2MonsterCards.get(i), p2MonsterFrozen.get(i),
-					p2MonsterStates.get(i), p2MonsterPlayedOnTurn.get(i), false)) return true;
+					p2MonsterStates.get(i), p2MonsterPlayedOnTurn.get(i), false))
+				return "use " + p2MonsterCards.get(i).name() + eitherPlayer;
 
 		for (CardData c : gameState.getP1BreakZone())
 			for (ActionAbility a : c.actionAbilities())
-				if (a.breakZoneOnly() != null && autoAbilityTriggers.canActivateBzAbility(a, c, true)) return true;
+				if (a.breakZoneOnly() != null && autoAbilityTriggers.canActivateBzAbility(a, c, true))
+					return "use " + c.name() + "'s ability from your Break Zone";
 
 		// Borrowed casts are not checked for affordability, as their dialog does not check it either.
 		if (!p1CastLimitReached())
 			for (CardData c : bzPlayableP1.keySet())
-				if (borrowedCastBlockReason(c) == null) return true;
+				if (borrowedCastBlockReason(c) == null) return "cast " + c.name() + " from outside your hand";
 
-		return p1HasCastableLbCard();
+		CardData lb = p1CastableLbCard();
+		return lb == null ? null : "cast " + lb.name() + " from your LB deck";
 	}
 
 	/**
-	 * Whether some unspent card in P1's LB deck could be cast now: it is not barred (timing
-	 * included), enough other
-	 * unspent LB cards remain to pay its LB cost, and its CP cost can be met.
+	 * Some unspent card in P1's LB deck that could be cast now, or {@code null}: it is not barred
+	 * (timing included), enough other unspent LB cards remain to pay its LB cost, and its CP cost
+	 * can be met.
 	 */
-	private boolean p1HasCastableLbCard() {
+	private CardData p1CastableLbCard() {
 		List<CardData> lb = gameState.getP1LbDeck();
 		int unspent = lb.size() - spentLbIndices.size();
 		for (int i = 0; i < lb.size(); i++) {
@@ -23213,9 +23231,9 @@ public class MainWindow {
 			CardData c = lb.get(i);
 			if (lbCastBlocked(c) || unspent - 1 < c.lbCost()) continue;
 			if (effectiveCastCost(c) > 0 && !canAffordCard(c, -1)) continue;
-			return true;
+			return c;
 		}
-		return false;
+		return null;
 	}
 
 	/** How long P1's Main Phase waits, with nothing to do, before advancing itself. */
@@ -23432,9 +23450,10 @@ public class MainWindow {
 		// Registered before the check, which asks the timing rules — and they only open a Summon-speed
 		// play on P2's turn to a player who holds priority there.
 		p1PriorityInP2MainOnDone = onPass;
+		String play = p1AvailablePlay();
 		// Nothing priority could be spent on: pass straight back, as holdPriorityForPhaseOffer
 		// already does for the same window against a networked opponent.
-		if (AppSettings.isAutoAdvanceMainPhases() && !p1HasAnyPlay()) {
+		if (AppSettings.isAutoAdvanceMainPhases() && play == null) {
 			p1PriorityInP2MainOnDone = null;
 			logEntry("[Priority] P2 passes — nothing you can play, passing automatically.");
 			onPass.run();
@@ -23443,7 +23462,17 @@ public class MainWindow {
 		if (nextPhaseButton != null) nextPhaseButton.setEnabled(true);
 		// P2 passes on a timer, so the hand popover may already be open — restate what is castable now.
 		refreshHandCardStates();
-		logEntry("[Priority] P2 passes — you may cast Summons or use abilities. Click Next Phase to pass.");
+		logEntry("[Priority] P2 passes — you may cast Summons or use abilities. Click Next Phase to pass."
+				+ couldPlayHint(play, " (You could %s.)"));
+	}
+
+	/**
+	 * {@code format} filled with the play a priority window found ({@link #p1AvailablePlay}), for a
+	 * player with Debug on; {@code ""} otherwise, or with no play to name. A diagnostic: it tells a
+	 * player stopped in a window they thought empty what the game took for a play.
+	 */
+	private static String couldPlayHint(String play, String format) {
+		return play != null && AppSettings.isDebugEnabled() ? String.format(format, play) : "";
 	}
 
 	/**
@@ -23461,13 +23490,14 @@ public class MainWindow {
 		// Registered before the check, which asks the timing rules — and they only open Attack Phase
 		// plays to a player who holds priority there.
 		p1CombatPriorityOnPass = onPass;
-		if (!p1HasAnyPlay()) {
+		String play = p1AvailablePlay();
+		if (play == null) {
 			p1CombatPriorityOnPass = null;
 			logEntry(lead + "Nothing you can play — passing priority automatically.");
 			onPass.run();
 			return;
 		}
-		logEntry(lead + "Use an ability or summon, or pass priority with 'Next'");
+		logEntry(lead + "Use an ability or summon, or pass priority with 'Next'" + couldPlayHint(play, " (you could %s)") + ".");
 		// The window really is P1's now, so the tracker has to say so. refreshPhaseTracker paints
 		// priority from the turn owner alone, which is right at a phase boundary and wrong here: on
 		// P2's turn it leaves the indicator red while this method hands P1 the Next button, so the
@@ -23591,8 +23621,28 @@ public class MainWindow {
 	void onOpponentDisconnected(String reason) {
 		if (!(opponent instanceof RemoteOpponent)) return;
 		if (gameState.isP1GameOver()) return;
-		triggerGameOver("Opponent disconnected — " + reason + ". The game cannot continue.");
+		triggerGameOver("Connection to the opponent lost — " + reason + ". The game cannot continue.");
 		opponent.cancel();
+	}
+
+	/**
+	 * A relay game's connection dropped, and is being put back together (see
+	 * {@code GameConnection.enableRejoin}). Nothing waits on it: what either side plays meanwhile
+	 * is kept and delivered once both are back, so the log only says what is going on.
+	 *
+	 * @param ourEnd whether this client's own link failed; otherwise the opponent's did
+	 */
+	void onConnectionInterrupted(boolean ourEnd, String reason) {
+		if (!(opponent instanceof RemoteOpponent) || gameState.isP1GameOver()) return;
+		logEntry(ourEnd
+				? "Connection lost (" + reason + "). Reconnecting…"
+				: "The opponent's connection dropped. Waiting for them to reconnect…");
+	}
+
+	/** Both sides are connected again after {@link #onConnectionInterrupted}. */
+	void onConnectionResumed() {
+		if (!(opponent instanceof RemoteOpponent) || gameState.isP1GameOver()) return;
+		logEntry("Reconnected. The game continues.");
 	}
 
 	/**

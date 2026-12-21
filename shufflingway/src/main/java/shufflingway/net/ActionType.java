@@ -215,7 +215,38 @@ public enum ActionType {
     RESOLVE_STACK,  // payload: {}
 
     // ── Utility ───────────────────────────────────────────────────────────────
-    PING,           // payload: {} — keep-alive
+    PING,           // payload: {} or { "ack": n }
+                    //   Keep-alive. In a match each client sends one every few seconds
+                    //   (GameConnection.HEARTBEAT_MS). That keeps routers from forgetting the
+                    //   connection, and lets the far side tell a quiet opponent from a vanished one.
+                    //   The relay passes it on only to a client whose HELLO set "heartbeat"
+                    //   (RemoteLobbyExchange.HEARTBEAT). It never reaches the game. In a match
+                    //   that can be rejoined, "ack" is the last "seq" the sender has from the
+                    //   other side, which may stop keeping the messages up to it.
     CHAT,           // payload: { "message": "..." }
-    DISCONNECT      // payload: { "reason": "..." }
+    DISCONNECT,     // payload: { "reason": "...", "rejoin": "refused" }
+                    //   "rejoin" is set only on a server's answer to a RESUME it will not take:
+                    //   the game is over or unknown, so a client stops trying to rejoin it.
+
+    // ── Rejoining a match ─────────────────────────────────────────────────────
+    // After start(), each game message a client sends carries "seq", its place in that client's
+    // stream, beside "type" and "payload". The receiver delivers only the next one in order, so a
+    // message sent twice across a reconnect is acted on once. See GameConnection.
+    RESUME,         // payload: { "matchId": "...", "secret": "...", "seat": "host"|"joiner",
+                    //            "goodbye": "..." }
+                    //   Client → server, after HELLO, in place of the lobby: puts this connection
+                    //   back in the seat it held. "secret" came in the match's GAME_SETUP.
+                    //   "goodbye" is set by a player who left while apart: the match ends with
+                    //   that reason instead, and the connection is closed.
+    RESUMED,        // payload: {}
+                    //   Server → client: the RESUME was taken. PEER_BACK follows once the
+                    //   opponent is connected too, which may be at once.
+    PEER_LOST,      // payload: { "graceMs": n }
+                    //   Server → client: the opponent's connection dropped. The match is held
+                    //   open for graceMs for them to come back.
+    PEER_BACK,      // payload: {}
+                    //   Server → client: both players are connected again. Each sends SYNC.
+    SYNC            // payload: { "received": n }
+                    //   Client → client: the last "seq" this client has from the other, who then
+                    //   sends again everything after it.
 }

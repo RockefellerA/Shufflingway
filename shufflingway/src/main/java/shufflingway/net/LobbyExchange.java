@@ -1,10 +1,13 @@
 package shufflingway.net;
 
 import java.io.IOException;
+import java.security.SecureRandom;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Random;
+import java.util.UUID;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -200,13 +203,40 @@ public final class LobbyExchange {
 	/** Host side: picks the seed and the coin flip, and tells the joiner along with the final settings. */
 	public static long sendGameSetup(GameConnection conn, boolean hostGoesFirst, boolean debugEnabled,
 			boolean banlistEnabled, DeckFormat format) {
+		return sendGameSetup(conn, hostGoesFirst, debugEnabled, banlistEnabled, format, null);
+	}
+
+	/**
+	 * What lets a LAN game's joiner back in after a drop: the match's id and its secret, sent to the
+	 * joiner alone in GAME_SETUP. Made only when both clients can rejoin.
+	 */
+	public record RejoinTicket(String matchId, String secret) {
+
+		public static RejoinTicket fresh() {
+			byte[] bytes = new byte[16];
+			new SecureRandom().nextBytes(bytes);
+			return new RejoinTicket(UUID.randomUUID().toString(), HexFormat.of().formatHex(bytes));
+		}
+	}
+
+	/**
+	 * As {@link #sendGameSetup(GameConnection, boolean, boolean, boolean, DeckFormat)}, with the
+	 * match's {@code ticket} if it can be rejoined ({@code null} if not).
+	 */
+	public static long sendGameSetup(GameConnection conn, boolean hostGoesFirst, boolean debugEnabled,
+			boolean banlistEnabled, DeckFormat format, RejoinTicket ticket) {
 		long seed = new Random().nextLong();
-		conn.send(GameAction.of(ActionType.GAME_SETUP, new JSONObject()
+		JSONObject p = new JSONObject()
 				.put("seed", seed)
 				.put("hostGoesFirst", hostGoesFirst)
 				.put("debug", debugEnabled)
 				.put("banlist", banlistEnabled)
-				.put("format", format.id())));
+				.put("format", format.id());
+		if (ticket != null) {
+			p.put("matchId", ticket.matchId());
+			p.put(RemoteLobbyExchange.RESUME_SECRET, ticket.secret());
+		}
+		conn.send(GameAction.of(ActionType.GAME_SETUP, p));
 		return seed;
 	}
 

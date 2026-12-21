@@ -13,11 +13,18 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HexFormat;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
 import java.util.UUID;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 /**
@@ -27,7 +34,9 @@ import java.util.function.Consumer;
  * other seat; it then keeps its name, listed as full to a browser and not at all to an older
  * client, until both players have confirmed a deck and the match starts. From then on it is a
  * {@link Match}, filed under its id and listed to a browser as playing, and the two sessions relay
- * to each other directly (see {@link ClientSession#peer()}) without consulting the registry.
+ * to each other directly (see {@link ClientSession#peer()}) without consulting the registry. A
+ * player whose connection drops in a match between two clients that rejoin has their seat held
+ * open for them ({@link #leave}, {@link #resume}).
  *
  * <p>State changes happen under the lock; the messages they produce are sent after it is released,
  * so one slow client cannot hold up every other lobby on the server.
@@ -62,10 +71,56 @@ final class LobbyRegistry {
         }
     }
 
-    /** A started game, in the lobby it started from: the creator holds the host seat. */
-    record Match(UUID id, Lobby lobby, ClientSession host, ClientSession joiner) {
-        String lobbyName() { return lobby.name; }
+    /**
+     * A started game. The creator of the lobby it started from holds the host seat. A seat is empty
+     * while its player is away after a drop; see {@link #leave}.
+     */
+    private static final class Match {
+        final UUID id;
+        /** The lobby it started from; {@code null} for one reopened by a RESUME after a restart. */
+        final Lobby lobby;
+        /**
+         * What a RESUME must carry to take a seat back; {@code null} when either player's client
+         * cannot rejoin, so that a drop ends the game.
+         */
+        final byte[] secret;
+        ClientSession host;
+        ClientSession joiner;
+        /** Ends the match unless both players are back first; set while a seat is empty. */
+        ScheduledFuture<?> expiry;
+        /** When {@link #expiry} runs, by {@link System#nanoTime()}. */
+        long expiresAtNanos;
+
+        Match(UUID id, Lobby lobby, byte[] secret) {
+            this.id = id;
+            this.lobby = lobby;
+            this.secret = secret;
+        }
+
+        String lobbyName() { return lobby == null ? "(reopened)" : lobby.name; }
+        ClientSession seat(boolean host) { return host ? this.host : joiner; }
+
+        void seat(boolean host, ClientSession s) {
+            if (host) this.host = s;
+            else joiner = s;
+        }
     }
+
+    /**
+     * A match that has ended, remembered for a while so that a RESUME for it is told so: without
+     * this, a player back from a long drop would reopen it as if the server had restarted, and
+     * wait out the grace period for an opponent who has gone.
+     */
+    private record Ended(String reason, long forgetAtNanos) {}
+
+    /** How long an ended match is remembered. */
+    static final long ENDED_MEMORY_MS = 30 * 60_000;
+
+    /**
+     * Most ended matches remembered at once. A goodbye for a match the server does not know is
+     * remembered too, and anyone can send one, so the memory is capped.
+     */
+    static final int MAX_ENDED_REMEMBERED = 10_000;
 
     /** Most matches under way listed to one browser, so a busy server's list stays a sane size. */
     static final int MAX_LISTED_MATCHES = 100;
@@ -74,11 +129,20 @@ final class LobbyRegistry {
     private final Map<ClientSession, Lobby> lobbyOf = new HashMap<>();
     private final Map<UUID, Match> matches = new HashMap<>();
     private final Map<ClientSession, Match> matchOf = new HashMap<>();
+    private final Map<UUID, Ended> ended = new LinkedHashMap<>();
     private final Random random = new SecureRandom();
     private final Consumer<String> log;
+    private final ScheduledExecutorService scheduler;
+    private final long resumeGraceMs;
 
-    LobbyRegistry(Consumer<String> log) {
+    /**
+     * @param scheduler     runs the expiry of a match held open for a player who dropped
+     * @param resumeGraceMs how long that is ({@link RelayServer.Limits#resumeGraceMs()})
+     */
+    LobbyRegistry(Consumer<String> log, ScheduledExecutorService scheduler, long resumeGraceMs) {
         this.log = log;
+        this.scheduler = scheduler;
+        this.resumeGraceMs = resumeGraceMs;
     }
 
     private static String key(String lobbyName) {
@@ -128,10 +192,12 @@ final class LobbyRegistry {
                     rows.add(entry(l, l.joiner == null ? RemoteLobbyExchange.LobbyState.OPEN
                             : RemoteLobbyExchange.LobbyState.FULL, l.joiner, l == mine));
                 }
+                // Named after the lobby's sessions, which keep their names and versions after they
+                // end, so that a match goes on being listed while a player is away.
                 matches.values().stream()
-                        .filter(m -> incompatibility(m.host(), s) == null)
+                        .filter(m -> m.lobby != null && incompatibility(m.lobby.creator, s) == null)
                         .limit(MAX_LISTED_MATCHES)
-                        .forEach(m -> rows.add(entry(m.lobby(), RemoteLobbyExchange.LobbyState.PLAYING, m.joiner(), false)));
+                        .forEach(m -> rows.add(entry(m.lobby, RemoteLobbyExchange.LobbyState.PLAYING, m.lobby.joiner, false)));
             }
         }
         rows.sort((a, b) -> a.getString("name").compareToIgnoreCase(b.getString("name")));
@@ -239,17 +305,24 @@ final class LobbyRegistry {
                 else lobby.joinerDeck = deck;
                 if (lobby.joiner == null || lobby.creatorDeck == null || lobby.joinerDeck == null) return;
 
-                match = new Match(UUID.randomUUID(), lobby, lobby.creator, lobby.joiner);
+                byte[] secret = null;
+                if (lobby.creator.rejoins() && lobby.joiner.rejoins()) {
+                    secret = new byte[16];
+                    random.nextBytes(secret);
+                }
+                match = new Match(UUID.randomUUID(), lobby, secret);
+                match.host = lobby.creator;
+                match.joiner = lobby.joiner;
                 hostDeck = lobby.creatorDeck;
                 joinerDeck = lobby.joinerDeck;
                 lobbies.remove(key(lobby.name));
-                lobbyOf.remove(match.host());
-                lobbyOf.remove(match.joiner());
-                matches.put(match.id(), match);
-                matchOf.put(match.host(), match);
-                matchOf.put(match.joiner(), match);
-                match.host().pairWith(match.joiner());
-                match.joiner().pairWith(match.host());
+                lobbyOf.remove(match.host);
+                lobbyOf.remove(match.joiner);
+                matches.put(match.id, match);
+                matchOf.put(match.host, match);
+                matchOf.put(match.joiner, match);
+                match.host.pairWith(match.joiner);
+                match.joiner.pairWith(match.host);
             }
         }
         if (match == null) {
@@ -259,14 +332,15 @@ final class LobbyRegistry {
         long seed = random.nextLong();
         boolean hostGoesFirst = random.nextBoolean();
         ClientSession.sendToBoth(
-                match.host(), List.of(
+                lobby.creator, List.of(
                         deckOf(joinerDeck),
                         setup(match, seed, hostGoesFirst, lobby, RemoteLobbyExchange.SEAT_HOST)),
-                match.joiner(), List.of(
+                lobby.joiner, List.of(
                         deckOf(hostDeck),
                         setup(match, seed, hostGoesFirst, lobby, RemoteLobbyExchange.SEAT_JOINER)));
-        log.accept("match " + match.id() + " started in lobby '" + match.lobbyName() + "': "
-                + match.host() + " (host) vs " + match.joiner());
+        log.accept("match " + match.id + " started in lobby '" + match.lobbyName() + "': "
+                + lobby.creator + " (host) vs " + lobby.joiner
+                + (match.secret == null ? "" : ", rejoinable"));
     }
 
     private static GameAction deckOf(JSONObject deck) {
@@ -276,39 +350,248 @@ final class LobbyRegistry {
     }
 
     private static GameAction setup(Match m, long seed, boolean hostGoesFirst, Lobby lobby, String seat) {
-        return GameAction.of(ActionType.GAME_SETUP, new JSONObject()
+        JSONObject p = new JSONObject()
                 .put("seed", seed)
                 .put("hostGoesFirst", hostGoesFirst)
                 .put("debug", lobby.debug)
                 .put("banlist", lobby.banlist)
                 .put("format", lobby.format.id())
                 .put("seat", seat)
-                .put("matchId", m.id().toString()));
+                .put("matchId", m.id.toString());
+        if (m.secret != null) p.put(RemoteLobbyExchange.RESUME_SECRET, HexFormat.of().formatHex(m.secret));
+        return GameAction.of(ActionType.GAME_SETUP, p);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Rejoining
+    // ---------------------------------------------------------------------------------------------
+
+    /** Why a RESUME was refused when the refusal should not say more. */
+    static final String NOT_REJOINABLE = "That game cannot be rejoined";
+    /** Why a RESUME was refused: the match ended while this player was away. */
+    static final String GAME_ENDED = "That game has ended";
+    /** Why a RESUME was refused: the opponent left while this player was away. */
+    static final String OPPONENT_LEFT = "Your opponent left the game while you were away";
+    /** Why a RESUME was refused: this player was away longer than the server held the match. */
+    static final String AWAY_TOO_LONG = "You were away too long, and the game has ended";
+
+    /**
+     * What a RESUME came to: refused (with the reason the client is told), or taken. A taken one
+     * names the opponent it paired with, if they are there, and the session that held the seat
+     * before, if any; the caller tells the one and closes the other.
+     *
+     * <p>A RESUME carrying a goodbye ends the match instead, and {@code goodbye} is its reason:
+     * the opponent, if there, is to be hung up with it.
+     */
+    record Resumption(String refusal, ClientSession opponent, ClientSession displaced, String goodbye) {}
+
+    private static Resumption refused(String reason) {
+        return new Resumption(reason, null, null, null);
+    }
+
+    /**
+     * Puts {@code s} back in the seat it held in a match, after its connection dropped.
+     *
+     * <p>A seat still held by another session is taken from it: that is this player's old
+     * connection, which the server has not yet found dead. A match the server does not know, it
+     * reopens, keyed by the id and secret the RESUME carries, since that is a match it lost in a
+     * restart: the first player back waits in it, and the second pairs with them. It expires like
+     * any match held open for a player who dropped.
+     *
+     * @param goodbye why the player left while apart ({@link RemoteLobbyExchange#GOODBYE}), which
+     *                ends the match rather than seating them; {@code null} to come back
+     */
+    Resumption resume(ClientSession s, String matchId, String secret, String seat, String goodbye) {
+        ClientSession opponent;
+        ClientSession displaced;
+        synchronized (this) {
+            if (lobbyOf.containsKey(s) || matchOf.containsKey(s)) return refused("You are already in a game");
+            UUID id;
+            byte[] key;
+            try {
+                id = UUID.fromString(matchId);
+                key = HexFormat.of().parseHex(secret);
+            } catch (IllegalArgumentException e) {
+                return refused(NOT_REJOINABLE);
+            }
+            boolean host;
+            if (RemoteLobbyExchange.SEAT_HOST.equals(seat)) host = true;
+            else if (RemoteLobbyExchange.SEAT_JOINER.equals(seat)) host = false;
+            else return refused(NOT_REJOINABLE);
+            if (key.length == 0) return refused(NOT_REJOINABLE);
+
+            forgetEnded();
+            Ended gone = ended.get(id);
+            if (gone != null) return refused(gone.reason());
+            Match m = matches.get(id);
+            if (m != null && (m.secret == null || !MessageDigest.isEqual(m.secret, key))) {
+                return refused(NOT_REJOINABLE);
+            }
+            if (goodbye != null) {
+                ClientSession other = null;
+                ClientSession old = null;
+                if (m != null) {
+                    old = m.seat(host);
+                    other = m.seat(!host);
+                    if (old != null) {
+                        matchOf.remove(old);
+                        old.unpair(System.nanoTime());
+                    }
+                    if (other != null) matchOf.remove(other);
+                    end(m, OPPONENT_LEFT);
+                } else {
+                    // Lost in a restart: remembered as ended, so that the opponent coming back is
+                    // told, rather than reopening it to wait for a player who has gone.
+                    rememberEnded(id, OPPONENT_LEFT);
+                }
+                log.accept("match " + id + " ended: " + s + " said goodbye for a player who had dropped");
+                return new Resumption(null, other, old, goodbye);
+            }
+            if (m == null) {
+                m = new Match(id, null, key);
+                matches.put(id, m);
+                log.accept("match " + id + " reopened by " + s + ", the server having restarted");
+            }
+
+            displaced = m.seat(host);
+            if (displaced != null) {
+                matchOf.remove(displaced);
+                displaced.unpair(System.nanoTime());
+            }
+            m.seat(host, s);
+            matchOf.put(s, m);
+            s.seat();
+            opponent = m.seat(!host);
+            if (opponent != null) {
+                s.pairWith(opponent);
+                opponent.pairWith(s);
+                if (m.expiry != null) {
+                    m.expiry.cancel(false);
+                    m.expiry = null;
+                }
+                log.accept(s + " is back in match " + id);
+            } else {
+                holdOpen(m);
+                log.accept(s + " is back in match " + id + "; their opponent is not");
+            }
+        }
+        return new Resumption(null, opponent, displaced, null);
+    }
+
+    /** Starts the clock on a match with an empty seat, unless it is already running. Under the lock. */
+    private void holdOpen(Match m) {
+        if (m.expiry != null) return;
+        m.expiresAtNanos = System.nanoTime() + resumeGraceMs * 1_000_000L;
+        try {
+            m.expiry = scheduler.schedule(() -> expire(m), resumeGraceMs, TimeUnit.MILLISECONDS);
+        } catch (RejectedExecutionException shuttingDown) {
+            // The server is stopping; the match goes with it.
+        }
+    }
+
+    /** What the player left waiting is told when the opponent does not come back in time. */
+    String opponentNotBack() {
+        long s = Math.round(resumeGraceMs / 1000.0);
+        String span = s % 60 == 0 ? (s / 60) + (s == 60 ? " minute" : " minutes")
+                : s + (s == 1 ? " second" : " seconds");
+        return "they did not reconnect within " + span;
+    }
+
+    /** Ends a match whose empty seat was not filled in time, and hangs up whoever is still in it. */
+    private void expire(Match m) {
+        ClientSession hangUp;
+        synchronized (this) {
+            if (matches.get(m.id) != m || (m.host != null && m.joiner != null)) return;
+            m.expiry = null;
+            hangUp = m.host != null ? m.host : m.joiner;
+            end(m, AWAY_TOO_LONG);
+            if (hangUp != null) matchOf.remove(hangUp);
+            log.accept("match " + m.id + " ended: a player did not come back");
+        }
+        if (hangUp != null) hangUp.hangUp(opponentNotBack());
+    }
+
+    /** Forgets a match, and remembers that it ended and why. Under the lock. */
+    private void end(Match m, String reason) {
+        matches.remove(m.id);
+        if (m.expiry != null) {
+            m.expiry.cancel(false);
+            m.expiry = null;
+        }
+        if (m.secret != null) rememberEnded(m.id, reason);
+    }
+
+    /**
+     * Remembers that a match ended and why, for {@link #ENDED_MEMORY_MS}, and at most
+     * {@link #MAX_ENDED_REMEMBERED} of them, forgetting the oldest first. Under the lock.
+     */
+    private void rememberEnded(UUID id, String reason) {
+        forgetEnded();
+        ended.put(id, new Ended(reason, System.nanoTime() + ENDED_MEMORY_MS * 1_000_000L));
+        Iterator<UUID> it = ended.keySet().iterator();
+        while (ended.size() > MAX_ENDED_REMEMBERED && it.hasNext()) {
+            it.next();
+            it.remove();
+        }
+    }
+
+    /** Drops ended matches remembered past {@link #ENDED_MEMORY_MS}, oldest first. Under the lock. */
+    private void forgetEnded() {
+        long now = System.nanoTime();
+        Iterator<Ended> it = ended.values().iterator();
+        while (it.hasNext() && it.next().forgetAtNanos() - now <= 0) it.remove();
     }
 
     // ---------------------------------------------------------------------------------------------
     // Leaving
     // ---------------------------------------------------------------------------------------------
 
+    /** What the player left behind in a match is told when their opponent's connection ends. */
+    static final String OPPONENT_DISCONNECTED = "Opponent disconnected";
+
     /**
-     * Forgets {@code s}, which has disconnected, and hangs up whoever it leaves behind in a match.
-     * Its lobby, if it was in one, it leaves as {@link #leaveLobby} does.
+     * Forgets {@code s}, which has disconnected. Its lobby, if it was in one, it leaves as
+     * {@link #leaveLobby} does.
      *
-     * @param saidGoodbye whether {@code s} already told its opponent it was leaving, in which case
-     *                    the opponent is not told a second time
+     * <p>In a match, a player who may come back has their seat held open for
+     * {@link RelayServer.Limits#resumeGraceMs()}, and the opponent is told to wait (PEER_LOST).
+     * Otherwise the match ends, and the opponent is hung up.
+     *
+     * @param toldOpponent why the opponent is hung up ({@link #OPPONENT_DISCONNECTED}, or
+     *                     {@link ClientSession#WENT_SILENT}); {@code null} when {@code s} already
+     *                     said goodbye, so that the opponent is not told a second time
+     * @param mayRejoin    whether {@code s} dropped rather than left: no goodbye, no hang-up, and a
+     *                     client that rejoins. Only a match both of whose clients rejoin is held.
      */
-    void leave(ClientSession s, boolean saidGoodbye) {
+    void leave(ClientSession s, String toldOpponent, boolean mayRejoin) {
         ClientSession hangUp = null;
+        ClientSession waiting = null;
         synchronized (this) {
             Match match = matchOf.remove(s);
             if (match != null) {
-                matches.remove(match.id());
-                hangUp = match.host() == s ? match.joiner() : match.host();
-                matchOf.remove(hangUp);
-                log.accept("match " + match.id() + " ended: " + s + " left");
+                boolean host = match.host == s;
+                ClientSession other = match.seat(!host);
+                match.seat(host, null);
+                if (mayRejoin && match.secret != null) {
+                    holdOpen(match);
+                    if (other != null) {
+                        other.unpair(match.expiresAtNanos);
+                        waiting = other;
+                    }
+                    log.accept("match " + match.id + ": " + s + " dropped; holding their seat for "
+                            + resumeGraceMs / 1000 + " s");
+                } else {
+                    end(match, toldOpponent == null ? OPPONENT_LEFT : GAME_ENDED);
+                    if (other != null) {
+                        matchOf.remove(other);
+                        hangUp = other;
+                    }
+                    log.accept("match " + match.id + " ended: " + s + " left");
+                }
             }
         }
-        if (hangUp != null) hangUp.hangUp(saidGoodbye ? null : "Opponent disconnected");
+        if (waiting != null) waiting.tellPeerState();
+        if (hangUp != null) hangUp.hangUp(toldOpponent);
         leaveLobby(s);
     }
 

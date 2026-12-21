@@ -235,8 +235,11 @@ final class LocalHostPanel extends LocalLobbyDialog.Role {
     /**
      * Reads the joiner from connect until it answers Start with its deck, then sends the game
      * setup. It ends there, before the game's own reader starts on the same connection.
+     *
+     * <p>A joiner that can rejoin is sent the match's ticket with the setup, and this side listens
+     * for it on the lobby's port again after a drop ({@link RejoinAcceptor}).
      */
-    private void startLobbyReader(GameConnection conn) {
+    private void startLobbyReader(GameConnection conn, Handshake handshake) {
         new Thread(() -> {
             try {
                 LobbyExchange.RemoteDeck remote = LobbyExchange.hostAwaitJoinerDeck(conn,
@@ -247,7 +250,11 @@ final class LocalHostPanel extends LocalLobbyDialog.Role {
                 boolean debug         = matchDebug;
                 boolean banlist       = matchBanlist;
                 DeckFormat format     = matchFormat;
-                long    seed          = LobbyExchange.sendGameSetup(conn, hostGoesFirst, debug, banlist, format);
+                LobbyExchange.RejoinTicket ticket = handshake.joinerRejoins() ? LobbyExchange.RejoinTicket.fresh() : null;
+                long    seed          = LobbyExchange.sendGameSetup(conn, hostGoesFirst, debug, banlist, format, ticket);
+                if (ticket != null) {
+                    conn.enableRejoin(new RejoinAcceptor(DEFAULT_PORT, ticket.matchId(), ticket.secret(), handshake.reply()));
+                }
                 MatchSetup setup = new MatchSetup(matchDeckId, remote.serials(), remote.name(), remote.username(),
                         seed, true, hostGoesFirst, debug, banlist, remote.counterColor(), format);
                 SwingUtilities.invokeLater(() -> lobby.finish(conn, setup));
@@ -297,17 +304,16 @@ final class LocalHostPanel extends LocalLobbyDialog.Role {
                 while (true) {
                     Socket client = ss.accept();
                     GameConnection conn = new GameConnection(client);
-                    String rejection = performHandshake(conn);
-                    if (rejection != null) {
+                    Handshake handshake = performHandshake(conn);
+                    if (handshake.rejection() != null) {
                         conn.send(GameAction.of(ActionType.DISCONNECT,
-                                new JSONObject().put("reason", rejection)));
+                                new JSONObject().put("reason", handshake.rejection())));
                         conn.close();
-                        final String reason = rejection;
                         SwingUtilities.invokeLater(() ->
-                                lobby.setStatus("Rejected: " + reason + " — waiting…"));
+                                lobby.setStatus("Rejected: " + handshake.rejection() + " — waiting…"));
                         continue;
                     }
-                    SwingUtilities.invokeLater(() -> opponentConnected(conn));
+                    SwingUtilities.invokeLater(() -> opponentConnected(conn, handshake));
                     break;
                 }
             } catch (IOException e) {
@@ -321,7 +327,7 @@ final class LocalHostPanel extends LocalLobbyDialog.Role {
         }, "HostLobby-accept").start();
     }
 
-    private void opponentConnected(GameConnection conn) {
+    private void opponentConnected(GameConnection conn, Handshake handshake) {
         if (closed) { conn.close(); return; }
         // Only past the handshake: a joiner turned away for a version or card-data mismatch never
         // reaches here, so the chime means someone is really in the lobby.
@@ -331,7 +337,7 @@ final class LocalHostPanel extends LocalLobbyDialog.Role {
         connection = conn;
         opponentReady = false;
         sendLobbySettings();
-        startLobbyReader(conn);
+        startLobbyReader(conn, handshake);
         showOpponentStatus();
         lobby.refresh();
     }
@@ -344,10 +350,22 @@ final class LocalHostPanel extends LocalLobbyDialog.Role {
     }
 
     /**
-     * Exchanges HELLO with the joining player and validates their version and card checksum.
-     * Returns {@code null} on success, or a human-readable rejection reason on failure.
+     * What the HELLO exchange with a joiner came to.
+     *
+     * @param rejection     why the joiner was turned away, or {@code null} if it was let in
+     * @param joinerRejoins whether its HELLO said it can rejoin a match ({@link RemoteLobbyExchange#REJOIN})
+     * @param reply         the HELLO this side answered with, which a rejoin answers with again
      */
-    private static String performHandshake(GameConnection conn) {
+    private record Handshake(String rejection, boolean joinerRejoins, GameAction reply) {
+        static Handshake rejected(String why) {
+            return new Handshake(why, false, null);
+        }
+    }
+
+    /**
+     * Exchanges HELLO with the joining player and validates their version and card checksum.
+     */
+    private static Handshake performHandshake(GameConnection conn) {
         try {
             String localVersion = UpdateChecker.currentVersion();
             String localChecksum;
@@ -357,7 +375,7 @@ final class LocalHostPanel extends LocalLobbyDialog.Role {
 
             GameAction hello = conn.receiveSync();
             if (hello.type() != ActionType.HELLO) {
-                return "Unexpected message during handshake";
+                return Handshake.rejected("Unexpected message during handshake");
             }
 
             String remoteVersion = hello.payload().optString("version", "");
@@ -365,19 +383,21 @@ final class LocalHostPanel extends LocalLobbyDialog.Role {
 
             boolean devMode = "dev".equals(localVersion) || "dev".equals(remoteVersion);
             if (!devMode && !localVersion.equals(remoteVersion)) {
-                return "Version mismatch (host: " + localVersion + ", joiner: " + remoteVersion + ")";
+                return Handshake.rejected("Version mismatch (host: " + localVersion + ", joiner: " + remoteVersion + ")");
             }
             if (!localChecksum.equals(remoteChecksum)) {
-                return "Card database mismatch — re-sync card data and try again";
+                return Handshake.rejected("Card database mismatch — re-sync card data and try again");
                 // TODO: Consider a cardCount variable (e.g. "host has 4262 cards, you have 4261)
             }
 
-            conn.send(GameAction.of(ActionType.HELLO, new JSONObject()
+            GameAction reply = GameAction.of(ActionType.HELLO, new JSONObject()
                     .put("version", localVersion)
-                    .put("cardChecksum", localChecksum)));
-            return null;
+                    .put("cardChecksum", localChecksum)
+                    .put(RemoteLobbyExchange.REJOIN, true));
+            conn.send(reply);
+            return new Handshake(null, hello.payload().optBoolean(RemoteLobbyExchange.REJOIN, false), reply);
         } catch (IOException | SQLException e) {
-            return "Handshake error: " + e.getMessage();
+            return Handshake.rejected("Handshake error: " + e.getMessage());
         }
     }
 

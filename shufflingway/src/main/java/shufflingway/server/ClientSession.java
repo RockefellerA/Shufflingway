@@ -28,7 +28,9 @@ import java.util.concurrent.atomic.AtomicLong;
  * and asks the {@link LobbyRegistry} for everything. Once paired it is a pipe: each line the client
  * sends is checked to be a well-formed action and written, unchanged, to its opponent. The pairing
  * itself is what keeps games apart — a session only ever writes to the one peer the registry gave
- * it, so nothing a client sends can name, and so reach, another game.
+ * it, so nothing a client sends can name, and so reach, another game. While the opponent is away
+ * after a drop, the session keeps its seat and drops what its client sends, which the client sends
+ * again once the opponent is back.
  *
  * <p>The wire is the client's: newline-delimited JSON {@link GameAction}s, UTF-8. Lines are read
  * with a length cap, since an unbounded {@code readLine} lets one client exhaust the server's
@@ -72,11 +74,45 @@ final class ClientSession implements Runnable {
     private boolean wantsLobbyNotices;
     /** Whether the client's HELLO asked for the lobby browser ({@link RemoteLobbyExchange#LOBBY_BROWSER}). */
     private boolean browses;
+    /**
+     * Whether the client's HELLO said it beats in a match ({@link RemoteLobbyExchange#HEARTBEAT}):
+     * it is sent its opponent's PINGs, and its own silence in a match means it is gone.
+     */
+    private boolean beats;
+    /** Whether this session's reads now time out ({@link RelayServer.Limits#matchSilenceMs()}). */
+    private boolean silenceLimited;
+    /**
+     * Whether the client's HELLO said it can rejoin a match ({@link RemoteLobbyExchange#REJOIN}),
+     * so that its drop holds the match open rather than ending it.
+     */
+    private boolean rejoins;
 
-    /** The opponent, once the registry pairs this session into a match. */
+    /**
+     * The opponent, while both are connected in a match. Set and cleared by the registry, under
+     * its lock; every change is followed by {@link #tellPeerState()}.
+     */
     private volatile ClientSession peer;
+    /** Set by the registry once this session holds a seat in a match, from its start or a RESUME. */
+    private volatile boolean seated;
+    /**
+     * Counts this session's pairings, so that a pairing is told to the client even when the loss
+     * before it never was: two changes can land before either is told.
+     */
+    private volatile int pairEpoch;
+    /** When the registry stops holding the match for an opponent who dropped, by {@link System#nanoTime()}. */
+    private volatile long heldUntilNanos;
+    /** Set when a RESUME of this session's seat replaced it with a new connection. */
+    private volatile boolean displaced;
     private volatile boolean hungUp;
     private int passwordFailures;
+
+    // What the client has been told of its opponent. Guarded by sendLock.
+    /** Whether the client knows it is in a match: GAME_SETUP or RESUMED has been written. */
+    private boolean announced;
+    /** Whether the client was last told its opponent is connected. */
+    private boolean toldPresent;
+    /** The {@link #pairEpoch} the client was last told of. */
+    private int toldEpoch;
 
     ClientSession(Socket socket, RelayServer server) throws IOException {
         this.socket = socket;
@@ -109,6 +145,12 @@ final class ClientSession implements Runnable {
      */
     boolean browses()     { return browses; }
 
+    /** Whether this client beats in a match, and so takes its opponent's PINGs. */
+    boolean beats()       { return beats; }
+
+    /** Whether this client can rejoin a match after its connection drops. */
+    boolean rejoins()     { return rejoins; }
+
     /**
      * The creator of the lobby this client had joined left, which closed it. A browser goes back to
      * the list; an older client knows no LOBBY_LEAVE, so it is hung up with the reason.
@@ -122,8 +164,83 @@ final class ClientSession implements Runnable {
     ClientSession peer()  { return peer; }
     InetAddress address() { return socket.getInetAddress(); }
 
+    /** Called by the registry under its lock: {@code opponent} is connected opposite this session. */
     void pairWith(ClientSession opponent) {
+        seated = true;
+        pairEpoch++;
         peer = opponent;
+    }
+
+    /**
+     * Called by the registry under its lock: the opponent's connection dropped, and the match is
+     * held for them until {@code heldUntilNanos}.
+     */
+    void unpair(long heldUntilNanos) {
+        this.heldUntilNanos = heldUntilNanos;
+        peer = null;
+    }
+
+    /** Called by the registry under its lock: this session holds a seat, opponent or none. */
+    void seat() {
+        seated = true;
+    }
+
+    /**
+     * Brings what this client has been told of its opponent up to date: PEER_LOST if it was last
+     * told they were there and they are not, PEER_BACK if they are there since a pairing it has not
+     * been told of. Each change the registry makes to {@link #peer} is followed by a call, and each
+     * call reads the state as it is then, so the last message the client gets is always the truth,
+     * whatever order the threads making the changes run in.
+     */
+    void tellPeerState() {
+        synchronized (sendLock) {
+            tellPeerStateLocked();
+        }
+    }
+
+    private void tellPeerStateLocked() {
+        if (!announced) return;
+        ClientSession p = peer;
+        int epoch = pairEpoch;
+        if (p != null && (!toldPresent || toldEpoch != epoch)) {
+            writeLocked(GameAction.of(ActionType.PEER_BACK).serialize());
+            toldPresent = true;
+            toldEpoch = epoch;
+        } else if (p == null && toldPresent) {
+            long graceMs = Math.max(0, (heldUntilNanos - System.nanoTime()) / 1_000_000L);
+            writeLocked(GameAction.of(ActionType.PEER_LOST, new JSONObject().put("graceMs", graceMs)).serialize());
+            toldPresent = false;
+        }
+    }
+
+    /** Answers a RESUME the registry took: RESUMED, then PEER_BACK if the opponent is there. */
+    private void announceResumed() {
+        synchronized (sendLock) {
+            writeLocked(GameAction.of(ActionType.RESUMED).serialize());
+            announced = true;
+            toldPresent = false;
+            tellPeerStateLocked();
+        }
+    }
+
+    /**
+     * Writes a line {@code from} sent, if {@code from} is still this session's opponent. A session
+     * that a RESUME replaced may have lines in hand still; checked under the send lock, they cannot
+     * reach the new pairing.
+     */
+    void relayFrom(ClientSession from, String line) {
+        synchronized (sendLock) {
+            if (peer == from) writeLocked(line);
+        }
+    }
+
+    /**
+     * Ends this session because a new connection took its seat: it is the player's old connection,
+     * which they have left behind.
+     */
+    void displace() {
+        displaced = true;
+        close();
     }
 
     /** Called by the registry under its lock, on a wrong lobby password. */
@@ -141,10 +258,14 @@ final class ClientSession implements Runnable {
     // Reading
     // ---------------------------------------------------------------------------------------------
 
+    /** What the opponent is told when this player goes silent in a match. */
+    static final String WENT_SILENT = "their connection timed out";
+
     @Override
     public void run() {
         boolean saidGoodbye = false;
         String why = "disconnected";
+        String toldOpponent = LobbyRegistry.OPPONENT_DISCONNECTED;
         try {
             socket.setTcpNoDelay(true);
             // Lets the OS notice a peer that vanished without closing (a dropped Wi-Fi link, a
@@ -167,19 +288,38 @@ final class ClientSession implements Runnable {
                 }
                 ClientSession p = peer;
                 GameAction action = GameAction.deserialize(line);
-                if (p != null) {
+                if (p != null || seated) {
+                    limitSilence();
                     if (action.type() == ActionType.DISCONNECT) {
-                        p.sendLine(line);
+                        if (p != null) p.relayFrom(this, line);
                         saidGoodbye = true;
                         break;
                     }
-                    if (!serverOnly(action.type())) p.sendLine(line);
+                    if (p == null) {
+                        // The opponent is away. What this client sends is dropped: its client
+                        // keeps it, and sends it again once both are back. A PING is answered, so
+                        // that this client's heartbeat goes on hearing from its far side meanwhile.
+                        if (action.type() == ActionType.PING && beats) send(GameAction.of(ActionType.PING));
+                        continue;
+                    }
+                    // A PING is relayed only to a client that beats too: one that does not would
+                    // take it for a game action it does not know.
+                    if (action.type() == ActionType.PING) {
+                        if (p.beats()) p.relayFrom(this, line);
+                    } else if (!serverOnly(action.type())) {
+                        p.relayFrom(this, line);
+                    }
                 } else if (!handleLobby(action)) {
                     break;
                 }
             }
         } catch (SocketTimeoutException e) {
-            why = "timed out before saying HELLO";
+            if (silenceLimited) {
+                why = "went silent in a match";
+                toldOpponent = WENT_SILENT;
+            } else {
+                why = "timed out before saying HELLO";
+            }
         } catch (IOException e) {
             why = e.getMessage();
         } catch (RuntimeException e) {
@@ -187,22 +327,38 @@ final class ClientSession implements Runnable {
             why = "sent a malformed message";
             hangUp("Malformed message");
         } finally {
-            registry.leave(this, saidGoodbye);
+            registry.leave(this, saidGoodbye ? null : toldOpponent,
+                    rejoins && !saidGoodbye && !hungUp && !displaced);
             // Closing a socket with unread input resets it, and the client could lose the reason a
             // hang-up just sent; a hung-up session is closed after the grace period instead.
             if (!hungUp) close();
-            server.ended(this, why);
+            server.ended(this, displaced ? "was replaced by a new connection" : why);
         }
+    }
+
+    /**
+     * Once this player is in a match and beats, makes its reads time out after
+     * {@link RelayServer.Limits#matchSilenceMs()}. A client that beats sends a PING every few seconds
+     * whatever else is happening, so a read that long with nothing in it means the client is gone,
+     * though its socket may never say so. Done on this session's own thread, at its first line in
+     * the match: a read already waiting would not see a timeout set from the registry's.
+     */
+    private void limitSilence() throws IOException {
+        if (silenceLimited || !beats) return;
+        socket.setSoTimeout((int) Math.min(Integer.MAX_VALUE, server.limits().matchSilenceMs()));
+        silenceLimited = true;
     }
 
     /**
      * Types that only ever pass between a client and the server. Dropped rather than relayed: a
      * keep-alive or a lobby-list poll still in flight when the match started means nothing to the
-     * opponent, whose game would otherwise have to ignore it.
+     * opponent, whose game would otherwise have to ignore it. A PING to an opponent who beats is
+     * the one exception, and the read loop makes it before asking here.
      */
     private static boolean serverOnly(ActionType type) {
         return switch (type) {
-            case HELLO, PING, LOBBY_LIST, LOBBY_CREATE, LOBBY_JOIN, LOBBY_ERROR, LOBBY_LEAVE -> true;
+            case HELLO, PING, LOBBY_LIST, LOBBY_CREATE, LOBBY_JOIN, LOBBY_ERROR, LOBBY_LEAVE,
+                 RESUME, RESUMED, PEER_LOST, PEER_BACK -> true;
             default -> false;
         };
     }
@@ -240,13 +396,16 @@ final class ClientSession implements Runnable {
         username     = clean(p.optString("username"), 8);
         wantsLobbyNotices = p.optBoolean(RemoteLobbyExchange.LOBBY_NOTICES, false);
         browses      = p.optBoolean(RemoteLobbyExchange.LOBBY_BROWSER, false);
+        beats        = p.optBoolean(RemoteLobbyExchange.HEARTBEAT, false);
+        rejoins      = p.optBoolean(RemoteLobbyExchange.REJOIN, false);
         if (version.isEmpty() || cardChecksum.isEmpty()) {
             hangUp("Missing version or card checksum");
             return false;
         }
         send(GameAction.of(ActionType.HELLO, new JSONObject()
                 .put("server", "Shufflingway relay")
-                .put(RemoteLobbyExchange.LOBBY_BROWSER, true)));
+                .put(RemoteLobbyExchange.LOBBY_BROWSER, true)
+                .put(RemoteLobbyExchange.REJOIN, true)));
         return true;
     }
 
@@ -309,6 +468,27 @@ final class ClientSession implements Runnable {
                 String problem = deckProblem(p);
                 if (problem != null) send(error(problem));
                 else registry.submitDeck(this, p);
+            }
+            case RESUME -> {
+                String goodbye = clean(p.optString(RemoteLobbyExchange.GOODBYE), 200);
+                LobbyRegistry.Resumption r = registry.resume(this,
+                        p.optString("matchId"), p.optString("secret"), p.optString("seat"),
+                        goodbye.isEmpty() ? null : goodbye);
+                if (r.refusal() != null) {
+                    server.log(this + " could not rejoin: " + r.refusal());
+                    refuseRejoin(r.refusal());
+                    return false;
+                }
+                if (r.displaced() != null) r.displaced().displace();
+                if (r.goodbye() != null) {
+                    // The player has gone: their opponent hears it now, and this connection, which
+                    // only came to say so, is closed.
+                    if (r.opponent() != null) r.opponent().hangUp(r.goodbye());
+                    hangUp((String) null);
+                    return false;
+                }
+                announceResumed();
+                if (r.opponent() != null) r.opponent().tellPeerState();
             }
             case PING -> { }
             case DISCONNECT -> { return false; }
@@ -377,6 +557,9 @@ final class ClientSession implements Runnable {
      * fast client answering its setup would otherwise land a KEEP_HAND in a lobby that is still
      * waiting for the setup. Locks are taken in id order, and a relay holds only one, so this
      * cannot deadlock.
+     *
+     * <p>From then on each client is told when its opponent drops and comes back. One who dropped
+     * before their setup was even written is told of at once.
      */
     static void sendToBoth(ClientSession a, List<GameAction> toA, ClientSession b, List<GameAction> toB) {
         ClientSession first  = a.id < b.id ? a : b;
@@ -385,6 +568,12 @@ final class ClientSession implements Runnable {
             synchronized (second.sendLock) {
                 for (GameAction m : toA) a.writeLocked(m.serialize());
                 for (GameAction m : toB) b.writeLocked(m.serialize());
+                for (ClientSession s : List.of(a, b)) {
+                    s.announced = true;
+                    s.toldPresent = true;
+                    s.toldEpoch = s.pairEpoch;
+                    s.tellPeerStateLocked();
+                }
             }
         }
     }
@@ -395,10 +584,23 @@ final class ClientSession implements Runnable {
      * close its end; the server closes anyway shortly after.
      */
     void hangUp(String reason) {
+        hangUp(reason == null ? null
+                : GameAction.of(ActionType.DISCONNECT, new JSONObject().put("reason", reason)));
+    }
+
+    /**
+     * Hangs up on a RESUME that cannot be taken. Its DISCONNECT says so ("rejoin": "refused"), so
+     * that the client stops trying: a refusal for any other reason, such as a full server, is one
+     * it may try again.
+     */
+    private void refuseRejoin(String reason) {
+        hangUp(GameAction.of(ActionType.DISCONNECT,
+                new JSONObject().put("reason", reason).put(RemoteLobbyExchange.REJOIN, RemoteLobbyExchange.REFUSED)));
+    }
+
+    private void hangUp(GameAction goodbye) {
         hungUp = true;
-        if (reason != null) {
-            send(GameAction.of(ActionType.DISCONNECT, new JSONObject().put("reason", reason)));
-        }
+        if (goodbye != null) send(goodbye);
         try {
             socket.shutdownOutput();
         } catch (IOException ignored) {

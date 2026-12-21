@@ -52,26 +52,44 @@ public final class RelayServer implements Closeable {
      * @param messagesPerSecond   messages one connection may sustain; real games send a few a second
      * @param byteBurst           bytes one connection may send back to back
      * @param bytesPerSecond      bytes one connection may sustain; a whole deck list is under 2 KB
+     * @param matchSilenceMs      how long a player whose client beats
+     *                            ({@link shufflingway.net.RemoteLobbyExchange#HEARTBEAT}) may go
+     *                            silent in a match before the server gives up on them and tells
+     *                            their opponent. Several heartbeats long, and shorter than the
+     *                            client's own limit, so that the survivor hears the reason from here
+     * @param resumeGraceMs       how long a match is held open for a player whose connection dropped
+     *                            to come back ({@link shufflingway.net.RemoteLobbyExchange#REJOIN}).
+     *                            As long as the client goes on trying
+     *                            ({@code GameConnection.REJOIN_WINDOW_MS})
      */
     public record Limits(int maxPerAddress, long lobbyListIntervalMs, int messageBurst,
-                         int messagesPerSecond, int byteBurst, int bytesPerSecond) {
+                         int messagesPerSecond, int byteBurst, int bytesPerSecond, long matchSilenceMs,
+                         long resumeGraceMs) {
 
-        public static final Limits DEFAULT = new Limits(8, 1_000, 200, 30, 1024 * 1024, 64 * 1024);
+        public static final Limits DEFAULT = new Limits(8, 1_000, 200, 30, 1024 * 1024, 64 * 1024, 20_000, 120_000);
 
         public Limits withMaxPerAddress(int n) {
-            return new Limits(n, lobbyListIntervalMs, messageBurst, messagesPerSecond, byteBurst, bytesPerSecond);
+            return new Limits(n, lobbyListIntervalMs, messageBurst, messagesPerSecond, byteBurst, bytesPerSecond, matchSilenceMs, resumeGraceMs);
         }
 
         public Limits withLobbyListIntervalMs(long ms) {
-            return new Limits(maxPerAddress, ms, messageBurst, messagesPerSecond, byteBurst, bytesPerSecond);
+            return new Limits(maxPerAddress, ms, messageBurst, messagesPerSecond, byteBurst, bytesPerSecond, matchSilenceMs, resumeGraceMs);
         }
 
         public Limits withMessageRate(int burst, int perSecond) {
-            return new Limits(maxPerAddress, lobbyListIntervalMs, burst, perSecond, byteBurst, bytesPerSecond);
+            return new Limits(maxPerAddress, lobbyListIntervalMs, burst, perSecond, byteBurst, bytesPerSecond, matchSilenceMs, resumeGraceMs);
         }
 
         public Limits withByteRate(int burst, int perSecond) {
-            return new Limits(maxPerAddress, lobbyListIntervalMs, messageBurst, messagesPerSecond, burst, perSecond);
+            return new Limits(maxPerAddress, lobbyListIntervalMs, messageBurst, messagesPerSecond, burst, perSecond, matchSilenceMs, resumeGraceMs);
+        }
+
+        public Limits withMatchSilenceMs(long ms) {
+            return new Limits(maxPerAddress, lobbyListIntervalMs, messageBurst, messagesPerSecond, byteBurst, bytesPerSecond, ms, resumeGraceMs);
+        }
+
+        public Limits withResumeGraceMs(long ms) {
+            return new Limits(maxPerAddress, lobbyListIntervalMs, messageBurst, messagesPerSecond, byteBurst, bytesPerSecond, matchSilenceMs, ms);
         }
     }
 
@@ -94,12 +112,12 @@ public final class RelayServer implements Closeable {
         this.serverSocket = new ServerSocket(port);
         this.limits = limits;
         this.log = log;
-        this.registry = new LobbyRegistry(log);
         this.reaper = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "relay-reaper");
             t.setDaemon(true);
             return t;
         });
+        this.registry = new LobbyRegistry(log, reaper, limits.resumeGraceMs());
     }
 
     public int port() {

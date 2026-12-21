@@ -202,4 +202,37 @@ public class MainPhaseAutoAdvanceTest {
         mw.offerP1AttackPrepPriority(() -> passed[0] = true);
         assertFalse(passed[0]);
     }
+
+    @Test
+    void withDebugOnAWindowThatStaysOpenSaysWhatCouldBePlayedInIt() {
+        // A stop that should not have happened then names its own cause.
+        String log = logOfAnOpenWindowWithDebug(true);
+        assertTrue(log.contains("(you could use Scholar's ability)"), log);
+    }
+
+    @Test
+    void withDebugOffAWindowThatStaysOpenNamesNoPlay() {
+        String log = logOfAnOpenWindowWithDebug(false);
+        assertTrue(log.contains("pass priority with 'Next'."), log);
+        assertFalse(log.contains("you could"), log);
+    }
+
+    /** The log of P1's attack-preparation window on P2's turn, held open by a Backup's ability. */
+    private String logOfAnOpenWindowWithDebug(boolean debug) {
+        boolean saved = AppSettings.isDebugEnabled();
+        AppSettings.setDebugEnabledForTests(debug);
+        try {
+            MainWindow mw = inP2Phase(GameState.GamePhase.ATTACK);
+            mw.gameState.getP1Hand().add(backup("Scholar", "Water", 2, SPECIAL_BACKUP_TEXT));
+            mw.offerP1AttackPrepPriority(() -> {});
+            return mw.gameLogText();
+        } finally {
+            AppSettings.setDebugEnabledForTests(saved);
+        }
+    }
+
+    @Test
+    void nothingToPlayIsNoPlayToName() {
+        assertNull(inP1Main1().p1AvailablePlay());
+    }
 }

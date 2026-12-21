@@ -2,6 +2,7 @@ package shufflingway;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -24,6 +25,7 @@ import shufflingway.net.GameConnection;
 import shufflingway.net.LobbyExchange;
 import shufflingway.net.LobbyExchange.LobbySettings;
 import shufflingway.net.MatchSetup;
+import shufflingway.net.RemoteLobbyExchange;
 
 /**
  * The lobby on the wire: the host's options (debugging, the Standard banlist) as LOBBY_SETTINGS
@@ -123,6 +125,27 @@ class LobbyExchangeTest {
         assertTrue(setup.payload().getBoolean("banlist"), "and carries the banlist into the match");
         assertEquals(DeckFormat.L3, LobbyExchange.formatOf(setup.payload()), "and the format");
         assertTrue(setup.payload().getBoolean("hostGoesFirst"));
+    }
+
+    @Test
+    void aSetupWithATicketGivesTheJoinerWhatItNeedsToRejoin() throws IOException {
+        LobbyExchange.RejoinTicket ticket = LobbyExchange.RejoinTicket.fresh();
+        LobbyExchange.sendGameSetup(host, true, false, false, DeckFormat.STANDARD, ticket);
+
+        GameAction setup = LobbyExchange.awaitGameSetup(joiner);
+        GameAction resume = RemoteLobbyExchange.resumeAction(setup.payload().optString("matchId", ""),
+                setup.payload().optString(RemoteLobbyExchange.RESUME_SECRET, ""), RemoteLobbyExchange.SEAT_JOINER);
+        assertNotNull(resume);
+        assertEquals(ticket.matchId(), resume.payload().getString("matchId"));
+        assertEquals(ticket.secret(), resume.payload().getString("secret"));
+    }
+
+    @Test
+    void aSetupWithoutATicketCannotBeRejoined() throws IOException {
+        LobbyExchange.sendGameSetup(host, true, false, false, DeckFormat.STANDARD);
+        GameAction setup = LobbyExchange.awaitGameSetup(joiner);
+        assertNull(RemoteLobbyExchange.resumeAction(setup.payload().optString("matchId", ""),
+                setup.payload().optString(RemoteLobbyExchange.RESUME_SECRET, ""), RemoteLobbyExchange.SEAT_JOINER));
     }
 
     @Test

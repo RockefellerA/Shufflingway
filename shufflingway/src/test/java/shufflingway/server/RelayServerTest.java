@@ -22,6 +22,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -75,9 +76,16 @@ class RelayServerTest {
     }
 
     private GameConnection connect(String username, String checksum) throws IOException {
+        return connect(username, checksum, false);
+    }
+
+    /** @param beats whether the HELLO says the client beats in a match, as the app's own does */
+    private GameConnection connect(String username, String checksum, boolean beats) throws IOException {
         GameConnection c = rawConnect();
-        c.send(GameAction.of(ActionType.HELLO, new JSONObject()
-                .put("version", VERSION).put("cardChecksum", checksum).put("username", username)));
+        JSONObject hello = new JSONObject()
+                .put("version", VERSION).put("cardChecksum", checksum).put("username", username);
+        if (beats) hello.put(RemoteLobbyExchange.HEARTBEAT, true);
+        c.send(GameAction.of(ActionType.HELLO, hello));
         RemoteLobbyExchange.awaitWelcome(c);
         return c;
     }
@@ -130,10 +138,15 @@ class RelayServerTest {
                         RemoteLobbyExchange.RemoteMatch hostMatch, RemoteLobbyExchange.RemoteMatch joinerMatch) {}
 
     private Pair pair(String name) throws IOException {
-        GameConnection a = connect("A-" + name);
+        return pair(name, false);
+    }
+
+    /** @param beat whether both clients say they beat in a match */
+    private Pair pair(String name, boolean beat) throws IOException {
+        GameConnection a = connect("A-" + name, CHECKSUM, beat);
         a.send(RemoteLobbyExchange.createAction(name, "", false, false));
         assertEquals(ActionType.LOBBY_SETTINGS, a.receiveSync().type());
-        GameConnection b = connect("B-" + name);
+        GameConnection b = connect("B-" + name, CHECKSUM, beat);
         b.send(RemoteLobbyExchange.joinAction(name, ""));
         assertEquals(ActionType.LOBBY_SETTINGS, b.receiveSync().type());
         a.send(deck("deck-a", "1-001H"));
@@ -566,6 +579,44 @@ class RelayServerTest {
         assertThrows(IOException.class, p.host()::receiveSync);
     }
 
+    // ---------------------------------------------------------------------------------------------
+    // Heartbeat
+    // ---------------------------------------------------------------------------------------------
+
+    @Test
+    void aPingIsRelayedToAnOpponentWhoBeats() throws IOException {
+        Pair p = pair("Den", true);
+        p.host().send(GameAction.of(ActionType.PING));
+        assertEquals(ActionType.PING, p.joiner().receiveSync().type(),
+                "the opponent's PINGs are how a client tells a quiet opponent from a vanished one");
+    }
+
+    @Test
+    void aBeatingPlayerWhoGoesSilentIsHungUpAndTheirOpponentTold() throws IOException {
+        restartWith(TEST_LIMITS.withMatchSilenceMs(300));
+        Pair p = pair("Den", true);
+        p.host().send(chat("last words"));
+        assertEquals("last words", p.joiner().receiveSync().payload().getString("message"));
+        // The host now says nothing at all, not even a PING, with its socket still open: a dropped
+        // link, as the server sees it.
+        GameAction bye = p.joiner().receiveSync();
+        assertEquals(ActionType.DISCONNECT, bye.type());
+        assertEquals(ClientSession.WENT_SILENT, bye.payload().getString("reason"));
+        assertEquals(0, server.registry().matchCount());
+    }
+
+    @Test
+    void aPlayerWhoDoesNotBeatIsNeverTimedOut() throws IOException, InterruptedException {
+        restartWith(TEST_LIMITS.withMatchSilenceMs(200));
+        Pair p = pair("Den");
+        p.host().send(chat("thinking"));
+        assertEquals("thinking", p.joiner().receiveSync().payload().getString("message"));
+        Thread.sleep(600);
+        p.host().send(chat("still here"));
+        assertEquals("still here", p.joiner().receiveSync().payload().getString("message"),
+                "an older client sends nothing while its player thinks, and that is not a drop");
+    }
+
     @Test
     void serverHopMessagesAreNotRelayed() throws IOException {
         Pair p = pair("Den");
@@ -575,6 +626,283 @@ class RelayServerTest {
         p.host().send(RemoteLobbyExchange.leaveAction());
         p.host().send(chat("only this"));
         assertEquals(ActionType.CHAT, p.joiner().receiveSync().type());
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Rejoining (REJOIN, RESUME, PEER_LOST, PEER_BACK)
+    // ---------------------------------------------------------------------------------------------
+
+    /** The HELLO the app sends: it beats, and it can rejoin a match. */
+    private static GameAction rejoiningHello(String username) {
+        return GameAction.of(ActionType.HELLO, new JSONObject()
+                .put("version", VERSION).put("cardChecksum", CHECKSUM).put("username", username)
+                .put(RemoteLobbyExchange.HEARTBEAT, true).put(RemoteLobbyExchange.REJOIN, true));
+    }
+
+    private GameConnection connectRejoining(String username) throws IOException {
+        GameConnection c = rawConnect();
+        c.send(rejoiningHello(username));
+        assertTrue(RemoteLobbyExchange.awaitWelcomeOffer(c).rejoins(), "the server offers rejoining");
+        return c;
+    }
+
+    private Pair pairRejoining(String name) throws IOException {
+        GameConnection a = connectRejoining("A-" + name);
+        a.send(RemoteLobbyExchange.createAction(name, "", false, false));
+        assertEquals(ActionType.LOBBY_SETTINGS, a.receiveSync().type());
+        GameConnection b = connectRejoining("B-" + name);
+        b.send(RemoteLobbyExchange.joinAction(name, ""));
+        assertEquals(ActionType.LOBBY_SETTINGS, b.receiveSync().type());
+        a.send(deck("deck-a", "1-001H"));
+        b.send(deck("deck-b", "2-002R"));
+        return new Pair(a, b, RemoteLobbyExchange.awaitMatch(a, IGNORE), RemoteLobbyExchange.awaitMatch(b, IGNORE));
+    }
+
+    /** A new connection asking for {@code match}'s seat. */
+    private GameConnection resume(RemoteLobbyExchange.RemoteMatch match) throws IOException {
+        GameConnection c = connectRejoining("again");
+        c.send(match.resumeAction());
+        return c;
+    }
+
+    private static void assertRefused(GameAction a, String reason) {
+        assertEquals(ActionType.DISCONNECT, a.type());
+        assertEquals(reason, a.payload().getString("reason"));
+        assertEquals(RemoteLobbyExchange.REFUSED, a.payload().getString(RemoteLobbyExchange.REJOIN),
+                "marked, so that the client stops trying");
+    }
+
+    @Test
+    void aMatchBetweenTwoClientsThatRejoinCarriesASecretForEachSeat() throws IOException {
+        Pair p = pairRejoining("Den");
+        assertFalse(p.hostMatch().resumeSecret().isEmpty());
+        assertEquals(p.hostMatch().resumeSecret(), p.joinerMatch().resumeSecret());
+        assertEquals(RemoteLobbyExchange.SEAT_HOST, p.hostMatch().seat());
+        assertEquals(RemoteLobbyExchange.SEAT_JOINER, p.joinerMatch().seat());
+        assertNotNull(p.hostMatch().resumeAction());
+    }
+
+    @Test
+    void aMatchWithAClientThatCannotRejoinHasNoSecretAndEndsOnADrop() throws IOException {
+        GameConnection a = connectRejoining("Alice");
+        a.send(RemoteLobbyExchange.createAction("Den", "", false, false));
+        assertEquals(ActionType.LOBBY_SETTINGS, a.receiveSync().type());
+        GameConnection b = connect("Bob");
+        b.send(RemoteLobbyExchange.joinAction("Den", ""));
+        assertEquals(ActionType.LOBBY_SETTINGS, b.receiveSync().type());
+        a.send(deck("deck-a", "1-001H"));
+        b.send(deck("deck-b", "2-002R"));
+        RemoteLobbyExchange.RemoteMatch match = RemoteLobbyExchange.awaitMatch(a, IGNORE);
+        RemoteLobbyExchange.awaitMatch(b, IGNORE);
+        assertEquals("", match.resumeSecret());
+        assertNull(match.resumeAction());
+
+        a.close();
+        GameAction bye = b.receiveSync();
+        assertEquals(ActionType.DISCONNECT, bye.type(), "an older client knows no PEER_LOST");
+        assertEquals(LobbyRegistry.OPPONENT_DISCONNECTED, bye.payload().getString("reason"));
+    }
+
+    @Test
+    void aDroppedPlayerComesBackToTheirSeatAndTheGameGoesOn() throws IOException {
+        Pair p = pairRejoining("Den");
+        p.host().close();   // no goodbye: a dropped link
+
+        GameAction lost = p.joiner().receiveSync();
+        assertEquals(ActionType.PEER_LOST, lost.type());
+        assertTrue(lost.payload().getLong("graceMs") > 0);
+        assertEquals(1, server.registry().matchCount(), "held open, not ended");
+
+        GameConnection back = resume(p.hostMatch());
+        assertEquals(ActionType.RESUMED, back.receiveSync().type());
+        assertEquals(ActionType.PEER_BACK, back.receiveSync().type());
+        assertEquals(ActionType.PEER_BACK, p.joiner().receiveSync().type());
+
+        back.send(chat("where were we"));
+        assertEquals("where were we", p.joiner().receiveSync().payload().getString("message"));
+        p.joiner().send(GameAction.of(ActionType.SYNC, new JSONObject().put("received", 4)));
+        GameAction sync = back.receiveSync();
+        assertEquals(ActionType.SYNC, sync.type(), "a client's SYNC is for its opponent");
+        assertEquals(4, sync.payload().getLong("received"));
+    }
+
+    @Test
+    void aPlayerWaitingAloneHasTheirPingsAnswered() throws IOException {
+        Pair p = pairRejoining("Den");
+        p.host().close();
+        assertEquals(ActionType.PEER_LOST, p.joiner().receiveSync().type());
+
+        p.joiner().send(GameAction.of(ActionType.PING, new JSONObject().put("ack", 3)));
+        GameAction echo = p.joiner().receiveSync();
+        assertEquals(ActionType.PING, echo.type(), "or the waiting client's heartbeat would hear nothing");
+        assertFalse(echo.payload().has("ack"), "its own ack would read as the opponent's");
+    }
+
+    @Test
+    void aBeatingPlayerWhoGoesSilentIsHeldForRatherThanDropped() throws IOException {
+        restartWith(TEST_LIMITS.withMatchSilenceMs(300));
+        Pair p = pairRejoining("Den");
+        p.host().send(chat("last words"));
+        assertEquals("last words", p.joiner().receiveSync().payload().getString("message"));
+        // The host now says nothing at all, with its socket still open.
+        assertEquals(ActionType.PEER_LOST, p.joiner().receiveSync().type());
+        assertEquals(1, server.registry().matchCount());
+    }
+
+    @Test
+    void aNewConnectionTakesTheSeatFromAnOldOneTheServerHasNotFoundDeadYet() throws IOException {
+        Pair p = pairRejoining("Den");
+        // The host's client has given up on its link, but the server has heard nothing amiss.
+        GameConnection back = resume(p.hostMatch());
+        assertEquals(ActionType.RESUMED, back.receiveSync().type());
+        assertEquals(ActionType.PEER_BACK, back.receiveSync().type());
+        assertEquals(ActionType.PEER_BACK, p.joiner().receiveSync().type(),
+                "a new pairing, though the joiner never heard of a loss");
+
+        assertThrows(IOException.class, () -> p.host().receiveSync(), "the old connection is closed");
+        back.send(chat("from the new one"));
+        assertEquals("from the new one", p.joiner().receiveSync().payload().getString("message"));
+        p.joiner().send(chat("to the new one"));
+        assertEquals("to the new one", back.receiveSync().payload().getString("message"));
+    }
+
+    @Test
+    void aRejoinWithTheWrongSecretIsRefused() throws IOException {
+        Pair p = pairRejoining("Den");
+        GameConnection intruder = connectRejoining("Mallory");
+        intruder.send(GameAction.of(ActionType.RESUME, new JSONObject()
+                .put("matchId", p.hostMatch().matchId())
+                .put("secret", "00112233445566778899aabbccddeeff")
+                .put("seat", RemoteLobbyExchange.SEAT_HOST)));
+        assertRefused(intruder.receiveSync(), LobbyRegistry.NOT_REJOINABLE);
+
+        p.host().send(chat("still mine"));
+        assertEquals("still mine", p.joiner().receiveSync().payload().getString("message"));
+    }
+
+    @Test
+    void aPlayerBackAfterTheirOpponentLeftIsToldSo() throws IOException {
+        Pair p = pairRejoining("Den");
+        p.host().close();
+        assertEquals(ActionType.PEER_LOST, p.joiner().receiveSync().type());
+        p.joiner().send(GameAction.of(ActionType.DISCONNECT, new JSONObject().put("reason", "Player left")));
+        waitFor(() -> server.registry().matchCount() == 0);
+
+        GameConnection back = resume(p.hostMatch());
+        assertRefused(back.receiveSync(), LobbyRegistry.OPPONENT_LEFT);
+    }
+
+    @Test
+    void aPlayerWhoDoesNotComeBackInTimeEndsTheMatch() throws IOException {
+        restartWith(TEST_LIMITS.withResumeGraceMs(300));
+        Pair p = pairRejoining("Den");
+        p.host().close();
+        assertEquals(ActionType.PEER_LOST, p.joiner().receiveSync().type());
+
+        GameAction bye = p.joiner().receiveSync();
+        assertEquals(ActionType.DISCONNECT, bye.type());
+        assertTrue(bye.payload().getString("reason").startsWith("they did not reconnect within"),
+                bye.payload().getString("reason"));
+        assertEquals(0, server.registry().matchCount());
+
+        GameConnection late = resume(p.hostMatch());
+        assertRefused(late.receiveSync(), LobbyRegistry.AWAY_TOO_LONG);
+    }
+
+    @Test
+    void bothPlayersFindTheirMatchAgainAfterTheServerRestarts() throws IOException {
+        Pair p = pairRejoining("Den");
+        restartWith(TEST_LIMITS);
+
+        GameConnection host = resume(p.hostMatch());
+        assertEquals(ActionType.RESUMED, host.receiveSync().type());
+        assertEquals(1, server.registry().matchCount(), "reopened by the first back");
+        GameConnection joiner = resume(p.joinerMatch());
+        assertEquals(ActionType.RESUMED, joiner.receiveSync().type());
+        assertEquals(ActionType.PEER_BACK, joiner.receiveSync().type());
+        assertEquals(ActionType.PEER_BACK, host.receiveSync().type());
+
+        host.send(chat("back again"));
+        assertEquals("back again", joiner.receiveSync().payload().getString("message"));
+        assertEquals(List.of(), list(connectRejoining("Carol")).stream()
+                .filter(l -> l.name().equals("Den")).toList(), "a reopened match has no lobby to list");
+    }
+
+    /** A new connection saying goodbye for {@code match}'s player, who dropped and has now left. */
+    private GameConnection sayGoodbye(RemoteLobbyExchange.RemoteMatch match) throws IOException {
+        GameConnection c = connectRejoining("leaving");
+        c.send(GameAction.of(ActionType.RESUME,
+                match.resumeAction().payload().put(RemoteLobbyExchange.GOODBYE, "Player left")));
+        return c;
+    }
+
+    @Test
+    void aDroppedPlayersGoodbyeEndsTheMatchAndTellsTheOpponentWhy() throws IOException {
+        Pair p = pairRejoining("Den");
+        p.host().close();
+        assertEquals(ActionType.PEER_LOST, p.joiner().receiveSync().type());
+
+        GameConnection leaving = sayGoodbye(p.hostMatch());
+        GameAction bye = p.joiner().receiveSync();
+        assertEquals(ActionType.DISCONNECT, bye.type());
+        assertEquals("Player left", bye.payload().getString("reason"));
+        assertFalse(bye.payload().has(RemoteLobbyExchange.REJOIN), "an ending, not a refusal");
+        assertEquals(0, server.registry().matchCount());
+        assertThrows(IOException.class, leaving::receiveSync, "closed once it has said its piece");
+    }
+
+    @Test
+    void aGoodbyeWhileBothAreAwayIsWhatTheOtherIsToldWhenTheyComeBack() throws IOException {
+        Pair p = pairRejoining("Den");
+        p.host().close();
+        assertEquals(ActionType.PEER_LOST, p.joiner().receiveSync().type());
+        p.joiner().close();   // the goodbye may reach the server before it notices: it ends the same
+
+        sayGoodbye(p.hostMatch());
+        waitFor(() -> server.registry().matchCount() == 0);
+        assertRefused(resume(p.joinerMatch()).receiveSync(), LobbyRegistry.OPPONENT_LEFT);
+    }
+
+    @Test
+    void aGoodbyeForAMatchLostInARestartIsWhatTheOtherIsToldWhenTheyComeBack() throws IOException {
+        Pair p = pairRejoining("Den");
+        restartWith(TEST_LIMITS);
+
+        GameConnection leaving = sayGoodbye(p.hostMatch());
+        assertThrows(IOException.class, leaving::receiveSync);
+        assertEquals(0, server.registry().matchCount(), "not reopened for a player who has gone");
+        assertRefused(resume(p.joinerMatch()).receiveSync(), LobbyRegistry.OPPONENT_LEFT);
+    }
+
+    @Test
+    void aGoodbyeWithTheWrongSecretChangesNothing() throws IOException {
+        Pair p = pairRejoining("Den");
+        p.host().close();
+        assertEquals(ActionType.PEER_LOST, p.joiner().receiveSync().type());
+
+        GameConnection mallory = connectRejoining("Mallory");
+        mallory.send(GameAction.of(ActionType.RESUME, new JSONObject()
+                .put("matchId", p.hostMatch().matchId())
+                .put("secret", "00112233445566778899aabbccddeeff")
+                .put("seat", RemoteLobbyExchange.SEAT_HOST)
+                .put(RemoteLobbyExchange.GOODBYE, "Player left")));
+        assertRefused(mallory.receiveSync(), LobbyRegistry.NOT_REJOINABLE);
+        assertEquals(1, server.registry().matchCount(), "still held for the host");
+
+        GameConnection back = resume(p.hostMatch());
+        assertEquals(ActionType.RESUMED, back.receiveSync().type());
+    }
+
+    private static void waitFor(BooleanSupplier condition) {
+        long deadline = System.nanoTime() + 5_000_000_000L;
+        while (!condition.getAsBoolean()) {
+            if (System.nanoTime() > deadline) fail("timed out waiting");
+            try {
+                Thread.sleep(10);
+            } catch (InterruptedException e) {
+                throw new AssertionError(e);
+            }
+        }
     }
 
     // ---------------------------------------------------------------------------------------------

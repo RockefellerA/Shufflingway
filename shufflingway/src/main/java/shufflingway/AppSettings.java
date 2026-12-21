@@ -404,6 +404,12 @@ public final class AppSettings {
         return "1".equals(props.getProperty("debug", "0"));
     }
 
+    /** Sets {@link #isDebugEnabled()} for this run. For tests only: the app never sets it. */
+    static void setDebugEnabledForTests(boolean enabled) {
+        if (enabled) props.setProperty("debug", "1");
+        else props.remove("debug");
+    }
+
     /**
      * Debug toggle: when {@code true}, the opening-hand mulligan button stays enabled across
      * repeated mulligans (overrides the once-per-game limit). Defaults to {@code false}.
