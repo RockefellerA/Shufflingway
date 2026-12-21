@@ -82502,6 +82502,7 @@ public class CardBehaviorTest {
 	// whole name and reached neither. 26-109R Johnny's "activate Johnny and draw 1 card" took the draw
 	// for part of a card name; 26-117R Yuna's "for every 10 cards in your Break Zone" was read flat;
 	// 26-085L Vrtra's and 26-103L Azdaja's shield lost "until the end of your opponent's turn".
+	// Fujin's and Raijin's "Damage 3 --" spelling of the two-recipient grant was not read at all.
 	// =========================================================================================
 
 	private static final String MOOGLE_12_054C = "Damage 3 -- [[ex]]EX BURST[[/]] When Moogle (Crystal Hunt) "
@@ -82571,6 +82572,59 @@ public class CardBehaviorTest {
 		assertEquals(5000, mw.effectiveP1ForwardPower(2), "neither");
 		FieldPowerGrant partner = fujin.ifControlBoosts().get(1).targetFilter();
 		assertTrue(partner.inclForwards() && !partner.inclBackups() && !partner.inclMonsters(), "Forwards only");
+	}
+
+	private static final String FUJIN_18_079R = "If you control a Card Name Seifer, Fujin and the Card Name Seifer "
+			+ "Forward you control gain +2000 power.[[br]]   Damage 3 -- Fujin and the Card Name Seifer Forward you "
+			+ "control gain +2000 power and \"This Forward cannot be chosen by your opponent's Summons.\"";
+	private static final String RAIJIN_18_083R = "If you control a Card Name Seifer, Raijin and the Card Name Seifer "
+			+ "Forward you control gain +2000 power.[[br]]   Damage 3 -- Raijin and the Card Name Seifer Forward you "
+			+ "control gain +2000 power and \"This Forward cannot be chosen by your opponent's abilities.\"";
+
+	/** {@code name} printing {@code text}, with a Seifer Forward beside it when {@code seifer}, at {@code damage}. */
+	private static MainWindow seiferPairBoard(String name, String text, int damage, boolean seifer) {
+		MainWindow mw = boardWithP1Damage(damage, 0);
+		placeP1Forward(mw, dealt(name, "Lightning", "Forward", 2, 5000, "Disciplinary Committee Member", "VIII", text));
+		if (seifer) placeP1Forward(mw, makeForward("Seifer", "Lightning", 3, 7000));
+		return mw;
+	}
+
+	@Test
+	void fujinAndSeiferGainTheDamageThreeGrantTogether() {
+		for (int damage : new int[] { 2, 3 }) {
+			for (boolean seifer : new boolean[] { false, true }) {
+				MainWindow mw = seiferPairBoard("Fujin", FUJIN_18_079R, damage, seifer);
+				boolean gated = damage >= 3;
+				String when = damage + " damage, Seifer: " + seifer;
+				CardData fujin = mw.p1ForwardCards.get(0);
+				assertEquals(5000 + (seifer ? 2000 : 0) + (gated ? 2000 : 0), mw.effectiveP1ForwardPower(0), "Fujin, " + when);
+				assertEquals(gated, mw.isProtectedFromChoice(fujin, true, false, true, null), "Fujin vs a Summon, " + when);
+				assertFalse(mw.isProtectedFromChoice(fujin, true, true, true, null), "her own Summons, " + when);
+				if (!seifer) continue;
+				CardData s = mw.p1ForwardCards.get(1);
+				assertEquals(9000 + (gated ? 2000 : 0), mw.effectiveP1ForwardPower(1), "Seifer, " + when);
+				assertEquals(gated, mw.isProtectedFromChoice(s, true, false, true, null), "Seifer vs a Summon, " + when);
+			}
+		}
+	}
+
+	@Test
+	void raijinsDamageThreeShieldHoldsWhenTheOpponentSelects() {
+		for (int damage : new int[] { 2, 3 }) {
+			MainWindow mw = seiferPairBoard("Raijin", RAIJIN_18_083R, damage, true);
+			placeP1Forward(mw, makeForward("Bystander", "Fire", 2, 5000));
+			mw.currentAbilitySource = makeForward("Caster", "Fire", 3, 5000);
+			mw.currentAbilitySourceIsP1 = false;
+			TargetSpec spec = ActionResolver.targetSpec("Choose 1 Forward opponent controls. Break it.", null);
+			assertEquals(damage >= 3 ? Set.of(p1Fwd(2)) : Set.of(p1Fwd(0), p1Fwd(1), p1Fwd(2)),
+					Set.copyOf(new GameContextImpl(mw, false, false).eligibleCharacters(spec)), damage + " damage");
+		}
+	}
+
+	@Test
+	void aDamageGatedPairGrantCarryingMoreIsLeftUnread() {
+		assertEquals(List.of(), CardData.parseIfControlBoosts("Damage 3 -- Fujin and the Card Name Seifer Forward "
+				+ "you control gain +2000 power and Brave.", "Forward"));
 	}
 
 	@Test

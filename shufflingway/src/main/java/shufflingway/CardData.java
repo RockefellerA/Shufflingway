@@ -5964,6 +5964,20 @@ public record CardData(
      * "If you have received N points of damage or more, [target] gains [effects]."
      * Groups: {@code count}, {@code target}, {@code effects}.
      */
+    /**
+     * "Damage N -- [Self] and the Card Name [Y] [type] you control gain +P power [and "This Forward
+     * cannot be chosen by your opponent's [scope]."]" — 18-079R Fujin, 18-083R Raijin. Anchored end
+     * to end, so a grant carrying anything else is left unread rather than read in part. Groups:
+     * {@code count}, {@code target} (split by {@link #icbRecipients}), {@code power}, {@code scope}.
+     */
+    private static final Pattern DAMAGE_GATED_PAIR_GRANT = Pattern.compile(
+        "(?i)^Damage\\s+(?<count>\\d+)\\s+--\\s+" +
+        "(?<target>[^\"]+?\\s+and\\s+the\\s+Card\\s+Name\\s+[^\"]+?\\s+you\\s+control)\\s+gains?\\s+" +
+        "\\+(?<power>\\d+)\\s+power" +
+        "(?:\\s+and\\s+\"This\\s+(?:Forward|Character)\\s+cannot\\s+be\\s+chosen\\s+by\\s+your\\s+opponent's\\s+" +
+        "(?<scope>Summons\\s+or\\s+abilities|Summons|abilities)\\s*[.!]?\")?\\s*[.!]?$"
+    );
+
     private static final Pattern IF_DAMAGE_RECEIVED_BOOST = Pattern.compile(
         "(?i)^If\\s+you\\s+have\\s+received\\s+(?<count>\\d+)\\s+points?\\s+of\\s+damage\\s+or\\s+more,\\s+" +
         "(?<target>.+?)\\s+gains?\\s+(?<effects>.+?)\\.?\\s*$"
@@ -6926,6 +6940,29 @@ public record CardData(
                 }
             }
 
+            // "Damage 3 -- Fujin and the Card Name Seifer Forward you control gain +2000 power and
+            // "This Forward cannot be chosen by your opponent's Summons."" (18-079R; 18-083R Raijin's
+            // shield is against abilities). The gate is the one "If you have received 3 points of
+            // damage or more" states below, and the recipients split as the "If you control" boosts'.
+            Matcher dmgPairM = DAMAGE_GATED_PAIR_GRANT.matcher(seg);
+            if (dmgPairM.matches()) {
+                List<IcbRecipient> recipients = icbRecipients(dmgPairM.group("target").trim());
+                if (recipients.size() == 2) {
+                    int minDmg = Integer.parseInt(dmgPairM.group("count"));
+                    int powerBonus = Integer.parseInt(dmgPairM.group("power"));
+                    String scope = dmgPairM.group("scope");
+                    boolean bs = scope != null && scope.toLowerCase(Locale.ROOT).contains("summon");
+                    boolean ba = scope != null && scope.toLowerCase(Locale.ROOT).contains("abilit");
+                    for (IcbRecipient r : recipients) {
+                        IfControlBoost icb = new IfControlBoost(List.of(), "", r.name(), r.filter(),
+                                powerBonus, EnumSet.noneOf(Trait.class), "", bs, ba,
+                                false, null, 0, minDmg, false);
+                        result.add(scope != null ? icb.asOpponentScopedChosenImmunity() : icb);
+                    }
+                    continue;
+                }
+            }
+
             // "If you have received N points of damage or more, [target] gains [effects]."
             Matcher dmgM = IF_DAMAGE_RECEIVED_BOOST.matcher(seg);
             if (dmgM.find()) {
@@ -7304,33 +7341,11 @@ public record CardData(
                     && !noChooseSummons && !noChooseAbilits && !isCannotBeBlocked
                     && icbCostFilter == null) continue;
 
-            // One boost per recipient: "Sonon and the Card Name Yuffie you control" is Sonon by name
-            // and every Yuffie by a Card Name filter, under the one condition.
-            List<String> targetNames = new ArrayList<>();
-            List<FieldPowerGrant> targetFilters = new ArrayList<>();
-            Matcher pairM = ICB_SELF_AND_CARD_NAME_TARGET.matcher(targetName);
-            if (pairM.matches()) {
-                String self = pairM.group("self").trim();
-                String partner = pairM.group("name").trim();
-                String type = pairM.group("type");
-                boolean anyType = type == null || type.toLowerCase(Locale.ROOT).startsWith("character");
-                String lower = type == null ? "" : type.toLowerCase(Locale.ROOT);
-                targetNames.add(self);
-                targetFilters.add(null);
-                targetNames.add(partner);
-                targetFilters.add(new FieldPowerGrant(null, null,
-                        anyType || lower.startsWith("forward"), anyType || lower.startsWith("backup"),
-                        anyType || lower.startsWith("monster"), "", 0, EnumSet.noneOf(Trait.class),
-                        false, -1, null, null, partner));
-            } else {
-                targetNames.add(targetName);
-                targetFilters.add(parseIcbTargetFilter(targetName));
-            }
             List<String> furtherQuotes = new ArrayList<>();
             while (quotedM.find()) furtherQuotes.add(quotedM.group(1).trim());
-            for (int t = 0; t < targetNames.size(); t++) {
-                String recipient = targetNames.get(t);
-                FieldPowerGrant targetFilter = targetFilters.get(t);
+            for (IcbRecipient r : icbRecipients(targetName)) {
+                String recipient = r.name();
+                FieldPowerGrant targetFilter = r.filter();
                 IfControlBoost icb = new IfControlBoost(conditions, exceptName, recipient, targetFilter,
                         powerBonus, traits, specialText, noChooseSummons, noChooseAbilits,
                         isCannotBeBlocked, icbCostFilter);
@@ -7504,6 +7519,29 @@ public record CardData(
      * into a filter-shaped {@link FieldPowerGrant} (zero power; power/traits come from the outer
      * effects clause).  Returns {@code null} when the phrase is a literal card name.
      */
+    /** One recipient of an {@link IfControlBoost}: a card by name, or the filter that picks it out ({@code null} for none). */
+    private record IcbRecipient(String name, FieldPowerGrant filter) {}
+
+    /**
+     * The recipients a boost's target phrase names, one boost each under the same condition.
+     * "Sonon and the Card Name Yuffie you control" ({@link #ICB_SELF_AND_CARD_NAME_TARGET}) is two:
+     * Sonon by name, and every Yuffie by a Card Name filter limited to the type printed, if any. Any
+     * other phrase is one, read by {@link #parseIcbTargetFilter}.
+     */
+    private static List<IcbRecipient> icbRecipients(String targetPhrase) {
+        Matcher pairM = ICB_SELF_AND_CARD_NAME_TARGET.matcher(targetPhrase);
+        if (!pairM.matches())
+            return List.of(new IcbRecipient(targetPhrase, parseIcbTargetFilter(targetPhrase)));
+        String partner = pairM.group("name").trim();
+        String type = pairM.group("type") == null ? "" : pairM.group("type").toLowerCase(Locale.ROOT);
+        boolean anyType = type.isEmpty() || type.startsWith("character");
+        FieldPowerGrant partnerFilter = new FieldPowerGrant(null, null,
+                anyType || type.startsWith("forward"), anyType || type.startsWith("backup"),
+                anyType || type.startsWith("monster"), "", 0, EnumSet.noneOf(Trait.class),
+                false, -1, null, null, partner);
+        return List.of(new IcbRecipient(pairM.group("self").trim(), null), new IcbRecipient(partner, partnerFilter));
+    }
+
     private static FieldPowerGrant parseIcbTargetFilter(String targetPhrase) {
         if (targetPhrase == null) return null;
         Matcher m = ICB_TARGET_FILTER_PATTERN.matcher(targetPhrase.trim());
