@@ -410,6 +410,10 @@ public interface GameContext {
      * {@code null} if it is not there. For effects that name a card they did not choose on the
      * board ("that Forward", reached through a Stack entry), which must not act on another copy
      * of the same printing.
+     *
+     * <p>{@code null} too for the resolving ability's own card when it has changed zones since the
+     * ability went onto the Stack: back on the field, it is a new card (rule 7.4), not the one the
+     * ability's "[Self]" means.
      */
     ForwardTarget fieldSlotOf(CardData card);
 
@@ -871,8 +875,9 @@ public interface GameContext {
     void damageTargetUnreduced(ForwardTarget t, int amount);
 
     /**
-     * Deals {@code amount} damage to the first P1 or P2 Forward whose name matches
-     * {@code cardName} (case-insensitive). Logs a warning if no matching card is found.
+     * Deals {@code amount} damage to the first Forward whose name matches {@code cardName}
+     * (case-insensitive), searching the ability user's Forwards before the opponent's. Logs a
+     * warning if no matching card is found.
      */
     void damageFieldForwardByName(String cardName, int amount);
 
@@ -892,8 +897,8 @@ public interface GameContext {
     void eachPlayerMaySearchForwardMinPowerToHand(int count, int minPower);
 
     /**
-     * Both players each select 1 Forward they control and put it into the Break Zone.
-     * P1 picks via dialog; P2 (AI) picks automatically (lowest-cost Forward).
+     * Both players each select 1 Forward they control, which then breaks or is put into the Break
+     * Zone. P1 picks via dialog; P2 (AI) picks automatically (lowest-cost Forward).
      * Skips a side that has no eligible Forwards.
      *
      * <p>The threshold narrows the pool each side picks from, and each side's pool is judged on its
@@ -903,8 +908,11 @@ public interface GameContext {
      * @param costVal CP threshold on what may be selected; {@code -1} = no threshold
      * @param costCmp {@code "less"} or {@code "more"} — both inclusive of {@code costVal};
      *                ignored when {@code costVal} is {@code -1}
+     * @param asBreak {@code true} for "Break them." (Wicked Thunder), which "cannot be broken"
+     *                stops; {@code false} for "put it into the Break Zone" (3-123R Famfrit), which it
+     *                does not
      */
-    void eachPlayerSelectForwardAndBreak(int costVal, String costCmp);
+    void eachPlayerSelectForwardAndBreak(int costVal, String costCmp, boolean asBreak);
 
     /**
      * The controller selects 1 Forward they control and puts it into the Break Zone.
@@ -2759,10 +2767,22 @@ public interface GameContext {
 
     /**
      * Returns the effective power of the first field Forward or Monster whose name matches
-     * {@code cardName} (case-insensitive), searching P1's zones then P2's.
+     * {@code cardName} (case-insensitive), searching the ability user's zones before the
+     * opponent's.
      * Returns {@code -1} if no matching card is found.
      */
     int fieldForwardPowerByName(String cardName);
+
+    /**
+     * The power of {@code card}, this very card: as the field has it now or, once it has left the
+     * field, as it last stood there (rule 11.11.4); {@code -1} if neither. A card that has left and
+     * come back since the resolving ability referred to it counts as having left ({@link
+     * #fieldSlotOf}), and is read as it stood before it went. This is what "[Self]'s
+     * power" means in a card's own text. {@link #fieldForwardPowerByName} answers for the first
+     * card of the name instead, which is another card when a second copy of a multicard (23-068C
+     * SOLDIER Candidate) or the opponent's copy in a mirror match is on the field.
+     */
+    int powerOf(CardData card);
 
     /**
      * Returns the index of the opponent's forward currently blocking the named card in active
@@ -3068,7 +3088,7 @@ public interface GameContext {
      * {@code source}'s current effective power on the field.
      */
     default void dullOpponentForwardsByPowerAtMost(CardData source) {
-        int sourcePower = fieldForwardPowerByName(source.name());
+        int sourcePower = powerOf(source);
         if (sourcePower <= 0) sourcePower = source.power();
         final int sp = sourcePower;
         logEntry(source.name() + " — Dull all opponent Forwards with power ≤ " + sp);
@@ -3104,7 +3124,7 @@ public interface GameContext {
      * @return the number of Forwards this sweep put into the Break Zone
      */
     default int breakForwardsWithPowerBelow(CardData source) {
-        int sourcePower = fieldForwardPowerByName(source.name());
+        int sourcePower = powerOf(source);
         if (sourcePower <= 0) sourcePower = source.power();
         logEntry(source.name() + " — Break all Forwards with power < " + sourcePower);
         int broken = 0;

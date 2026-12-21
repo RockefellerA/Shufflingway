@@ -4641,6 +4641,20 @@ public record CardData(
     }
 
     /**
+     * The N of a "Damage N -- " printed just ahead of {@code index}, or 0 when there is none. The
+     * phase passes match from "At the …", so the prefix in front of 28-068R Flowering Cactoid's,
+     * 15-097H Feolthanos's and 16-020L Luso's phase triggers sits outside what they read. A pass
+     * whose pattern captures the prefix itself reads it with {@link #damageThresholdOf} instead.
+     */
+    private static int damageThresholdAhead(String text, int index) {
+        Matcher m = DAMAGE_PREFIX_AHEAD.matcher(text.substring(0, index));
+        return m.find() ? Integer.parseInt(m.group("n")) : 0;
+    }
+
+    /** A "Damage N -- " that ends the text it is matched against; see {@link #damageThresholdAhead}. */
+    private static final Pattern DAMAGE_PREFIX_AHEAD = Pattern.compile("(?i)Damage\\s+(?<n>\\d+)\\s+--\\s*$");
+
+    /**
      * "During your opponent's turn, [trigger sentence]" — Lunafreya 8-132L.
      *
      * <p>The remainder is a whole trigger sentence rather than an effect: what the gate restricts is
@@ -4649,6 +4663,24 @@ public record CardData(
      */
     private static final Pattern DURING_OPP_TURN_TRIGGER_PATTERN = Pattern.compile(
         "(?i)During\\s+your\\s+opponent'?s\\s+turn,\\s+(?<rest>When\\b.+?)(?=\\s*\\[\\[br\\]\\]|\\s*$)",
+        Pattern.DOTALL
+    );
+
+    /**
+     * "When [card] enters the field or [event], [effect]" for the events the trigger pattern has no
+     * compound for: "is blocked" (28-037H Yoshikiri), "forms a party and attacks" (28-057R Red
+     * XIII), "deals damage to your opponent" (26-092H Serah), and "when [card] is put from the
+     * field into the Break Zone" with the subject repeated (9-031R Hundlegs; the wording without
+     * it has its compound). The pass that reads it splits it into one sentence per event. Groups
+     * {@code dmg} (a "Damage N -- " in front, which both sentences keep), {@code card},
+     * {@code event} or {@code bzevent}, and {@code effect}, which runs to the next {@code [[br]]}
+     * or to the end of the text.
+     */
+    private static final Pattern ETF_OR_EVENT_TRIGGER_PATTERN = Pattern.compile(
+        "(?i)(?<dmg>Damage\\s+\\d+\\s+--\\s+)?When\\s+(?<card>[^,\\[\\]]+?)\\s+enters\\s+the\\s+field\\s+or\\s+" +
+        "(?:(?<event>is\\s+blocked|forms\\s+a\\s+party\\s+and\\s+attacks|deals\\s+damage\\s+to\\s+your\\s+opponent)" +
+        "|when\\s+\\k<card>\\s+(?<bzevent>is\\s+put\\s+from\\s+the\\s+field\\s+into\\s+the\\s+Break\\s+Zone))" +
+        ",\\s+(?<effect>.+?)(?=\\s*\\[\\[br\\]\\]|\\s*$)",
         Pattern.DOTALL
     );
 
@@ -4946,6 +4978,7 @@ public record CardData(
         StringBuffer efBuf = new StringBuffer();
         while (efm.find()) {
             String card      = efm.group("card").trim();
+            int efmThreshold = damageThresholdAhead(textForSearch, efm.start());
             String phaseRaw  = efm.group("phase").trim().toLowerCase(Locale.ROOT);
             String phaseTrigger = phaseRaw.contains("attack") ? "beginning of attack phase" : "beginning of main phase 1";
             String youMayRaw = efm.group("youmay");
@@ -4954,9 +4987,9 @@ public record CardData(
             boolean youMay = youMayRaw != null && !opponentMay;
             String effect = SUMMON_MARKUP.matcher(efm.group("effect").trim()).replaceAll("").trim();
             if (!effect.isEmpty()) {
-                AutoAbility etfFa = parseAutoAbilityRestrictions(card, "enters the field", youMay, opponentMay, false, false, effect, 0);
+                AutoAbility etfFa = parseAutoAbilityRestrictions(card, "enters the field", youMay, opponentMay, false, false, effect, efmThreshold);
                 if (etfFa != null) result.add(etfFa);
-                AutoAbility phaseFa = parseAutoAbilityRestrictions("", phaseTrigger, youMay, opponentMay, false, false, effect, 0);
+                AutoAbility phaseFa = parseAutoAbilityRestrictions("", phaseTrigger, youMay, opponentMay, false, false, effect, efmThreshold);
                 if (phaseFa != null) result.add(phaseFa);
             }
             efm.appendReplacement(efBuf, "");
@@ -4982,6 +5015,28 @@ public record CardData(
         }
         oppTurnM.appendTail(oppTurnBuf);
         textForSearch = oppTurnBuf.toString();
+
+        // Second-and-three-quarters pass: "When [card] enters the field or [is blocked | forms a
+        // party and attacks | deals damage to your opponent | when [card] is put from the field into
+        // the Break Zone], [effect]" — 28-037H Yoshikiri, 28-057R Red XIII, 26-092H Serah, 9-031R
+        // Hundlegs. One ability with two events, read as the two sentences
+        // it stands for, each parsed by this method like the gate pass above. Unsplit, the trigger
+        // pattern took "[card] enters the field or" as the subject of the second event, so the
+        // ability never fired on entering the field at all.
+        Matcher etfOrM = ETF_OR_EVENT_TRIGGER_PATTERN.matcher(textForSearch);
+        StringBuffer etfOrBuf = new StringBuffer();
+        while (etfOrM.find()) {
+            if (isInsideQuotes(textForSearch, etfOrM.start())) continue;
+            String dmg    = etfOrM.group("dmg") == null ? "" : etfOrM.group("dmg");
+            String when   = dmg + "When " + etfOrM.group("card").trim() + " ";
+            String effect = etfOrM.group("effect").trim();
+            String event  = etfOrM.group("event") != null ? etfOrM.group("event") : etfOrM.group("bzevent");
+            result.addAll(parseAutoAbilities(when + "enters the field, " + effect));
+            result.addAll(parseAutoAbilities(when + event.trim() + ", " + effect));
+            etfOrM.appendReplacement(etfOrBuf, "");
+        }
+        etfOrM.appendTail(etfOrBuf);
+        textForSearch = etfOrBuf.toString();
 
         // Convert "If N or more [filter] Forwards form the party, also [effect]." into a second trigger sentence.
         textForSearch = expandPartyAttackFollowups(textForSearch);
@@ -5397,7 +5452,7 @@ public record CardData(
         while (bam.find()) {
             String effect = SUMMON_MARKUP.matcher(bam.group("effect").trim()).replaceAll("").trim();
             if (effect.isEmpty()) continue;
-            AutoAbility fa = parseAutoAbilityRestrictions("", "beginning of attack phase", false, false, false, false, effect, 0);
+            AutoAbility fa = parseAutoAbilityRestrictions("", "beginning of attack phase", false, false, false, false, effect, damageThresholdAhead(textForSearch, bam.start()));
             if (fa != null) result.add(fa);
         }
 
@@ -5409,7 +5464,7 @@ public record CardData(
             if (isInsideQuotes(textForSearch, eotm.start())) continue;
             String effect = SUMMON_MARKUP.matcher(eotm.group("inner").trim()).replaceAll("").trim();
             if (effect.isEmpty()) continue;
-            AutoAbility aa = parseAutoAbilityRestrictions("", "end of your turn", false, false, false, false, effect, 0);
+            AutoAbility aa = parseAutoAbilityRestrictions("", "end of your turn", false, false, false, false, effect, damageThresholdAhead(textForSearch, eotm.start()));
             if (aa != null) result.add(aa);
         }
 
@@ -5418,7 +5473,7 @@ public record CardData(
         while (mp1m.find()) {
             String effect = SUMMON_MARKUP.matcher(mp1m.group("inner").trim()).replaceAll("").trim();
             if (effect.isEmpty()) continue;
-            AutoAbility aa = parseAutoAbilityRestrictions("", "beginning of main phase 1", false, false, false, false, effect, 0);
+            AutoAbility aa = parseAutoAbilityRestrictions("", "beginning of main phase 1", false, false, false, false, effect, damageThresholdAhead(textForSearch, mp1m.start()));
             if (aa != null) result.add(aa);
         }
 
@@ -5427,7 +5482,7 @@ public record CardData(
         while (mp2m.find()) {
             String effect = SUMMON_MARKUP.matcher(mp2m.group("inner").trim()).replaceAll("").trim();
             if (effect.isEmpty()) continue;
-            AutoAbility aa = parseAutoAbilityRestrictions("", "beginning of main phase 2", false, false, false, false, effect, 0);
+            AutoAbility aa = parseAutoAbilityRestrictions("", "beginning of main phase 2", false, false, false, false, effect, damageThresholdAhead(textForSearch, mp2m.start()));
             if (aa != null) result.add(aa);
         }
 
@@ -5443,7 +5498,7 @@ public record CardData(
             if (effect.isEmpty()) continue;
             String trigger = "1".equals(mpEach.group("phase"))
                     ? "beginning of main phase 1" : "beginning of main phase 2";
-            AutoAbility aa = parseAutoAbilityRestrictions("", trigger, false, false, false, false, effect, 0);
+            AutoAbility aa = parseAutoAbilityRestrictions("", trigger, false, false, false, false, effect, damageThresholdAhead(textForSearch, mpEach.start()));
             if (aa != null) result.add(aa);
         }
 
@@ -5456,7 +5511,7 @@ public record CardData(
             String effect = SUMMON_MARKUP.matcher(mpEachPlayer.group("inner").trim()).replaceAll("").trim();
             if (effect.isEmpty()) continue;
             AutoAbility aa = parseAutoAbilityRestrictions("", "beginning of main phase 1 each turn",
-                    false, false, false, false, effect, 0);
+                    false, false, false, false, effect, damageThresholdAhead(textForSearch, mpEachPlayer.start()));
             if (aa != null) result.add(aa);
         }
 
@@ -5465,7 +5520,7 @@ public record CardData(
         while (mp1et.find()) {
             String effect = SUMMON_MARKUP.matcher(mp1et.group("inner").trim()).replaceAll("").trim();
             if (effect.isEmpty()) continue;
-            AutoAbility aa = parseAutoAbilityRestrictions("", "beginning of main phase 1 each turn", false, false, false, false, effect, 0);
+            AutoAbility aa = parseAutoAbilityRestrictions("", "beginning of main phase 1 each turn", false, false, false, false, effect, damageThresholdAhead(textForSearch, mp1et.start()));
             if (aa != null) result.add(aa);
         }
 
@@ -5474,7 +5529,7 @@ public record CardData(
         while (ompm.find()) {
             String effect = SUMMON_MARKUP.matcher(ompm.group("inner").trim()).replaceAll("").trim();
             if (effect.isEmpty()) continue;
-            AutoAbility aa = parseAutoAbilityRestrictions("", "beginning of opponent's main phase 1", false, false, false, false, effect, 0);
+            AutoAbility aa = parseAutoAbilityRestrictions("", "beginning of opponent's main phase 1", false, false, false, false, effect, damageThresholdAhead(textForSearch, ompm.start()));
             if (aa != null) result.add(aa);
         }
 
@@ -5495,7 +5550,7 @@ public record CardData(
             // turn instead of once. Both are one delayed effect set up by one trigger; the trigger's
             // own ability queues it via tryParseEndOfOppTurnDelayedEffect.
             if (isInsideTriggeredSentence(textForSearch, ootm.start())) continue;
-            AutoAbility aa = parseAutoAbilityRestrictions("", "end of opponent's turn", false, false, false, false, effect, 0);
+            AutoAbility aa = parseAutoAbilityRestrictions("", "end of opponent's turn", false, false, false, false, effect, damageThresholdAhead(textForSearch, ootm.start()));
             if (aa != null) result.add(aa);
         }
 
@@ -5504,7 +5559,7 @@ public record CardData(
         while (eptm.find()) {
             String effect = SUMMON_MARKUP.matcher(eptm.group("inner").trim()).replaceAll("").trim();
             if (effect.isEmpty()) continue;
-            AutoAbility aa = parseAutoAbilityRestrictions("", "end of each player's turn", false, false, false, false, effect, 0);
+            AutoAbility aa = parseAutoAbilityRestrictions("", "end of each player's turn", false, false, false, false, effect, damageThresholdAhead(textForSearch, eptm.start()));
             if (aa != null) result.add(aa);
         }
 
@@ -5518,7 +5573,7 @@ public record CardData(
             String effect = SUMMON_MARKUP.matcher(baem.group("effect").trim()).replaceAll("").trim();
             if (effect.isEmpty()) continue;
             AutoAbility aa = parseAutoAbilityRestrictions("", "beginning of attack phase each turn",
-                    false, false, false, false, effect, 0);
+                    false, false, false, false, effect, damageThresholdAhead(textForSearch, baem.start()));
             if (aa != null) result.add(aa);
         }
 

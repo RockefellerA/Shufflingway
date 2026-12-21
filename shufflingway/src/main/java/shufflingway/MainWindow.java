@@ -17673,8 +17673,7 @@ public class MainWindow {
 			if (!autoAbilityTriggers.rfthCostSatisfied(rth, isP1)) return false;
 		for (CounterCost cc : ability.counterCosts())
 			if (!autoAbilityTriggers.counterCostSatisfied(cc, source)) return false;
-		for (DullForwardCost dfc : ability.dullForwardCosts())
-			if (!autoAbilityTriggers.dullForwardCostSatisfied(dfc, isP1, source)) return false;
+		if (!autoAbilityTriggers.dullForwardCostsSatisfied(ability.dullForwardCosts(), isP1, source)) return false;
 		for (DiscardCost dc : ability.discardCosts())
 			if (!autoAbilityTriggers.discardCostSatisfied(dc, isP1)) return false;
 		return canAffordAbilityCost(ability, isP1, cardsReservedByOtherCosts(ability, source, isP1));

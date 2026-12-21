@@ -8612,8 +8612,7 @@ final class AutoAbilityTriggers {
 			if (!rfthCostSatisfied(rth, isP1)) return false;
 		for (CounterCost cc : ability.counterCosts())
 			if (!counterCostSatisfied(cc, source)) return false;
-		for (DullForwardCost dfc : ability.dullForwardCosts())
-			if (!dullForwardCostSatisfied(dfc, isP1, source)) return false;
+		if (!dullForwardCostsSatisfied(ability.dullForwardCosts(), isP1, source)) return false;
 		// An ability used from the Break Zone is an action ability like any other, so rule 11.6.5
 		// binds it too: Undead Princess 19-052C's "Choose 1 Earth Forward." cannot be used while
 		// no Earth Forward is on the board, and removing her from the game to find that out is
@@ -8853,6 +8852,41 @@ final class AutoAbilityTriggers {
 		// One Element has to run through the whole set, so the pool is only as deep as its best
 		// Element — six Backups across six Elements pay for nothing.
 		return largestSameElementGroup(payers) >= needed;
+	}
+
+	/**
+	 * Whether all of {@code costs} can be paid together, no card dulled for two of them: 28-111H
+	 * Yuna's "Dull active Yuna and 1 active Category X Character" needs a Category X Character
+	 * other than Yuna, though Yuna alone meets each half on its own. 11-117R Ceodore's Cecil and
+	 * Rosa are the other pair.
+	 *
+	 * <p>The set-wide rules (one shared Element, the source standing in for one) belong to costs
+	 * printed alone (7-128H Yuri), so a set carrying one is judged a cost at a time.
+	 */
+	boolean dullForwardCostsSatisfied(List<DullForwardCost> costs, boolean isP1, CardData source) {
+		for (DullForwardCost dfc : costs)
+			if (!dullForwardCostSatisfied(dfc, isP1, source)) return false;
+		if (costs.size() < 2 || costs.stream().anyMatch(d -> d.sameElement() || d.sourceReplacesOne()))
+			return true;
+		// One slot per card asked for, each holding the pool its cost draws on.
+		List<List<CardData>> slots = new ArrayList<>();
+		for (DullForwardCost dfc : costs) {
+			List<CardData> pool = dullCostPayerPool(dfc, isP1);
+			for (int k = 0; k < dfc.count(); k++) slots.add(pool);
+		}
+		return fillDistinct(slots, 0, new ArrayList<>());
+	}
+
+	/** Whether slots {@code i} onward can each take a card from their pool not already in {@code used}. */
+	private static boolean fillDistinct(List<List<CardData>> slots, int i, List<CardData> used) {
+		if (i == slots.size()) return true;
+		for (CardData c : slots.get(i)) {
+			if (used.contains(c)) continue;
+			used.add(c);
+			if (fillDistinct(slots, i + 1, used)) return true;
+			used.remove(used.size() - 1);
+		}
+		return false;
 	}
 
 	/** Every active card that matches {@code dfc} and sits in a zone the cost accepts. */

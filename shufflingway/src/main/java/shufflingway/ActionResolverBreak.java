@@ -239,11 +239,12 @@ final class ActionResolverBreak {
         if (!m.find()) return null;
         final int    costVal = m.group("cost") != null ? Integer.parseInt(m.group("cost")) : -1;
         final String costCmp = m.group("costcmp");
+        final boolean asBreak = m.group("brk") != null;
         String costLabel = costVal < 0 ? "" : " of cost " + costVal + " or " + costCmp;
         return ctx -> {
-            ctx.logEntry("Effect: Both players select 1 Forward" + costLabel
-                    + " they control and put it into the Break Zone");
-            ctx.eachPlayerSelectForwardAndBreak(costVal, costCmp);
+            ctx.logEntry("Effect: Both players select 1 Forward" + costLabel + " they control and "
+                    + (asBreak ? "break it" : "put it into the Break Zone"));
+            ctx.eachPlayerSelectForwardAndBreak(costVal, costCmp, asBreak);
         };
     }
     /** Parses "Each player selects up to N Forwards or Monsters they control (select as many as possible). Put them into the Break Zone." */

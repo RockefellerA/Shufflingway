@@ -297,7 +297,7 @@ final class ActionResolverPower {
         Consumer<GameContext> parsedFollowup = gainControlEot ? null : parse(followupText, source);
         if (!gainControlEot && parsedFollowup == null) return null;
         return ctx -> {
-            int sp = ctx.fieldForwardPowerByName(source.name());
+            int sp = ctx.powerOf(source);
             if (sp <= 0) sp = source.power();
             int powerCeiling = sp - 1000;
             ctx.logEntry("Choose 1 Forward with power < " + sp);
@@ -1286,7 +1286,7 @@ final class ActionResolverPower {
                     true, false, false,
                     null, null, null, cardName, false, null, false);
             if (ts.isEmpty()) return;
-            int sourcePower = ctx.fieldForwardPowerByName(cardName);
+            int sourcePower = namesThisCard(cardName, source) ? ctx.powerOf(source) : ctx.fieldForwardPowerByName(cardName);
             int maxLoss = sourcePower > 0 ? ((sourcePower - 1) / 1000) * 1000 : 0;
             int amount = ctx.selectPowerAmount(maxLoss,
                     "Power loss (0–" + maxLoss + ") for " + cardName + " and chosen Forward:");

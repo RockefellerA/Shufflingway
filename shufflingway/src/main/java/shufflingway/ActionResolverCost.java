@@ -177,6 +177,18 @@ final class ActionResolverCost {
         };
     }
     /**
+     * {@link #tryParsePayCpWhenDoSo} for a run of two or more Elements — 28-122R Rufus's
+     * 《Earth》《Lightning》, 15-140S Rufus's 《Ice》《Ice》《Lightning》《Lightning》《2》. Neither
+     * {@link #tryParseMayPayCostThenEffect} nor {@link #tryParseYouMayPayElementRunThenEffect}
+     * takes one, and the choose chain then claimed the payoff by itself under a name that hid the
+     * payment. The trigger layer charges the run, as it does every "pay … When you do so".
+     */
+    static Consumer<GameContext> tryParsePayMixedElementsWhenDoSo(String text, CardData source, int xValue) {
+        Matcher m = PAY_CP_WHEN_DO_SO.matcher(text);
+        if (!m.find() || AutoAbilityTriggers.payRunElementNeeds(m.group("cost")).size() < 2) return null;
+        return tryParsePayCpWhenDoSo(text, source, xValue);
+    }
+    /**
      * Parses "pay 《…》. When you do so, [followup]." — the payment sentence an auto-ability's
      * effect text can begin with.
      *

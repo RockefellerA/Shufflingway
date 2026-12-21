@@ -1159,22 +1159,51 @@ final class ActionResolverHand {
      * Parses "[Then,] you may play up to N &lt;filter&gt; from your hand onto the field" — 25-007R
      * Glenn. Read as the single-card wording, offered up to N times; declining one (or running
      * out of eligible cards) ends the offer.
+     *
+     * <p>"with a total cost of B or less" (28-114L Rosa) is an allowance spent across the plays:
+     * each offer is the single-card wording "of cost R or less", R what is left of B. A filter
+     * that already carries a per-card cost as well is declined, as the two would have to merge.
      */
     static Consumer<GameContext> tryParsePlayUpToNFromHand(String text, CardData source, int xValue) {
         Matcher m = PLAY_UP_TO_N_FROM_HAND.matcher(text.trim());
         if (!m.matches()) return null;
         int n = Integer.parseInt(m.group("n"));
-        String single = "you may play 1 "
-                + m.group("rest").replaceAll("(?i)\\b(Forward|Backup|Monster|Character)s\\b", "$1");
+        String rest = m.group("rest").replaceAll("(?i)\\b(Forward|Backup|Monster|Character)s\\b", "$1");
         CardData[] played = new CardData[1];
-        Consumer<GameContext> once = parsePlayFromHand(single, source, xValue, false,
-                (ctx, card) -> played[0] = card);
-        if (once == null) return null;
+        BiConsumer<GameContext, CardData> onPlayed = (ctx, card) -> played[0] = card;
+        Matcher total = PLAY_WITH_TOTAL_COST.matcher(rest);
+        if (!total.find()) {
+            Consumer<GameContext> once = parsePlayFromHand("you may play 1 " + rest, source, xValue, false, onPlayed);
+            if (once == null) return null;
+            return ctx -> {
+                for (int i = 0; i < n; i++) {
+                    played[0] = null;
+                    once.accept(ctx);
+                    if (played[0] == null) break;
+                }
+            };
+        }
+        int budget = Integer.parseInt(total.group("totalcost"));
+        String unbudgeted = rest.substring(0, total.start()) + rest.substring(total.end());
+        if (OF_COST_CLAUSE.matcher(unbudgeted).find()) return null;
+        Matcher hand = FROM_YOUR_HAND.matcher(unbudgeted);
+        if (!hand.find()) return null;
+        // One reading per allowance the plays can leave, so nothing is parsed at resolution.
+        List<Consumer<GameContext>> offerWithin = new ArrayList<>();
+        for (int left = 0; left <= budget; left++) {
+            String single = "you may play 1 " + unbudgeted.substring(0, hand.start())
+                    + " of cost " + left + " or less" + unbudgeted.substring(hand.start());
+            Consumer<GameContext> once = parsePlayFromHand(single, source, xValue, false, onPlayed);
+            if (once == null) return null;
+            offerWithin.add(once);
+        }
         return ctx -> {
-            for (int i = 0; i < n; i++) {
+            int left = budget;
+            for (int i = 0; i < n && left >= 0; i++) {
                 played[0] = null;
-                once.accept(ctx);
+                offerWithin.get(left).accept(ctx);
                 if (played[0] == null) break;
+                left -= played[0].cost();
             }
         };
     }

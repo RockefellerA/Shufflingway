@@ -610,7 +610,7 @@ final class ActionResolverDamage {
             }
         };
     }
-    static Consumer<GameContext> tryParseDealHalfSourcePowerDamageToForwards(String text) {
+    static Consumer<GameContext> tryParseDealHalfSourcePowerDamageToForwards(String text, CardData source) {
         Matcher m = DEAL_HALF_SOURCE_POWER_DAMAGE_TO_FORWARDS.matcher(text);
         if (!m.find()) return null;
 
@@ -618,9 +618,10 @@ final class ActionResolverDamage {
         String  condition    = m.group("condition");
         boolean opponentOnly = m.group("opponent") != null;
         boolean roundUp      = "up".equalsIgnoreCase(m.group("rounding"));
+        boolean self         = namesThisCard(sourceName, source);   // this very card: GameContext.powerOf
 
         return ctx -> {
-            int raw       = Math.max(0, ctx.fieldForwardPowerByName(sourceName));
+            int raw       = Math.max(0, self ? ctx.powerOf(source) : ctx.fieldForwardPowerByName(sourceName));
             int damage    = roundUp ? halfPowerDamage(raw) : (raw / 2 / 1000) * 1000;
             String condLabel  = condition   != null ? (condition + " ")   : "";
             boolean oppIsP2   = opponentOnly && ctx.isP1();

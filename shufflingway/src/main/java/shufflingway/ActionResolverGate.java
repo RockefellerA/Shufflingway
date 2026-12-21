@@ -225,6 +225,13 @@ final class ActionResolverGate {
             cond.append(", ").append(item.group("item").trim());
             effect = effect.substring(item.end()).trim();
         }
+        // A second condition joined by "and if" gates the effect too, inside the first: Leon's
+        // "and if you don't pay 《2》" is asked only when the control condition holds.
+        Matcher andIf = CONTROL_GATE_AND_IF.matcher(cond);
+        if (andIf.find()) {
+            effect = "if " + cond.substring(andIf.end()).trim() + ", " + effect;
+            cond.setLength(andIf.start());
+        }
         return new String[] { cond.toString(), effect };
     }
 

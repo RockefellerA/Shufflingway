@@ -3894,6 +3894,9 @@ final class GameContextImpl implements GameContext {
 
 			@Override public ForwardTarget fieldSlotOf(CardData card) {
 				if (card == null) return null;
+				// The ability's own card, back as a new card since the ability referred to it, is not
+				// the card the ability means (rule 7.4).
+				if (isMovedOwnCard(card)) return null;
 				ForwardTarget slot = mw.findFieldSlot(card, true);
 				return slot != null ? slot : mw.findFieldSlot(card, false);
 			}
@@ -5711,16 +5714,15 @@ final class GameContextImpl implements GameContext {
 			@Override public int opponentCrystalCount() { return mw.playerCrystals(!isP1); }
 
 			@Override public void damageFieldForwardByName(String cardName, int amount) {
-				for (int i = 0; i < mw.p1ForwardCards.size(); i++) {
-					if (mw.p1ForwardCards.get(i).name().equalsIgnoreCase(cardName)) {
-						damageP1Forward(i, amount);
-						return;
-					}
-				}
-				for (int i = 0; i < mw.p2ForwardCards.size(); i++) {
-					if (mw.p2ForwardCards.get(i).name().equalsIgnoreCase(cardName)) {
-						damageP2Forward(i, amount);
-						return;
+				// The ability user's side first: the name is its own card's (Prishe 28-069L), and in
+				// a mirror match the opponent controls a Forward of that name too.
+				for (boolean side : new boolean[] { isP1, !isP1 }) {
+					List<CardData> row = side ? mw.p1ForwardCards : mw.p2ForwardCards;
+					for (int i = 0; i < row.size(); i++) {
+						if (row.get(i).name().equalsIgnoreCase(cardName)) {
+							if (side) damageP1Forward(i, amount); else damageP2Forward(i, amount);
+							return;
+						}
 					}
 				}
 				logEntry("[ActionResolver] damageFieldForwardByName: \"" + cardName + "\" not found on field");
@@ -5800,10 +5802,10 @@ final class GameContextImpl implements GameContext {
 				if (p2Pick != null) damageP2Forward(p2Pick.idx(), amount);
 			}
 
-			@Override public void eachPlayerSelectForwardAndBreak(int costVal, String costCmp) {
+			@Override public void eachPlayerSelectForwardAndBreak(int costVal, String costCmp, boolean asBreak) {
 				String title = "Both players select 1 Forward"
 						+ (costVal < 0 ? "" : " of cost " + costVal + " or " + costCmp)
-						+ " — choose yours to put in Break Zone";
+						+ (asBreak ? " — choose yours to break" : " — choose yours to put in Break Zone");
 				// Both seats are asked before either loses anything, so each choice is made against
 				// the board the effect found — the same reason eachPlayerSelectForwardsBreakRest
 				// collects first and breaks second.
@@ -5812,8 +5814,11 @@ final class GameContextImpl implements GameContext {
 				ForwardTarget p2Pick = eachPlayerForwardPick(false, title,
 						() -> aiPickForwardForBreakOfCost(costVal, costCmp), costVal, costCmp);
 
-				if (p1Pick != null) forceTargetToBreakZone(p1Pick);
-				if (p2Pick != null) forceTargetToBreakZone(p2Pick);
+				// A break leaves a pick that cannot be broken by an ability that deals no damage where
+				// it is: Wicked Thunder itself at Damage 3. A put moves it anyway.
+				Consumer<ForwardTarget> remove = asBreak ? this::breakTarget : this::forceTargetToBreakZone;
+				if (p1Pick != null) remove.accept(p1Pick);
+				if (p2Pick != null) remove.accept(p2Pick);
 			}
 
 			/**
@@ -5974,7 +5979,7 @@ final class GameContextImpl implements GameContext {
 				ForwardTarget pick = mw.selectOwnFieldTarget(oppIsP1, eligible,
 						"You may put 1 Character you control into the Break Zone — if you do, "
 								+ sourceName + " cannot block this turn",
-						"Waiting for your opponent to decide whether to break a Character...",
+						"Waiting for your opponent to decide whether to put a Character into the Break Zone...",
 						cpuPick);
 				if (pick == null) {
 					logEntry("Effect: opponent declined — " + sourceName + " may still block");
@@ -6289,7 +6294,7 @@ final class GameContextImpl implements GameContext {
 					pick = mw.selectOwnFieldTarget(turnIsP1, eligible,
 							"You may put 1 Character you control into the Break Zone — if you do not, "
 									+ sourceName + " deals you " + damage + " point(s) of damage",
-							"Waiting for your opponent to decide whether to break a Character...",
+							"Waiting for your opponent to decide whether to put a Character into the Break Zone...",
 							cpuPick);
 				}
 				if (pick != null) {
@@ -6298,7 +6303,7 @@ final class GameContextImpl implements GameContext {
 					return;
 				}
 				logEntry((turnIsP1 ? "P1" : "[P2]") + " takes " + damage + " point(s) from "
-						+ sourceName + " rather than break a Character");
+						+ sourceName + " rather than put a Character into the Break Zone");
 				for (int i = 0; i < damage; i++) {
 					if (turnIsP1) mw.p1TakeDamage(); else mw.p2TakeDamage();
 				}
@@ -8713,18 +8718,17 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public int fieldForwardPowerByName(String cardName) {
-				for (int i = 0; i < mw.p1ForwardCards.size(); i++)
-					if (mw.p1ForwardCards.get(i).name().equalsIgnoreCase(cardName))
-						return mw.effectiveP1ForwardPower(i);
-				for (int i = 0; i < mw.p2ForwardCards.size(); i++)
-					if (mw.p2ForwardCards.get(i).name().equalsIgnoreCase(cardName))
-						return mw.effectiveP2ForwardPower(i);
-				for (int i = 0; i < mw.p1MonsterCards.size(); i++)
-					if (mw.p1MonsterCards.get(i).name().equalsIgnoreCase(cardName))
-						return mw.effectiveP1MonsterPower(i);
-				for (int i = 0; i < mw.p2MonsterCards.size(); i++)
-					if (mw.p2MonsterCards.get(i).name().equalsIgnoreCase(cardName))
-						return mw.effectiveP2MonsterPower(i);
+				// The ability user's side first, as in damageFieldForwardByName.
+				for (boolean side : new boolean[] { isP1, !isP1 }) {
+					List<CardData> fwds = side ? mw.p1ForwardCards : mw.p2ForwardCards;
+					for (int i = 0; i < fwds.size(); i++)
+						if (fwds.get(i).name().equalsIgnoreCase(cardName))
+							return side ? mw.effectiveP1ForwardPower(i) : mw.effectiveP2ForwardPower(i);
+					List<CardData> mons = side ? mw.p1MonsterCards : mw.p2MonsterCards;
+					for (int i = 0; i < mons.size(); i++)
+						if (mons.get(i).name().equalsIgnoreCase(cardName))
+							return side ? mw.effectiveP1MonsterPower(i) : mw.effectiveP2MonsterPower(i);
+				}
 				// The ability's own card has left the field: its power as it last stood there (rule
 				// 11.11.4) — Soldier (FFTS) 29-088C, Onion Knight 10-139S's Meteor.
 				CardData source = mw.currentAbilitySource;
@@ -8735,6 +8739,18 @@ final class GameContextImpl implements GameContext {
 					return last;
 				}
 				logEntry("[ActionResolver] fieldForwardPowerByName: \"" + cardName + "\" not found on field");
+				return -1;
+			}
+
+			@Override public int powerOf(CardData card) {
+				if (card == null) return -1;
+				ForwardTarget at = fieldSlotOf(card);
+				if (at != null) return effectiveTargetPower(at);
+				Integer last = mw.lastKnownPower.get(card);
+				if (last != null) {
+					logEntry(card.name() + " has left the field — its power there was " + last);
+					return last;
+				}
 				return -1;
 			}
 

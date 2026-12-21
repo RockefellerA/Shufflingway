@@ -448,6 +448,10 @@ public class ActionResolver {
         // Beside it, for the same reason: the runs it declines.
         result = tryParseYouMayPayElementRunThenEffect(effectText, source, xValue);
         if (result != null) return claim("YouMayPayElementRunThenEffect", result);
+        // And the runs that mix Elements, which neither takes: claimed here, ahead of the choose
+        // chain that would otherwise claim the payoff alone (Rufus).
+        result = tryParsePayMixedElementsWhenDoSo(effectText, source, xValue);
+        if (result != null) return claim("PayMixedElementsWhenDoSo", result);
 
         // Must precede tryParseWhenYouDoSoSequence: that parser splits on "If you do so" and
         // resolves the halves independently, which turns 29-116H Madeen's "remove the chosen
@@ -704,7 +708,7 @@ public class ActionResolver {
         result = tryParseDealPowerMinusNDamageToForwards(effectText);
         if (result != null) return claim("DealPowerMinusNDamageToForwards", result);
 
-        result = tryParseDealHalfSourcePowerDamageToForwards(effectText);
+        result = tryParseDealHalfSourcePowerDamageToForwards(effectText, source);
         if (result != null) return claim("DealHalfSourcePowerDamageToForwards", result);
 
         result = tryParseDamageToCombatBlocker(effectText);
@@ -4254,9 +4258,9 @@ public class ActionResolver {
         }
         // The cost is a payment, not an effect, so what is worth reporting is what it buys —
         // Shantotto 22-118H's five Earth buy a board sweep, and this line is what says so.
-        if (site.equals("PayCpWhenDoSo")) {
+        if (site.equals("PayCpWhenDoSo") || site.equals("PayMixedElementsWhenDoSo")) {
             Matcher pc = PAY_CP_WHEN_DO_SO.matcher(effectText);
-            if (!pc.find()) return "PayCpWhenDoSo";
+            if (!pc.find()) return site;
             String followup = pc.group("followup").trim();
             // The one followup the general chain deliberately cannot name — see
             // PAY_GATED_ENTERING_CARD_GRANT — so describeOrName would report it as "?".
@@ -4733,6 +4737,10 @@ public class ActionResolver {
             case DamageInsteadCondition.DiscardedNamedToCast d ->
                 own != null && d.payerName().equalsIgnoreCase(own)
                         ? new DamageInsteadCondition.DiscardedNamedToCast(d.name(), d.payerName(), source) : null;
+            // Another name is left unbound for the readers to refuse, as they always have.
+            case DamageInsteadCondition.NamedPowerAtLeast p ->
+                own != null && p.name().equalsIgnoreCase(own)
+                        ? new DamageInsteadCondition.NamedPowerAtLeast(p.name(), p.min(), source) : c;
             default -> c;
         };
     }
@@ -5629,8 +5637,8 @@ public class ActionResolver {
                 ctx.yourHandSize() >= min;
             case DamageInsteadCondition.YouControlAtMost(int max, boolean f, boolean b, boolean mo) ->
                 ctx.countSelfFieldCards(f, b, mo, null, null) <= max;
-            case DamageInsteadCondition.NamedPowerAtLeast(String name, int min) ->
-                ctx.fieldForwardPowerByName(name) >= min;
+            case DamageInsteadCondition.NamedPowerAtLeast(String name, int min, CardData src) ->
+                (src != null ? ctx.powerOf(src) : ctx.fieldForwardPowerByName(name)) >= min;
             case DamageInsteadCondition.YouHaveMoreDamageThanOpponent() ->
                 ctx.selfDamageCount() > ctx.opponentDamageCount();
             case DamageInsteadCondition.DamageLeadAtLeast(int min) ->
@@ -7586,6 +7594,15 @@ public class ActionResolver {
     /** True when {@code printedName} is the source card's own name. */
     private static boolean namesSource(String printedName, CardData source) {
         return printedName != null && printedName.trim().equalsIgnoreCase(source.name());
+    }
+
+    /**
+     * True when {@code source} is known and {@code printedName} is its name, so the text means this
+     * very card ({@link GameContext#powerOf}, {@link GameContext#fieldSlotOf}) rather than the first
+     * card of that name on the field. With no source, a caller can only go by the name.
+     */
+    static boolean namesThisCard(String printedName, CardData source) {
+        return source != null && namesSource(printedName, source);
     }
 
     static Predicate<StackEntry> stackCancelFilter(String effectText, boolean cancellerIsP1) {

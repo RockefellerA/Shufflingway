@@ -108,8 +108,13 @@ public sealed interface DamageInsteadCondition
     /**
      * "If Zell has 10000 power or more" (18-006C, 15-010R Vargas, 22-003R Ayame) — every printing
      * names the card asking; a reader that knows the source should refuse any other name.
+     * {@code source} is bound by the caller, like {@link SourceCountersAtLeast}, so the power read
+     * is this very card's rather than the first of its name on the field.
      */
-    record NamedPowerAtLeast(String name, int min) implements DamageInsteadCondition {}
+    record NamedPowerAtLeast(String name, int min, CardData source) implements DamageInsteadCondition {
+        /** As parsed, before a caller binds the source. */
+        NamedPowerAtLeast(String name, int min) { this(name, min, null); }
+    }
 
     /** "If you have received more points of damage than your opponent" (22-059C) */
     record YouHaveMoreDamageThanOpponent() implements DamageInsteadCondition {}

@@ -6969,17 +6969,20 @@ final class ActionResolverPatterns {
      * 28-077R Wicked Thunder's "each player selects 1 Forward of cost 3 or more they control.
      * Break them."
      *
-     * <p>Both endings are one effect: each side loses a Forward of its own choosing, simultaneously.
+     * <p>Either ending is one effect: each side loses a Forward of its own choosing, simultaneously.
      * Reading the second as a separate "Break them." sentence would leave it with no selection in
      * front of it, which is the shape the trailing-clause chain resolves as breaking everything.
+     * The two endings differ in kind: the first is a put, the second a break, which "cannot be
+     * broken" stops.
      *
-     * <p>Groups: {@code cost} / {@code costcmp} — the optional threshold on what may be picked.
+     * <p>Groups: {@code cost} / {@code costcmp} — the optional threshold on what may be picked;
+     * {@code brk} — present for the "Break them." ending.
      */
     static final Pattern BOTH_PLAYERS_SELECT_FORWARD_TO_BREAK_ZONE = Pattern.compile(
         "(?i)(?:Both|Each)\\s+players?\\s+selects?\\s+1\\s+Forward" +
         "(?:\\s+of\\s+cost\\s+(?<cost>\\d+)\\s+or\\s+(?<costcmp>less|more))?" +
         "\\s+(?:they|he/she)\\s+controls?" +
-        "(?:\\s+and\\s+puts?\\s+it\\s+into\\s+the\\s+Break\\s+Zone|[.!]?\\s+Break\\s+them)[.!]?"
+        "(?:\\s+and\\s+puts?\\s+it\\s+into\\s+the\\s+Break\\s+Zone|(?<brk>[.!]?\\s+Break\\s+them))[.!]?"
     );
     /**
      * Matches "select 1 [type] of cost N or less other than [name] you control. Put it into the Break Zone."
@@ -7951,10 +7954,26 @@ final class ActionResolverPatterns {
      * <p>Not the same thing as that pattern's own cost clause. "Of cost 2 or less" is a
      * per-card filter and narrows the pool; this is an allowance spent across the picks
      * together, and every card the filter admits stays on offer until the budget cannot cover it.
+     *
+     * <p>Only where the search's destination follows it: 28-114L Rosa's second sentence carries
+     * the phrase on its play from hand, which is not this search's to spend.
      */
     static final Pattern SEARCH_WITH_TOTAL_COST = Pattern.compile(
+        "(?i)\\s+with\\s+a\\s+total\\s+cost\\s+of\\s+(?<totalcost>\\d+)\\s+or\\s+less\\b" +
+        "(?=\\s+and\\s+(?:play|add)\\b)"
+    );
+    /**
+     * "with a total cost of N or less" on a play from hand — 28-114L Rosa's "play up to 2 Category
+     * IV Forwards with a total cost of 4 or less from your hand". Read by
+     * {@code ActionResolverHand.tryParsePlayUpToNFromHand}, which spends it across the plays.
+     */
+    static final Pattern PLAY_WITH_TOTAL_COST = Pattern.compile(
         "(?i)\\s+with\\s+a\\s+total\\s+cost\\s+of\\s+(?<totalcost>\\d+)\\s+or\\s+less\\b"
     );
+    /** A per-card "of cost" clause; see {@code ActionResolverHand.tryParsePlayUpToNFromHand}. */
+    static final Pattern OF_COST_CLAUSE = Pattern.compile("(?i)\\bof\\s+cost\\b");
+    /** The " from your hand" a budgeted play's per-card cost clause is placed ahead of. */
+    static final Pattern FROM_YOUR_HAND = Pattern.compile("(?i)\\s+from\\s+your\\s+hand\\b");
     /**
      * The followup "If it is a Card Name X, also &lt;effect&gt;." after a search, where "it" is the
      * card found — 29-093L Meia. Read by the search parser rather than handed to {@code parse()},
@@ -13275,6 +13294,12 @@ final class ActionResolverPatterns {
     static final Pattern CONTROL_GATE_NAMED_LIST_ITEM = Pattern.compile(
         "(?i)^(?:and\\s+)?(?<item>(?:an?\\s+)?Card\\s+Name\\s+[^,]+?),\\s+"
     );
+    /**
+     * The "and if" that joins a second condition onto a control gate's: 28-056C Leon's "if you don't
+     * control a Card Name Maria and if you don't pay 《2》, put Leon into the Break Zone." Read by
+     * {@code ActionResolverGate.splitControlGate}, which moves the second condition onto the effect.
+     */
+    static final Pattern CONTROL_GATE_AND_IF = Pattern.compile("(?i)\\s+and\\s+if\\s+");
 
     /** Matches a leading "If you [do not] control &lt;condition&gt;, &lt;effect&gt;" gate. */
     static final Pattern CONTROL_CONDITION_GATE = Pattern.compile(

@@ -3776,8 +3776,9 @@ final class ActionResolverChoose {
                 Matcher namedPowerM = FOLLOWUP_DAMAGE_EQUAL_TO_NAMED_POWER.matcher(cpEffText);
                 if (cpAction == null && namedPowerM.matches()) {
                     String powerCard = namedPowerM.group("card").trim();
+                    boolean self = namesThisCard(powerCard, source);
                     cpAction = (ctx, ts) -> {
-                        int damage = Math.max(0, ctx.fieldForwardPowerByName(powerCard));
+                        int damage = Math.max(0, self ? ctx.powerOf(source) : ctx.fieldForwardPowerByName(powerCard));
                         ctx.logEntry("Effect: deal " + damage + " damage (" + powerCard + "'s power)");
                         ts.forEach(t -> ctx.damageTarget(t, damage));
                     };
@@ -4201,7 +4202,7 @@ final class ActionResolverChoose {
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters,
                         jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
                 // The source's power now, not its printed power: a boosted Seer hits harder.
-                int power = ctx.fieldForwardPowerByName(source.name());
+                int power = ctx.powerOf(source);
                 boolean doubled = ctx.lastDiscardedCostCardIsSummon();
                 int damage = doubled ? power * 2 : power;
                 ctx.logChooseHeader(choosePrefix + " — deal " + damage + " ("
@@ -5496,7 +5497,16 @@ final class ActionResolverChoose {
                     // "Deal it and <Self> N damage" is one effect: the named source only burns
                     // alongside a Forward that was actually chosen. With an empty selection —
                     // no eligible target, or an "up to" text taken at zero — nothing is dealt.
-                    if (alsoCard != null && !ts.isEmpty()) ctx2.damageFieldForwardByName(alsoCard, damage);
+                    // The named source is this very card when the parser knows it, not the first
+                    // Forward of its name: see GameContext.powerOf.
+                    if (alsoCard != null && !ts.isEmpty()) {
+                        if (namesThisCard(alsoCard, source)) {
+                            ForwardTarget self = ctx2.fieldSlotOf(source);
+                            if (self != null) ctx2.damageTarget(self, damage);
+                        } else {
+                            ctx2.damageFieldForwardByName(alsoCard, damage);
+                        }
+                    }
                     if (secondary != null) secondary.accept(ctx2);
                 };
                 if (followupIsOptional && !ts.isEmpty()) ctx.playerMayDoEffectOn("Deal it " + damage + " damage?", ts, null, doDamage);
@@ -5549,18 +5559,24 @@ final class ActionResolverChoose {
                     // that has left the field deals none: the chosen Forward takes no damage (the FAQ
                     // for Prishe 28-069L, SOLDIER Candidate 23-068C, Ursula 25-052R). X's power as it
                     // last stood is information an effect may read, not a card on the field to deal.
-                    if (!ctx.isNamedCardOnField(srcName)) {
+                    // X is the card resolving this, by identity: a second copy of a multicard (23-068C
+                    // SOLDIER Candidate, 19-067C Monk) or the opponent's copy in a mirror match is
+                    // another card, and neither deals nor takes X's share.
+                    if (ctx.fieldSlotOf(source) == null) {
                         ctx.logChooseHeader(choosePrefix + " — " + srcName + " is no longer on the field; no damage is exchanged");
                         if (secondary != null) secondary.accept(ctx);
                         return;
                     }
-                    int srcPower = Math.max(0, ctx.fieldForwardPowerByName(srcName));
+                    int srcPower = Math.max(0, ctx.powerOf(source));
                     for (ForwardTarget t : ts) {
                         int tgtPower = Math.max(0, ctx.effectiveTargetPower(t));
                         ctx.logChooseHeader(choosePrefix + " — Mutual power damage: " + srcName + " (" + srcPower
                                 + ") ↔ chosen Forward (" + tgtPower + ")");
                         ctx.damageTarget(t, srcPower);
-                        ctx.damageFieldForwardByName(srcName, tgtPower);
+                        // Looked up again: damage to a chosen Forward on X's own side can break it
+                        // and move X along the row.
+                        ForwardTarget self = ctx.fieldSlotOf(source);
+                        if (self != null) ctx.damageTarget(self, tgtPower);
                     }
                     if (secondary != null) secondary.accept(ctx);
                 };
@@ -5586,8 +5602,9 @@ final class ActionResolverChoose {
             } else if (exprM.group("halfcard") != null) {
                 String  cardName = exprM.group("halfcard").trim();
                 boolean roundUp  = "up".equalsIgnoreCase(exprM.group("halfrounding"));
+                boolean self     = namesThisCard(cardName, source);
                 return ctx -> {
-                    int raw    = Math.max(0, ctx.fieldForwardPowerByName(cardName));
+                    int raw    = Math.max(0, self ? ctx.powerOf(source) : ctx.fieldForwardPowerByName(cardName));
                     int damage = roundUp ? halfPowerDamage(raw) : (raw / 2 / 1000) * 1000;
                     String dir = roundUp ? "up" : "down";
                     ctx.logChooseHeader(choosePrefix + " — Deal " + damage + " damage (half of " + cardName + "'s power, round " + dir + ")");
@@ -5668,11 +5685,14 @@ final class ActionResolverChoose {
                 // runs as a granted trigger (9-075R Yang's). By name it looked for a card called
                 // "this Forward" and dealt 0.
                 final CardData self = cardName.matches("(?i)this\\s+(?:Forward|Character)") ? source : null;
+                // Named by its own name, the source is this very card too, and read as it last
+                // stood once it has left (GameContext.powerOf).
+                final boolean named = namesThisCard(cardName, source);
                 return ctx -> {
                     ForwardTarget selfSlot = self != null ? ctx.fieldSlotOf(self) : null;
                     int damage = self != null
                             ? (selfSlot != null ? Math.max(0, ctx.effectiveTargetPower(selfSlot)) : 0)
-                            : Math.max(0, ctx.fieldForwardPowerByName(cardName));
+                            : Math.max(0, named ? ctx.powerOf(source) : ctx.fieldForwardPowerByName(cardName));
                     ctx.logChooseHeader(choosePrefix + " — Deal " + damage + " damage (" + cardName + "'s power)");
                     List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
                             opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
@@ -8907,15 +8927,6 @@ final class ActionResolverChoose {
         };
     }
     /**
-     * Parses Ardyn 8-068L's "Your opponent selects 1 Character he/she controls. He/she may put it
-     * into the Break Zone. If he/she does so, [Self] cannot block this turn."
-     *
-     * <p>Self-named: the block restriction lands on the card printing the ability, so a text naming
-     * anything else is declined rather than silently applied to the carrier. Ordered ahead of
-     * {@link #tryParseOpponentSelects} — see the note on
-     * {@link ActionResolverPatterns#OPP_SELECTS_MAY_BREAK_ELSE_SELF_CANNOT_BLOCK}.
-     */
-    /**
      * Parses Ardyn 28-002R's toll: "If that player doesn't put 1 Character they control into the
      * Break Zone, [Self] deals that player 1 point of damage."
      *
@@ -8942,6 +8953,15 @@ final class ActionResolverChoose {
         };
     }
 
+    /**
+     * Parses Ardyn 8-068L's "Your opponent selects 1 Character he/she controls. He/she may put it
+     * into the Break Zone. If he/she does so, [Self] cannot block this turn."
+     *
+     * <p>Self-named: the block restriction lands on the card printing the ability, so a text naming
+     * anything else is declined rather than silently applied to the carrier. Ordered ahead of
+     * {@link #tryParseOpponentSelects} — see the note on
+     * {@link ActionResolverPatterns#OPP_SELECTS_MAY_BREAK_ELSE_SELF_CANNOT_BLOCK}.
+     */
     static Consumer<GameContext> tryParseOppSelectsMayBreakElseSelfCannotBlock(String text, CardData source) {
         if (source == null) return null;
         Matcher m = OPP_SELECTS_MAY_BREAK_ELSE_SELF_CANNOT_BLOCK.matcher(text.trim());
