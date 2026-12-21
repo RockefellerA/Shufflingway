@@ -3889,7 +3889,10 @@ class ComputerPlayer implements OpponentController {
 	private boolean cancels(String text, StackEntry entry) {
 		if (text == null || text.matches("(?is).*\\b(?:doesn't|does\\s+not|unless)\\b.*")) return false;
 		Predicate<StackEntry> filter = ActionResolver.stackCancelFilter(text, false);
-		return filter != null && filter.test(entry) && cancelCanTake(text, entry);
+		if (filter == null) return false;
+		Predicate<CardData> ownMatching = ActionResolver.cancelChoosingOwnMatching(text);
+		if (ownMatching != null) filter = filter.and(mw.stackEntryChoosingOwn(ownMatching, false));
+		return filter.test(entry) && cancelCanTake(text, entry);
 	}
 
 	/** Whether nothing keeps a cancel reading {@code text} from {@code entry}: a printed cost bound, or the entry protected from cancels. */
@@ -4369,6 +4372,8 @@ class ComputerPlayer implements OpponentController {
 		if (filter != null) {
 			ActionResolver.ChoosingOnlyOwnForward onlyOwn = ActionResolver.cancelChoosingOnlyOwnForward(text);
 			if (onlyOwn != null) filter = filter.and(mw.choosingOnlyOwnForward(onlyOwn, true));
+			Predicate<CardData> ownMatching = ActionResolver.cancelChoosingOwnMatching(text);
+			if (ownMatching != null) filter = filter.and(mw.stackEntryChoosingOwn(ownMatching, true));
 			if (filter.test(shot)) return true;
 		}
 		Predicate<StackEntry> choosingSelf = ActionResolver.opponentAbilityChoosingSelf(text, source, true);

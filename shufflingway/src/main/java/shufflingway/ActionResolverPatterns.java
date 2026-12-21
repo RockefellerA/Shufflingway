@@ -637,6 +637,15 @@ final class ActionResolverPatterns {
         "(?i)only\\s+1\\s+(?:Category\\s+(?<category>[^\\s.]+)\\s+)?Forward\\s+you\\s+control"
     );
     /**
+     * The {@code tgtFilter} of {@link #CANCEL_ABILITY_ON_STACK} when it names cards rather than a
+     * card type: "a Card Name Noctis or Job Retainer you control" (27-055R Ignis). Group
+     * {@code filter} is read by {@code ownForwardUnionFilter}. "a Forward you control" (17-123L
+     * Minwu) is not this shape.
+     */
+    static final Pattern CHOOSING_OWN_MATCHING = Pattern.compile(
+        "(?i)^an?\\s+(?<filter>(?:Card\\s+Name|Job|Category)\\s+.+?)\\s+you\\s+control$"
+    );
+    /**
      * Matches "choose 1 auto-ability triggered from [your opponent's] [type] [of cost N or
      * less/more]. [Self] triggers the same auto-ability." — Gogo 27-099H.
      *
@@ -3462,6 +3471,15 @@ final class ActionResolverPatterns {
     /** Matches "Add it to your hand" or "Add them to your hand". */
     static final Pattern FOLLOWUP_ADD_TO_HAND = Pattern.compile(
         "(?i)Add\\s+(?:it|them)\\s+to\\s+your\\s+hand"
+    );
+    /**
+     * A second effect inside the add's own sentence, read from just after
+     * {@link #FOLLOWUP_ADD_TO_HAND}: ", then discard 1 card" (27-067C Pictomancer (XIV)) or
+     * " and draw 1 card" (23-113R Leviathan). Group {@code eff}.
+     */
+    static final Pattern FOLLOWUP_ADD_TO_HAND_THEN = Pattern.compile(
+        "(?i)^(?:,\\s*then|,?\\s+and(?:\\s+then)?)\\s+(?<eff>.+?)[.!]?$",
+        Pattern.DOTALL
     );
     /**
      * Matches a conditional secondary clause that depends on the card just added to hand:
@@ -6458,6 +6476,17 @@ final class ActionResolverPatterns {
         "(?i)(?<name>[A-Z][A-Za-z''\\-\\s()]+?)\\s+cannot\\s+be\\s+chosen\\s+by\\s+your\\s+opponent's\\s+" +
         "abilities\\s+of\\s+Characters\\s+of\\s+cost\\s+(?<cost>\\d+)\\s+or\\s+less\\s*\\.?"
     );
+    /**
+     * "[Self] cannot be chosen by your opponent's abilities of Characters with the named Job." —
+     * Jack Garland 27-111L, whose Job is named as he enters the field. Anchored end to end, and
+     * claimed ahead of {@link #STANDALONE_NAMED_CANNOT_BE_CHOSEN}, which would stop at "abilities"
+     * and read a blanket shield. Summons are not Characters, so they are never covered. Group
+     * {@code name}.
+     */
+    static final Pattern FA_SELF_CANNOT_BE_CHOSEN_BY_NAMED_JOB_ABILITIES = Pattern.compile(
+        "(?i)^(?<name>.+?)\\s+cannot\\s+be\\s+chosen\\s+by\\s+your\\s+opponent's\\s+abilities\\s+of\\s+" +
+        "Characters\\s+with\\s+the\\s+named\\s+Job\\s*[.!]?$"
+    );
 
 
     // =========================================================================================
@@ -6472,8 +6501,8 @@ final class ActionResolverPatterns {
      * past the keyword with a qualifier that narrows the immunity — Bartz 18-047H's "…that share
      * its Element" and Jack Garland 27-111L's "…of Characters with the named Job" — and a scanning
      * matcher would stop at "abilities" and hand both of them a blanket immunity they do not have.
-     * Bartz's is read by {@link #STANDALONE_NAMED_CANNOT_BE_CHOSEN_BY_OWN_ELEMENT} instead; Jack
-     * Garland's is unhandled, and stays visibly so.
+     * Bartz's is read by {@link #STANDALONE_NAMED_CANNOT_BE_CHOSEN_BY_OWN_ELEMENT} instead, and Jack
+     * Garland's by {@link #FA_SELF_CANNOT_BE_CHOSEN_BY_NAMED_JOB_ABILITIES}.
      *
      * <p>Terra 1-046H is the one printing that omits "your", which is why the qualifier is optional
      * in both patterns.
@@ -6481,6 +6510,21 @@ final class ActionResolverPatterns {
     static final Pattern FA_SELF_CANNOT_BE_CHOSEN_BY_OPP = Pattern.compile(
         "(?i)^(?<name>.+?)\\s+cannot\\s+be\\s+chosen\\s+by\\s+(?:your\\s+)?opponent's\\s+" +
         "(?<scope>Summons?\\s+or\\s+abilities|Summons?|abilities)\\s*[.!]?$"
+    );
+    /**
+     * The same shield held to one player's turn, the window printed at either end as
+     * {@code AutoAbilityTriggers.FA_DAMAGE_MODIFIER} allows: "During your turn, Folka cannot be chosen
+     * by your opponent's Summons or abilities." (quoted behind Folka 22-104R's "Damage 3 --") and
+     * "Capricious Thief cannot be chosen by your opponent's Summons or abilities during your
+     * opponent's turn." (2-059C). The window lands in {@code turnpre} or {@code turnpost}. With
+     * neither set this is {@link #FA_SELF_CANNOT_BE_CHOSEN_BY_OPP}'s sentence, which callers leave to
+     * it.
+     */
+    static final Pattern FA_SELF_CANNOT_BE_CHOSEN_BY_OPP_IN_TURN = Pattern.compile(
+        "(?i)^(?:During\\s+(?<turnpre>your\\s+opponent's|your)\\s+turn,\\s+)?" +
+        "(?<name>.+?)\\s+cannot\\s+be\\s+chosen\\s+by\\s+(?:your\\s+)?opponent's\\s+" +
+        "(?<scope>Summons?\\s+or\\s+abilities|Summons?|abilities)" +
+        "(?:\\s+during\\s+(?<turnpost>your\\s+opponent's|your)\\s+turn)?\\s*[.!]?$"
     );
     /**
      * "[Self] cannot be chosen by Summons or abilities." — the same standing shield with no player
@@ -7308,10 +7352,10 @@ final class ActionResolverPatterns {
      *   <li>Group {@code excludeelem} — optional "other than &lt;Element&gt;[ or &lt;Element&gt;]"</li>
      *   <li>Group {@code perdamage} — optional "for every N points of damage you have received",
      *       which multiplies {@code count} at resolution time (19-106H Sin)</li>
-     *   <li>Group {@code asmany}   — present when "(select as many as possible)" follows, the
-     *       parenthetical that admits a board holding fewer than the count asks for</li>
+     *   <li>Group {@code asmany}   — present when "(select as many as possible)" follows: the
+     *       opponent selects min(count, eligible), even behind "up to"</li>
      *   <li>Group {@code upto}      — present when the count is a ceiling ("up to N"), which lets
-     *       the opponent hand over fewer than it names even on a board that could fill it</li>
+     *       the opponent hand over fewer than it names, unless {@code asmany} follows</li>
      *   <li>Group {@code followup}  — action applied to the selected card(s)</li>
      * </ul>
      *
@@ -13535,6 +13579,14 @@ final class ActionResolverPatterns {
         "(?:(?<exactly>exactly)\\s+(?<mine>\\d+)|(?<minm>\\d+)\\s+or\\s+more)" +
         "\\s+different\\s+Elements?\\s+among\\s+(?:the\\s+)?" +
         "(?<type>Forwards?|Backups?|Characters?|Monsters?)\\s+you\\s+control[,.]?\\s+(?<effect>.+)$"
+    );
+    /**
+     * "If the cost to use this ability was paid with CP of N or more different Elements, &lt;effect&gt;"
+     * — 27-062L Krile (XIV), the only printing. Groups {@code min}, {@code effect}.
+     */
+    static final Pattern IF_ABILITY_PAID_WITH_N_ELEMENTS = Pattern.compile(
+        "(?is)^if\\s+the\\s+cost\\s+to\\s+use\\s+this\\s+ability\\s+was\\s+paid\\s+with\\s+CP\\s+of\\s+" +
+        "(?<min>\\d+)\\s+or\\s+more\\s+different\\s+Elements,\\s+(?<effect>.+)$"
     );
     /** Matches "If you have cast N or more cards this turn, &lt;effect&gt;". */
     static final Pattern IF_CAST_AT_LEAST = Pattern.compile(

@@ -6923,7 +6923,22 @@ final class ActionResolverChoose {
         }
 
         // --- Add to hand followup ---
-        if (FOLLOWUP_ADD_TO_HAND.matcher(primaryFollowup).find()) {
+        Matcher addToHandM = FOLLOWUP_ADD_TO_HAND.matcher(primaryFollowup);
+        if (addToHandM.find()) {
+            // "…, then discard 1 card" (27-067C Pictomancer (XIV)) and "… and draw 1 card" (23-113R
+            // Leviathan) put a second effect inside the add's own sentence, so it falls under the
+            // same "If" and runs after the add, ahead of the next sentence. A tail that does not
+            // read leaves the ability unread rather than adding the card without its price.
+            String addTail = primaryFollowup.substring(addToHandM.end()).trim();
+            final Consumer<GameContext> afterAdd;
+            if (addTail.isEmpty() || addTail.matches("[.!]")) {
+                afterAdd = null;
+            } else {
+                Matcher thenM = FOLLOWUP_ADD_TO_HAND_THEN.matcher(addTail);
+                if (!thenM.matches()) return null;
+                afterAdd = parse(cap(thenM.group("eff").trim()) + ".", source);
+                if (afterAdd == null) return null;
+            }
             // Detect a conditional secondary that depends on the added card, e.g.
             // "If it is a Card Name Tifa, …" or "If the added card is not a Category II card, …".
             // When matched, the inner effect runs only if the chosen card satisfies the condition,
@@ -6969,6 +6984,8 @@ final class ActionResolverChoose {
                 conditionalOnTarget  = null;
                 conditionalInnerText = null;
             }
+            // No printing pairs the two, and which runs first would be a guess.
+            if (afterAdd != null && addedCardCond != null) return null;
 
             return ctx -> {
                 ctx.logChooseHeader(choosePrefix + " — Add to Hand");
@@ -7002,6 +7019,7 @@ final class ActionResolverChoose {
 
                 sortedByIdxDesc(ts, true) .forEach(t -> ctx.addTargetToHand(t));
                 sortedByIdxDesc(ts, false).forEach(t -> ctx.addTargetToHand(t));
+                if (afterAdd != null) afterAdd.accept(ctx);
 
                 if (addedCardCond != null && conditionalInner != null) {
                     boolean anyMatched = chosenCards.stream().anyMatch(addedCardCond);
@@ -9033,12 +9051,12 @@ final class ActionResolverChoose {
 
         final int     c1     = Integer.parseInt(m.group("count1"));
         final int     c2     = Integer.parseInt(m.group("count2"));
-        // "Up to" and "(select as many as possible)" both say the count is a ceiling rather than a
-        // quota; Sin prints them together, and the parenthetical governs the sentence, so it
-        // loosens both halves.
-        final boolean anyShort = m.group("asmany") != null;
-        final boolean upTo1  = m.group("upto1") != null || anyShort;
-        final boolean upTo2  = m.group("upto2") != null || anyShort;
+        // "(select as many as possible)" takes the "how many" out of "up to": the opponent selects
+        // min(N, eligible) of each type and chooses only which. Sin prints the parenthetical once
+        // for the sentence, so it governs both halves; without it, "up to" lets them stop short.
+        final boolean asMany = m.group("asmany") != null;
+        final boolean upTo1  = m.group("upto1") != null && !asMany;
+        final boolean upTo2  = m.group("upto2") != null && !asMany;
         final String  t1     = m.group("type1"), t2 = m.group("type2");
         final String  what1  = (m.group("upto1") != null ? "up to " : "") + c1 + " " + t1;
         final String  what2  = (m.group("upto2") != null ? "up to " : "") + c2 + " " + t2;
@@ -9102,17 +9120,15 @@ final class ActionResolverChoose {
         // (19-106H Sin) — the count is a rate, and the board it is measured against only exists at
         // resolution time, so it is read then rather than baked into the parse.
         final int perDamage = m.group("perdamage") != null ? Integer.parseInt(m.group("perdamage")) : 0;
-        // "(select as many as possible)" says the count is a ceiling the board may not reach, which
-        // is what lets the selection confirm short of it. "Up to N" says the same thing about the
-        // player's willingness rather than the board's supply, and the selection honours both the
-        // same way — so either spelling alone is enough to let a pick confirm short. 29-080C Chaos
-        // prints both at once.
+        // "Up to N" lets the opponent confirm short of N. "(select as many as possible)" takes that
+        // choice away again: they select min(N, eligible) and choose only which, as Famfrit 9-113H
+        // does. 29-080C Chaos prints both at once, and the parenthetical wins.
         final boolean upToCount = m.group("upto") != null;
         // A compound selection — two types, two counts — is not something the groups above can
         // carry, and claiming it would resolve the first half and drop the second (27-101L Sin).
         // Tested only on the "up to" form, so every printing this parser already read is untouched.
         if (upToCount && OPPONENT_SELECTS_TRAILING_SELECTION.matcher(followup).find()) return null;
-        final boolean asMany = m.group("asmany") != null || upToCount;
+        final boolean upTo = upToCount && m.group("asmany") == null;
         final int baseCount = count;
 
         // Names the selection in both players' prompts, and the effect in the log.
@@ -9159,7 +9175,7 @@ final class ActionResolverChoose {
                     // would wave every filter through.
                     if (cv < 0) return;
                 }
-                List<ForwardTarget> ts = ctx.opponentSelectsOwnCharacters(n, asMany,
+                List<ForwardTarget> ts = ctx.opponentSelectsOwnCharacters(n, upTo,
                         condition, element, excludeElem, cv, cc,
                         inclForwards, inclBackups, inclMonsters, what);
                 sortedByIdxDesc(ts, true) .forEach(ctx::forceTargetToBreakZone);
@@ -9171,7 +9187,7 @@ final class ActionResolverChoose {
         if (FOLLOWUP_DULL.matcher(followup).find()) {
             return ctx -> {
                 ctx.logEntry(prefix + " — Dull");
-                List<ForwardTarget> ts = ctx.opponentSelectsOwnCharacters(count, asMany,
+                List<ForwardTarget> ts = ctx.opponentSelectsOwnCharacters(count, upTo,
                         condition, element, excludeElem, costVal, costCmp,
                         inclForwards, inclBackups, inclMonsters, what);
                 sortedByIdxDesc(ts, true) .forEach(ctx::dullTarget);
@@ -9182,7 +9198,7 @@ final class ActionResolverChoose {
         if (FOLLOWUP_RETURN_TO_OWNERS_HAND.matcher(followup).find()) {
             return ctx -> {
                 ctx.logEntry(prefix + " — Return to owner's hand");
-                List<ForwardTarget> ts = ctx.opponentSelectsOwnCharacters(count, asMany,
+                List<ForwardTarget> ts = ctx.opponentSelectsOwnCharacters(count, upTo,
                         condition, element, excludeElem, costVal, costCmp,
                         inclForwards, inclBackups, inclMonsters, what);
                 sortedByIdxDesc(ts, true) .forEach(t -> returnSelectedToOwnersHand(ctx, t));
@@ -9199,7 +9215,7 @@ final class ActionResolverChoose {
                 && FOLLOWUP_GAIN_CONTROL.matcher(followup).find()) {
             return ctx -> {
                 ctx.logEntry(prefix + " — You gain control");
-                List<ForwardTarget> ts = ctx.opponentSelectsOwnCharacters(count, asMany,
+                List<ForwardTarget> ts = ctx.opponentSelectsOwnCharacters(count, upTo,
                         condition, element, excludeElem, costVal, costCmp,
                         inclForwards, inclBackups, inclMonsters, what);
                 // Highest index first: taking a Forward off its owner's row compacts that row, and
@@ -9212,7 +9228,7 @@ final class ActionResolverChoose {
         if (FOLLOWUP_GAIN_CONTROL_EOT.matcher(followup).find()) {
             return ctx -> {
                 ctx.logEntry(prefix + " — You gain control until end of turn");
-                List<ForwardTarget> ts = ctx.opponentSelectsOwnCharacters(count, asMany,
+                List<ForwardTarget> ts = ctx.opponentSelectsOwnCharacters(count, upTo,
                         condition, element, excludeElem, costVal, costCmp,
                         inclForwards, inclBackups, inclMonsters, what);
                 sortedByIdxDesc(ts, true) .forEach(t -> ctx.gainControlOfForward(t, "endOfTurn", false));
@@ -9228,7 +9244,7 @@ final class ActionResolverChoose {
             int splash = Integer.parseInt(splashM.group("splash"));
             return ctx -> {
                 ctx.logEntry(prefix + " — deal " + splash + " damage to every other Forward they control");
-                List<ForwardTarget> ts = ctx.opponentSelectsOwnCharacters(count, asMany,
+                List<ForwardTarget> ts = ctx.opponentSelectsOwnCharacters(count, upTo,
                         condition, element, excludeElem, costVal, costCmp,
                         inclForwards, inclBackups, inclMonsters, what);
                 boolean oppIsP1 = !ctx.isP1();
@@ -9248,7 +9264,7 @@ final class ActionResolverChoose {
         if (OPP_SELECTS_DULL_FREEZE_OTHER_OPP_FORWARDS.matcher(followup).matches()) {
             return ctx -> {
                 ctx.logEntry(prefix + " — Dull and Freeze every other Forward they control");
-                List<ForwardTarget> ts = ctx.opponentSelectsOwnCharacters(count, asMany,
+                List<ForwardTarget> ts = ctx.opponentSelectsOwnCharacters(count, upTo,
                         condition, element, excludeElem, costVal, costCmp,
                         inclForwards, inclBackups, inclMonsters, what);
                 boolean oppIsP1 = !ctx.isP1();

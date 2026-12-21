@@ -1683,6 +1683,18 @@ final class AutoAbilityTriggers {
 	);
 
 	/**
+	 * The same boost without "battle": "If a Forward you control deals damage to a Forward, the
+	 * damage increases by N instead." — the grant 27-122S Wuk Lamat hands herself while you control
+	 * 7 or more Characters. Battle damage and a Forward's ability damage both count. Anchored at
+	 * both ends, so it reads the grant once published and never the gated sentence it sits in.
+	 * Group: {@code amount}.
+	 */
+	static final Pattern FA_FRIENDLY_FORWARD_DAMAGE_BOOST = Pattern.compile(
+		"(?i)^If\\s+a\\s+Forward\\s+you\\s+control\\s+deals?\\s+damage\\s+to\\s+a\\s+Forward,\\s+" +
+		"the\\s+damage\\s+increases\\s+by\\s+(?<amount>\\d+)\\s+instead[.!]?$"
+	);
+
+	/**
 	 * "The cost required for the Characters opponent controls to use action abilities is increased
 	 * by 《N》." — The Emperor 20-092R.
 	 *
@@ -9107,6 +9119,7 @@ final class AutoAbilityTriggers {
 			String cat = dfc.category();
 			if (!cat.equalsIgnoreCase(card.category1()) && !cat.equalsIgnoreCase(card.category2())) return false;
 		}
+		if (dfc.maxCost() >= 0 && card.cost() > dfc.maxCost()) return false;
 		return true;
 	}
 
@@ -9835,6 +9848,47 @@ final class AutoAbilityTriggers {
 	// Paying an ability's costs
 	// =========================================================================================
 	/**
+	 * How many different Elements the CP of an ability payment can come in: each Backup dulled and
+	 * each card discarded for CP produces one Element, a Multi-Element card whichever of its own
+	 * the payer likes, and a Backup broken for CP the Element it was broken for. The payer picks
+	 * to suit themselves, so this is the most the cards can cover — a matching of payers to
+	 * Elements, which a greedy pass can undercount when Multi-Element cards overlap.
+	 */
+	int paidCpElementCount(boolean isP1, List<Integer> backupDulls, List<Integer> discards,
+			Map<Integer, String> backupBreaks) {
+		List<Set<String>> payers = new ArrayList<>();
+		CardData[] bkps = mw.playerBackupCards(isP1);
+		for (int bi : backupDulls)
+			if (bi >= 0 && bi < bkps.length && bkps[bi] != null)
+				payers.add(new LinkedHashSet<>(mw.effectiveElements(bkps[bi])));
+		List<CardData> hand = mw.playerHand(isP1);
+		for (int di : discards)
+			if (di >= 0 && di < hand.size())
+				payers.add(new LinkedHashSet<>(Arrays.asList(hand.get(di).elements())));
+		for (String e : backupBreaks.values())
+			if (e != null && !e.isEmpty()) payers.add(Set.of(e));
+		Map<String, Integer> payerOf = new HashMap<>();
+		int matched = 0;
+		for (int p = 0; p < payers.size(); p++)
+			if (assignElement(p, payers, payerOf, new HashSet<>())) matched++;
+		return matched;
+	}
+
+	/** One augmenting step of {@link #paidCpElementCount}'s matching. */
+	private static boolean assignElement(int p, List<Set<String>> payers, Map<String, Integer> payerOf,
+			Set<String> tried) {
+		for (String e : payers.get(p)) {
+			if (e.isEmpty() || !tried.add(e)) continue;
+			Integer holder = payerOf.get(e);
+			if (holder == null || assignElement(holder, payers, payerOf, tried)) {
+				payerOf.put(e, p);
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
 	 * Pays for an activation in two halves split by a commit point.
 	 *
 	 * <p>Before it, nothing is spent: the choices a player can still back out of are settled — the
@@ -9986,6 +10040,11 @@ final class AutoAbilityTriggers {
 			discardCostPicks = picks;
 			discardCostSlots = slots;
 		}
+
+		// The Elements the CP comes in, for an effect that asks (27-062L Krile (XIV)). Read before
+		// anything moves: the discards shift the hand and the breaks empty their slots.
+		int paidElementCount = ActionResolverState.asksAbilityPaymentElements(ability.effectText())
+				? paidCpElementCount(isP1, backupDullIndices, discardIndices, backupBreaks) : -1;
 
 		// ── Commit point ── nothing above has been spent, and nothing below can be taken back.
 		onCommit.accept(payment.settled(
@@ -10277,6 +10336,7 @@ final class AutoAbilityTriggers {
 		StackEntry pushed = new StackEntry(source, ability, isP1, xValue, choices.targets(), revealedPower);
 		mw.gameState.insertStack(depth, pushed);
 		mw.recordStackChoices(pushed, choices);
+		if (paidElementCount >= 0) mw.abilityPaymentElementCounts.put(pushed, paidElementCount);
 		triggerAutoAbilitiesForOpponentUsesActionAbility(pushed, source, isP1);
 		triggerAutoAbilitiesForOwnUsesActionAbility(pushed, source, isP1);
 		mw.showStackWindow();

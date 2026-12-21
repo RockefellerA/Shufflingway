@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Deque;
@@ -53550,10 +53551,10 @@ public class CardBehaviorTest {
 	}
 
 	@Test
-	void sinsSelectionMayConfirmShortOfTheCount() {
-		// "(select as many as possible)" is what admits a board holding fewer than the rate asks
-		// for; without it the picker would refuse to confirm and the effect could not resolve.
-		verify(resolveSin(6)).opponentSelectsOwnCharacters(anyInt(), eq(true), any(), any(),
+	void sinsSelectionTakesAsManyAsTheOpponentHolds() {
+		// "(select as many as possible)": the opponent selects min(count, eligible) and chooses
+		// only which, so they cannot confirm short of what their board holds.
+		verify(resolveSin(6)).opponentSelectsOwnCharacters(anyInt(), eq(false), any(), any(),
 				any(), anyInt(), any(), anyBoolean(), anyBoolean(), anyBoolean(), any());
 	}
 
@@ -53632,10 +53633,10 @@ public class CardBehaviorTest {
 	}
 
 	@Test
-	void bhunivelzesSelectionMayConfirmShortOfTheCount() {
-		// "(select as many as possible)" — an opponent holding fewer Forwards than were sacrificed
-		// hands over all of them rather than the picker refusing to confirm.
-		verify(resolveBhunivelze(4, List.of())).opponentSelectsOwnCharacters(anyInt(), eq(true),
+	void bhunivelzesSelectionTakesAsManyAsTheOpponentHolds() {
+		// "(select as many as possible)" — the opponent selects min(count, Forwards they control):
+		// all of them on a short board, and never fewer than they could.
+		verify(resolveBhunivelze(4, List.of())).opponentSelectsOwnCharacters(anyInt(), eq(false),
 				any(), any(), any(), anyInt(), any(), anyBoolean(), anyBoolean(), anyBoolean(), any());
 	}
 
@@ -62787,9 +62788,9 @@ public class CardBehaviorTest {
 		fn.accept(ctx);
 
 		verify(ctx).forceTargetToBreakZone(fwd(false, 0));
-		// "Up to" means the pick may confirm short even on a board that could fill it — the same
-		// latitude "(select as many as possible)" gives, which this printing also prints.
-		verify(ctx).opponentSelectsOwnCharacters(eq(2), eq(true), any(), any(), any(),
+		// "(select as many as possible)" behind "up to" takes the "how many" back out: the
+		// opponent selects min(2, Forwards they control).
+		verify(ctx).opponentSelectsOwnCharacters(eq(2), eq(false), any(), any(), any(),
 				anyInt(), any(), anyBoolean(), anyBoolean(), anyBoolean(), any());
 	}
 
@@ -62918,11 +62919,11 @@ public class CardBehaviorTest {
 		GameContext ctx = mockTwoTypeSelection(List.of(), List.of());
 		ActionResolver.parse(SIN_27_101L_PAYOFF, null).accept(ctx);
 
-		// Up to 2, Forward row only.
-		verify(ctx).opponentSelectsOwnCharacters(eq(2), eq(true), any(), any(), any(), anyInt(),
+		// 2, Forward row only; "(select as many as possible)" makes both counts min(N, eligible).
+		verify(ctx).opponentSelectsOwnCharacters(eq(2), eq(false), any(), any(), any(), anyInt(),
 				any(), eq(true), eq(false), eq(false), any());
-		// Up to 1, Backup row only.
-		verify(ctx).opponentSelectsOwnCharacters(eq(1), eq(true), any(), any(), any(), anyInt(),
+		// 1, Backup row only.
+		verify(ctx).opponentSelectsOwnCharacters(eq(1), eq(false), any(), any(), any(), anyInt(),
 				any(), eq(false), eq(true), eq(false), any());
 	}
 
@@ -81987,6 +81988,510 @@ public class CardBehaviorTest {
 			assertEquals(partner, mw.canActivateAbility(yuna.actionAbilities().get(0), false, CardState.ACTIVE, -1, yuna, false),
 					"partner " + partner);
 		}
+	}
+
+	// =========================================================================================
+	// Opus 27 sweep. 27-101L Sin's "(select as many as possible)" was read as "up to", and so were
+	// 29-080C Chaos's and 24-033L Bhunivelze's (their tests above now pin min(N, eligible)).
+	// 27-067C Pictomancer (XIV) dropped ", then discard 1 card"; 27-032R Laguna's "due to the ability
+	// of Card Name Squall" went unread; 27-095H Gau's "Dull 2 active Characters of cost 2 or less"
+	// was not a cost at all; 27-055R Ignis cancelled anything choosing a card of his controller's;
+	// 27-062L Krile (XIV) played from hand whatever her payment's Elements. And the quoted passive a
+	// card's own "If you control …" hands it was dropped: 27-072R Riddar and 27-122S Wuk Lamat, with
+	// 4-135R Beatrix, 22-031H Squall, 17-062C Ricard and 10-087R Willis beside them. 27-083R
+	// Seifer's missing closing quote is fixed in the ETL.
+	// =========================================================================================
+
+	@Test
+	void aSelectionThatCannotFallShortIsNotAskedWhenTheBoardHoldsNoMore() {
+		// P1 selects for P2's effect. Nothing is left to decide, so the picker never opens — an
+		// exact-count picker would have waited for a second Forward that is not there.
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, makeForward("Only", "Fire", 3, 7000));
+		GameContext p2 = mw.buildGameContext(false);
+		List<ForwardTarget> picks = assertTimeoutPreemptively(Duration.ofSeconds(30),
+				() -> p2.opponentSelectsOwnCharacters(2, false, null, null, null, -1, null,
+						true, false, false, "2 Forwards"));
+		assertEquals(List.of(p1Fwd(0)), picks);
+	}
+
+	private static final String PICTOMANCER_27_067C_ADD = "choose 1 card in your Break Zone. If you control a "
+			+ "Multi-Element Forward, add it to your hand, then discard 1 card.";
+
+	@Test
+	void pictomancerDiscardsAfterTheAddAndOnlyUnderItsCondition() {
+		ForwardTarget relic = new ForwardTarget(true, 0, ForwardTarget.CardZone.BREAK_ZONE);
+		CardData pictomancer = makeForward("Pictomancer (XIV)", "Earth", 3, 7000);
+		for (boolean met : new boolean[] { false, true }) {
+			GameContext ctx = mock(GameContext.class);
+			when(ctx.consumePreloadedTargets()).thenReturn(List.of(relic));
+			when(ctx.controlConditionMet(any())).thenReturn(met);
+			ActionResolver.parse(PICTOMANCER_27_067C_ADD, pictomancer).accept(ctx);
+			if (met) {
+				InOrder order = inOrder(ctx);
+				order.verify(ctx).addTargetToHand(relic);
+				order.verify(ctx).selfDiscard(1);
+			} else {
+				verify(ctx, never()).addTargetToHand(any());
+				verify(ctx, never()).selfDiscard(anyInt());
+			}
+		}
+	}
+
+	@Test
+	void anAddWhoseTrailingEffectDoesNotReadIsLeftUnread() {
+		assertNull(ActionResolver.parse(
+				"Choose 1 card in your Break Zone. Add it to your hand, then frobnicate the moon.", null));
+	}
+
+	private static final String LAGUNA_27_032R = "select 1 of the 2 following actions. If Laguna entered the field "
+			+ "due to the ability of Card Name Squall, select up to 2 of the 2 following actions instead. "
+			+ "\"Choose 1 dull Forward. Break it.\" \"Your opponent discards 1 card.\"";
+
+	@Test
+	void lagunaUpgradesWhenSquallsAbilityPutHimOut() {
+		CardData laguna = makeForward("Laguna", "Ice", 4, 8000);
+		assertSelectUpgrade(LAGUNA_27_032R, laguna,
+				ctx -> when(ctx.enteredFieldByAbilityOfCardName(laguna, "Squall")).thenReturn(true), 2, true);
+	}
+
+	@Test
+	void aCardRemembersTheNameOfWhoseAbilityPutItOut() {
+		MainWindow mw = new MainWindow();
+		CardData laguna = makeForward("Laguna", "Ice", 4, 8000);
+		CardData cast = makeForward("Cast", "Ice", 2, 5000);
+		mw.currentAbilitySource = makeForward("Squall", "Ice", 2, 5000);
+		placeP2Forward(mw, laguna);
+		mw.currentAbilitySource = null;
+		placeP2Forward(mw, cast);
+		GameContext ctx = mw.buildGameContext(false);
+		assertTrue(ctx.enteredFieldByAbilityOfCardName(laguna, "Squall"), "put out by Squall's ability");
+		assertFalse(ctx.enteredFieldByAbilityOfCardName(laguna, "Rinoa"), "and Squall is not Rinoa");
+		assertFalse(ctx.enteredFieldByAbilityOfCardName(cast, "Squall"), "nothing was resolving");
+	}
+
+	private static final String GAU_27_095H_ACTION = "Dull 2 active Characters of cost 2 or less: Until the end "
+			+ "of the turn, Gau gains +5000 power and Brave.";
+
+	@Test
+	void gausDullCostIsAnActionAbilityWithACostCeiling() {
+		List<ActionAbility> abilities = CardData.parseActionAbilities(GAU_27_095H_ACTION);
+		assertEquals(1, abilities.size(), "a cost, not a field ability");
+		DullForwardCost dfc = abilities.get(0).dullForwardCosts().get(0);
+		assertEquals(2, dfc.count());
+		assertEquals(2, dfc.maxCost());
+		MainWindow mw = new MainWindow();
+		assertTrue(mw.autoAbilityTriggers.dullForwardCostMatches(dfc, makeForward("Two", "Water", 2, 5000)));
+		assertFalse(mw.autoAbilityTriggers.dullForwardCostMatches(dfc, makeForward("Three", "Water", 3, 5000)));
+	}
+
+	private static final String IGNIS_27_055R_ACTION = "Dull 2 active Job Retainer: Choose 1 ability that is "
+			+ "choosing a Card Name Noctis or Job Retainer you control. Cancel its effect.";
+
+	@Test
+	void ignisCancelsOnlyAnAbilityChoosingNoctisOrARetainer() {
+		for (boolean noctis : new boolean[] { true, false }) {
+			MainWindow mw = new MainWindow();
+			CardData ignis = makeForward("Ignis", "Earth", 4, 8000, CardData.parseActionAbilities(IGNIS_27_055R_ACTION));
+			placeP1Forward(mw, ignis);                                                         // P1 idx 0
+			placeP1Forward(mw, noctis ? makeForward("Noctis", "Light", 5, 9000)
+					: TestCards.makeForwardWithJob("Gladiolus", "Earth", 4, 8000, "Retainer"));  // P1 idx 1
+			placeP1Forward(mw, makeForward("Bystander", "Fire", 2, 5000));                     // P1 idx 2
+
+			StackEntry atBystander = p2AbilityChoosing(mw, p1Fwd(2));
+			StackEntry atProtected = p2AbilityChoosing(mw, p1Fwd(1));
+			// One entry in reach, so the pick is made without a dialog.
+			ActionResolver.parse(ignis.actionAbilities().get(0).effectText(), ignis)
+					.accept(mw.buildGameContext(true));
+
+			assertTrue(mw.cancelledStackEntries.contains(atProtected), noctis ? "Noctis" : "a Retainer");
+			assertFalse(mw.cancelledStackEntries.contains(atBystander), "neither Noctis nor a Retainer");
+		}
+	}
+
+	@Test
+	void ignisCannotBeUsedWhileNothingOfHisIsBeingChosen() {
+		MainWindow mw = new MainWindow();
+		CardData ignis = makeForward("Ignis", "Earth", 4, 8000, CardData.parseActionAbilities(IGNIS_27_055R_ACTION));
+		placeP1Forward(mw, ignis);                                                                 // idx 0
+		placeP1Forward(mw, TestCards.makeForwardWithJob("Retainer A", "Earth", 3, 7000, "Retainer")); // idx 1
+		placeP1Forward(mw, TestCards.makeForwardWithJob("Retainer B", "Earth", 3, 7000, "Retainer")); // idx 2
+		placeP1Forward(mw, makeForward("Bystander", "Fire", 2, 5000));                             // idx 3
+
+		p2AbilityChoosing(mw, p1Fwd(3));
+		assertFalse(canUseOnlyAbility(mw, ignis), "the only entry is choosing a Forward he does not protect");
+		p2AbilityChoosing(mw, p1Fwd(1));
+		assertTrue(canUseOnlyAbility(mw, ignis));
+	}
+
+	@Test
+	void theCancelsCardFilterDecodesOnlyWhenItNamesCards() {
+		Predicate<CardData> filter = ActionResolver.cancelChoosingOwnMatching(IGNIS_27_055R_ACTION.split(": ", 2)[1]);
+		assertNotNull(filter);
+		assertTrue(filter.test(makeForward("Noctis", "Light", 5, 9000)));
+		assertTrue(filter.test(TestCards.makeForwardWithJob("Gladiolus", "Earth", 4, 8000, "Retainer")));
+		assertFalse(filter.test(makeForward("Prompto", "Fire", 2, 5000)));
+		assertNull(ActionResolver.cancelChoosingOwnMatching(
+				"Choose 1 ability that is choosing a Forward you control. Cancel its effect."),
+				"17-123L Minwu names a card type, not cards");
+	}
+
+	private static final String KRILE_27_062L_ACTION = "《3》《Dull》: If the cost to use this ability was paid with "
+			+ "CP of 3 or more different Elements, play 1 Character of cost 5 or less from your hand onto the "
+			+ "field. You can only use this ability during your Main Phase.";
+
+	@Test
+	void anAbilityPaymentCountsTheElementsItsCardsCanCover() {
+		MainWindow mw = new MainWindow();
+		TestCards.placeBackup(mw, TestCards.makeBackup("Two-Tone", "Fire/Ice", 2), false); // slot 0
+		TestCards.placeBackup(mw, TestCards.makeBackup("Fire A", "Fire", 2), false);       // slot 1
+		TestCards.placeBackup(mw, TestCards.makeBackup("Fire B", "Fire", 2), false);       // slot 2
+		CardData held = makeForward("Held", "Earth", 3, 7000);
+		mw.gameState.getIdentity().put(held, false);
+		mw.gameState.getP2Hand().add(held);
+		AutoAbilityTriggers t = mw.autoAbilityTriggers;
+
+		assertEquals(2, t.paidCpElementCount(false, List.of(0, 1, 2), List.of(), Map.of()),
+				"the Fire/Ice Backup pays in Ice, so the two Fires make one Element between them");
+		assertEquals(3, t.paidCpElementCount(false, List.of(0, 1), List.of(0), Map.of()),
+				"Ice, Fire and the discarded Earth card");
+		assertEquals(1, t.paidCpElementCount(false, List.of(1, 2), List.of(), Map.of()));
+		assertEquals(2, t.paidCpElementCount(false, List.of(1), List.of(), Map.of(3, "Water")),
+				"a Backup broken for CP pays in the Element it was broken for");
+	}
+
+	/** P2's Krile (XIV) pays her 《3》 by dulling Backups of {@code elements}, with a cost-3 Forward in hand. */
+	private static MainWindow krileUsesHerAbility(String... elements) {
+		MainWindow mw = new MainWindow();
+		CardData krile = makeForward("Krile (XIV)", "Earth", 2, 5000, CardData.parseActionAbilities(KRILE_27_062L_ACTION));
+		placeP2Forward(mw, krile);
+		List<Integer> dulls = new ArrayList<>();
+		for (int i = 0; i < elements.length; i++) {
+			TestCards.placeBackup(mw, TestCards.makeBackup("B" + i, elements[i], 2), false);
+			dulls.add(i);
+		}
+		CardData held = makeForward("Held", "Earth", 3, 7000);
+		mw.gameState.getIdentity().put(held, false);
+		mw.gameState.getP2Hand().add(held);
+		assertTrue(mw.autoAbilityTriggers.executeP2AbilityActivation(krile.actionAbilities().get(0), krile,
+				() -> {}, dulls, new ArrayList<>(), 0));
+		return mw;
+	}
+
+	@Test
+	void krilePlaysFromHandWhenHerCostCameInThreeElements() {
+		MainWindow mw = krileUsesHerAbility("Fire", "Ice", "Wind");
+		assertEquals(3, mw.abilityPaymentElementCounts.get(mw.gameState.peekStack()),
+				"counted as it was paid and carried on the entry");
+		resolveStack(mw);
+		assertTrue(mw.p2ForwardCards.stream().anyMatch(c -> c.name().equals("Held")));
+		assertTrue(mw.abilityPaymentElementCounts.isEmpty(), "spent by the resolution");
+	}
+
+	@Test
+	void krilePlaysNothingWhenHerCostCameInTwoElements() {
+		MainWindow mw = krileUsesHerAbility("Fire", "Fire", "Ice");
+		resolveStack(mw);
+		assertTrue(mw.p2ForwardCards.stream().noneMatch(c -> c.name().equals("Held")));
+		assertEquals(1, mw.gameState.getP2Hand().size());
+	}
+
+	@Test
+	void krilesConditionGuardsHerPlayRatherThanBeingDropped() {
+		CardData krile = makeForward("Krile (XIV)", "Earth", 2, 5000, CardData.parseActionAbilities(KRILE_27_062L_ACTION));
+		assertEquals("IfAbilityPaidWithNElements",
+				ActionResolver.matchedPatternName(krile.actionAbilities().get(0).effectText(), krile));
+	}
+
+	private static final String RIDDAR_27_072R = "If you control 3 or more Forwards, Riddar gains \"If Riddar is "
+			+ "dealt damage by your opponent's abilities, the damage becomes 0 instead.\"";
+
+	@Test
+	void riddarsShieldHoldsOnlyWithThreeForwards() {
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, dealt("Riddar", "Earth", "Forward", 3, 7000, "Knight", "XIV", RIDDAR_27_072R));
+		placeP1Forward(mw, makeForward("Ally", "Earth", 2, 5000));
+		mw.currentAbilitySource = makeForward("Caster", "Wind", 3, 5000);
+		mw.currentAbilitySourceIsP1 = false;
+		try {
+			assertEquals(5000, mw.modifyIncomingDamage(true, ForwardTarget.CardZone.FORWARD, 0, 5000, true, false),
+					"two Forwards: the grant is not his");
+			placeP1Forward(mw, makeForward("Ally 2", "Earth", 2, 5000));
+			assertEquals(0, mw.modifyIncomingDamage(true, ForwardTarget.CardZone.FORWARD, 0, 5000, true, false),
+					"three Forwards: an opposing ability's damage becomes 0");
+			assertEquals(5000, mw.modifyIncomingDamage(true, ForwardTarget.CardZone.FORWARD, 0, 5000, false, false),
+					"battle damage is no ability's");
+		} finally {
+			mw.currentAbilitySource = null;
+		}
+	}
+
+	private static final String BEATRIX_4_135R = "If you control Card Name Steiner, Beatrix gains +1000 power and "
+			+ "\"If Beatrix is dealt damage by your opponent's abilities, the damage becomes 0 instead.\"";
+	private static final String RICARD_17_062C = "If you control a Category II Forward other than Ricard, Ricard "
+			+ "gains +1000 power and \"Summons and abilities of your opponent must choose Ricard if possible.\"";
+	private static final String WILLIS_10_087R = "If you control a Card Name Judge of Wings, Willis gains +3000 "
+			+ "power, \"Willis must attack once per turn if possible.\" and \"When Willis is put from the field into "
+			+ "the Break Zone, choose 1 Forward of cost 4 or less opponent controls. Break it.\"";
+
+	@Test
+	void aConditionalSelfGrantIsTheCardsOwnAbilityOnlyWhileItsConditionHolds() {
+		MainWindow mw = new MainWindow();
+		CardData beatrix = dealt("Beatrix", "Lightning", "Forward", 4, 7000, "Knight", "IX", BEATRIX_4_135R);
+		CardData ricard  = dealt("Ricard", "Lightning", "Forward", 2, 5000, "Dragoon", "II", RICARD_17_062C);
+		CardData willis  = dealt("Willis", "Wind", "Forward", 3, 7000, "Sky Pirate", "V", WILLIS_10_087R);
+		placeP1Forward(mw, beatrix);
+		placeP1Forward(mw, ricard);
+		placeP1Forward(mw, willis);
+		mw.currentAbilitySource = makeForward("Caster", "Wind", 3, 5000);
+		mw.currentAbilitySourceIsP1 = false;
+		try {
+			assertEquals(5000, mw.modifyIncomingDamage(true, ForwardTarget.CardZone.FORWARD, 0, 5000, true, false));
+			assertFalse(mw.mustBeChosenByOpponent(ricard, false));
+			assertFalse(mw.selfMustAttackOncePerTurn(willis));
+
+			placeP1Forward(mw, makeForward("Steiner", "Ice", 3, 7000));
+			placeP1Forward(mw, makeCategoryForward("Firion", "Fire", "II"));
+			placeP1Forward(mw, makeForward("Judge of Wings", "Wind", 2, 5000));
+			assertEquals(0, mw.modifyIncomingDamage(true, ForwardTarget.CardZone.FORWARD, 0, 5000, true, false),
+					"4-135R Beatrix beside Steiner");
+			assertTrue(mw.mustBeChosenByOpponent(ricard, false), "17-062C Ricard beside a Category II Forward");
+			assertTrue(mw.selfMustAttackOncePerTurn(willis), "10-087R Willis beside the Judge of Wings");
+		} finally {
+			mw.currentAbilitySource = null;
+		}
+	}
+
+	private static final String WUK_LAMAT_27_122S = "If you control 7 or more Characters, Wuk Lamat gains \"If a "
+			+ "Forward you control deals damage to a Forward, the damage increases by 2000 instead.\"";
+
+	/** P1's Wuk Lamat — her field ability alone, so nothing triggers — and {@code others} Forwards beside her. */
+	private static MainWindow wukLamatWith(int others) {
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, dealt("Wuk Lamat", "Earth", "Forward", 5, 9000, "Warrior", "XIV", WUK_LAMAT_27_122S));
+		for (int i = 0; i < others; i++) placeP1Forward(mw, makeForward("Ally " + i, "Earth", 2, 5000));
+		return mw;
+	}
+
+	@Test
+	void wukLamatsTeamBoostNeedsSevenCharacters() {
+		MainWindow six = wukLamatWith(5);
+		assertEquals(0, six.friendlyElementForwardCombatBoost(six.p1ForwardCards.get(1), true));
+		MainWindow seven = wukLamatWith(6);
+		assertEquals(2000, seven.friendlyElementForwardCombatBoost(seven.p1ForwardCards.get(1), true));
+	}
+
+	@Test
+	void wukLamatsBoostReachesAForwardsAbilityDamageButNotABackups() {
+		MainWindow mw = wukLamatWith(6);
+		mw.currentAbilitySourceIsP1 = true;
+		try {
+			mw.currentAbilitySource = mw.p1ForwardCards.get(1);
+			assertEquals(7000, mw.damageResolver.applyCasterSideElementForwardDamageBoosts(5000, false));
+			mw.currentAbilitySource = TestCards.makeBackup("Helper", "Earth", 2);
+			assertEquals(5000, mw.damageResolver.applyCasterSideElementForwardDamageBoosts(5000, false));
+		} finally {
+			mw.currentAbilitySource = null;
+		}
+	}
+
+	// Jack Garland 27-111L: "Jack Garland cannot be chosen by your opponent's abilities of Characters
+	// with the named Job." The Job is the one he named as he entered, held against him on the board.
+	private static final String JACK_GARLAND_27_111L_SHIELD = "Jack Garland cannot be chosen by your "
+			+ "opponent's abilities of Characters with the named Job.";
+
+	private static CardData jackGarlandNaming(MainWindow mw, String job) {
+		CardData jack = makeForwardWithText("Jack Garland", "Dark", 4, 9000, JACK_GARLAND_27_111L_SHIELD);
+		placeP1Forward(mw, jack);
+		if (job != null) mw.gameState.setNamedJob(jack, job);
+		return jack;
+	}
+
+	@Test
+	void jackGarlandTurnsAsideOnlyAbilitiesOfTheJobHeNamed() {
+		MainWindow mw = new MainWindow();
+		CardData jack = jackGarlandNaming(mw, "Warrior");
+		CardData warrior = TestCards.makeForwardWithJob("Galuf", "Earth", 3, 7000, "Warrior");
+		CardData knight = TestCards.makeForwardWithJob("Cecil", "Dark", 3, 7000, "Knight");
+
+		assertTrue(mw.isProtectedFromChoice(jack, true, false, false, warrior), "a Warrior's ability cannot choose him");
+		assertFalse(mw.isProtectedFromChoice(jack, true, false, false, knight), "another Job's can");
+		assertFalse(mw.isProtectedFromChoice(jack, true, false, true, makeSummon("Odin", "Dark", 3, "")),
+				"a Summon is not a Character");
+		assertFalse(mw.isProtectedFromChoice(jack, true, true, false, warrior), "his own controller's Warriors can");
+	}
+
+	@Test
+	void jackGarlandWithNoNamedJobIsChosenFreely() {
+		MainWindow mw = new MainWindow();
+		CardData jack = jackGarlandNaming(mw, null);
+		assertFalse(mw.isProtectedFromChoice(jack, true, false, false,
+				TestCards.makeForwardWithJob("Galuf", "Earth", 3, 7000, "Warrior")));
+	}
+
+	@Test
+	void jackGarlandsShieldHoldsWhenTheOpponentSelects() {
+		for (String job : new String[] { "Warrior", "Knight" }) {
+			MainWindow mw = new MainWindow();
+			jackGarlandNaming(mw, job);
+			placeP1Forward(mw, makeForward("Bystander", "Fire", 2, 5000));
+			mw.currentAbilitySource = TestCards.makeForwardWithJob("Galuf", "Earth", 3, 7000, "Warrior");
+			mw.currentAbilitySourceIsP1 = false;
+			TargetSpec spec = ActionResolver.targetSpec("Choose 1 Forward opponent controls. Break it.", null);
+			List<ForwardTarget> eligible = new GameContextImpl(mw, false, false).eligibleCharacters(spec);
+			assertEquals(job.equals("Warrior") ? Set.of(p1Fwd(1)) : Set.of(p1Fwd(0), p1Fwd(1)),
+					Set.copyOf(eligible), "Jack named " + job);
+		}
+	}
+
+	@Test
+	void jackGarlandsShieldIsNotReadAsABlanketOne() {
+		CardData jack = makeForwardWithText("Jack Garland", "Dark", 4, 9000, JACK_GARLAND_27_111L_SHIELD);
+		assertFalse(ActionResolver.hasCannotBeChosenByOppFieldAbility(jack, false, 0));
+		GameContext ctx = mock(GameContext.class);
+		ActionResolver.parse(JACK_GARLAND_27_111L_SHIELD, jack).accept(ctx);
+		verify(ctx, never()).shieldNamedCardCannotBeChosen(any(), anyBoolean(), anyBoolean());
+	}
+
+	// 10-087R Willis and 21-051R Tiamat: an "If you control …" boost that hands over two quoted
+	// abilities. Only the first was kept, so Willis's break trigger and Tiamat's damage shield were lost.
+	private static final String TIAMAT_21_051R_GRANT = "If you control 7 or more Wind Characters, Tiamat gains "
+			+ "\"Tiamat cannot be chosen by your opponent's Summons or abilities.\" and \"If Tiamat is dealt damage "
+			+ "by your opponent's Summons or abilities, the damage becomes 0 instead.\"";
+
+	@Test
+	void eachQuotedGrantOfAConditionalBoostIsABoostOfItsOwn() {
+		List<IfControlBoost> boosts = CardData.parseIfControlBoosts(WILLIS_10_087R, "Forward");
+		assertEquals(2, boosts.size());
+		assertEquals(3000, boosts.get(0).powerBonus());
+		assertEquals("Willis must attack once per turn if possible.", boosts.get(0).specialText());
+		assertEquals(0, boosts.get(1).powerBonus(), "the power is granted once");
+		assertTrue(boosts.get(1).specialText().startsWith("When Willis is put from the field"));
+		assertEquals(boosts.get(0).conditions(), boosts.get(1).conditions(), "under the same condition");
+	}
+
+	@Test
+	void willisBreaksAForwardAsHeLeavesOnlyWithAJudgeOfWings() {
+		for (boolean judge : new boolean[] { false, true }) {
+			MainWindow mw = new MainWindow();
+			CardData victim = makeForward("Victim", "Fire", 3, 7000);
+			placeP1Forward(mw, victim);
+			CardData willis = makeFieldTextForward("Willis", "Lightning", 5000, WILLIS_10_087R);
+			placeP2Forward(mw, willis);
+			if (judge) placeP2Forward(mw, makeForward("Judge of Wings", "Wind", 2, 5000));
+			mw.breakP2Forward(mw.p2ForwardCards.indexOf(willis));
+			resolveStack(mw);
+			assertEquals(!judge, mw.p1ForwardCards.contains(victim), "Judge of Wings: " + judge);
+		}
+	}
+
+	@Test
+	void tiamatTakesNoAbilityDamageOnlyAtSevenWindCharacters() {
+		for (int others : new int[] { 5, 6 }) {
+			MainWindow mw = new MainWindow();
+			placeP1Forward(mw, makeFieldTextForward("Tiamat", "Wind", 8000, TIAMAT_21_051R_GRANT));
+			for (int i = 0; i < others; i++) placeP1Forward(mw, makeForward("Wind " + i, "Wind", 2, 5000));
+			mw.currentAbilitySource = makeForward("Caster", "Fire", 3, 5000);
+			mw.currentAbilitySourceIsP1 = false;
+			assertEquals(others == 6 ? 0 : 5000,
+					mw.modifyIncomingDamage(true, ForwardTarget.CardZone.FORWARD, 0, 5000, true, false),
+					(others + 1) + " Wind Characters");
+		}
+	}
+
+	// Capricious Thief 2-059C and Folka 22-104R: "cannot be chosen by your opponent's Summons or
+	// abilities" held to one player's turn. Neither was honoured; read without its window, either would
+	// be a standing shield.
+	private static final String CAPRICIOUS_THIEF_2_059C = "Capricious Thief cannot be chosen by your "
+			+ "opponent's Summons or abilities during your opponent's turn.";
+	private static final String FOLKA_22_104R = "Damage 3 -- Folka gains \"During your turn, Folka cannot be "
+			+ "chosen by your opponent's Summons or abilities.\" and \"During your turn, if Folka is dealt "
+			+ "damage, the damage becomes 0 instead.\"";
+
+	/** {@code card} alone on P1's field, {@code damage} points in P1's Damage Zone, on {@code turnIsP1}'s turn. */
+	private static MainWindow turnHeldShieldBoard(CardData card, int damage, boolean turnIsP1) {
+		MainWindow mw = boardWithP1Damage(damage, 0);
+		mw.gameState.startFirstTurn(turnIsP1 ? GameState.Player.P1 : GameState.Player.P2);
+		placeP1Forward(mw, card);
+		return mw;
+	}
+
+	@Test
+	void capriciousThiefIsShieldedOnlyDuringTheOpposingTurn() {
+		CardData caster = makeForward("Caster", "Fire", 3, 5000);
+		for (boolean p1Turn : new boolean[] { true, false }) {
+			CardData thief = makeFieldTextForward("Capricious Thief", "Wind", 5000, CAPRICIOUS_THIEF_2_059C);
+			MainWindow mw = turnHeldShieldBoard(thief, 0, p1Turn);
+			String when = p1Turn ? "on his own turn" : "on the opposing turn";
+			assertEquals(!p1Turn, mw.isProtectedFromChoice(thief, true, false, false, caster), "abilities " + when);
+			assertEquals(!p1Turn, mw.isProtectedFromChoice(thief, true, false, true, null), "Summons " + when);
+			assertFalse(mw.isProtectedFromChoice(thief, true, true, false, caster), "his own side " + when);
+		}
+	}
+
+	@Test
+	void capriciousThiefsShieldHoldsWhenTheOpponentSelects() {
+		for (boolean p1Turn : new boolean[] { true, false }) {
+			MainWindow mw = turnHeldShieldBoard(
+					makeFieldTextForward("Capricious Thief", "Wind", 5000, CAPRICIOUS_THIEF_2_059C), 0, p1Turn);
+			placeP1Forward(mw, makeForward("Bystander", "Fire", 2, 5000));
+			mw.currentAbilitySource = makeForward("Caster", "Fire", 3, 5000);
+			mw.currentAbilitySourceIsP1 = false;
+			TargetSpec spec = ActionResolver.targetSpec("Choose 1 Forward opponent controls. Break it.", null);
+			assertEquals(p1Turn ? Set.of(p1Fwd(0), p1Fwd(1)) : Set.of(p1Fwd(1)),
+					Set.copyOf(new GameContextImpl(mw, false, false).eligibleCharacters(spec)),
+					p1Turn ? "his controller's turn" : "the opposing turn");
+		}
+	}
+
+	@Test
+	void folkaIsShieldedOnlyOnHerOwnTurnAtThreeDamage() {
+		CardData caster = makeForward("Caster", "Fire", 3, 5000);
+		for (int damage : new int[] { 2, 3 }) {
+			for (boolean p1Turn : new boolean[] { true, false }) {
+				CardData folka = makeFieldTextForward("Folka", "Water", 7000, FOLKA_22_104R);
+				MainWindow mw = turnHeldShieldBoard(folka, damage, p1Turn);
+				mw.currentAbilitySource = caster;
+				mw.currentAbilitySourceIsP1 = false;
+				boolean held = damage >= 3 && p1Turn;
+				String when = damage + " damage, " + (p1Turn ? "her turn" : "the opposing turn");
+				assertEquals(held, mw.isProtectedFromChoice(folka, true, false, false, caster), "chosen, " + when);
+				assertEquals(held, mw.isProtectedFromChoice(folka, true, false, true, null), "by a Summon, " + when);
+				assertEquals(held ? 0 : 5000,
+						mw.modifyIncomingDamage(true, ForwardTarget.CardZone.FORWARD, 0, 5000, true, false),
+						"ability damage, " + when);
+				assertEquals(held ? 0 : 5000,
+						mw.modifyIncomingDamage(true, ForwardTarget.CardZone.FORWARD, 0, 5000, false, false),
+						"battle damage, " + when);
+			}
+		}
+	}
+
+	@Test
+	void aTurnHeldShieldNeedsExactlyOneWindowAndItsOwnName() {
+		CardData.TurnHeldChosenShield pre = CardData.selfCannotBeChosenByOppInTurn(
+				"During your turn, Folka cannot be chosen by your opponent's Summons or abilities.", "Folka");
+		assertNotNull(pre);
+		assertTrue(pre.ownTurn());
+		CardData.TurnHeldChosenShield post = CardData.selfCannotBeChosenByOppInTurn(CAPRICIOUS_THIEF_2_059C,
+				"Capricious Thief");
+		assertNotNull(post);
+		assertFalse(post.ownTurn());
+		assertNull(CardData.selfCannotBeChosenByOppInTurn(
+				"Folka cannot be chosen by your opponent's Summons or abilities.", "Folka"),
+				"no window: the standing shield's reader takes it");
+		assertNull(CardData.selfCannotBeChosenByOppInTurn("During your turn, Folka cannot be chosen by your "
+				+ "opponent's abilities during your opponent's turn.", "Folka"), "two windows are no reading");
+		assertNull(CardData.selfCannotBeChosenByOppInTurn(CAPRICIOUS_THIEF_2_059C, "Folka"), "someone else's");
+	}
+
+	@Test
+	void capriciousThiefsShieldIsNotReadAsAStandingOne() {
+		CardData thief = makeFieldTextForward("Capricious Thief", "Wind", 5000, CAPRICIOUS_THIEF_2_059C);
+		assertFalse(ActionResolver.hasCannotBeChosenByOppFieldAbility(thief, false, 0));
+		GameContext ctx = mock(GameContext.class);
+		ActionResolver.parse(CAPRICIOUS_THIEF_2_059C, thief).accept(ctx);
+		verify(ctx, never()).shieldNamedCardCannotBeChosen(any(), anyBoolean(), anyBoolean());
 	}
 
 }

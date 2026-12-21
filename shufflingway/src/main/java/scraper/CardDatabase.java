@@ -192,7 +192,11 @@ public class CardDatabase implements AutoCloseable {
                                         + " turn, break it.",
                                         "[[br]]   \"Choose 1 Forward of cost 2 or less. Break it.\"[[br]]   \"Choose 1"
                                         + " Forward of cost 4 or less. If you have received a point of damage this"
-                                        + " turn, break it.\"");
+                                        + " turn, break it.\"")
+                                // Seifer 27-083R: the second option's closing quote is missing, so the
+                                // select read one option.
+                                .replace("If you control a Job Witch Forward, break it.[[br]]",
+                                        "If you control a Job Witch Forward, break it.\"[[br]]");
             ps.setString(13, textEn);
             ps.setString(14, card.imageUrl);
             ps.setInt   (15, computeLimitBreak(textEn));

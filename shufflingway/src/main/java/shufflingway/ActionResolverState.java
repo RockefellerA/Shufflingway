@@ -214,13 +214,41 @@ final class ActionResolverState {
         Consumer<GameContext> inner = parse(m.group("effect").trim(), source, xValue);
         if (inner == null) return null;
         String want = (exact ? "exactly " : "") + min;
+        String typePlural = typeRaw.endsWith("s") ? typeRaw : typeRaw + "s";
         return ctx -> {
             int distinct = ctx.selfDistinctElementCount(inclFwd, inclBkp, inclMon);
             if (exact ? distinct == min : distinct >= min) {
-                ctx.logEntry("Effect: " + distinct + " distinct element(s) among " + typeRaw + "s — condition met");
+                ctx.logEntry("Effect: " + distinct + " distinct element(s) among " + typePlural + " — condition met");
                 inner.accept(ctx);
             } else {
-                ctx.logEntry("Effect: " + distinct + " distinct element(s) among " + typeRaw + "s (need " + want + ") — skipped");
+                ctx.logEntry("Effect: " + distinct + " distinct element(s) among " + typePlural + " (need " + want + ") — skipped");
+            }
+        };
+    }
+
+    /**
+     * Parses "If the cost to use this ability was paid with CP of N or more different Elements,
+     * [effect]." — 27-062L Krile (XIV). Read off the payment of the action ability resolving
+     * ({@link GameContext#abilityPaymentElementCount}), not off the board.
+     */
+    /** Whether {@code effectText} asks how many Elements its own cost was paid in — see above. */
+    static boolean asksAbilityPaymentElements(String effectText) {
+        return effectText != null && IF_ABILITY_PAID_WITH_N_ELEMENTS.matcher(effectText.trim()).matches();
+    }
+
+    static Consumer<GameContext> tryParseIfAbilityPaidWithNElements(String text, CardData source, int xValue) {
+        Matcher m = IF_ABILITY_PAID_WITH_N_ELEMENTS.matcher(text.trim());
+        if (!m.matches()) return null;
+        int min = Integer.parseInt(m.group("min"));
+        Consumer<GameContext> inner = parse(m.group("effect").trim(), source, xValue);
+        if (inner == null) return null;
+        return ctx -> {
+            int paid = ctx.abilityPaymentElementCount();
+            if (paid >= min) {
+                ctx.logEntry("Effect: cost paid with CP of " + paid + " Element(s) — condition met");
+                inner.accept(ctx);
+            } else {
+                ctx.logEntry("Effect: cost paid with CP of " + paid + " Element(s) (need " + min + ") — skipped");
             }
         };
     }

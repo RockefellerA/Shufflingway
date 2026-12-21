@@ -570,6 +570,9 @@ public class ActionResolver {
         result = tryParseIfNDiffElements(effectText, source, xValue);
         if (result != null) return claim("IfNDiffElements", result);
 
+        result = tryParseIfAbilityPaidWithNElements(effectText, source, xValue);
+        if (result != null) return claim("IfAbilityPaidWithNElements", result);
+
         result = tryParseIfSelfIsStateGate(effectText, source, xValue);
         if (result != null) return claim("IfSelfIsStateGate", result);
 
@@ -1026,6 +1029,16 @@ public class ActionResolver {
 
         result = tryParseAllOwnGainCannotBeChosen(effectText);
         if (result != null) return claim("AllOwnGainCannotBeChosen", result);
+
+        // Must precede tryParseCannotBeChosenStandalone: that parser matches with find() and would
+        // stop at "abilities", reading Jack Garland 27-111L's Job-limited shield as a blanket one.
+        result = tryParseCannotBeChosenByNamedJobAbilities(effectText, source);
+        if (result != null) return claim("CannotBeChosenByNamedJobAbilities", result);
+
+        // Must precede tryParseCannotBeChosenStandalone for the same reason: Capricious Thief
+        // 2-059C's "… during your opponent's turn." would lose its window there.
+        result = tryParseCannotBeChosenDuringTurn(effectText, source);
+        if (result != null) return claim("CannotBeChosenDuringTurn", result);
 
         result = tryParseCannotBeChosenStandalone(effectText, source);
         if (result != null) return claim("CannotBeChosenStandalone", result);
@@ -4285,6 +4298,12 @@ public class ActionResolver {
                     + (exact ? "" : "+") + " among " + nde.group("type").trim()
                     + ": " + describeOrName(nde.group("effect").trim(), source) + ")";
         }
+        if (site.equals("IfAbilityPaidWithNElements")) {
+            Matcher pe = IF_ABILITY_PAID_WITH_N_ELEMENTS.matcher(effectText.trim());
+            if (!pe.matches()) return "IfAbilityPaidWithNElements";
+            return "IfAbilityPaidWithNElements(" + pe.group("min") + "+: "
+                    + describeOrName(pe.group("effect").trim(), source) + ")";
+        }
 
         if (site.equals("OppSelectsMayBreakElseSelfCannotBlock"))
             return "Your opponent may put 1 Character they control into the Break Zone; if they do, "
@@ -4728,6 +4747,9 @@ public class ActionResolver {
             case DamageInsteadCondition.NamedEnteredByAbilityOfCategory e ->
                 own != null && e.name().equalsIgnoreCase(own)
                         ? new DamageInsteadCondition.NamedEnteredByAbilityOfCategory(e.name(), e.category(), source) : null;
+            case DamageInsteadCondition.NamedEnteredByAbilityOfCardName e ->
+                own != null && e.name().equalsIgnoreCase(own)
+                        ? new DamageInsteadCondition.NamedEnteredByAbilityOfCardName(e.name(), e.cardName(), source) : null;
             case DamageInsteadCondition.BreakZoneNamesBeforePayingAtLeast b ->
                 own != null && b.payerName().equalsIgnoreCase(own)
                         ? new DamageInsteadCondition.BreakZoneNamesBeforePayingAtLeast(b.min(), b.names(), b.payerName(), source) : null;
@@ -4817,6 +4839,11 @@ public class ActionResolver {
         if (byAbilityM.find())
             return new DamageInsteadCondition.NamedEnteredByAbilityOfCategory(
                     byAbilityM.group(1).trim(), byAbilityM.group(2).trim(), null);
+        Matcher byNamedAbilityM = Pattern.compile(
+                "(?i)^(.+?) entered the field due to the ability of Card Name (.+)$").matcher(s);
+        if (byNamedAbilityM.find())
+            return new DamageInsteadCondition.NamedEnteredByAbilityOfCardName(
+                    byNamedAbilityM.group(1).trim(), byNamedAbilityM.group(2).trim(), null);
         Matcher bzBeforePayM = Pattern.compile("(?i)^you have a total of (\\d+) or more Card Name (.+?) and/or "
                 + "Card Name (.+?) in your Break Zone \\(before paying the cost for (.+?)\\)$").matcher(s);
         if (bzBeforePayM.find())
@@ -5662,6 +5689,8 @@ public class ActionResolver {
             }
             case DamageInsteadCondition.NamedEnteredByAbilityOfCategory(String name, String category, CardData src) ->
                 src != null && ctx.enteredFieldByAbilityOfCategory(src, category);
+            case DamageInsteadCondition.NamedEnteredByAbilityOfCardName(String name, String cardName, CardData src) ->
+                src != null && ctx.enteredFieldByAbilityOfCardName(src, cardName);
             // "before paying the cost": what is there now, less the named cards discarded to pay.
             case DamageInsteadCondition.BreakZoneNamesBeforePayingAtLeast(int min, List<String> names,
                     String payerName, CardData payer) -> {
@@ -7007,8 +7036,9 @@ public class ActionResolver {
      *
      * <p>The opponent's half is a <em>select</em>, not a choose: the card names them as the one who
      * decides, so "cannot be chosen" does not shield their Forwards and no "when chosen by your
-     * opponent's ability" watcher fires. "(select as many as possible)" is the {@code upTo} form —
-     * a board holding fewer Forwards than the count hands over all of them rather than nothing.
+     * opponent's ability" watcher fires. "(select as many as possible)" leaves them no say in how
+     * many: they select min(count, Forwards they control), so a board holding fewer Forwards than
+     * the count hands over all of them rather than nothing.
      */
     private static Consumer<GameContext> tryParsePutAnyNumberToBzOppSelectsAndDiscards(String text, CardData source) {
         Matcher m = PUT_ANY_NUMBER_TO_BZ_OPP_SELECTS_AND_DISCARDS.matcher(text.trim());
@@ -7029,7 +7059,7 @@ public class ActionResolver {
             ctx.triggerWhenYouDoSo(source, payoffText, 0, c -> {
                 String pick = n + " Forward" + (n == 1 ? "" : "s");
                 c.logEntry("Effect: Opponent selects " + pick + " they control → Break Zone");
-                List<ForwardTarget> ts = c.opponentSelectsOwnCharacters(n, true, null, null, null,
+                List<ForwardTarget> ts = c.opponentSelectsOwnCharacters(n, false, null, null, null,
                         -1, null, true, false, false, pick);
                 sortedByIdxDesc(ts, true) .forEach(c::forceTargetToBreakZone);
                 sortedByIdxDesc(ts, false).forEach(c::forceTargetToBreakZone);
@@ -7328,10 +7358,15 @@ public class ActionResolver {
                 && tgtFilterText.toLowerCase(Locale.ROOT).contains("you control");
         java.util.function.Predicate<StackEntry> filter = parseAbilityTypeFilter(types);
         ChoosingOnlyOwnForward onlyOwn = choosingOnlyOwnForward(tgtFilterText);
+        Predicate<CardData> ownMatching = choosingOwnMatching(tgtFilterText);
+        // A card filter that does not read would leave only "something you control" behind it.
+        if (ownMatching == null && tgtFilterText != null
+                && CHOOSING_OWN_MATCHING.matcher(tgtFilterText.trim()).matches()) return null;
         String prompt = "Choose 1 " + types + " to cancel:";
         return ctx -> {
             ctx.logEntry("Effect: Cancel " + types + " on stack");
-            Predicate<StackEntry> narrowed = onlyOwn == null ? null : ctx.choosingOnlyOwnForward(onlyOwn);
+            Predicate<StackEntry> narrowed = onlyOwn != null ? ctx.choosingOnlyOwnForward(onlyOwn)
+                    : ownMatching != null ? ctx.stackEntryChoosingOwn(ownMatching) : null;
             ctx.cancelFilteredAbilityOnStack(narrowed == null ? filter : filter.and(narrowed),
                     prompt, requiresControllerTarget);
         };
@@ -7401,6 +7436,25 @@ public class ActionResolver {
         if (tgtFilter == null) return null;
         Matcher m = CHOOSING_ONLY_ONE_OWN_FORWARD.matcher(tgtFilter.trim());
         return m.matches() ? new ChoosingOnlyOwnForward(m.group("category")) : null;
+    }
+
+    /**
+     * What a cancel's "that is choosing a [filter] you control" asks of the cards the entry is
+     * choosing, when the filter names cards — 27-055R Ignis's "a Card Name Noctis or Job Retainer
+     * you control". {@code null} for any other clause. Which card a target names is a question for
+     * the board, so {@link MainWindow#stackEntryChoosingOwn} builds the Stack predicate, and the
+     * activation gate and the resolution both apply that one.
+     */
+    static Predicate<CardData> cancelChoosingOwnMatching(String effectText) {
+        if (effectText == null) return null;
+        Matcher m = CANCEL_ABILITY_ON_STACK.matcher(effectText.trim());
+        return m.find() ? choosingOwnMatching(m.group("tgtFilter")) : null;
+    }
+
+    private static Predicate<CardData> choosingOwnMatching(String tgtFilter) {
+        if (tgtFilter == null) return null;
+        Matcher m = CHOOSING_OWN_MATCHING.matcher(tgtFilter.trim());
+        return m.matches() ? ownForwardUnionFilter(m.group("filter")) : null;
     }
 
     /**
@@ -8241,11 +8295,6 @@ public class ActionResolver {
     }
 
     /**
-     * Returns {@code true} if the card has a field ability of the form
-     * "[CardName] cannot be chosen by Summons or abilities that share its Element."
-     * Immunity is evaluated dynamically against the resolving card's element.
-     */
-    /**
      * Whether {@code card} prints "[its own name] cannot be chosen by EX Bursts." — 30-083H Ravana,
      * Savior of the Gnath. Read while an EX Burst resolves, beside 21-061H Ursula's turn-scoped form.
      */
@@ -8257,6 +8306,24 @@ public class ActionResolver {
         return false;
     }
 
+    /**
+     * Whether {@code card} prints "[its own name] cannot be chosen by your opponent's abilities of
+     * Characters with the named Job." — Jack Garland 27-111L. Which Job that is lives on the board,
+     * so {@link MainWindow#shieldedFromNamedJobAbility} is the reader that decides.
+     */
+    static boolean hasCannotBeChosenByNamedJobAbilitiesFieldAbility(CardData card) {
+        for (FieldAbility fa : card.fieldAbilities()) {
+            Matcher m = FA_SELF_CANNOT_BE_CHOSEN_BY_NAMED_JOB_ABILITIES.matcher(fa.effectText().trim());
+            if (m.matches() && m.group("name").trim().equalsIgnoreCase(card.name())) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Returns {@code true} if the card has a field ability of the form
+     * "[CardName] cannot be chosen by Summons or abilities that share its Element."
+     * Immunity is evaluated dynamically against the resolving card's element.
+     */
     static boolean hasCannotBeChosenByOwnElementFieldAbility(CardData card) {
         for (FieldAbility fa : card.fieldAbilities()) {
             Matcher m = STANDALONE_NAMED_CANNOT_BE_CHOSEN_BY_OWN_ELEMENT.matcher(fa.effectText());

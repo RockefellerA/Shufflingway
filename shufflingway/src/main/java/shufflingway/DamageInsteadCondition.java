@@ -32,6 +32,7 @@ public sealed interface DamageInsteadCondition
                 DamageInsteadCondition.PartyAtLeast,
                 DamageInsteadCondition.EnteredCardNamed,
                 DamageInsteadCondition.NamedEnteredByAbilityOfCategory,
+                DamageInsteadCondition.NamedEnteredByAbilityOfCardName,
                 DamageInsteadCondition.BreakZoneNamesBeforePayingAtLeast,
                 DamageInsteadCondition.YouHaveCrystal,
                 DamageInsteadCondition.DiscardedCostCardOfElement,
@@ -158,6 +159,13 @@ public sealed interface DamageInsteadCondition
      * which never holds).
      */
     record NamedEnteredByAbilityOfCategory(String name, String category, CardData source)
+            implements DamageInsteadCondition {}
+
+    /**
+     * "If [Name] entered the field due to the ability of Card Name X" (27-032R Laguna). The Card
+     * Name form of {@link NamedEnteredByAbilityOfCategory}, bound the same way.
+     */
+    record NamedEnteredByAbilityOfCardName(String name, String cardName, CardData source)
             implements DamageInsteadCondition {}
 
     /**

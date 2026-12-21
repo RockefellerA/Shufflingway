@@ -776,6 +776,7 @@ final class GameContextImpl implements GameContext {
 			@Override public boolean wasExtraCostPaid()          { return mw.currentSummonPaidExtraCost; }
 			@Override public int extraCostRemovedCardPower()     { return mw.currentExtraCostRemovedCardPower; }
 			@Override public int revealedForwardPower()          { return mw.currentRevealedForwardPower; }
+			@Override public int abilityPaymentElementCount()    { return mw.currentAbilityPaymentElements; }
 			@Override public int extraCostDiscardedCardCost()    { return mw.currentExtraCostDiscardedCardCost; }
 			@Override public void damageTargetUnreduced(ForwardTarget t, int amount) {
 				if (t.zone() == ForwardTarget.CardZone.BACKUP) { mw.applyDamageToBackup(t.isP1(), t.idx(), amount); return; }
@@ -1579,6 +1580,8 @@ final class GameContextImpl implements GameContext {
 							// Its quoted twin, behind a gate (Oschon 26-047H's power, Weiss 18-019R's damage).
 							if (mw.grantedSelfCannotBeChosenByOpp(c, p1side, true))  sumOpp.add(c);
 							if (mw.grantedSelfCannotBeChosenByOpp(c, p1side, false)) ablOpp.add(c);
+							// Jack Garland 27-111L: only an ability of a Character with the Job he named.
+							if (mw.shieldedFromNamedJobAbility(c, resCard, mw.currentResolutionIsSummon)) ablOpp.add(c);
 							// Royal Ripeness 5-007H: printed immunity to one named Element, both
 							// halves of it — its Summons and its abilities alike.
 							String pe = ActionResolver.cannotBeChosenByElementFieldAbility(c);
@@ -3856,6 +3859,10 @@ final class GameContextImpl implements GameContext {
 				return mw.choosingOnlyOwnForward(spec, isP1);
 			}
 
+			@Override public Predicate<StackEntry> stackEntryChoosingOwn(Predicate<CardData> filter) {
+				return mw.stackEntryChoosingOwn(filter, isP1);
+			}
+
 			@Override public Predicate<StackEntry> stackEntryChoosing(CardData card) {
 				return mw.stackEntryChoosing(card);
 			}
@@ -6019,10 +6026,15 @@ final class GameContextImpl implements GameContext {
 						.limit(count)
 						.toList();
 
-				List<ForwardTarget> picks = mw.selectOwnFieldTargets(oppIsP1, eligible, count, upTo,
-						"Select " + what + " you control",
-						"Waiting for your opponent to select " + what + " they control...",
-						cpuPick);
+				// Without upTo the count is min(count, eligible), so a board holding no more than the
+				// count leaves nothing to decide: it all goes, and the seat is not asked, the way
+				// Famfrit's selection does it. Asking would also hang, because the exact-count picker
+				// closes only on the full count.
+				List<ForwardTarget> picks = !upTo && eligible.size() <= count ? eligible
+						: mw.selectOwnFieldTargets(oppIsP1, eligible, count, upTo,
+								"Select " + what + " you control",
+								"Waiting for your opponent to select " + what + " they control...",
+								cpuPick);
 				picks.forEach(t -> logSelectedOwnCard(oppIsP1, t));
 				// Deliberately no fireChosenByOpponentTriggers: those watchers all read "when [this]
 				// is chosen by your opponent's Summon or ability", and this was a select.
@@ -12303,6 +12315,11 @@ final class GameContextImpl implements GameContext {
 			@Override public boolean enteredFieldByAbilityOfCategory(CardData card, String category) {
 				CardData cause = card == null ? null : mw.enteredFieldByAbilityOf.get(card);
 				return cause != null && !cause.isSummon() && meetsCategoryFilter(cause, category);
+			}
+
+			@Override public boolean enteredFieldByAbilityOfCardName(CardData card, String cardName) {
+				CardData cause = card == null ? null : mw.enteredFieldByAbilityOf.get(card);
+				return cause != null && !cause.isSummon() && meetsCardNameFilter(cause, cardName);
 			}
 
 			@Override public List<CardData> cardsDiscardedToCastList(CardData card) {

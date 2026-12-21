@@ -386,6 +386,14 @@ public interface GameContext {
     Predicate<StackEntry> choosingOnlyOwnForward(ActionResolver.ChoosingOnlyOwnForward spec);
 
     /**
+     * The Stack entries choosing at least one card this context's player controls that passes
+     * {@code filter} — what a "that is choosing a [filter] you control" cancel may take (27-055R
+     * Ignis). The same predicate the activation gate applies, from
+     * {@link MainWindow#stackEntryChoosingOwn}.
+     */
+    Predicate<StackEntry> stackEntryChoosingOwn(Predicate<CardData> filter);
+
+    /**
      * The Stack entries one of whose targets is {@code card}, as they stand now — what 30-076L
      * Cloud's "ability that is choosing Cloud" may take. The same predicate the activation gate
      * applies, from {@link MainWindow#stackEntryChoosing}.
@@ -3917,8 +3925,9 @@ public interface GameContext {
      * </ul>
      *
      * @param count  how many they must pick
-     * @param upTo   whether they may confirm with fewer — the "(select as many as possible)" form,
-     *               where the board may simply not hold that many
+     * @param upTo   whether they may confirm with fewer — a bare "up to N". Without it they select
+     *               min(count, eligible), which is also what "(select as many as possible)" asks
+     *               for, with or without "up to" in front of it
      * @param excludeElement Elements the selection may <em>not</em> include — "1 Forward other than
      *               Light or Dark they control" (16-129L Chaos); {@code null} for no exclusion.
      *               Narrows what may be offered rather than what the effect then does: a board of
@@ -6384,6 +6393,13 @@ public interface GameContext {
     boolean enteredFieldByAbilityOfCategory(CardData card, String category);
 
     /**
+     * The Card Name form of {@link #enteredFieldByAbilityOfCategory}: whether {@code card} last
+     * entered the field while an ability of a Character named {@code cardName} was resolving —
+     * 27-032R Laguna's "entered the field due to the ability of Card Name Squall".
+     */
+    boolean enteredFieldByAbilityOfCardName(CardData card, String cardName);
+
+    /**
      * The cards discarded for CP to pay for {@code card}, or an empty list when {@code card} was not
      * the last card paid for — 9-002H Ifrita's Break Zone "before paying the cost". Owner-checked by
      * identity like {@link #cardsDiscardedToCast}.
@@ -6598,6 +6614,14 @@ public interface GameContext {
      * {@code 0} when none was — Rinoa 18-097R's Angelo Cannon deals damage equal to it.
      */
     int revealedForwardPower();
+
+    /**
+     * How many different Elements the CP paid for the action ability resolving came in — 27-062L
+     * Krile (XIV)'s "If the cost to use this ability was paid with CP of 3 or more different
+     * Elements". A Multi-Element card counts as whichever of its Elements gives the most;
+     * {@code 0} when no CP was paid, or nothing resolving was paid for.
+     */
+    int abilityPaymentElementCount();
 
     /**
      * Returns the cost of the card discarded from hand as the extra cost (Fenrir).

@@ -2225,6 +2225,35 @@ public record CardData(
     }
 
     /**
+     * A self "cannot be chosen by your opponent's …" held to one player's turn: its scope word, and
+     * whether the window is its controller's own turn ({@code false}: the opponent's).
+     */
+    record TurnHeldChosenShield(String scope, boolean ownTurn) {
+        /** Whether the shield names {@code bySummon}'s kind of effect. */
+        boolean covers(boolean bySummon) {
+            String s = scope.toLowerCase(Locale.ROOT);
+            return bySummon ? s.contains("summon") : s.contains("abilit");
+        }
+    }
+
+    /**
+     * {@code clause} as a self shield held to one player's turn, naming {@code cardName} — Folka
+     * 22-104R's quoted "During your turn, Folka cannot be chosen …", Capricious Thief 2-059C's printed
+     * "… during your opponent's turn." — or {@code null}. A shield with no window is
+     * {@link #selfCannotBeChosenByOppScope}'s, and one printed with a window at both ends is read as
+     * nothing rather than guessed at.
+     */
+    static TurnHeldChosenShield selfCannotBeChosenByOppInTurn(String clause, String cardName) {
+        if (clause == null || cardName == null) return null;
+        Matcher m = ActionResolverPatterns.FA_SELF_CANNOT_BE_CHOSEN_BY_OPP_IN_TURN.matcher(clause.trim());
+        if (!m.matches() || !m.group("name").trim().equalsIgnoreCase(cardName)) return null;
+        String pre = m.group("turnpre"), post = m.group("turnpost");
+        if ((pre == null) == (post == null)) return null;
+        String window = pre != null ? pre : post;
+        return new TurnHeldChosenShield(m.group("scope"), !window.toLowerCase(Locale.ROOT).contains("opponent"));
+    }
+
+    /**
      * Splits "If you control N or less Forwards, [grant]" into its gate and its grant, or returns
      * {@code null} when {@code text} is not that shape.
      */
@@ -2447,8 +2476,10 @@ public record CardData(
             // nothing — the half-an-ability failure the decline below exists to prevent.
             if (isSelfCannotBeBlocked(clause, cardName)) { passives.add(clause); continue; }
             // "[Self] cannot be chosen by your opponent's …" — read per choice by
-            // MainWindow.grantedSelfCannotBeChosenByOpp (Oschon 26-047H, Weiss 18-019R).
-            if (selfCannotBeChosenByOppScope(clause, cardName) != null) { passives.add(clause); continue; }
+            // MainWindow.grantedSelfCannotBeChosenByOpp (Oschon 26-047H, Weiss 18-019R), which also
+            // reads the turn-held form (Folka 22-104R's "During your turn, …").
+            if (selfCannotBeChosenByOppScope(clause, cardName) != null
+                    || selfCannotBeChosenByOppInTurn(clause, cardName) != null) { passives.add(clause); continue; }
             // "If [Self] deals damage to a Forward or your opponent, double the damage instead."
             // — Kefka 23-004R. Every reader of the doubler goes through selfPassiveClauses, so a
             // granted copy is seen wherever a printed one is.
@@ -2727,6 +2758,9 @@ public record CardData(
         // one, Penelo 17-057H to the Job one. Written once outside the alternation, and ahead of the
         // closing \s* so the cost still ends where the colon expects it. Without it the phrase ran
         // past the end of the cost group and the whole ability failed to match.
+        // "of cost N or less" (27-095H Gau) is read by DULL_COST_ITEM_PATTERN; non-capturing here
+        // for the positional reason below.
+        "(?:\\s+of\\s+cost\\s+\\d+\\s+or\\s+less)?" +
         "(?:\\s+other\\s+than\\s+(?<dullexcept>[^:,]+?))?\\s*)?" +
         // Appended after every numbered cost group on purpose: a group inserted higher up would
         // renumber groups 6-11, which the parse site reads positionally.
@@ -2823,6 +2857,8 @@ public record CardData(
         // The exclusion the cost group also carries, re-read here because this pattern parses the
         // raw cost text on its own. Lazy Job/Card Name captures give it up rather than swallowing
         // it, which is what left Penelo 17-057H with a card name of "Dancer other than Penelo".
+        // A cost ceiling comes first (27-095H Gau, "2 active Characters of cost 2 or less").
+        "(?:\\s+of\\s+cost\\s+(?<maxcost>\\d+)\\s+or\\s+less)?" +
         "(?:\\s+other\\s+than\\s+(?<except>[^:,]+?))?(?=\\s*(?:,|and\\b|$))"
     );
 
@@ -7253,6 +7289,12 @@ public record CardData(
                     powerBonus, traits, specialText, noChooseSummons, noChooseAbilits,
                     isCannotBeBlocked, icbCostFilter);
             result.add(chosenImmunityOppOnly ? icb.asOpponentScopedChosenImmunity() : icb);
+            // Each further quoted grant rides on a boost of its own under the same condition, since
+            // every reader of specialText takes it as one sentence: 10-087R Willis's "When Willis is
+            // put from the field into the Break Zone, …" and 21-051R Tiamat's damage shield.
+            while (quotedM.find())
+                result.add(new IfControlBoost(conditions, exceptName, targetName, targetFilter, 0,
+                        EnumSet.noneOf(Trait.class), quotedM.group(1).trim(), false, false, false, null));
         }
 
         // Parse "The [Job X / Category Y / Element] Forwards [other than Z] you control [gain "This
@@ -10801,7 +10843,8 @@ public record CardData(
                             : isChar ? "Character" : backupsOnly ? "Backup" : null,
                     jobOrName != null ? stripTrailingType(jobOrName) : null,
                     except    != null ? except.trim()               : null,
-                    sameElem, selfPaysOne));
+                    sameElem, selfPaysOne,
+                    m.group("maxcost") != null ? Integer.parseInt(m.group("maxcost")) : -1));
         }
         return costs.isEmpty() ? List.of() : List.copyOf(costs);
     }

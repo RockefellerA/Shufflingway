@@ -292,6 +292,34 @@ final class ActionResolverRestriction {
         return null;
     }
     /**
+     * Parses "[CardName] cannot be chosen by your opponent's abilities of Characters with the named
+     * Job." — Jack Garland 27-111L. A standing shield read at choose time by
+     * {@link MainWindow#shieldedFromNamedJobAbility}, against the Job named for this card as it
+     * entered; this only claims the sentence so the blanket reader does not.
+     */
+    static Consumer<GameContext> tryParseCannotBeChosenByNamedJobAbilities(String text, CardData source) {
+        Matcher m = FA_SELF_CANNOT_BE_CHOSEN_BY_NAMED_JOB_ABILITIES.matcher(text.trim());
+        if (!m.matches() || source == null) return null;
+        String nm = m.group("name").trim();
+        if (!nm.equalsIgnoreCase(source.name())) return null;
+        return ctx -> ctx.logEntry("Field ability: " + nm
+                + " cannot be chosen by opponent's abilities of Characters with the named Job");
+    }
+    /**
+     * Parses "[CardName] cannot be chosen by your opponent's Summons or abilities" held to one
+     * player's turn — Capricious Thief 2-059C's "… during your opponent's turn." A standing shield
+     * read at choose time by {@link MainWindow#grantedSelfCannotBeChosenByOpp}, against whose turn it
+     * is; this only claims the sentence so the unwindowed reader does not.
+     */
+    static Consumer<GameContext> tryParseCannotBeChosenDuringTurn(String text, CardData source) {
+        if (source == null) return null;
+        CardData.TurnHeldChosenShield held = CardData.selfCannotBeChosenByOppInTurn(text, source.name());
+        if (held == null) return null;
+        String nm = source.name();
+        return ctx -> ctx.logEntry("Field ability: " + nm + " cannot be chosen by opponent's "
+                + held.scope() + " during " + (held.ownTurn() ? "its controller's" : "the opposing") + " turn");
+    }
+    /**
      * Parses "[CardName] cannot become dull by your opponent's Summons or abilities."
      * Enforcement is handled in {@link GameContextImpl#dullP1Forward} / {@code dullP2Forward}
      * via {@link #hasCannotBeDulledByOppFieldAbility}.

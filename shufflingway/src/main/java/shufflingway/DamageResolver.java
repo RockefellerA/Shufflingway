@@ -1125,6 +1125,16 @@ class DamageResolver {
 			}
 			if (!sourceIsForward) continue;
 			for (FieldAbility fa : fas) {
+				// Every Forward you control, ability damage included: 27-122S Wuk Lamat's grant.
+				Matcher any = AutoAbilityTriggers.FA_FRIENDLY_FORWARD_DAMAGE_BOOST.matcher(fa.effectText());
+				if (any.matches()) {
+					int boost = Integer.parseInt(any.group("amount"));
+					int before = amount;
+					amount += boost;
+					mw.logEntry(booster.name() + " — Forward ability damage increased by "
+							+ boost + " (" + before + " → " + amount + ")");
+					continue;
+				}
 				Matcher m = AutoAbilityTriggers.FA_ELEMENT_FORWARD_DAMAGE_BOOST.matcher(fa.effectText());
 				if (!m.find()) continue;
 				if (!AutoAbilityTriggers.elementForwardBoostCovers(m, mw.currentAbilitySource, mw)) continue;

@@ -1773,6 +1773,18 @@ public class MainWindow {
 	int currentExtraCostRemovedCardPower = 0;
 	/** Power of the Forward revealed from hand to pay the resolving ability's reveal cost (Rinoa 18-097R); 0 otherwise. */
 	int currentRevealedForwardPower = 0;
+	/**
+	 * How many different Elements the CP for the resolving action ability came in (27-062L Krile
+	 * (XIV)); 0 otherwise. Set from {@link #abilityPaymentElementCounts} for the length of the
+	 * resolution.
+	 */
+	int currentAbilityPaymentElements = 0;
+	/**
+	 * The Element count of each action ability's CP payment, for the entries whose effect asks
+	 * after it — kept from activation to resolution because a response in between pays for
+	 * something else. Keyed and moved as {@link #declaredSelectActions} is.
+	 */
+	final Map<StackEntry, Integer> abilityPaymentElementCounts = new IdentityHashMap<>();
 	/** Cost of the card discarded as the hand-discard extra cost; 0 if not applicable. */
 	int currentExtraCostDiscardedCardCost = 0;
 	/** The source card of the action ability currently resolving off the stack (null otherwise). */
@@ -9503,12 +9515,13 @@ public class MainWindow {
 	                                          String title, String waitPrompt,
 	                                          Supplier<List<ForwardTarget>> cpuPick) {
 		if (eligible.isEmpty()) return List.of();
-		// Without upTo the in-place selection only closes on the full count, so an honest answer
-		// is exactly that many — or every eligible card, when there are fewer than the count.
+		// Without upTo an honest answer is exactly the count, or every eligible card when there are
+		// fewer than the count.
 		int required = Math.min(count, eligible.size());
 		List<Integer> answer = decide(PlayerChoice.by(chooserIsP1, ChoiceKind.OWN_FIELD_CARD)
 				.prompting(waitPrompt)
-				.locally(() -> selectFieldTargetsInPlace(eligible, count, upTo, title)
+				// An exact-count picker closes on its count, so it is handed the count it can reach.
+				.locally(() -> selectFieldTargetsInPlace(eligible, upTo ? count : required, upTo, title)
 						.stream().map(ForwardTarget::choiceCode).toList())
 				.byCpu(() -> cpuPick.get().stream().map(ForwardTarget::choiceCode).toList())
 				// The chooser packed their own side; from here that side is the opponent's.
@@ -14976,6 +14989,7 @@ public class MainWindow {
 			declaredSelectActions.remove(entry);
 			stackDivisions.remove(entry);
 			whenYouDoSoPayoffs.remove(entry);
+			abilityPaymentElementCounts.remove(entry);
 			String pfx = entry.isP1() ? "" : "[P2] ";
 			logEntry(pfx + "\"" + entry.source().name() + "\" — "
 					+ (noTargetLeft ? "none of its targets remain, effect cancelled" : "effect cancelled"));
@@ -15222,6 +15236,8 @@ public class MainWindow {
 				currentAbilityIsSpecial  = entry.isSpecialAbility();
 				// Carried from activation, where the reveal cost was paid (Rinoa 18-097R).
 				currentRevealedForwardPower = entry.revealedForwardPower();
+				currentAbilityPaymentElements = abilityPaymentElementCounts.getOrDefault(entry, 0);
+				abilityPaymentElementCounts.remove(entry);
 				try {
 					if (entry.preSelectedTargets() != null) ctx.preloadTargets(liveTargets(entry));
 					// And a select menu's option, declared as the ability was used (rule 11.6.6).
@@ -15232,6 +15248,7 @@ public class MainWindow {
 					currentAbilitySource    = null;
 					currentAbilityIsSpecial = false;
 					currentRevealedForwardPower = 0;
+					currentAbilityPaymentElements = 0;
 				}
 				refreshP1HandLabel();
 				refreshP1BreakLabel();
@@ -16869,6 +16886,24 @@ public class MainWindow {
 	}
 
 	/**
+	 * The Stack entries choosing at least one card {@code userIsP1} controls that passes
+	 * {@code filter} — 27-055R Ignis's "ability that is choosing a Card Name Noctis or Job Retainer
+	 * you control". Shared by the activation gate in {@link #canActivateAbility} and the resolution
+	 * in {@code GameContextImpl}, as {@link #choosingOnlyOwnForward} is, and read against the targets
+	 * as they stand now ({@link #liveTargets}). An entry that chose nothing does not qualify.
+	 */
+	Predicate<StackEntry> stackEntryChoosingOwn(Predicate<CardData> filter, boolean userIsP1) {
+		return entry -> {
+			List<ForwardTarget> chosen = liveTargets(entry, false);
+			return chosen != null && chosen.stream().anyMatch(t -> {
+				if (t.isP1() != userIsP1) return false;
+				CardData card = fieldCardDataOrNull(t);
+				return card != null && filter.test(card);
+			});
+		};
+	}
+
+	/**
 	 * The Stack entries one of whose targets is {@code card} — 30-076L Cloud's "ability that is
 	 * choosing Cloud" — shared by the activation gate in {@link #canActivateAbility} and the
 	 * resolution in {@code GameContextImpl}, as {@link #choosingOnlyOwnForward} is.
@@ -17279,16 +17314,6 @@ public class MainWindow {
 	 * first chosen but not when an effect is redirected is a card that stops being protected the
 	 * moment someone points a redirect at it.
 	 */
-	/**
-	 * Damage counters received by one player — the figure a "Damage N --" field-ability
-	 * prefix is measured against. Named once here because the protection scans read it per
-	 * card and per choice, and reading the wrong side's damage is the mistake worth making
-	 * hard: the prefix counts its own controller's damage, never the chooser's.
-	 */
-	int damageReceivedBy(boolean isP1) {
-		return isP1 ? gameState.getP1DamageZone().size() : gameState.getP2DamageZone().size();
-	}
-
 	boolean isProtectedFromChoice(CardData c, boolean sideIsP1, boolean chooserIsP1,
 			boolean bySummon, CardData chooserSource) {
 		if (c == null) return false;
@@ -17335,7 +17360,35 @@ public class MainWindow {
 		if ((bySummon ? permanentCannotBeChosenBySummons : permanentCannotBeChosenByAbilities).contains(c)) return true;
 		Integer cheapCap = permanentCannotBeChosenByCheapCharacterAbilities.get(c);
 		if (cheapCap != null && !bySummon && isCharacterAbilityOfCostAtMost(chooserSource, cheapCap)) return true;
+		if (shieldedFromNamedJobAbility(c, chooserSource, bySummon)) return true;
 		return icbGrantsImmunity(c.name(), sideIsP1, bySummon, true, chooserSource);
+	}
+
+	/**
+	 * Damage counters received by one player — the figure a "Damage N --" field-ability
+	 * prefix is measured against. Named once here because the protection scans read it per
+	 * card and per choice, and reading the wrong side's damage is the mistake worth making
+	 * hard: the prefix counts its own controller's damage, never the chooser's.
+	 */
+	int damageReceivedBy(boolean isP1) {
+		return isP1 ? gameState.getP1DamageZone().size() : gameState.getP2DamageZone().size();
+	}
+
+	/**
+	 * Whether {@code c}'s own "cannot be chosen by your opponent's abilities of Characters with the
+	 * named Job" covers {@code chooserSource} — Jack Garland 27-111L. Opponent-scoped, so the caller
+	 * applies it only to a choice by {@code c}'s opponent.
+	 *
+	 * <p>The Job is the one named for {@code c} itself as it entered. With none named (the naming
+	 * was skipped, or the card entered with its abilities stripped) the shield covers nothing. The
+	 * source must be a Character, judged on the Jobs it has now; a Summon never is one.
+	 */
+	boolean shieldedFromNamedJobAbility(CardData c, CardData chooserSource, boolean bySummon) {
+		if (bySummon || chooserSource == null || lostAbilitiesCards.contains(c)) return false;
+		if (!(chooserSource.isForward() || chooserSource.isBackup() || chooserSource.isMonster())) return false;
+		if (!ActionResolver.hasCannotBeChosenByNamedJobAbilitiesFieldAbility(c)) return false;
+		String job = gameState.getNamedJob(c);
+		return job != null && meetsJobFilterEffective(chooserSource, job);
 	}
 
 	/**
@@ -17486,6 +17539,8 @@ public class MainWindow {
 		if (division != null) stackDivisions.put(updated, division);
 		Consumer<GameContext> payoff = whenYouDoSoPayoffs.remove(entry);
 		if (payoff != null) whenYouDoSoPayoffs.put(updated, payoff);
+		Integer paidElements = abilityPaymentElementCounts.remove(entry);
+		if (paidElements != null) abilityPaymentElementCounts.put(updated, paidElements);
 	}
 
 	// -------------------------------------------------------------------------
@@ -17543,6 +17598,8 @@ public class MainWindow {
 		Predicate<StackEntry> cancelFilter = ActionResolver.stackCancelFilter(ability.effectText(), isP1);
 		ActionResolver.ChoosingOnlyOwnForward onlyOwn = ActionResolver.cancelChoosingOnlyOwnForward(ability.effectText());
 		if (cancelFilter != null && onlyOwn != null) cancelFilter = cancelFilter.and(choosingOnlyOwnForward(onlyOwn, isP1));
+		Predicate<CardData> ownMatching = ActionResolver.cancelChoosingOwnMatching(ability.effectText());
+		if (cancelFilter != null && ownMatching != null) cancelFilter = cancelFilter.and(stackEntryChoosingOwn(ownMatching, isP1));
 		if (cancelFilter != null && gameState.getStack().stream().noneMatch(cancelFilter)) return false;
 		// 30-076L Cloud's Punisher Mode, whose "ability that is choosing Cloud" is read off the board.
 		Predicate<StackEntry> choosingSelf = ActionResolver.opponentAbilityChoosingSelf(ability.effectText(), source, isP1);
@@ -19491,6 +19548,13 @@ public class MainWindow {
 					boost += amount;
 					logEntry(source.name() + " — Forward battle damage increased by " + amount);
 				}
+				// Every route, battle included: 27-122S Wuk Lamat's grant.
+				Matcher anyRoute = AutoAbilityTriggers.FA_FRIENDLY_FORWARD_DAMAGE_BOOST.matcher(fa.effectText());
+				if (anyRoute.matches()) {
+					int amount = Integer.parseInt(anyRoute.group("amount"));
+					boost += amount;
+					logEntry(source.name() + " — Forward damage increased by " + amount);
+				}
 				// The Character-scoped form, Lehftia 21-020C and Iroha 8-004R by Element, Chelinka
 				// 7-054L by Category, Rapha 13-082C and Papalymo 5-159S by Card Name. Its Summon arm
 				// is meaningless in combat and is simply absent from the match here; the attacker is a
@@ -19516,13 +19580,15 @@ public class MainWindow {
 		List<FieldAbility> granted   = grantedFieldAbilities.get(card);
 		List<FieldAbility> permanent = permanentFieldAbilities.get(card);
 		List<FieldAbility> gated     = handSizeGatedFieldAbilities(card);
+		List<FieldAbility> ctlGated  = controlGatedFieldAbilities(card);
 		boolean noGranted   = granted   == null || granted.isEmpty();
 		boolean noPermanent = permanent == null || permanent.isEmpty();
-		if (noGranted && noPermanent && gated.isEmpty()) return card.fieldAbilities();
+		if (noGranted && noPermanent && gated.isEmpty() && ctlGated.isEmpty()) return card.fieldAbilities();
 		List<FieldAbility> all = new ArrayList<>(card.fieldAbilities());
 		if (!noGranted)   all.addAll(granted);
 		if (!noPermanent) all.addAll(permanent);
 		all.addAll(gated);
+		all.addAll(ctlGated);
 		return all;
 	}
 
@@ -19561,6 +19627,52 @@ public class MainWindow {
 			out.add(new FieldAbility(gate.remainder(), fa.damageThreshold()));
 		}
 		return out == null ? List.of() : out;
+	}
+
+	/** Set while {@link #controlGatedFieldAbilities} counts the board; see there. */
+	private boolean readingControlGatedGrants;
+
+	/** Whether a quoted grant is an auto ability, by text; the answer never changes, so it is kept. */
+	private static final Map<String, Boolean> QUOTED_GRANT_IS_AUTO = new java.util.concurrent.ConcurrentHashMap<>();
+
+	/**
+	 * The quoted passive a card's own "If you control …, [Self] gains \"…\"" hands it while the
+	 * condition holds — 27-072R Riddar's "If you control 3 or more Forwards, Riddar gains \"If
+	 * Riddar is dealt damage by your opponent's abilities, the damage becomes 0 instead.\"", and the
+	 * same shape on 4-135R Beatrix, 22-031H Squall, 17-062C Ricard, 10-087R Willis and 27-122S Wuk
+	 * Lamat. Published as the quoted sentence alone, the way the card would print it ungated, so
+	 * every reader of a field ability takes it as one.
+	 *
+	 * <p>The condition is the {@link IfControlBoost}'s, read by {@link #icbConditionsMetFor}. Quoted
+	 * auto abilities are left to {@link #conditionalSelfGrantedAutoAbilities} and the attack
+	 * dispatch, and a grant to other cards is not this card's ability.
+	 *
+	 * <p>Counting the board can ask another card for its field abilities, and that card's gate can
+	 * count this one back, so a nested call publishes nothing rather than recursing. Nothing these
+	 * grants say changes what a count sees.
+	 */
+	private List<FieldAbility> controlGatedFieldAbilities(CardData card) {
+		if (card.ifControlBoosts().isEmpty() || readingControlGatedGrants) return List.of();
+		if (abilitiesStrippedByEffect(card)) return List.of();
+		Boolean side = fieldSideOf(card);
+		if (side == null) return List.of();
+		readingControlGatedGrants = true;
+		try {
+			List<FieldAbility> out = null;
+			for (IfControlBoost icb : card.ifControlBoosts()) {
+				String special = icb.specialText();
+				if (special == null || special.isBlank()) continue;
+				if (icb.targetFilter() != null || !icb.targetCardName().equalsIgnoreCase(card.name())) continue;
+				if (QUOTED_GRANT_IS_AUTO.computeIfAbsent(special,
+						s -> !CardData.parseAutoAbilities(s).isEmpty())) continue;
+				if (!icbConditionsMetFor(icb, side, card)) continue;
+				if (out == null) out = new ArrayList<>();
+				out.add(new FieldAbility(special.trim(), 0));
+			}
+			return out == null ? List.of() : out;
+		} finally {
+			readingControlGatedGrants = false;
+		}
 	}
 
 	/**
@@ -19949,14 +20061,24 @@ public class MainWindow {
 	 * 26-047H behind its own power ("If Oschon has 10000 power or more, …"), Weiss 18-019R behind a
 	 * "Damage 5 --" prefix. The quoted twin of {@link ActionResolver#hasCannotBeChosenByOppFieldAbility},
 	 * read beside it wherever that is.
+	 *
+	 * <p>Also the shield held to one player's turn, printed or quoted: Capricious Thief 2-059C's
+	 * "… during your opponent's turn.", and Folka 22-104R's "During your turn, …" behind "Damage 3
+	 * --". "Your" is {@code c}'s controller.
 	 */
 	boolean grantedSelfCannotBeChosenByOpp(CardData c, boolean sideIsP1, boolean bySummon) {
 		if (c == null || lostAbilitiesCards.contains(c)) return false;
 		int dmg = (sideIsP1 ? gameState.getP1DamageZone() : gameState.getP2DamageZone()).size();
+		boolean ownTurn = (gameState.getCurrentPlayer() == GameState.Player.P1) == sideIsP1;
 		for (FieldAbility fa : effectiveFieldAbilities(c)) {
 			if (fa.damageThreshold() > 0 && dmg < fa.damageThreshold()) continue;
 			String text = oppDullCharsGrantRemainder(fa.effectText(), sideIsP1);
 			if (text == null) continue;
+			CardData.TurnHeldChosenShield held = CardData.selfCannotBeChosenByOppInTurn(text, c.name());
+			if (held != null) {
+				if (held.ownTurn() == ownTurn && held.covers(bySummon)) return true;
+				continue;
+			}
 			// Behind that gate the shield is printed bare as often as quoted: 29-030H Celes's
 			// "…, Celes cannot be chosen by your opponent's Summons or abilities." The ungated bare
 			// sentence is ActionResolver.hasCannotBeChosenByOppFieldAbility's.
@@ -19973,6 +20095,9 @@ public class MainWindow {
 			CardData.SelfGainsQuotedGrant g = CardData.parseSelfGainsQuotedGrant(text, c.name());
 			if (g == null) continue;
 			for (String passive : g.passiveTexts()) {
+				CardData.TurnHeldChosenShield heldPassive = CardData.selfCannotBeChosenByOppInTurn(passive, c.name());
+				if (heldPassive != null && heldPassive.ownTurn() == ownTurn && heldPassive.covers(bySummon))
+					return true;
 				String scope = CardData.selfCannotBeChosenByOppScope(passive, c.name());
 				if (scope == null) continue;
 				String s = scope.toLowerCase(Locale.ROOT);

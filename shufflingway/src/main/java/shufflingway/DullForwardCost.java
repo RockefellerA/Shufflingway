@@ -28,11 +28,21 @@ package shufflingway;
  *     Element <em>or</em> 2 active Backups of the same Element and Yuri" is the same cost with the
  *     source paying for one of the three, and the source is exempt from {@code sameElement} because
  *     the printed alternative asks it of the Backups only.
+ * @param maxCost the highest printed cost a card may have to pay for this cost ("Dull 2 active
+ *     Characters of cost 2 or less", 27-095H Gau); {@code -1} for no cost filter
  */
 public record DullForwardCost(int count, String condition, String element, String cardName,
                                String job, String category, String cardType, String orCardName,
                                String exceptCardName, boolean sameElement,
-                               boolean sourceReplacesOne) {
+                               boolean sourceReplacesOne, int maxCost) {
+
+    /** Compat constructor for the 11-arg form; no cost filter. */
+    public DullForwardCost(int count, String condition, String element, String cardName,
+                           String job, String category, String cardType, String orCardName,
+                           String exceptCardName, boolean sameElement, boolean sourceReplacesOne) {
+        this(count, condition, element, cardName, job, category, cardType, orCardName,
+                exceptCardName, sameElement, sourceReplacesOne, -1);
+    }
 
     /** Compat constructor for the 9-arg form; defaults the two set-wide flags to off. */
     public DullForwardCost(int count, String condition, String element, String cardName,
