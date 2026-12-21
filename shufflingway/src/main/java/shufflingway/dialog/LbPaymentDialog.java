@@ -11,6 +11,7 @@ import java.awt.Image;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -34,6 +35,8 @@ import static shufflingway.graphics.CardAnimation.CARD_H;
 import static shufflingway.graphics.CardAnimation.CARD_W;
 import static shufflingway.CpPaymentUtils.contributingElement;
 import static shufflingway.CpPaymentUtils.matchesAnyElement;
+import static shufflingway.CpPaymentUtils.requiredCpByElement;
+import static shufflingway.CpPaymentUtils.requiredCpMet;
 
 /** CP payment dialog for a Limit Break card play. */
 public class LbPaymentDialog {
@@ -121,9 +124,9 @@ public class LbPaymentDialog {
                 eligibleBackupSlots.add(i);
         }
 
-        JLabel  cpLabel    = new JLabel();
-        cpLabel.setFont(FontLoader.loadPixelFont(11));
-        cpLabel.setHorizontalAlignment(SwingConstants.CENTER);
+        // 1 CP of each of the card's Elements; a Light/Dark card owes none in particular.
+        Map<String, Integer> costByElem = isLD ? new LinkedHashMap<>() : requiredCpByElement(elems, null);
+        CpPaymentBar cpBar = new CpPaymentBar(cost, costByElem);
         JButton confirmBtn = new JButton("Confirm");
         confirmBtn.setFont(FontLoader.loadPixelFont(11));
 
@@ -139,32 +142,50 @@ public class LbPaymentDialog {
         Runnable updateAll = () -> {
             Map<String, Integer> cpByElem = new LinkedHashMap<>(bankCpByElem);
             int extraCp = 0;
-            for (int slot : selectedBackups) {
+            // The Element each source's CP is drawn in on the gauge; the accounting is unaffected.
+            List<CpPaymentBar.Contribution> paid = new ArrayList<>();
+            // Each source pays whichever of its Elements is still most short. Sources that can pay
+            // only one of the card's Elements go first, so a Fire/Ice card is left to cover Ice
+            // after a Fire-only card has covered Fire.
+            List<Integer> sortedBackups = new ArrayList<>(selectedBackups);
+            if (!isLD) sortedBackups.sort(Comparator.comparingInt(s -> matchingElementCount(backupCards[s], elems)));
+            for (int slot : sortedBackups) {
+                String produced = backupCards[slot].element();
                 if (isLD)
                     cpByElem.merge(elem, 1, Integer::sum);
-                else if (matchesAnyElement(backupCards[slot], elems))
-                    cpByElem.merge(contributingElement(backupCards[slot], elems), 1, Integer::sum);
-                else
+                else if (matchesAnyElement(backupCards[slot], elems)) {
+                    produced = contributingElement(backupCards[slot], elems, cpByElem, costByElem);
+                    cpByElem.merge(produced, 1, Integer::sum);
+                } else
                     extraCp++;
+                paid.add(new CpPaymentBar.Contribution("b" + slot, produced, 1));
             }
-            for (int idx : selectedDiscards) {
+            List<Integer> sortedDiscards = new ArrayList<>(selectedDiscards);
+            if (!isLD) sortedDiscards.sort(Comparator.comparingInt(i -> matchingElementCount(hand.get(i), elems)));
+            for (int idx : sortedDiscards) {
+                String produced = hand.get(idx).element();
                 if (isLD)
                     cpByElem.merge(elem, 2, Integer::sum);
-                else if (matchesAnyElement(hand.get(idx), elems))
-                    cpByElem.merge(contributingElement(hand.get(idx), elems), 2, Integer::sum);
-                else
+                else if (matchesAnyElement(hand.get(idx), elems)) {
+                    produced = contributingElement(hand.get(idx), elems, cpByElem, costByElem);
+                    cpByElem.merge(produced, 2, Integer::sum);
+                } else
                     extraCp += 2;
+                paid.add(new CpPaymentBar.Contribution("d" + idx, produced, 2));
             }
             extraCp += breaks.contribute(cpByElem, isLD ? elem : null);
+            breaks.forEachChoice((slot, picked, amount) ->
+                    paid.add(new CpPaymentBar.Contribution("x" + slot, picked, amount)));
             breaks.refresh();
             int total       = cpByElem.values().stream().mapToInt(Integer::intValue).sum() + extraCp;
             // Any amount of CP may be produced when paying a cost; excess beyond the cost is wasted.
             boolean canAddBkp = true;
             canAddDiscard[0]  = true;
-            boolean allElems  = isLD || cpByElem.values().stream().allMatch(v -> v >= 1);
+            boolean allElems  = isLD || requiredCpMet(cpByElem, costByElem);
             confirmBtn.setEnabled(total >= cost && allElems);
+            cpBar.update(paid, total >= cost && allElems);
             if (elems.length == 1) {
-                cpLabel.setText("CP: " + total + " / " + cost + "  (" + elem + ")");
+                cpBar.setToolTipText("CP: " + total + " / " + cost + "  (" + elem + ")");
             } else {
                 StringBuilder sb = new StringBuilder("CP: " + total + " / " + cost + "  (");
                 boolean first = true;
@@ -173,7 +194,7 @@ public class LbPaymentDialog {
                     sb.append(e.getKey()).append(": ").append(e.getValue());
                     first = false;
                 }
-                cpLabel.setText(sb.append(")").toString());
+                cpBar.setToolTipText(sb.append(")").toString());
             }
             for (int i = 0; i < backupLbls.size(); i++) {
                 JLabel lbl = backupLbls.get(i); boolean sel = selectedBackups.contains(backupSlots.get(i));
@@ -279,7 +300,7 @@ public class LbPaymentDialog {
         JPanel topPanel = new JPanel(new java.awt.BorderLayout(0, 4));
         topPanel.setBorder(BorderFactory.createEmptyBorder(8, 8, 4, 8));
         topPanel.add(title,   java.awt.BorderLayout.NORTH);
-        topPanel.add(cpLabel, java.awt.BorderLayout.CENTER);
+        topPanel.add(cpBar,   java.awt.BorderLayout.CENTER);
         topPanel.add(hint,    java.awt.BorderLayout.SOUTH);
 
         JPanel mainPanel = new JPanel(new java.awt.BorderLayout(0, 4));
@@ -291,6 +312,13 @@ public class LbPaymentDialog {
         dlg.getContentPane().add(topPanel,  java.awt.BorderLayout.NORTH);
         dlg.getContentPane().add(mainPanel, java.awt.BorderLayout.CENTER);
         dlg.pack(); dlg.setLocationRelativeTo(owner); dlg.setVisible(true);
+    }
+
+    /** How many of {@code elems} {@code source} can pay. */
+    private static int matchingElementCount(CardData source, String[] elems) {
+        int n = 0;
+        for (String e : elems) if (source.containsElement(e)) n++;
+        return n;
     }
 
     private static JLabel makeCardLabel() {
