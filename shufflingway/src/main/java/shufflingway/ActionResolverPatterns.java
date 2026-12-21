@@ -6527,6 +6527,16 @@ final class ActionResolverPatterns {
         "(?:\\s+during\\s+(?<turnpost>your\\s+opponent's|your)\\s+turn)?\\s*[.!]?$"
     );
     /**
+     * "[Self] gains "[Self] cannot be chosen by your opponent's abilities." until the end of your
+     * opponent's turn." — the enters-the-field shield of 26-085L Vrtra and 26-103L Azdaja. Groups:
+     * {@code name} the card gaining it, {@code inner} the card the quotation names, {@code scope}.
+     */
+    static final Pattern SELF_GAINS_CANNOT_BE_CHOSEN_UNTIL_OPP_TURN_END = Pattern.compile(
+        "(?i)^(?<name>[^\"]+?)\\s+gains\\s+\"(?<inner>[^\"]+?)\\s+cannot\\s+be\\s+chosen\\s+by\\s+" +
+        "your\\s+opponent's\\s+(?<scope>Summons?\\s+or\\s+abilities|Summons?|abilities)\\s*[.!]?\"\\s+" +
+        "until\\s+the\\s+end\\s+of\\s+your\\s+opponent's\\s+turn\\s*[.!]?$"
+    );
+    /**
      * "[Self] cannot be chosen by Summons or abilities." — the same standing shield with no player
      * named, so it binds whoever is choosing, the card's own controller included. The Scions of the
      * Seventh Dawn PR-150, the corpus's one field-ability printing of it.
@@ -6902,6 +6912,13 @@ final class ActionResolverPatterns {
     /** Splits "and Card Name" within an activate target list. */
     static final Pattern ACTIVATE_AND_CARD_NAME_SPLIT = Pattern.compile(
         "(?i)\\s+and\\s+Card\\s+Name\\s+"
+    );
+    /**
+     * The target group of {@link #ACTIVATE_NAMED_CARD} with a second effect joined on: "Johnny and
+     * draw 1 card" (26-109R). An "and" opening another Card Name is part of the target list instead.
+     */
+    static final Pattern ACTIVATE_NAMED_AND_EFFECT = Pattern.compile(
+        "(?i)^(?<card>.+?)\\s+and\\s+(?!Card\\s+Name\\b)(?<rest>.+)$"
     );
     /** Matches "Remove &lt;cardName&gt; from [the] Battle." — Escape-type ability effect. */
     static final Pattern REMOVE_FROM_BATTLE = Pattern.compile(
@@ -10165,7 +10182,29 @@ final class ActionResolverPatterns {
         "(?:\\s+of\\s+cost\\s+(?<cost>\\d+)(?:\\s+or\\s+(?<costcmp>less|more))?)?" +
         "(?:\\s+(?<control>(?:your\\s+)?opponent\\s+controls?|you\\s+control))?" +
         "\\s+(?<verb>gains?|loses?)\\s+\\+?(?<amount>\\d+)\\s+[Pp]ower" +
-        "(?:\\s+and\\s+(?<keywords>(?:(?:Haste|First\\s+Strike|Brave)(?:,?\\s+(?:and\\s+)?)?)+))?[.!]?"
+        "(?:\\s+and\\s+(?<keywords>(?:(?:Haste|First\\s+Strike|Brave)(?:,?\\s+(?:and\\s+)?)?)+))?" +
+        // A scaled amount is a different effect, read by UNTIL_EOT_ALL_FIELD_POWER_FOR_EVERY: read
+        // flat, "lose 5000 power for every 10 cards in your Break Zone" (26-117R Yuna) took 5000 off
+        // at any Break Zone size.
+        "(?!\\s+for\\s+(?:each|every)\\b)[.!]?"
+    );
+    /**
+     * Matches "until the end of the turn, all the Forwards opponent controls lose N power for every
+     * M [cards in your Break Zone | [Element] Characters you control]." — 26-117R Yuna ("for every
+     * 10 cards in your Break Zone") and 3-130R Cagnazzo ("for every 2 Water Characters you control").
+     * The amount is taken once per whole {@code per}, so a count short of {@code per} changes
+     * nothing. Groups: {@code bz} set for the Break Zone count; otherwise {@code element} and
+     * {@code kind} filter the controller's field.
+     */
+    static final Pattern UNTIL_EOT_ALL_FIELD_POWER_FOR_EVERY = Pattern.compile(
+        "(?i)^Until\\s+(?:the\\s+)?end\\s+of\\s+(?:the\\s+)?turn,?\\s+all\\s+(?:the\\s+)?" +
+        "(?<targets>Forwards?|Characters?)\\s+" +
+        "(?<control>(?:your\\s+)?opponent\\s+controls?|you\\s+control)\\s+" +
+        "(?<verb>gains?|loses?)\\s+\\+?(?<amount>\\d+)\\s+power\\s+" +
+        "for\\s+every\\s+(?<per>\\d+)\\s+" +
+        "(?:cards\\s+in\\s+your\\s+(?<bz>Break\\s+Zone)|" +
+        "(?:(?<element>Fire|Ice|Wind|Earth|Lightning|Water|Light|Dark)\\s+)?" +
+        "(?<kind>Characters|Forwards|Backups)\\s+you\\s+control)\\s*[.!]?$"
     );
     /**
      * Matches "Until end of turn, all [the] [element] [targets] [you control] gain [Keywords and]

@@ -1040,6 +1040,11 @@ public class ActionResolver {
         result = tryParseCannotBeChosenDuringTurn(effectText, source);
         if (result != null) return claim("CannotBeChosenDuringTurn", result);
 
+        // Must precede tryParseCannotBeChosenStandalone too: it reads the quotation of Vrtra
+        // 26-085L's grant as a this-turn shield and drops "until the end of your opponent's turn".
+        result = tryParseSelfGainsCannotBeChosenUntilOppTurnEnd(effectText, source);
+        if (result != null) return claim("SelfGainsCannotBeChosenUntilOppTurnEnd", result);
+
         result = tryParseCannotBeChosenStandalone(effectText, source);
         if (result != null) return claim("CannotBeChosenStandalone", result);
 
@@ -1351,6 +1356,9 @@ public class ActionResolver {
         // power" is found in the second sentence and the naming, and the named grant, are dropped.
         result = tryParseNameJobOrElementAllForwardsBoost(effectText);
         if (result != null) return claim("NameJobOrElementAllForwardsBoost", result);
+
+        result = tryParseUntilEotAllFieldPowerForEvery(effectText);
+        if (result != null) return claim("UntilEotAllFieldPowerForEvery", result);
 
         result = tryParseUntilEotAllFieldPowerBoost(effectText);
         if (result != null) return claim("UntilEotAllFieldPowerBoost", result);
@@ -2161,6 +2169,9 @@ public class ActionResolver {
 
         result = tryParseSelfSkipNextActivePhase(effectText, source);
         if (result != null) return claim("SelfSkipNextActivePhase", result);
+
+        result = tryParseActivateNamedCardAndEffect(effectText, source);
+        if (result != null) return claim("ActivateNamedCardAndEffect", result);
 
         result = tryParseActivateNamedCard(effectText);
         if (result != null) return claim("ActivateNamedCard", result);

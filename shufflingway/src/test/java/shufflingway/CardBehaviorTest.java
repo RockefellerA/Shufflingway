@@ -82494,4 +82494,205 @@ public class CardBehaviorTest {
 		verify(ctx, never()).shieldNamedCardCannotBeChosen(any(), anyBoolean(), anyBoolean());
 	}
 
+	// =========================================================================================
+	// Opus 26 sweep. A "Damage N --" printed ahead of an EX Burst was lost to the markup between it
+	// and the trigger, so 12-054C Moogle (Crystal Hunt), 26-025C Kadaj and five others ran their
+	// enters-the-field ability at any damage. "Sonon and the Card Name Yuffie you control gain Haste"
+	// (26-052H; 6-115H Scott, 18-079R Fujin, 18-083R Raijin, 19-132S Snow) aimed at a card of that
+	// whole name and reached neither. 26-109R Johnny's "activate Johnny and draw 1 card" took the draw
+	// for part of a card name; 26-117R Yuna's "for every 10 cards in your Break Zone" was read flat;
+	// 26-085L Vrtra's and 26-103L Azdaja's shield lost "until the end of your opponent's turn".
+	// =========================================================================================
+
+	private static final String MOOGLE_12_054C = "Damage 3 -- [[ex]]EX BURST[[/]] When Moogle (Crystal Hunt) "
+			+ "enters the field, draw 1 card.";
+	private static final String GRAMPS_19_047C = "Damage 5 -- [[ex]]EX BURST[[/]] When Gramps enters the field, "
+			+ "choose 1 Forward of cost 4 or more. Break it.";
+	private static final String KADAJ_26_025C = "At the end of each of your turns, remove Kadaj from the game. At "
+			+ "the end of your opponent's turn, play Kadaj onto the field.[[br]]Damage 3 -- [[ex]]EX BURST[[/]] When "
+			+ "Kadaj enters the field, choose 1 Forward. Dull it.";
+
+	@Test
+	void aDamageGatedExBurstsArrivalIsGatedToo() {
+		for (String[] c : new String[][] {
+				{ "Moogle (Crystal Hunt)", MOOGLE_12_054C, "3" },
+				{ "Gramps", GRAMPS_19_047C, "5" },
+				{ "Kadaj", KADAJ_26_025C, "3" } }) {
+			AutoAbility etf = CardData.parseAutoAbilities(c[1]).stream()
+					.filter(a -> a.trigger().equals("enters the field")).findFirst().orElseThrow();
+			assertEquals(Integer.parseInt(c[2]), etf.damageThreshold(), c[0]);
+		}
+	}
+
+	@Test
+	void moogleDrawsOnArrivalOnlyAtThreeDamage() {
+		for (int damage : new int[] { 2, 3 }) {
+			MainWindow mw = new MainWindow();
+			for (int i = 0; i < 3; i++) {
+				CardData d = makeForward("Deck " + i, "Fire", 2, 5000);
+				mw.gameState.getIdentity().put(d, false);
+				mw.gameState.getP2MainDeck().add(d);
+			}
+			for (int i = 0; i < damage; i++) mw.gameState.getP2DamageZone().add(makeForward("Dmg " + i, "Fire", 1, 1000));
+			placeP2Forward(mw, dealt("Moogle (Crystal Hunt)", "Wind", "Forward", 3, 7000, "Moogle", "Crystal Hunt",
+					MOOGLE_12_054C));
+			resolveStack(mw);
+			assertEquals(damage >= 3 ? 1 : 0, mw.gameState.getP2Hand().size(), damage + " damage");
+		}
+	}
+
+	private static final String SONON_26_052H = "If you control a Card Name Yuffie, Sonon and the Card Name Yuffie "
+			+ "you control gain Haste.[[br]]When Sonon forms a party with Card Name Yuffie and attacks, activate all "
+			+ "the Backups you control. Draw 1 card.";
+
+	@Test
+	void sononAndYuffieGainHasteTogether() {
+		for (boolean yuffie : new boolean[] { false, true }) {
+			MainWindow mw = new MainWindow();
+			placeP1Forward(mw, dealt("Sonon", "Wind", "Forward", 4, 9000, "Warrior", "VII", SONON_26_052H));
+			placeP1Forward(mw, makeForward("Bystander", "Wind", 2, 5000));
+			if (yuffie) placeP1Forward(mw, makeForward("Yuffie", "Wind", 2, 5000));
+			assertEquals(yuffie, mw.effectiveHasTrait(true, 0, CardData.Trait.HASTE), "Sonon, Yuffie: " + yuffie);
+			assertFalse(mw.effectiveHasTrait(true, 1, CardData.Trait.HASTE), "another Forward, Yuffie: " + yuffie);
+			if (yuffie) assertTrue(mw.effectiveHasTrait(true, 2, CardData.Trait.HASTE), "Yuffie");
+		}
+	}
+
+	@Test
+	void fujinAndTheSeiferForwardEachGainTheBoost() {
+		MainWindow mw = new MainWindow();
+		CardData fujin = makeFieldTextForward("Fujin", "Lightning", 5000, "If you control a Card Name Seifer, "
+				+ "Fujin and the Card Name Seifer Forward you control gain +2000 power.");
+		placeP1Forward(mw, fujin);
+		placeP1Forward(mw, makeForward("Seifer", "Lightning", 3, 7000));
+		placeP1Forward(mw, makeForward("Raijin", "Lightning", 2, 5000));
+		assertEquals(7000, mw.effectiveP1ForwardPower(0), "Fujin");
+		assertEquals(9000, mw.effectiveP1ForwardPower(1), "Seifer");
+		assertEquals(5000, mw.effectiveP1ForwardPower(2), "neither");
+		FieldPowerGrant partner = fujin.ifControlBoosts().get(1).targetFilter();
+		assertTrue(partner.inclForwards() && !partner.inclBackups() && !partner.inclMonsters(), "Forwards only");
+	}
+
+	@Test
+	void snowsShieldCoversTheLightningSheProtects() {
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, makeFieldTextForward("Snow", "Ice", 8000, "If you control a Card Name Lightning, Snow and "
+				+ "the Card Name Lightning you control gain \"This Character cannot be chosen by your opponent's "
+				+ "Summons.\""));
+		CardData lightning = makeForward("Lightning", "Lightning", 3, 7000);
+		placeP1Forward(mw, lightning);
+		CardData caster = makeForward("Caster", "Fire", 3, 5000);
+		assertTrue(mw.isProtectedFromChoice(lightning, true, false, true, null), "by a Summon");
+		assertFalse(mw.isProtectedFromChoice(lightning, true, false, false, caster), "by an ability");
+		assertTrue(mw.isProtectedFromChoice(mw.p1ForwardCards.get(0), true, false, true, null), "Snow herself");
+	}
+
+	private static final String JOHNNY_26_109R = "When a Card Name Tifa enters your field, activate Johnny and draw "
+			+ "1 card. This effect will trigger only once per turn.";
+
+	@Test
+	void johnnyActivatesAndDrawsWhenTifaArrives() {
+		MainWindow mw = new MainWindow();
+		CardData deck = makeForward("Deck", "Water", 2, 5000);
+		mw.gameState.getIdentity().put(deck, false);
+		mw.gameState.getP2MainDeck().add(deck);
+		CardData johnny = makeTextCard("Johnny", "Water", "Backup", 3, 0, "Bartender", JOHNNY_26_109R);
+		mw.gameState.getIdentity().put(johnny, false);
+		placeP2Backup(mw, 0, johnny);
+		mw.p2BackupStates[0] = CardState.DULL;
+		placeP2Forward(mw, makeForward("Tifa", "Earth", 3, 7000));
+		resolveStack(mw);
+		assertEquals(CardState.ACTIVE, mw.p2BackupStates[0], "Johnny activated");
+		assertEquals(List.of(deck), mw.gameState.getP2Hand(), "and drew");
+	}
+
+	@Test
+	void anActivateWithAnUnreadEffectJoinedOnIsLeftUnread() {
+		CardData johnny = makeTextCard("Johnny", "Water", "Backup", 3, 0, "Bartender", "");
+		assertNull(ActionResolverState.tryParseActivateNamedCard("activate Johnny and draw 1 card."),
+				"the plain activate does not take the draw for a name");
+		assertNull(ActionResolverState.tryParseActivateNamedCardAndEffect(
+				"activate Johnny and juggle 1 card.", johnny), "the joined effect must read");
+		assertNotNull(ActionResolverState.tryParseActivateNamedCard(
+				"Activate Card Name Tidus and Card Name Yuna you control."), "a Card Name list is still one target");
+	}
+
+	private static final String YUNA_26_117R_GATED = "Damage 6 -- When Yuna attacks, until the end of the turn, all "
+			+ "the Forwards opponent controls lose 5000 power for every 10 cards in your Break Zone.";
+
+	@Test
+	void yunasLossScalesWithEveryTenCardsInHerBreakZone() {
+		AutoAbility attack = CardData.parseAutoAbilities(YUNA_26_117R_GATED).get(0);
+		assertEquals(6, attack.damageThreshold());
+		for (int[] row : new int[][] { { 9, 0 }, { 10, -5000 }, { 25, -10000 } }) {
+			MainWindow mw = new MainWindow();
+			placeP1Forward(mw, makeForward("Target", "Fire", 3, 30000));
+			placeP2Forward(mw, makeForward("Own", "Water", 3, 7000));
+			for (int i = 0; i < row[0]; i++) {
+				CardData b = makeForward("BZ " + i, "Water", 1, 1000);
+				mw.gameState.getIdentity().put(b, false);
+				mw.gameState.getP2BreakZone().add(b);
+			}
+			CardData yuna = makeForward("Yuna", "Water", 3, 7000);
+			ActionResolver.parse(attack.effectText(), yuna).accept(mw.buildGameContext(false));
+			assertEquals(row[1], (int) mw.p1ForwardPowerBoost.get(0), row[0] + " cards");
+			assertEquals(0, (int) mw.p2ForwardPowerBoost.get(0), "her own side, " + row[0] + " cards");
+		}
+		assertNull(ActionResolverPower.tryParseUntilEotAllFieldPowerBoost(attack.effectText()),
+				"the flat reader leaves the scaled sentence alone");
+	}
+
+	@Test
+	void cagnazzosLossScalesWithEveryTwoWaterCharacters() {
+		// 3-130R Cagnazzo, read flat until the scaled reader took it: 1000 off at any count.
+		String text = "until the end of the turn, all the Forwards opponent controls lose 1000 power for every 2 "
+				+ "Water Characters you control.";
+		for (int[] row : new int[][] { { 0, 0 }, { 1, -1000 }, { 3, -2000 } }) {
+			MainWindow mw = new MainWindow();
+			placeP1Forward(mw, makeForward("Target", "Fire", 3, 30000));
+			CardData backup = TestCards.makeBackup("Water Backup", "Water", 2);
+			mw.gameState.getIdentity().put(backup, false);
+			placeP2Backup(mw, 0, backup);
+			placeP2Forward(mw, makeForward("Fire Forward", "Fire", 2, 5000));
+			for (int i = 0; i < row[0]; i++) placeP2Forward(mw, makeForward("Water " + i, "Water", 2, 5000));
+			ActionResolver.parse(text, makeForward("Cagnazzo", "Water", 4, 8000)).accept(mw.buildGameContext(false));
+			assertEquals(row[1], (int) mw.p1ForwardPowerBoost.get(0), (row[0] + 1) + " Water Characters");
+		}
+	}
+
+	private static final String VRTRA_26_085L = "Vrtra cannot be chosen by your opponent's Summons.[[br]]When Vrtra "
+			+ "enters the field, Vrtra gains \"Vrtra cannot be chosen by your opponent's abilities.\" until the end of "
+			+ "your opponent's turn.";
+
+	@Test
+	void vrtrasArrivalShieldLastsThroughTheOpposingTurn() {
+		MainWindow mw = new MainWindow();
+		CardData vrtra = dealt("Vrtra", "Lightning", "Forward", 5, 9000, "Dragon", "FFL", VRTRA_26_085L);
+		placeP2Forward(mw, vrtra);
+		resolveStack(mw);
+		CardData caster = makeForward("Caster", "Fire", 3, 5000);
+		assertTrue(mw.isProtectedFromChoice(vrtra, false, true, false, caster), "the turn she arrives");
+		assertFalse(mw.isProtectedFromChoice(vrtra, false, false, false, caster), "her own side may choose her");
+		mw.clearNextTurnChoiceShields(true);
+		assertTrue(mw.isProtectedFromChoice(vrtra, false, true, false, caster), "the opposing turn");
+		mw.clearNextTurnChoiceShields(false);
+		assertFalse(mw.isProtectedFromChoice(vrtra, false, true, false, caster), "her next turn");
+		assertTrue(mw.isProtectedFromChoice(vrtra, false, true, true, null), "the printed Summon shield stands");
+	}
+
+	@Test
+	void vrtrasShieldIsNotReadAsATurnScopedOne() {
+		CardData vrtra = makeForward("Vrtra", "Lightning", 5, 9000);
+		ForwardTarget own = fwd(false, 0);
+		GameContext ctx = mock(GameContext.class);
+		when(ctx.fieldSlotOf(vrtra)).thenReturn(own);
+		ActionResolver.parse("Vrtra gains \"Vrtra cannot be chosen by your opponent's abilities.\" until the end of "
+				+ "your opponent's turn.", vrtra).accept(ctx);
+		verify(ctx).shieldCannotBeChosenUntilYourNextTurn(own, false, true);
+		verify(ctx, never()).shieldNamedCardCannotBeChosen(any(), anyBoolean(), anyBoolean());
+		assertNull(ActionResolverRestriction.tryParseSelfGainsCannotBeChosenUntilOppTurnEnd(
+				"Vrtra gains \"Vrtra cannot be chosen by your opponent's abilities.\" until the end of your opponent's "
+						+ "turn.", makeForward("Azdaja", "Water", 5, 9000)), "someone else's shield");
+	}
+
 }

@@ -320,6 +320,31 @@ final class ActionResolverRestriction {
                 + held.scope() + " during " + (held.ownTurn() ? "its controller's" : "the opposing") + " turn");
     }
     /**
+     * Parses "[Self] gains "[Self] cannot be chosen by your opponent's abilities." until the end of
+     * your opponent's turn." — 26-085L Vrtra, 26-103L Azdaja. The end of the opponent's turn and
+     * the beginning of the controller's next one bound the same window, whichever turn the card
+     * entered on, and that is the lifetime {@link GameContext#shieldCannotBeChosenUntilYourNextTurn}
+     * keeps.
+     */
+    static Consumer<GameContext> tryParseSelfGainsCannotBeChosenUntilOppTurnEnd(String text, CardData source) {
+        if (source == null) return null;
+        Matcher m = SELF_GAINS_CANNOT_BE_CHOSEN_UNTIL_OPP_TURN_END.matcher(text.trim());
+        if (!m.matches()) return null;
+        if (!m.group("name").trim().equalsIgnoreCase(source.name())) return null;
+        String inner = m.group("inner").trim();
+        if (!inner.equalsIgnoreCase(source.name()) && !inner.matches("(?i)This\\s+(?:Forward|Character)")) return null;
+        String scope = m.group("scope").toLowerCase(java.util.Locale.ROOT);
+        boolean bs = scope.contains("summon"), ba = scope.contains("abilit");
+        return ctx -> {
+            ForwardTarget own = ctx.fieldSlotOf(source);
+            if (own == null) {
+                ctx.logEntry("Effect: " + source.name() + " is no longer on the field — no shield");
+                return;
+            }
+            ctx.shieldCannotBeChosenUntilYourNextTurn(own, bs, ba);
+        };
+    }
+    /**
      * Parses "[CardName] cannot become dull by your opponent's Summons or abilities."
      * Enforcement is handled in {@link GameContextImpl#dullP1Forward} / {@code dullP2Forward}
      * via {@link #hasCannotBeDulledByOppFieldAbility}.

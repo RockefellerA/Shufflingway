@@ -1270,8 +1270,28 @@ final class ActionResolverState {
     static Consumer<GameContext> tryParseActivateNamedCard(String text) {
         Matcher m = ACTIVATE_NAMED_CARD.matcher(text);
         if (!m.find()) return null;
+        // "activate Johnny and draw 1 card" is two effects, read by tryParseActivateNamedCardAndEffect.
+        if (ACTIVATE_NAMED_AND_EFFECT.matcher(m.group("card").trim()).matches()) return null;
+        return activateNamedCard(m.group("card"));
+    }
 
-        String raw = m.group("card").trim();
+    /**
+     * Parses "activate &lt;cardName&gt; and &lt;effect&gt;" — Johnny 26-109R: "activate Johnny and draw 1
+     * card." Both halves must read: an effect that does not leaves the whole sentence unread.
+     */
+    static Consumer<GameContext> tryParseActivateNamedCardAndEffect(String text, CardData source) {
+        Matcher m = ACTIVATE_NAMED_CARD.matcher(text);
+        if (!m.lookingAt()) return null;
+        Matcher and = ACTIVATE_NAMED_AND_EFFECT.matcher(m.group("card").trim());
+        if (!and.matches()) return null;
+        Consumer<GameContext> rest = ActionResolver.parse(and.group("rest").trim(), source);
+        if (rest == null) return null;
+        return activateNamedCard(and.group("card")).andThen(rest);
+    }
+
+    /** Activates the card(s) {@code target} names: "Johnny", or "Card Name X [and Card Name Y] [you control]". */
+    private static Consumer<GameContext> activateNamedCard(String target) {
+        String raw = target.trim();
         // Strip optional trailing "you control"
         raw = raw.replaceAll("(?i)\\s+you\\s+control$", "").trim();
 

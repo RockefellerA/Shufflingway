@@ -4690,6 +4690,10 @@ public record CardData(
     /** A "Damage N -- " that ends the text it is matched against; see {@link #damageThresholdAhead}. */
     private static final Pattern DAMAGE_PREFIX_AHEAD = Pattern.compile("(?i)Damage\\s+(?<n>\\d+)\\s+--\\s*$");
 
+    /** A "Damage N -- " gate with the EX Burst markup between it and its trigger; group 1 the N, group 2 the markup. */
+    private static final Pattern DAMAGE_GATE_AHEAD_OF_EX_BURST = Pattern.compile(
+            "(?i)Damage\\s+(\\d+)\\s+--\\s*(\\[\\[ex\\]\\]\\s*EX\\s+BURST\\s*\\[\\[/\\]\\])\\s*");
+
     /**
      * "During your opponent's turn, [trigger sentence]" — Lunafreya 8-132L.
      *
@@ -4927,6 +4931,11 @@ public record CardData(
         // losing the very ability being granted. The tokens are swapped back before returning.
         List<String> maskedQuotes = new ArrayList<>();
         String textForSearch = truncateAtActionAbilityCost(maskQuotedTriggerSpans(textEn, maskedQuotes));
+
+        // "Damage 3 -- [[ex]]EX BURST[[/]] When Moogle (Crystal Hunt) enters the field, …" (12-054C
+        // and six others): every pass reads its "Damage N -- " gate straight ahead of the trigger
+        // word, so the markup between them is moved in front of the gate.
+        textForSearch = DAMAGE_GATE_AHEAD_OF_EX_BURST.matcher(textForSearch).replaceAll("$2 Damage $1 -- ");
 
         // Zeroth pass: the "If you do so, [trigger sentence]" half of an alternate cast cost —
         // Golbez 17-140S's optional reduction ("You may reduce the cost required to cast Golbez by
@@ -6545,6 +6554,17 @@ public record CardData(
         "you\\s+control\\s*$"
     );
 
+    /**
+     * The two-recipient target of an {@link IfControlBoost}: "Sonon and the Card Name Yuffie you
+     * control gain Haste" (26-052H; also 6-115H Scott, 18-079R Fujin, 18-083R Raijin, 19-132S Snow).
+     * Groups: {@code self} — the printer, by name; {@code name} — the partner's Card Name;
+     * {@code type} — the card type the partner must be, absent for any Character.
+     */
+    private static final Pattern ICB_SELF_AND_CARD_NAME_TARGET = Pattern.compile(
+        "(?i)^(?<self>(?:(?!\\s+and\\s+).)+?)\\s+and\\s+the\\s+Card\\s+Name\\s+(?<name>.+?)" +
+        "(?:\\s+(?<type>Forwards?|Backups?|Monsters?|Characters?))?\\s+you\\s+control\\s*$"
+    );
+
     // Simple keyword matchers for effect substrings (not positional like the card-text trait patterns)
     private static final Pattern ICB_EFFECT_HASTE             = Pattern.compile("(?i)\\bHaste\\b");
     private static final Pattern ICB_EFFECT_BRAVE             = Pattern.compile("(?i)\\bBrave\\b");
@@ -7284,17 +7304,44 @@ public record CardData(
                     && !noChooseSummons && !noChooseAbilits && !isCannotBeBlocked
                     && icbCostFilter == null) continue;
 
-            FieldPowerGrant targetFilter = parseIcbTargetFilter(targetName);
-            IfControlBoost icb = new IfControlBoost(conditions, exceptName, targetName, targetFilter,
-                    powerBonus, traits, specialText, noChooseSummons, noChooseAbilits,
-                    isCannotBeBlocked, icbCostFilter);
-            result.add(chosenImmunityOppOnly ? icb.asOpponentScopedChosenImmunity() : icb);
-            // Each further quoted grant rides on a boost of its own under the same condition, since
-            // every reader of specialText takes it as one sentence: 10-087R Willis's "When Willis is
-            // put from the field into the Break Zone, …" and 21-051R Tiamat's damage shield.
-            while (quotedM.find())
-                result.add(new IfControlBoost(conditions, exceptName, targetName, targetFilter, 0,
-                        EnumSet.noneOf(Trait.class), quotedM.group(1).trim(), false, false, false, null));
+            // One boost per recipient: "Sonon and the Card Name Yuffie you control" is Sonon by name
+            // and every Yuffie by a Card Name filter, under the one condition.
+            List<String> targetNames = new ArrayList<>();
+            List<FieldPowerGrant> targetFilters = new ArrayList<>();
+            Matcher pairM = ICB_SELF_AND_CARD_NAME_TARGET.matcher(targetName);
+            if (pairM.matches()) {
+                String self = pairM.group("self").trim();
+                String partner = pairM.group("name").trim();
+                String type = pairM.group("type");
+                boolean anyType = type == null || type.toLowerCase(Locale.ROOT).startsWith("character");
+                String lower = type == null ? "" : type.toLowerCase(Locale.ROOT);
+                targetNames.add(self);
+                targetFilters.add(null);
+                targetNames.add(partner);
+                targetFilters.add(new FieldPowerGrant(null, null,
+                        anyType || lower.startsWith("forward"), anyType || lower.startsWith("backup"),
+                        anyType || lower.startsWith("monster"), "", 0, EnumSet.noneOf(Trait.class),
+                        false, -1, null, null, partner));
+            } else {
+                targetNames.add(targetName);
+                targetFilters.add(parseIcbTargetFilter(targetName));
+            }
+            List<String> furtherQuotes = new ArrayList<>();
+            while (quotedM.find()) furtherQuotes.add(quotedM.group(1).trim());
+            for (int t = 0; t < targetNames.size(); t++) {
+                String recipient = targetNames.get(t);
+                FieldPowerGrant targetFilter = targetFilters.get(t);
+                IfControlBoost icb = new IfControlBoost(conditions, exceptName, recipient, targetFilter,
+                        powerBonus, traits, specialText, noChooseSummons, noChooseAbilits,
+                        isCannotBeBlocked, icbCostFilter);
+                result.add(chosenImmunityOppOnly ? icb.asOpponentScopedChosenImmunity() : icb);
+                // Each further quoted grant rides on a boost of its own under the same condition, since
+                // every reader of specialText takes it as one sentence: 10-087R Willis's "When Willis is
+                // put from the field into the Break Zone, …" and 21-051R Tiamat's damage shield.
+                for (String quote : furtherQuotes)
+                    result.add(new IfControlBoost(conditions, exceptName, recipient, targetFilter, 0,
+                            EnumSet.noneOf(Trait.class), quote, false, false, false, null));
+            }
         }
 
         // Parse "The [Job X / Category Y / Element] Forwards [other than Z] you control [gain "This

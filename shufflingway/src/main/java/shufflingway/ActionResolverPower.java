@@ -1144,6 +1144,40 @@ final class ActionResolverPower {
                         opponentOnly, selfOnly, element, -1, null, null);
         };
     }
+    /** Parses {@link ActionResolverPatterns#UNTIL_EOT_ALL_FIELD_POWER_FOR_EVERY} — 26-117R Yuna, 3-130R Cagnazzo. */
+    static Consumer<GameContext> tryParseUntilEotAllFieldPowerForEvery(String text) {
+        Matcher m = UNTIL_EOT_ALL_FIELD_POWER_FOR_EVERY.matcher(text.trim());
+        if (!m.matches()) return null;
+        boolean characters = m.group("targets").toLowerCase().startsWith("character");
+        boolean selfOnly = m.group("control").toLowerCase().contains("you control");
+        boolean isLoss = m.group("verb").toLowerCase().startsWith("lose");
+        int amount = Integer.parseInt(m.group("amount"));
+        int per = Integer.parseInt(m.group("per"));
+        if (per <= 0) return null;
+        boolean breakZone = m.group("bz") != null;
+        String element = breakZone ? null : m.group("element");
+        String kind = breakZone ? "" : m.group("kind").toLowerCase();
+        boolean countAll = kind.startsWith("character");
+        String counted = breakZone ? "Break Zone cards"
+                : (element != null ? element + " " : "") + m.group("kind") + " you control";
+        return ctx -> {
+            int count = breakZone ? ctx.countSelfBreakZoneCards(null, null)
+                    : ctx.countSelfFieldCards(countAll || kind.startsWith("forward"),
+                            countAll || kind.startsWith("backup"), countAll, null, null, null, element);
+            int units = count / per;
+            if (units == 0) {
+                ctx.logEntry("Effect: " + count + " " + counted + ", fewer than " + per + " — no power change");
+                return;
+            }
+            int total = amount * units;
+            ctx.logEntry("Effect: Until EOT all " + (characters ? "Characters" : "Forwards")
+                    + (selfOnly ? " (yours) " : " (opponent) ") + (isLoss ? "-" : "+") + total
+                    + " power (" + count + " " + counted + ")");
+            ctx.applyMassFieldPowerBoost(isLoss ? -total : total, true, characters,
+                    !selfOnly, selfOnly, null, -1, null, null, null);
+        };
+    }
+
     /**
      * Parses "Until end of turn, all [the] [element] [Category X] [targets] [you control]
      * gain +N power [and Keywords]."
