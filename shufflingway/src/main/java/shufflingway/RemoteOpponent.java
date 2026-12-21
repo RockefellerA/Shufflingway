@@ -936,7 +936,7 @@ class RemoteOpponent implements OpponentController {
 			return;
 		}
 		mw.refreshP2HandCountLabel();
-		mw.logEntry("[P2] Opponent keeps their hand.");
+		mw.logEntry("[P2] Keeps their hand.");
 		mw.noteRemoteHandKept();
 	}
 
@@ -948,7 +948,7 @@ class RemoteOpponent implements OpponentController {
 		}
 		mw.refreshP2DeckLabel();
 		mw.refreshP2HandCountLabel();
-		mw.logEntry("[P2] Opponent takes a mulligan.");
+		mw.logEntry("[P2] Takes a mulligan.");
 	}
 
 	/**
@@ -1046,7 +1046,7 @@ class RemoteOpponent implements OpponentController {
 		// The local client already advanced into the opponent's Active Phase; run its mechanical
 		// half so their board activates here too, then wait for them to drive the rest.
 		mw.turnPhases().runP2ActivePhase();
-		mw.logEntry("[P2] Opponent's turn.");
+		mw.logEntry("[P2] Begins their turn.");
 	}
 
 	/**

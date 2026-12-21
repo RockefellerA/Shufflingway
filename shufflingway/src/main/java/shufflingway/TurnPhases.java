@@ -113,7 +113,7 @@ class TurnPhases {
 		for (int i = 0; i < mw.p2MonsterStates.size(); i++) {
 			if (mw.p2MonsterFrozen.get(i)) { mw.p2MonsterFrozen.set(i, false); mw.refreshP2MonsterSlot(i); thawed++; }
 		}
-		mw.logEntry(activePhaseMessage("Turn " + mw.gameState.getTurnNumber() + " — P2 Active Phase",
+		mw.logEntry(activePhaseMessage("Turn " + mw.gameState.getTurnNumber() + " — P2's Active Phase",
 				activated, thawed));
 	}
 

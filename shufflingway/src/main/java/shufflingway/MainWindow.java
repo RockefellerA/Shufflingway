@@ -3281,7 +3281,7 @@ public class MainWindow {
 				refreshP2DeckLabel();
 				refreshP2HandCountLabel();
 				refreshP2LimitButton();
-				logEntry("P2 deck: " + p2DeckName);
+				logEntry("P2's deck: " + p2DeckName);
 			}
 		}.execute();
 	}
@@ -5457,7 +5457,7 @@ public class MainWindow {
 		if (gameState.isP1GameOver()) { if (onDone != null) onDone.run(); return; }
 		if (p1Turn.nextDamageZero) {
 			p1Turn.nextDamageZero = false;
-			logEntry("P1 damage negated (shield active).");
+			logEntry("P1's damage negated (shield active).");
 			if (p1ShieldIcon != null) p1ShieldIcon.triggerShatter();
 			consumeNextDamageZeroRedirect(true);
 			if (onDone != null) onDone.run();
@@ -5468,12 +5468,12 @@ public class MainWindow {
 			int zone = shieldCard[0], i = shieldCard[1];
 			if (p1ShieldIcon != null) p1ShieldIcon.triggerShatter();
 			if (zone == 0) {
-				logEntry(p1BackupCards[i].name() + " dulled — P1 damage negated.");
+				logEntry(p1BackupCards[i].name() + " dulled — P1's damage negated.");
 				p1BackupStates[i] = CardState.DULL;
 				animateDullBackup(i, true);
 				refreshP1BackupSlot(i);
 			} else {
-				logEntry(p1ForwardCards.get(i).name() + " dulled — P1 damage negated.");
+				logEntry(p1ForwardCards.get(i).name() + " dulled — P1's damage negated.");
 				p1ForwardStates.set(i, CardState.DULL);
 				animateDullForward(i, null);
 				autoAbilityTriggers.triggerAutoAbilitiesForBecomesDull(p1ForwardCards.get(i), true);
@@ -5564,7 +5564,7 @@ public class MainWindow {
 		if (gameState.isP1GameOver()) { if (onDone != null) onDone.run(); return; }
 		if (p2Turn.nextDamageZero) {
 			p2Turn.nextDamageZero = false;
-			logEntry("[P2] damage negated (shield active).");
+			logEntry("P2's damage negated (shield active).");
 			if (p2ShieldIcon != null) p2ShieldIcon.triggerShatter();
 			consumeNextDamageZeroRedirect(false);
 			if (onDone != null) onDone.run();
@@ -5575,11 +5575,11 @@ public class MainWindow {
 			int zone = p2ShieldCard[0], i = p2ShieldCard[1];
 			if (p2ShieldIcon != null) p2ShieldIcon.triggerShatter();
 			if (zone == 0) {
-				logEntry("[P2] " + p2BackupCards[i].name() + " dulled — P2 damage negated.");
+				logEntry("[P2] " + p2BackupCards[i].name() + " dulled — P2's damage negated.");
 				p2BackupStates[i] = CardState.DULL;
 				refreshP2BackupSlot(i);
 			} else {
-				logEntry("[P2] " + p2ForwardCards.get(i).name() + " dulled — P2 damage negated.");
+				logEntry("[P2] " + p2ForwardCards.get(i).name() + " dulled — P2's damage negated.");
 				CardState p2ShieldFwdBefore = p2ForwardStates.get(i);
 				p2ForwardStates.set(i, CardState.DULL);
 				animateDullP2Forward(i, null);

@@ -279,7 +279,7 @@ final class ActionResolverChoose {
                 if (effect == null) {
                     ctx.logEntry("Select actions — unrecognized: " + actionText);
                 } else {
-                    ctx.logEntry((ctx.isP1() != menu.oppSelects() ? "Selected: " : "AI selected ")
+                    ctx.logEntry((ctx.isP1() != menu.oppSelects() ? "Selected: " : "[AI] Selected: ")
                             + actionText);
                     effect.accept(ctx);
                 }

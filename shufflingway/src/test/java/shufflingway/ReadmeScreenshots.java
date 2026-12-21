@@ -154,7 +154,7 @@ public final class ReadmeScreenshots {
 			"Played \"Charlotte\"",
 			"Cast LB \"Leo\"",
 			"End Phase",
-			"Turn 2 — P2 Active Phase",
+			"Turn 2 — P2's Active Phase",
 			"[P2] Draw Phase — Drew 2 card(s)",
 			"[P2] Main Phase 1",
 			"[P2] Cast LB \"Maat\"",

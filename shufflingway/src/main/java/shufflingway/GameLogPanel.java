@@ -6,8 +6,11 @@ import java.awt.Font;
 import java.awt.Insets;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Map;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
@@ -119,10 +122,82 @@ final class GameLogPanel extends JPanel {
 		chatSendBtn.setEnabled(enabled);
 	}
 
-	/** Appends a timestamped entry to the game log. */
+	/**
+	 * Appends a timestamped entry to the game log. In a networked match the engine's seat tags are
+	 * replaced by the players' names first (see {@link #seatTagsNamed}), so a line about the
+	 * opponent names them as their chat does.
+	 */
 	void logEntry(String text) {
+		MatchSetup m = match.get();
+		if (m != null) {
+			String myName = AppSettings.getUsername();
+			text = seatTagsNamed(text, chatTag(true, myName, m.remoteUsername()),
+					chatTag(false, myName, m.remoteUsername()));
+		}
 		appendLogLine(log.getStyledDocument().getStyle(StyleContext.DEFAULT_STYLE), "", text);
 	}
+
+	/**
+	 * {@code text} with the engine's names for the two seats replaced by the players'. The engine
+	 * writes every line from the local seat, so in a networked match the other seat is the person
+	 * playing it, who is no AI. Its tags "[P2]", "[AI]" and "[P2 AI]" become {@code theirTag}, and
+	 * "[P1]" {@code myTag}. A bare "P2" or "P1" in the line's own words becomes the name inside
+	 * the tag: "[AI] Selected: …" reaches the log as "[Bob] Selected: …", "[Stack] P2 passes" as
+	 * "[Stack] Bob passes", and "Cloud → P2's hand" as "Cloud → Bob's hand".
+	 *
+	 * <p>A local player with no username is the generic "You" (see {@link #chatTag}), which the
+	 * line's grammar has to follow: "P1 passes" is "You pass", "P1's deck" is "Your deck", and
+	 * either is lower case past the start of the line or its tag ("Cloud → your hand").
+	 *
+	 * <p>One pass, so a player who calls themselves "P1" is not renamed a second time.
+	 */
+	static String seatTagsNamed(String text, String myTag, String theirTag) {
+		String myName = untagged(myTag), theirName = untagged(theirTag);
+		return SEAT_NAME.matcher(text).replaceAll(r -> Matcher.quoteReplacement(
+				r.group("theirTag") != null ? theirTag
+				: r.group("myTag") != null ? myTag
+				: r.group("theirs") != null ? theirName + (r.group("theirPoss") != null ? "'s" : "")
+				: localSeatWords(myName, r.group("minePoss") != null, r.group("mineVerb"),
+						startsSentence(text.substring(0, r.start())))));
+	}
+
+	/**
+	 * The local seat as the line's words: {@code name}, its possessive when {@code poss}, and the
+	 * {@code verb} that followed it, if one of {@link #YOU_VERBS} did. A username takes them as
+	 * printed ("Alice passes"); the generic "You" takes the verb's plain form and loses its capital
+	 * mid-line.
+	 */
+	private static String localSeatWords(String name, boolean poss, String verb, boolean sentenceStart) {
+		if (!name.equals("You"))
+			return name + (poss ? "'s" : "") + (verb != null ? " " + verb : "");
+		String word = poss ? "Your" : "You";
+		if (!sentenceStart) word = poss ? "your" : "you";
+		return verb == null ? word : word + " " + YOU_VERBS.get(verb);
+	}
+
+	/** Whether a word after {@code before} opens the line: nothing but a tag ahead of it. */
+	private static boolean startsSentence(String before) {
+		return before.isEmpty() || before.endsWith("] ");
+	}
+
+	/** The verbs the log prints after a bare "P1", each with the form "You" takes. */
+	private static final Map<String, String> YOU_VERBS = Map.of(
+			"passes", "pass", "takes", "take", "has", "have",
+			"controls", "control", "plays", "play", "returns", "return");
+
+	/** {@code "[Bob]"} as {@code "Bob"}. */
+	private static String untagged(String tag) {
+		return tag.startsWith("[") && tag.endsWith("]") ? tag.substring(1, tag.length() - 1) : tag;
+	}
+
+	/**
+	 * The engine's names for the two seats, tagged, bare or possessive, a bare one with the verb
+	 * after it when that is one of {@link #YOU_VERBS}; see {@link #seatTagsNamed}.
+	 */
+	private static final Pattern SEAT_NAME = Pattern.compile(
+			"(?<theirTag>\\[(?:P2(?: AI)?|AI)\\])|(?<myTag>\\[P1\\])"
+			+ "|\\b(?<theirs>P2)\\b(?<theirPoss>'s\\b)?"
+			+ "|\\b(?<mine>P1)\\b(?:(?<minePoss>'s)\\b| (?<mineVerb>" + String.join("|", YOU_VERBS.keySet()) + ")\\b)?");
 
 	/**
 	 * Appends a chat line to the game log in its side's colour, with the speaker's tag in bold, so a

@@ -767,10 +767,10 @@ final class GameContextImpl implements GameContext {
 			@Override public void doublePlayerAbilityOutgoingDamage() {
 				if (isP1) {
 					mw.p1Turn.abilityOutgoingDmgMult *= 2;
-					logEntry("P1 abilities — outgoing damage ×" + mw.p1Turn.abilityOutgoingDmgMult + " until end of turn");
+					logEntry("P1's abilities — outgoing damage ×" + mw.p1Turn.abilityOutgoingDmgMult + " until end of turn");
 				} else {
 					mw.p2Turn.abilityOutgoingDmgMult *= 2;
-					logEntry("P2 abilities — outgoing damage ×" + mw.p2Turn.abilityOutgoingDmgMult + " until end of turn");
+					logEntry("P2's abilities — outgoing damage ×" + mw.p2Turn.abilityOutgoingDmgMult + " until end of turn");
 				}
 			}
 			@Override public boolean wasExtraCostPaid()          { return mw.currentSummonPaidExtraCost; }
@@ -5745,17 +5745,18 @@ final class GameContextImpl implements GameContext {
 			/** One seat's half of {@link #eachPlayerMaySearchForwardMinPowerToHand}. */
 			private void maySearchForwardMinPowerToHand(boolean seatIsP1, int minPower) {
 				String who = seatIsP1 ? "P1" : "[P2]";
+				String whose = seatIsP1 ? "P1's" : "P2's";
 				Deque<CardData> deck = seatIsP1 ? mw.gameState.getP1MainDeck() : mw.gameState.getP2MainDeck();
 				List<CardData> matches = new ArrayList<>();
 				for (CardData c : deck) if (c.isForward() && c.power() >= minPower) matches.add(c);
 				// Each half is blocked on its own: "your opponent cannot search" binds one player, and
 				// the other still gets the search this card offers them.
 				if (mw.turn(seatIsP1).cannotSearchThisTurn) {
-					logEntry(who + " search blocked — cannot search this turn");
+					logEntry(whose + " search blocked — cannot search this turn");
 					return;
 				}
 				if (matches.isEmpty()) {
-					logEntry(who + " search: no Forward of " + minPower + "+ power in deck");
+					logEntry(whose + " search: no Forward of " + minPower + "+ power in deck");
 					mw.shuffleDeck(seatIsP1);
 					return;
 				}
@@ -6082,7 +6083,7 @@ final class GameContextImpl implements GameContext {
 					if (i < 0 || i >= bz.size()) continue;
 					CardData card = bz.remove(i);
 					hand.add(card);
-					logEntry(card.name() + " → " + (oppIsP1 ? "P1" : "P2") + " hand from Break Zone");
+					logEntry(card.name() + " → " + (oppIsP1 ? "P1's" : "P2's") + " hand from Break Zone");
 					mw.noteAddedToHand(card, oppIsP1, true);
 				}
 				if (oppIsP1) { mw.refreshP1BreakLabel(); mw.refreshP1HandLabel(); }
@@ -6434,7 +6435,7 @@ final class GameContextImpl implements GameContext {
 				for (ForwardTarget t : p1Sorted) {
 					CardData card = p1Bz.remove(t.idx());
 					mw.gameState.getP1Hand().add(card);
-					logEntry(card.name() + " → P1 hand from Break Zone");
+					logEntry(card.name() + " → P1's hand from Break Zone");
 					mw.noteAddedToHand(card, true, true);
 				}
 				List<ForwardTarget> p2Sorted = new ArrayList<>(p2Picks);
@@ -6442,7 +6443,7 @@ final class GameContextImpl implements GameContext {
 				for (ForwardTarget t : p2Sorted) {
 					CardData card = p2Bz.remove(t.idx());
 					mw.gameState.getP2Hand().add(card);
-					logEntry("[P2] " + card.name() + " → P2 hand from Break Zone");
+					logEntry("[P2] " + card.name() + " → P2's hand from Break Zone");
 					mw.noteAddedToHand(card, false, true);
 				}
 
@@ -6469,7 +6470,7 @@ final class GameContextImpl implements GameContext {
 					eligible.add(new ForwardTarget(seatIsP1, i, cz));
 				}
 				if (eligible.isEmpty()) {
-					logEntry((seatIsP1 ? "P1" : "[P2]") + " Break Zone holds no " + what + " — skipping salvage");
+					logEntry((seatIsP1 ? "P1's" : "P2's") + " Break Zone holds no " + what + " — skipping salvage");
 					return List.of();
 				}
 				return mw.selectOwnBreakZoneTargets(seatIsP1, eligible, bz, count, title,
@@ -6500,7 +6501,7 @@ final class GameContextImpl implements GameContext {
 					eligible.add(new ForwardTarget(isP1, i, cz));
 				}
 				if (eligible.isEmpty()) {
-					logEntry((isP1 ? "P1" : "P2") + " Break Zone has no eligible character(s) — salvage skipped");
+					logEntry((isP1 ? "P1's" : "P2's") + " Break Zone has no eligible character(s) — salvage skipped");
 					return;
 				}
 				List<ForwardTarget> picks = mw.selectOwnBreakZoneTargets(isP1, eligible, bz, count,
@@ -6513,7 +6514,7 @@ final class GameContextImpl implements GameContext {
 				for (ForwardTarget t : sorted) {
 					CardData card = bz.remove(t.idx());
 					hand.add(card);
-					logEntry(card.name() + " → " + (isP1 ? "P1" : "P2") + " hand from Break Zone");
+					logEntry(card.name() + " → " + (isP1 ? "P1's" : "P2's") + " hand from Break Zone");
 					mw.noteAddedToHand(card, isP1, true);
 				}
 				if (isP1) { mw.refreshP1BreakLabel(); mw.refreshP1HandLabel(); }
@@ -6533,7 +6534,7 @@ final class GameContextImpl implements GameContext {
 					eligible.add(new ForwardTarget(isP1, i, cz));
 				}
 				if (eligible.isEmpty()) {
-					logEntry((isP1 ? "P1" : "P2") + " Break Zone has no card with Warp — skipped");
+					logEntry((isP1 ? "P1's" : "P2's") + " Break Zone has no card with Warp — skipped");
 					return;
 				}
 				List<ForwardTarget> picks = mw.selectOwnBreakZoneTargets(isP1, eligible, bz, 1,
@@ -6545,7 +6546,7 @@ final class GameContextImpl implements GameContext {
 				CardData card = bz.remove(pick.idx());
 				List<CardData> hand = isP1 ? mw.gameState.getP1Hand() : mw.gameState.getP2Hand();
 				hand.add(card);
-				logEntry(card.name() + " → " + (isP1 ? "P1" : "P2") + " hand from Break Zone");
+				logEntry(card.name() + " → " + (isP1 ? "P1's" : "P2's") + " hand from Break Zone");
 				mw.noteAddedToHand(card, isP1, true);
 				if (isP1) { mw.refreshP1BreakLabel(); mw.refreshP1HandLabel(); }
 				else       { mw.refreshP2BreakLabel(); mw.refreshP2HandCountLabel(); }
@@ -9674,7 +9675,7 @@ final class GameContextImpl implements GameContext {
 				for (CardData card : mw.gameState.getP1PermanentRfp()) {
 					if (card.name().equalsIgnoreCase(cardName)) {
 						mw.gameState.removeFromPermanentRfp(card);
-						logEntry(card.name() + " returns from RFP → P1 field");
+						logEntry(card.name() + " returns from RFP → P1's field");
 						mw.placeFromRfgWithAnim(card, true, () -> mw.placeCardInForwardZone(card));
 						return;
 					}
@@ -9682,7 +9683,7 @@ final class GameContextImpl implements GameContext {
 				for (CardData card : mw.gameState.getP2PermanentRfp()) {
 					if (card.name().equalsIgnoreCase(cardName)) {
 						mw.gameState.removeFromPermanentRfp(card);
-						logEntry(card.name() + " returns from RFP → P2 field");
+						logEntry(card.name() + " returns from RFP → P2's field");
 						mw.placeFromRfgWithAnim(card, false, () -> mw.placeP2CardInForwardZone(card));
 						return;
 					}
@@ -9883,7 +9884,7 @@ final class GameContextImpl implements GameContext {
 					if (bz.get(i).name().equalsIgnoreCase(cardName)) {
 						CardData c = bz.remove(i);
 						mw.gameState.getP1Hand().add(c);
-						logEntry(cardName + " Break Zone → P1 Hand");
+						logEntry(cardName + " Break Zone → P1's hand");
 						mw.refreshP1BreakLabel();
 						mw.refreshP1HandLabel();
 						mw.notifyCardsAddedToHandFromBreakZone(true);
@@ -11879,7 +11880,7 @@ final class GameContextImpl implements GameContext {
 				List<CardData> candidates = new ArrayList<>();
 				for (CardData c : bz) if (c.isSummon()) candidates.add(c);
 				if (candidates.isEmpty()) {
-					logEntry((isP1 ? "P1" : "P2") + " Break Zone has no Summon — effect fizzles");
+					logEntry((isP1 ? "P1's" : "P2's") + " Break Zone has no Summon — effect fizzles");
 					return;
 				}
 				CardData picked = pickCard(candidates, "a Summon from their Break Zone",
@@ -11889,7 +11890,7 @@ final class GameContextImpl implements GameContext {
 				List<CardData> hand = isP1 ? mw.gameState.getP1Hand() : mw.gameState.getP2Hand();
 				hand.add(picked);
 				mw.noteShownInHand(isP1, List.of(picked));
-				logEntry(picked.name() + " → " + (isP1 ? "P1" : "P2") + " hand from Break Zone");
+				logEntry(picked.name() + " → " + (isP1 ? "P1's" : "P2's") + " hand from Break Zone");
 				if (isP1) { mw.refreshP1BreakLabel(); mw.refreshP1HandLabel(); }
 				else       { mw.refreshP2BreakLabel(); mw.refreshP2HandCountLabel(); }
 			}
@@ -11912,7 +11913,7 @@ final class GameContextImpl implements GameContext {
 				if (picked == null) return;
 				if (!mw.gameState.removeFromPermanentRfp(picked)) return;
 				(isP1 ? mw.gameState.getP1Hand() : mw.gameState.getP2Hand()).add(picked);
-				logEntry(picked.name() + " → " + (isP1 ? "P1" : "P2") + " hand from Removed From Game");
+				logEntry(picked.name() + " → " + (isP1 ? "P1's" : "P2's") + " hand from Removed From Game");
 				if (isP1) { mw.refreshP1HandLabel();      mw.refreshP1WarpZoneUI(); }
 				else      { mw.refreshP2HandCountLabel(); mw.refreshP2WarpZoneUI(); }
 			}
@@ -11922,7 +11923,7 @@ final class GameContextImpl implements GameContext {
 				List<CardData> allSummons = new ArrayList<>();
 				for (CardData c : bz) if (c.isSummon()) allSummons.add(c);
 				if (allSummons.isEmpty()) {
-					logEntry((isP1 ? "P1" : "P2") + " Break Zone has no Summons — effect fizzles");
+					logEntry((isP1 ? "P1's" : "P2's") + " Break Zone has no Summons — effect fizzles");
 					return;
 				}
 				// Build the pool of up to `total` Summons to choose from
@@ -13872,7 +13873,7 @@ final class GameContextImpl implements GameContext {
 				// where it can.
 				boolean victimIsP1 = !isP1;
 				List<CardData> hand = mw.playerHand(victimIsP1);
-				if (hand.isEmpty()) { logEntry((victimIsP1 ? "P1" : "[P2]") + " hand is empty — no card to discard"); return; }
+				if (hand.isEmpty()) { logEntry((victimIsP1 ? "P1's" : "P2's") + " hand is empty — no card to discard"); return; }
 				List<CardData> gone;
 				if (discardsBecomeRandom(victimIsP1)) {
 					gone = randomDiscardInstead(victimIsP1, 1);
@@ -13984,7 +13985,7 @@ final class GameContextImpl implements GameContext {
 					mw.p2Turn.partyAnyElementThisTurn = true;
 					mw.endOfTurnEffects.add(x -> mw.p2Turn.partyAnyElementThisTurn = false);
 				}
-				logEntry((isP1 ? "P1" : "[P2]") + " Forwards can form a party with Forwards of any Element this turn");
+				logEntry((isP1 ? "P1's" : "P2's") + " Forwards can form a party with Forwards of any Element this turn");
 			}
 
 	/** Returns a display label like " Card(s)", " Forward(s)", " Character(s)", etc. for BZ-selection dialog titles. */
