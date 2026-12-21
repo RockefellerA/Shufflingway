@@ -97,6 +97,13 @@ class PlayerTurnState {
 	final Set<CardData> putToBzFromFieldThisTurn = Collections.newSetFromMap(new IdentityHashMap<>());
 
 	/**
+	 * Each card in {@link #putToBzFromFieldThisTurn} as it was when it arrived, for the readers that
+	 * choose among the Break Zone's cards rather than count what happened:
+	 * {@code MainWindow.inBreakZoneSincePutFromFieldThisTurn}. Cleared with it.
+	 */
+	final Map<CardData, CardRef> putToBzFromFieldArrivals = new IdentityHashMap<>();
+
+	/**
 	 * Whether a Character matching {@code test} has been put from the field into this player's Break
 	 * Zone this turn: broken or merely put there, Forward, Backup or Monster alike. "If a Lightning
 	 * Character or Category XV Character you controlled has been put from the field into the Break
@@ -265,6 +272,18 @@ class PlayerTurnState {
 	 * is a new turn too.
 	 */
 	final Map<CardData, Set<String>> menuActionsSelectedThisTurn = new IdentityHashMap<>();
+
+	/**
+	 * Drops what {@code card}'s previous stays on the field spent this turn, as it is seated again:
+	 * a card that left and came back is a new card (rule 7.4), with its once-per-turn allowances
+	 * whole. The rest of this class counts the player's turn, not one card's, and is left alone.
+	 */
+	void forgetPreviousStay(CardData card) {
+		castRemovedUsedThisTurn.remove(card);
+		firstOppEffectDamageZeroedThisTurn.remove(card);
+		firstOppForwardAutoCancelledThisTurn.remove(card);
+		menuActionsSelectedThisTurn.remove(card);
+	}
 
 	/**
 	 * Clears this player's cast tracking at a turn boundary.

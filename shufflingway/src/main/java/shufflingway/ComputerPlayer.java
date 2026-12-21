@@ -932,7 +932,7 @@ class ComputerPlayer implements OpponentController {
 			if (held != null && pool.size() > 1) pool.removeIf(c -> c == held.card());
 			CardData worst = pool.get(pickWorstHandCard(pool));
 			int idx = 0;
-			while (hand.get(idx) != worst) idx++;   // by identity: two copies of a printing are equal
+			while (hand.get(idx) != worst) idx++;   // by identity: two copies of a printing are two cards
 			CardData d = mw.gameState.discardP2FromHand(idx);
 			if (d != null) mw.logEntry("[P2] End Phase — discards " + d.name());
 		}
@@ -2566,7 +2566,7 @@ class ComputerPlayer implements OpponentController {
 		return kept;
 	}
 
-	/** Whether {@code c} is one of {@code kept}, by identity: two copies of a printing are equal. */
+	/** Whether {@code c} is one of {@code kept}, by identity: two copies of a printing are two cards. */
 	private static boolean isKept(List<CardData> kept, CardData c) {
 		for (CardData k : kept) if (k == c) return true;
 		return false;

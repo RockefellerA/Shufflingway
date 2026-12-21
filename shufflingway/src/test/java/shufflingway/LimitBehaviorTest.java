@@ -112,7 +112,7 @@ class LimitBehaviorTest {
 	 * ({@link MainWindow#resolveTopOfStack}): with the targets and any select option chosen as it
 	 * went on the Stack, under its source. An entry the resolver reads must parse. Two kinds are
 	 * resolved otherwise: one of the "when you do so" shapes by its own executor, and a "When you do
-	 * so" payoff by what was built as its price was paid ({@link MainWindow#delayedAbilityPayoffs}).
+	 * so" payoff by what was built as its price was paid ({@link MainWindow#whenYouDoSoPayoffs}).
 	 */
 	private static void resolveTop(MainWindow mw) {
 		StackEntry e = mw.gameState.peekStack();

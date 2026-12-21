@@ -4967,7 +4967,7 @@ public class CardBehaviorTest {
 
         mw.resolveTopOfStack();
         assertTrue(mw.gameState.getP1BreakZone().contains(theirs), "9000 to the 7000 Forward");
-        assertTrue(mw.delayedAbilityPayoffs.isEmpty(), "and what resolved it goes with the entry");
+        assertTrue(mw.whenYouDoSoPayoffs.isEmpty(), "and what resolved it goes with the entry");
     }
 
     @Test
@@ -9823,9 +9823,9 @@ public class CardBehaviorTest {
         crystalGate.accept(ctx);
         ArgumentCaptor<Runnable> notPaid = ArgumentCaptor.forClass(Runnable.class);
         verify(ctx).mayPayCostOrElse(eq(0), isNull(), eq(1), notPaid.capture());
-        verify(ctx, never()).breakSourceCard(any());   // nothing happens until the cost goes unpaid
+        verify(ctx, never()).putSourceIntoBreakZone(any());   // nothing happens until the cost goes unpaid
         notPaid.getValue().run();
-        verify(ctx).breakSourceCard(umaro);
+        verify(ctx).putSourceIntoBreakZone(umaro);
 
         // 《Ice》 is one CP of an element; the consequence is the discard.
         GameContext ctx2 = mock(GameContext.class);
@@ -13934,7 +13934,7 @@ public class CardBehaviorTest {
 		CardData bounced = p2ForwardOnField(mw, "Twin");
 		mw.returnP2ForwardToDeck(0, false);
 		CardData twin = makeForward("Twin", "Fire", 2, 5000);
-		assertEquals(bounced, twin);
+		assertNotEquals(bounced, twin, "two copies of one printing are two cards");
 		mw.gameState.getP2MainDeck().addFirst(twin);
 		assertNull(mw.gameState.knownDeckTop(false));
 	}
@@ -15036,7 +15036,7 @@ public class CardBehaviorTest {
 		fn.accept(ctx);
 
 		InOrder order = inOrder(ctx);
-		order.verify(ctx).breakSourceCard(tonberry);
+		order.verify(ctx).putSourceIntoBreakZone(tonberry);
 		order.verify(ctx).breakTarget(searcher);
 	}
 
@@ -18947,7 +18947,7 @@ public class CardBehaviorTest {
 		MainWindow mw = new MainWindow();
 		CardData first  = makeBomb();
 		CardData second = makeBomb();
-		assertEquals(first, second, "two copies of one printing are equal records — the trap");
+		assertNotEquals(first, second, "two copies of one printing are two cards");
 		for (CardData bomb : List.of(first, second)) {
 			mw.gameState.getIdentity().put(bomb, true);
 			mw.placeCardInMonsterZone(bomb);
@@ -18972,7 +18972,7 @@ public class CardBehaviorTest {
 	private static CardData[] twinsOnBothSides(MainWindow mw) {
 		CardData mine   = makeForward("Twin", "Fire", 3, 7000);
 		CardData theirs = makeForward("Twin", "Fire", 3, 7000);
-		assertEquals(mine, theirs, "equal records — the trap");
+		assertNotEquals(mine, theirs, "two copies of one printing are two cards");
 		placeP1Forward(mw, mine);
 		placeP2Forward(mw, theirs);
 		return new CardData[] { mine, theirs };
@@ -24025,7 +24025,7 @@ public class CardBehaviorTest {
 		CardData bobby = makeAutoAbilityForward("Bobby Corwen", "Wind", 5000, BOBBY_CORWEN_11_059C);
 		CardData ally  = makeForward("Ally", "Fire", 3, 3000);
 		CardData standingBack = makeAutoAbilityForward("Bobby Corwen", "Wind", 5000, BOBBY_CORWEN_11_059C);
-		assertEquals(bobby, standingBack, "one printing on each side");
+		assertNotEquals(bobby, standingBack, "two copies of one printing are two cards");
 		placeP2Forward(mw, bobby);
 		placeP2Forward(mw, ally);
 		CardData blocker = makeForward("Blocker", "Earth", 5, 9000);
@@ -31971,7 +31971,7 @@ public class CardBehaviorTest {
 		MainWindow mw = new MainWindow();
 		CardData yotsuyu = makeTraitCard("Yotsuyu", "Fire", "Backup", YOTSUYU_ABILITY);
 		CardData twin    = makeTraitCard("Yotsuyu", "Fire", "Backup", YOTSUYU_ABILITY);
-		assertEquals(yotsuyu, twin, "CardData is a record — the two copies are equal");
+		assertNotEquals(yotsuyu, twin, "two copies of one printing are two cards");
 		placeP2Backup(mw, 0, yotsuyu);
 		placeP2Backup(mw, 1, twin);
 
@@ -39513,19 +39513,31 @@ public class CardBehaviorTest {
 	@Test
 	void hopeRemovesItselfAndComesBackAtTheNextMainPhase1() {
 		GameContext ctx = mock(GameContext.class);
+		CardData hope = makeForward("Hope", "Water", 3, 7000);
+		when(ctx.locateOnField(hope)).thenReturn(new ForwardTarget(true, 0, ForwardTarget.CardZone.FORWARD));
 		ArgumentCaptor<Consumer<GameContext>> queued = captorForConsumer();
 
-		Consumer<GameContext> fn = ActionResolver.parse(HOPE_EFFECT, makeForward("Hope", "Water", 3, 7000));
+		Consumer<GameContext> fn = ActionResolver.parse(HOPE_EFFECT, hope);
 		assertNotNull(fn, "Hope should parse");
 		fn.accept(ctx);
 
-		verify(ctx).removeNamedCardFromGame("Hope");
+		verify(ctx).removeSourceCardFromGame(hope);
 		verify(ctx).addPendingMainPhase1Effect(queued.capture());
 
-		// The queued half is the part that used to be dropped entirely.
+		// The queued half is the part that used to be dropped entirely; it brings back this Hope.
 		GameContext later = mock(GameContext.class);
 		queued.getValue().accept(later);
-		verify(later).playNamedFromHoldingZoneOntoField("Hope");
+		verify(later).playSourceFromRfpOntoField(hope);
+	}
+
+	@Test
+	void hopeThatHasAlreadyLeftTheFieldQueuesNoReturn() {
+		// Nothing was removed, so nothing comes back: not another Hope, nor this one from elsewhere.
+		GameContext ctx = mock(GameContext.class);
+		ActionResolver.parse(HOPE_EFFECT, makeForward("Hope", "Water", 3, 7000)).accept(ctx);
+
+		verify(ctx, never()).removeSourceCardFromGame(any());
+		verify(ctx, never()).addPendingMainPhase1Effect(any());
 	}
 
 	@SuppressWarnings("unchecked")
@@ -39572,7 +39584,8 @@ public class CardBehaviorTest {
 		fn.accept(ctx);
 
 		verify(ctx).boostTarget(eq(borrower), eq(3000), any());
-		verify(ctx).markTargetPutSourceToBzOnLeaveThisTurn(borrower, chocobo);
+		verify(ctx).markTargetLeavesFieldTriggerThisTurn(borrower, chocobo,
+				AutoAbility.delayed("that Forward", "leaves the field", "put Chocobo into the Break Zone."));
 	}
 
 	/** Chocobo cannot lend to itself — the exclusion has to reach the selection call. */
@@ -39607,7 +39620,7 @@ public class CardBehaviorTest {
 				+ "When that Forward leaves the field this turn, put Bahamut into the Break Zone.",
 				chocobo).accept(ctx);
 
-		verify(ctx, never()).markTargetPutSourceToBzOnLeaveThisTurn(any(), any());
+		verify(ctx, never()).markTargetLeavesFieldTriggerThisTurn(any(), any(), any());
 	}
 
 	/** Lends on P2, whose Stack entries wait for {@code resolveStack}, and returns the borrower. */
@@ -39652,6 +39665,45 @@ public class CardBehaviorTest {
 		mw.buildGameContext(true).removeTargetFromGame(new ForwardTarget(false, 0, ForwardTarget.CardZone.FORWARD));
 		resolveStack(mw);
 		assertFalse(mw.gameState.getP2BreakZone().contains(chocobo), "it left the field another way first");
+	}
+
+	/** Returns {@code card} to its owner's hand and plays the same card back onto its owner's field. */
+	private static void leaveAndReplay(MainWindow mw, CardData card, boolean ownerIsP1) {
+		assertTrue(mw.buildGameContext(true).returnCardToOwnersHandIfOnField(card));
+		assertTrue((ownerIsP1 ? mw.gameState.getP1Hand() : mw.gameState.getP2Hand()).remove(card),
+				"returned to its owner's hand");
+		if (ownerIsP1) placeP1Forward(mw, card); else placeP2Forward(mw, card);
+	}
+
+	@Test
+	void aReplayedChocoboDoesNotPayTheDebtWaitingOnTheStack() {
+		// Rule 11.8.17.3: the debt refers to the Chocobo that lent. Replayed, he is a new card.
+		MainWindow mw = new MainWindow();
+		CardData chocobo = makeForward("Chocobo", "Wind", 2, 5000);
+		chocoboLendsOnP2(mw, chocobo);
+
+		mw.buildGameContext(true).removeTargetFromGame(new ForwardTarget(false, 1, ForwardTarget.CardZone.FORWARD));
+		assertEquals(1, mw.gameState.getStack().size(), "the debt waits on the Stack");
+		leaveAndReplay(mw, chocobo, false);
+		resolveStack(mw);
+
+		assertEquals(List.of(chocobo), mw.p2ForwardCards, "the Chocobo there now owes nothing");
+		assertFalse(mw.gameState.getP2BreakZone().contains(chocobo));
+	}
+
+	@Test
+	void aChocoboReplayedBeforeTheBorrowerLeavesOwesNothing() {
+		MainWindow mw = new MainWindow();
+		CardData chocobo = makeForward("Chocobo", "Wind", 2, 5000);
+		CardData ally = chocoboLendsOnP2(mw, chocobo);
+
+		leaveAndReplay(mw, chocobo, false);
+		assertSame(ally, mw.p2ForwardCards.get(0));
+		mw.buildGameContext(true).removeTargetFromGame(new ForwardTarget(false, 0, ForwardTarget.CardZone.FORWARD));
+		resolveStack(mw);
+
+		assertEquals(List.of(chocobo), mw.p2ForwardCards, "the lender left the field before the debt came due");
+		assertFalse(mw.gameState.getP2BreakZone().contains(chocobo));
 	}
 
 	// --- Terra 1-047R ---------------------------------------------------------------------
@@ -49343,7 +49395,7 @@ public class CardBehaviorTest {
 		CardData spare  = makeForward("Twin", "Fire", 3, 7000);
 		placeP1Forward(mw, mine);
 		placeP2Forward(mw, theirs);
-		assertEquals(mine, theirs, "the premise: equal as records, distinct as instances");
+		assertNotEquals(mine, theirs, "two copies of one printing are two cards");
 
 		assertEquals(0, mw.currentFieldTargetOf(theirs, false, -1).idx());
 		assertNull(mw.currentFieldTargetOf(mine, false, -1),
@@ -53397,14 +53449,14 @@ public class CardBehaviorTest {
 	}
 
 	@Test
-	void lenneBreaksHerselfForCastingASummonOfCostFiveOrMore() {
+	void lennePutsHerselfIntoTheBreakZoneForCastingASummonOfCostFiveOrMore() {
 		GameContext ctx = mock(GameContext.class);
 		CardData lenne = makeForward("Lenne", "Water", 3, 7000);
 		when(ctx.searchAndCastSummonFreeFromDeck(anyInt(), any())).thenReturn(5);
 
 		ActionResolver.parse(firstAutoEffect(LENNE_2_142R), lenne).accept(ctx);
 
-		verify(ctx).breakSourceCard(lenne);
+		verify(ctx).putSourceIntoBreakZone(lenne);
 	}
 
 	@Test
@@ -53415,7 +53467,7 @@ public class CardBehaviorTest {
 
 		ActionResolver.parse(firstAutoEffect(LENNE_2_142R), lenne).accept(ctx);
 
-		verify(ctx, never()).breakSourceCard(any());
+		verify(ctx, never()).putSourceIntoBreakZone(any());
 	}
 
 	@Test
@@ -53428,7 +53480,7 @@ public class CardBehaviorTest {
 
 		ActionResolver.parse(firstAutoEffect(LENNE_2_142R), lenne).accept(ctx);
 
-		verify(ctx, never()).breakSourceCard(any());
+		verify(ctx, never()).putSourceIntoBreakZone(any());
 	}
 
 	@Test
@@ -53442,7 +53494,7 @@ public class CardBehaviorTest {
 		ActionResolver.parse(firstAutoEffect(LENNE_2_142R), notLenne).accept(ctx);
 
 		verify(ctx).searchAndCastSummonFreeFromDeck(-1, null);
-		verify(ctx, never()).breakSourceCard(any());
+		verify(ctx, never()).putSourceIntoBreakZone(any());
 	}
 
 	@Test
@@ -57151,7 +57203,7 @@ public class CardBehaviorTest {
 		MainWindow mw = new MainWindow();
 		CardData sophie = makeForwardWithText("Sophie", "Wind", 4, 7000, "");
 		CardData twin   = makeForwardWithText("Sophie", "Wind", 4, 7000, "");
-		assertEquals(sophie, twin, "the copies are equal, so only identity separates them");
+		assertNotEquals(sophie, twin, "two copies of one printing are two cards");
 		for (CardData c : List.of(sophie, makeForward("Ally A", "Wind", 2, 5000),
 								  makeForward("Ally B", "Wind", 2, 5000)))
 			placeP1Forward(mw, c);
@@ -60418,7 +60470,7 @@ public class CardBehaviorTest {
 		verify(ctx).removeCardsFromBreakZoneFromGame(eq(3), anyBoolean(), anyBoolean(), anyBoolean(),
 				any(), anyInt(), any(), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean(),
 				any(), any(), any(), any());
-		verify(ctx, never()).breakSourceCard(any());
+		verify(ctx, never()).putSourceIntoBreakZone(any());
 	}
 
 	@Test
@@ -60431,7 +60483,7 @@ public class CardBehaviorTest {
 
 		ActionResolver.parse(SEPHIROTH_UPKEEP, seph).accept(ctx);
 
-		verify(ctx).breakSourceCard(seph);
+		verify(ctx).putSourceIntoBreakZone(seph);
 		verify(ctx, never()).removeCardsFromBreakZoneFromGame(anyInt(), anyBoolean(), anyBoolean(),
 				anyBoolean(), any(), anyInt(), any(), anyBoolean(), anyBoolean(), anyBoolean(),
 				anyBoolean(), any(), any(), any(), any());
@@ -60449,7 +60501,7 @@ public class CardBehaviorTest {
 
 		ActionResolver.parse(SEPHIROTH_UPKEEP, seph).accept(ctx);
 
-		verify(ctx).breakSourceCard(seph);
+		verify(ctx).putSourceIntoBreakZone(seph);
 	}
 
 	// =========================================================================================
@@ -60642,7 +60694,6 @@ public class CardBehaviorTest {
 		MainWindow mw = new MainWindow();
 		CardData paidFor  = makeForward("Dyne", "Earth", 6, 9000);
 		CardData arrived  = makeForward("Dyne", "Earth", 6, 9000);
-		assertEquals(paidFor, arrived, "the two copies are equal, so only identity can separate them");
 		assertNotSame(paidFor, arrived);
 
 		mw.lastCastPaymentCard = paidFor;
@@ -61014,6 +61065,12 @@ public class CardBehaviorTest {
 		verify(ctx, never()).forceOpponentDiscard(anyInt());
 	}
 
+	/** Ritz 20-062R's "When it is put from the field into the Break Zone this turn, draw 1 card." */
+	private static GameContext.DelayedBzEffect ritzDrawMark() {
+		return new GameContext.DelayedBzEffect("draw 1", makeForward("Ritz", "Wind", 1, 3000),
+				AutoAbility.delayed("it", "put into break zone", "draw 1 card."));
+	}
+
 	@Test
 	void theDelayedEffectFiresWhenTheMarkedForwardReachesTheBreakZone() {
 		// End to end on a real board: mark, then send the Forward to the Break Zone.
@@ -61027,7 +61084,7 @@ public class CardBehaviorTest {
 		GameContext ctx = mw.buildGameContext(true);
 		ctx.markTargetEffectOnFieldToBzThisTurn(
 				new ForwardTarget(false, 0, ForwardTarget.CardZone.FORWARD),
-				new GameContext.DelayedBzEffect("draw 1", c -> c.drawCards(1)));
+				ritzDrawMark());
 
 		mw.breakP2Forward(0);
 
@@ -61086,7 +61143,7 @@ public class CardBehaviorTest {
 
 		mw.buildGameContext(true).markTargetEffectOnFieldToBzThisTurn(
 				new ForwardTarget(false, 0, ForwardTarget.CardZone.FORWARD),
-				new GameContext.DelayedBzEffect("draw 1", c -> c.drawCards(1)));
+				ritzDrawMark());
 		mw.breakP2Forward(0);
 		int afterFirst = mw.gameState.getP1Hand().size();
 
@@ -65197,7 +65254,7 @@ public class CardBehaviorTest {
 		MainWindow mw = new MainWindow();
 		CardData ezel = makeCategoryBackup("Ezel", "Water", "FFTA");
 		CardData twin = makeCategoryBackup("Ezel", "Water", "FFTA");
-		assertEquals(ezel, twin, "the copies are equal, so only identity separates them");
+		assertNotEquals(ezel, twin, "two copies of one printing are two cards");
 
 		mw.lastCastPaymentCard = ezel;
 		mw.lastCastPaymentDiscardTotalCost = 7;
@@ -80911,6 +80968,587 @@ public class CardBehaviorTest {
 		resolveStack(mw);
 
 		assertEquals(hand + 1, mw.gameState.getP2Hand().size());
+	}
+
+	// =========================================================================================
+	// Delayed auto abilities read by their text, and "put [Self]" as a put. 7-055R Chocobo's debt
+	// and the "When it is put from the field into the Break Zone this turn, …" marks (1-192S Cid
+	// Raines, 20-062R Ritz, 29-013H Bahamut, …) go on the Stack as a printed trigger does
+	// (rule 11.8.17), and "put [Self] into the Break Zone" is not a break.
+	// =========================================================================================
+
+	@Test
+	void puttingItselfIntoTheBreakZoneIsNotABreak() {
+		MainWindow mw = new MainWindow();
+		CardData golbez = makeForward("Golbez", "Dark", 6, 9000);
+		placeP1Forward(mw, golbez);
+		mw.p1ForwardTempTraits.get(0).add(CardData.Trait.CANNOT_BE_BROKEN);
+
+		ActionResolver.parse("put Golbez into the Break Zone.", golbez).accept(mw.buildGameContext(true));
+
+		assertTrue(mw.p1ForwardCards.isEmpty(), "\"cannot be broken\" does not stop a put");
+		assertTrue(mw.gameState.getP1BreakZone().contains(golbez));
+		assertFalse(mw.turn(false).turnOpponentFwdBroken, "nor is it a Forward broken this turn");
+	}
+
+	@Test
+	void chocobosDebtIsStillOwedAfterHeLosesHisAbilities() {
+		MainWindow mw = new MainWindow();
+		CardData chocobo = makeForward("Chocobo", "Wind", 2, 5000);
+		chocoboLendsOnP2(mw, chocobo);
+		mw.lostAbilitiesCards.add(chocobo);
+
+		mw.buildGameContext(true).removeTargetFromGame(new ForwardTarget(false, 1, ForwardTarget.CardZone.FORWARD));
+		assertEquals(1, mw.gameState.getStack().size(), "the debt is not one of Chocobo's abilities");
+		resolveStack(mw);
+		assertTrue(mw.gameState.getP2BreakZone().contains(chocobo));
+	}
+
+	@Test
+	void aBreakZoneMarkWaitsOnTheStackForThePlayerWhoSetItUp() {
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, makeForward("Victim", "Fire", 3, 7000));
+		for (int i = 0; i < 3; i++) mw.gameState.getP2MainDeck().addFirst(makeForward("Deck " + i, "Wind", 1, 1000));
+		int hand = mw.gameState.getP2Hand().size();
+		mw.buildGameContext(false).markTargetEffectOnFieldToBzThisTurn(
+				new ForwardTarget(true, 0, ForwardTarget.CardZone.FORWARD), ritzDrawMark());
+
+		mw.breakP1Forward(0);
+		assertEquals(1, mw.gameState.getStack().size());
+		StackEntry entry = mw.gameState.getStack().get(0);
+		assertFalse(entry.isP1(), "controlled by the player who marked the Forward");
+		assertEquals("Ritz", entry.source().name());
+		assertEquals("draw 1 card.", entry.autoAbility().effectText());
+		assertEquals(hand, mw.gameState.getP2Hand().size(), "nothing is drawn until it resolves");
+
+		resolveStack(mw);
+		assertEquals(hand + 1, mw.gameState.getP2Hand().size());
+	}
+
+	/** P2's 29-013H Bahamut mark on P1's only Forward, with P1 on {@code damage} points. */
+	private static MainWindow bahamutMarkedWithP1On(int damage) {
+		String ping = "if your opponent has received 5 points of damage or less, "
+				+ "Bahamut deals your opponent 1 point of damage.";
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, makeForward("Victim", "Fire", 3, 7000));
+		for (int i = 0; i < damage; i++) mw.gameState.getP1DamageZone().add(makeForward("Dmg " + i, "Fire", 1, 1000));
+		for (int i = 0; i < 3; i++) mw.gameState.getP1MainDeck().addFirst(makeForward("Deck " + i, "Fire", 1, 1000));
+		mw.buildGameContext(false).markTargetEffectOnFieldToBzThisTurn(
+				new ForwardTarget(true, 0, ForwardTarget.CardZone.FORWARD),
+				new GameContext.DelayedBzEffect("ping", makeSummon("Bahamut", "Fire", 6, ""),
+						AutoAbility.delayed("it", "put into break zone", ping)));
+		return mw;
+	}
+
+	@Test
+	void bahamutsMarkDoesNotTriggerPastItsDamageCeiling() {
+		// 29-013H's delayed half is a conditional auto ability (rule 11.8.13): its condition is
+		// checked as it triggers, so on 6 damage nothing goes on the Stack at all.
+		MainWindow five = bahamutMarkedWithP1On(5);
+		five.breakP1Forward(0);
+		assertEquals(1, five.gameState.getStack().size(), "5 or less: it triggers");
+		assertEquals(5, five.gameState.getP1DamageZone().size(), "nothing until it resolves");
+		resolveStack(five);
+		assertEquals(6, five.gameState.getP1DamageZone().size());
+
+		MainWindow six = bahamutMarkedWithP1On(6);
+		six.breakP1Forward(0);
+		assertTrue(six.gameState.getStack().isEmpty(), "past the ceiling it does not trigger");
+		assertEquals(6, six.gameState.getP1DamageZone().size());
+	}
+
+	@Test
+	void bahamutsPingChecksItsCeilingAgainAsItResolves() {
+		// Rule 11.11.3: the condition is checked a second time on resolution.
+		MainWindow mw = bahamutMarkedWithP1On(5);
+		mw.breakP1Forward(0);
+		assertEquals(1, mw.gameState.getStack().size());
+		mw.gameState.getP1DamageZone().add(makeForward("Sixth", "Fire", 1, 1000));
+		resolveStack(mw);
+		assertEquals(6, mw.gameState.getP1DamageZone().size(), "6 by the time it resolves: no ping");
+	}
+
+	@Test
+	void acesEndOfTurnPingDoesNotTriggerPastItsDamageCeiling() {
+		// 25-005H Ace: "At the end of each of your turns, if your opponent has received 5 points of
+		// damage or less, Ace deals your opponent 1 point of damage."
+		for (int damage : new int[] { 5, 6 }) {
+			MainWindow mw = new MainWindow();
+			placeP2Forward(mw, makeTextCard("Ace", "Fire", "Forward", 3, 7000, "Class Zero Cadet",
+					"At the end of each of your turns, if your opponent has received 5 points of damage or less, "
+					+ "Ace deals your opponent 1 point of damage."));
+			for (int i = 0; i < damage; i++) mw.gameState.getP1DamageZone().add(makeForward("Dmg " + i, "Fire", 1, 1000));
+			for (int i = 0; i < 3; i++) mw.gameState.getP1MainDeck().addFirst(makeForward("Deck " + i, "Fire", 1, 1000));
+
+			mw.autoAbilityTriggers.triggerAutoAbilitiesForEndOfYourTurn(false);
+			assertEquals(damage <= 5 ? 1 : 0, mw.gameState.getStack().size(), damage + " damage");
+			resolveStack(mw);
+			assertEquals(damage <= 5 ? damage + 1 : damage, mw.gameState.getP1DamageZone().size(), damage + " damage");
+		}
+	}
+
+	// =========================================================================================
+	// A card that has left the field and come back is a new card. A Stack entry refers to the
+	// object its source and its targets were as it went on: one replayed in the meantime is not
+	// the card its own "put [Self]" reaches, nor the card it chose.
+	// =========================================================================================
+
+	private static final String SELF_PUT_ON_ATTACK = "When Golbez attacks, put Golbez into the Break Zone.";
+
+	@Test
+	void aPrintedSelfPutDoesNotReachItsCardReplayedSinceItTriggered() {
+		MainWindow stays = new MainWindow();
+		CardData golbez = makeTextCard("Golbez", "Dark", "Forward", 6, 9000, "Knight", SELF_PUT_ON_ATTACK);
+		placeP2Forward(stays, golbez);
+		stays.autoAbilityTriggers.triggerAutoAbilitiesForAttack(golbez, false);
+		assertEquals(1, stays.gameState.getStack().size());
+		resolveStack(stays);
+		assertTrue(stays.gameState.getP2BreakZone().contains(golbez), "left alone, it puts itself away");
+
+		MainWindow mw = new MainWindow();
+		CardData replayed = makeTextCard("Golbez", "Dark", "Forward", 6, 9000, "Knight", SELF_PUT_ON_ATTACK);
+		placeP2Forward(mw, replayed);
+		mw.autoAbilityTriggers.triggerAutoAbilitiesForAttack(replayed, false);
+		assertEquals(1, mw.gameState.getStack().size());
+		leaveAndReplay(mw, replayed, false);
+		resolveStack(mw);
+		assertEquals(1, mw.p2ForwardCards.size());
+		assertSame(replayed, mw.p2ForwardCards.get(0), "the Golbez there now is a new card");
+		assertFalse(mw.gameState.getP2BreakZone().contains(replayed));
+	}
+
+	private static final String BREAK_ON_ATTACK = "When Breaker attacks, choose 1 Forward opponent controls. Break it.";
+
+	/** P2's Breaker attacks with P1's {@code victim} the only Forward it can choose; returns the board with the entry waiting. */
+	private static MainWindow breakerChooses(CardData victim) {
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, victim);
+		CardData breaker = makeTextCard("Breaker", "Fire", "Forward", 4, 8000, "Warrior", BREAK_ON_ATTACK);
+		placeP2Forward(mw, breaker);
+		mw.autoAbilityTriggers.triggerAutoAbilitiesForAttack(breaker, false);
+		assertEquals(1, mw.gameState.getStack().size());
+		return mw;
+	}
+
+	@Test
+	void aTargetReplayedSinceItWasChosenIsNoLongerTheTarget() {
+		CardData broken = makeForward("Victim", "Water", 3, 7000);
+		MainWindow control = breakerChooses(broken);
+		resolveStack(control);
+		assertTrue(control.gameState.getP1BreakZone().contains(broken), "left alone, the choice is broken");
+
+		CardData victim = makeForward("Victim", "Water", 3, 7000);
+		MainWindow mw = breakerChooses(victim);
+		leaveAndReplay(mw, victim, true);
+		resolveStack(mw);
+		assertSame(victim, mw.p1ForwardCards.get(0), "the Victim there now was never chosen");
+		assertFalse(mw.gameState.getP1BreakZone().contains(victim));
+	}
+
+	private static final String REMOVE_ON_ATTACK =
+			"When Remover attacks, choose 1 card in your opponent's Break Zone. Remove it from the game.";
+
+	/** P2's Remover attacks with P1's {@code chosen} the only card in P1's Break Zone; returns the board with the entry waiting. */
+	private static MainWindow removerChooses(CardData chosen) {
+		MainWindow mw = new MainWindow();
+		mw.gameState.getIdentity().put(chosen, true);
+		mw.gameState.getP1BreakZone().add(chosen);
+		CardData remover = makeTextCard("Remover", "Water", "Forward", 3, 7000, "Scholar", REMOVE_ON_ATTACK);
+		placeP2Forward(mw, remover);
+		mw.autoAbilityTriggers.triggerAutoAbilitiesForAttack(remover, false);
+		assertEquals(1, mw.gameState.getStack().size());
+		return mw;
+	}
+
+	@Test
+	void aBreakZoneChoiceThatWentToHandAndBackIsNoLongerTheTarget() {
+		// 17-025C Edward's "Choose 1 card in your opponent's Break Zone. Remove it from the game.",
+		// answered with 10-068C Cu Sith (back to hand) and a discard cost (back to the Break Zone).
+		CardData removed = makeForward("Saved", "Fire", 3, 7000);
+		MainWindow control = removerChooses(removed);
+		resolveStack(control);
+		assertFalse(control.gameState.getP1BreakZone().contains(removed), "left alone, the choice is removed");
+
+		CardData saved = makeForward("Saved", "Fire", 3, 7000);
+		MainWindow mw = removerChooses(saved);
+		assertTrue(mw.gameState.getP1BreakZone().remove(saved));
+		mw.gameState.getP1Hand().add(saved);
+		assertTrue(mw.gameState.getP1Hand().remove(saved));
+		mw.gameState.getP1BreakZone().add(saved);
+		resolveStack(mw);
+		assertTrue(mw.gameState.getP1BreakZone().contains(saved), "the card there now was never chosen");
+	}
+
+	private static final String MARAUDER_4_017R = "When Marauder attacks, Marauder gains +8000 power until the end of the turn.";
+
+	@Test
+	void anAttackBoostDoesNotReachItsCardPlayedBackFromTheBreakZone() {
+		// 4-017R Marauder's trigger waits; Marauder is broken and 3-020H Phoenix plays it back.
+		MainWindow control = new MainWindow();
+		CardData boosted = makeTextCard("Marauder", "Fire", "Forward", 2, 5000, "Marauder", MARAUDER_4_017R);
+		placeP2Forward(control, boosted);
+		control.autoAbilityTriggers.triggerAutoAbilitiesForAttack(boosted, false);
+		resolveStack(control);
+		assertEquals(13000, control.effectiveP2ForwardPower(0), "left alone, it boosts itself");
+
+		MainWindow mw = new MainWindow();
+		CardData marauder = makeTextCard("Marauder", "Fire", "Forward", 2, 5000, "Marauder", MARAUDER_4_017R);
+		placeP2Forward(mw, marauder);
+		mw.autoAbilityTriggers.triggerAutoAbilitiesForAttack(marauder, false);
+		assertEquals(1, mw.gameState.getStack().size());
+		mw.breakP2Forward(0);
+		assertTrue(mw.gameState.getP2BreakZone().remove(marauder));
+		placeP2Forward(mw, marauder);
+		resolveStack(mw);
+		assertSame(marauder, mw.p2ForwardCards.get(0));
+		assertEquals(5000, mw.effectiveP2ForwardPower(0), "the Marauder there now did not attack");
+	}
+
+	// =========================================================================================
+	// Delayed effects reach the card as it was when they were set up. One that has left its zone
+	// (the field, a hand, the removed-from-game zone) and come back before the effect is due is a
+	// new card.
+	// =========================================================================================
+
+	private static final String LEAVES_AT_END_OF_TURN = "When Zed attacks, at the end of the turn, remove Zed from the game.";
+
+	/** P2's Zed attacks and its trigger resolves, queueing its own removal; returns the board. */
+	private static MainWindow zedQueuesItsRemoval(CardData zed) {
+		MainWindow mw = new MainWindow();
+		placeP2Forward(mw, zed);
+		mw.autoAbilityTriggers.triggerAutoAbilitiesForAttack(zed, false);
+		assertEquals(1, mw.gameState.getStack().size());
+		resolveStack(mw);
+		assertTrue(mw.p2ForwardCards.contains(zed), "queued, not done yet");
+		return mw;
+	}
+
+	@Test
+	void aDelayedSelfRemovalDoesNotReachItsCardReplayedBeforeTheEndOfTheTurn() {
+		// 20-130L Zenos's "at the end of the turn, remove Zenos from the game.", from an attack.
+		CardData removed = makeTextCard("Zed", "Dark", "Forward", 4, 8000, "Warrior", LEAVES_AT_END_OF_TURN);
+		MainWindow control = zedQueuesItsRemoval(removed);
+		control.fireEndOfTurnEffects(false);
+		assertTrue(control.p2ForwardCards.isEmpty(), "left alone, it removes itself");
+
+		CardData zed = makeTextCard("Zed", "Dark", "Forward", 4, 8000, "Warrior", LEAVES_AT_END_OF_TURN);
+		MainWindow mw = zedQueuesItsRemoval(zed);
+		leaveAndReplay(mw, zed, false);
+		mw.fireEndOfTurnEffects(false);
+		assertEquals(1, mw.p2ForwardCards.size());
+		assertSame(zed, mw.p2ForwardCards.get(0), "the Zed there now did not attack");
+	}
+
+	@Test
+	void aDelayedBreakDoesNotReachItsChoiceReplayedBeforeTheEndOfTheTurn() {
+		// 1-104H Kefka; the left-alone case is aDelayedBreakWaitsForTheEndOfTheTurn.
+		MainWindow mw = new MainWindow();
+		CardData ally = makeForward("Ally", "Fire", 3, 7000);
+		mw.gameState.getIdentity().put(ally, true);
+		mw.placeCardInForwardZone(ally);
+
+		GameContext ctx = mw.buildGameContext(true);
+		ctx.preloadTargets(List.of(new ForwardTarget(true, 0, ForwardTarget.CardZone.FORWARD)));
+		ActionResolver.parse("Choose 1 Forward you control. It gains +5000 power until the end of the turn. "
+				+ "At the end of the turn, break it.", makeForward("Kefka", "Earth", 4, 0)).accept(ctx);
+		leaveAndReplay(mw, ally, true);
+
+		mw.fireEndOfTurnEffects(true);
+		assertSame(ally, mw.p1ForwardCards.get(0), "the Ally there now was never chosen");
+		assertFalse(mw.gameState.getP1BreakZone().contains(ally));
+	}
+
+	@Test
+	void kytesDoesNotPlayACardThatLeftTheRemovedZoneAndCameBack() {
+		// The left-alone case is kytesPlaysTheRemovedForwardBackAtTheEndOfTheTurn.
+		MainWindow mw = new MainWindow();
+		CardData theirs = makeForward("Theirs", "Fire", 3, 7000);
+		placeP2Forward(mw, theirs);
+
+		GameContext ctx = mw.buildGameContext(true);
+		ctx.preloadTargets(List.of(new ForwardTarget(false, 0, ForwardTarget.CardZone.FORWARD)));
+		ActionResolver.parse("Choose 1 Forward. Remove it from the game. Play it onto the field at the end of "
+				+ "the turn.", makeForward("Kytes", "Wind", 1, 3000)).accept(ctx);
+		assertTrue(mw.gameState.removeFromPermanentRfp(theirs));
+		mw.gameState.addToPermanentRfp(theirs);
+
+		mw.fireEndOfTurnEffects(true);
+		assertTrue(mw.p2ForwardCards.isEmpty(), "the card there now is not the one Kytes removed");
+		assertTrue(mw.gameState.getP2PermanentRfp().contains(theirs));
+	}
+
+	@Test
+	void aCardThatLeavesAHandIsANewCardButAReorderedHandIsNot() {
+		MainWindow mw = new MainWindow();
+		CardData held = makeForward("Held", "Fire", 3, 7000);
+		CardData other = makeForward("Other", "Fire", 3, 7000);
+		mw.gameState.getIdentity().put(held, false);
+		mw.gameState.getIdentity().put(other, false);
+		mw.gameState.getP2Hand().add(held);
+		mw.gameState.getP2Hand().add(other);
+		CardRef ref = mw.gameState.refTo(held);
+
+		assertTrue(mw.gameState.reorderP2Hand(List.of(1, 0)));
+		assertSame(held, mw.gameState.getP2Hand().get(1));
+		assertTrue(mw.gameState.isCurrent(ref), "a reorder takes nothing out of the hand");
+
+		assertTrue(mw.gameState.getP2Hand().remove(held));
+		mw.gameState.getP2Hand().add(held);
+		assertFalse(mw.gameState.isCurrent(ref), "out and back is a new card");
+	}
+
+	@Test
+	void aHandRemovedFaceDownComesBackWithoutACardThatLeftAndReturned() {
+		MainWindow mw = new MainWindow();
+		CardData kept = makeForward("Kept", "Fire", 3, 7000);
+		CardData moved = makeForward("Moved", "Fire", 3, 7000);
+		mw.gameState.getIdentity().put(kept, false);
+		mw.gameState.getIdentity().put(moved, false);
+		mw.gameState.getP2Hand().add(kept);
+		mw.gameState.getP2Hand().add(moved);
+
+		mw.buildGameContext(true).opponentRemovesHandFaceDownUntilEndOfTurn();
+		assertTrue(mw.gameState.getP2Hand().isEmpty());
+		assertTrue(mw.gameState.removeFromPermanentRfp(moved));
+		mw.gameState.addToPermanentRfp(moved);
+
+		mw.fireEndOfTurnEffects(true);
+		assertEquals(List.of(kept), mw.gameState.getP2Hand());
+		assertTrue(mw.gameState.getP2PermanentRfp().contains(moved), "the Moved there now was never taken");
+	}
+
+	// =========================================================================================
+	// What a card built up on the field belongs to that stay: a card that left and came back
+	// arrives with none of it.
+	// =========================================================================================
+
+	/** P2's Forward with a sample of the per-card state a turn can give it. */
+	private static void markUp(MainWindow mw, CardData card) {
+		mw.cannotBeChosenBySummons.add(card);
+		mw.nextIncomingDmgZeroSet.add(card);
+		mw.attacksMadeThisTurn.put(card, 1);
+		mw.usedOncePerTurnAbilities.put(card, new HashSet<>(Set.of("Draw 1 card.")));
+		mw.elementOverrideMap.put(card, "Ice");
+		mw.breakWhenDealtDamageSet.add(card);
+		mw.p2Turn.firstOppEffectDamageZeroedThisTurn.add(card);
+	}
+
+	private static void assertMarkedUp(MainWindow mw, CardData card, boolean expected) {
+		assertEquals(expected, mw.cannotBeChosenBySummons.contains(card), "cannot be chosen by Summons");
+		assertEquals(expected, mw.nextIncomingDmgZeroSet.contains(card), "damage shield");
+		assertEquals(expected, mw.attacksMadeThisTurn.containsKey(card), "attacks made this turn");
+		assertEquals(expected, mw.usedOncePerTurnAbilities.containsKey(card), "once-per-turn uses");
+		assertEquals(expected, mw.elementOverrideMap.containsKey(card), "element change");
+		assertEquals(expected, mw.breakWhenDealtDamageSet.contains(card), "granted break");
+		assertEquals(expected, mw.p2Turn.firstOppEffectDamageZeroedThisTurn.contains(card), "first-time shield spent");
+	}
+
+	@Test
+	void aCardThatLeavesTheFieldAndComesBackHasNoneOfItsOldStayState() {
+		MainWindow control = new MainWindow();
+		CardData stays = makeForward("Stays", "Fire", 3, 7000);
+		placeP2Forward(control, stays);
+		markUp(control, stays);
+		assertMarkedUp(control, stays, true);
+
+		MainWindow mw = new MainWindow();
+		CardData back = makeForward("Back", "Fire", 3, 7000);
+		placeP2Forward(mw, back);
+		markUp(mw, back);
+		leaveAndReplay(mw, back, false);
+		assertMarkedUp(mw, back, false);
+	}
+
+	// ---- Chosen now, acted on later: held by the card, not the slot -------------------------
+
+	private static final String GI_NATTAK_EFFECT =
+			"choose 1 Forward opponent controls. At the end of your opponent's turn, break it";
+
+	/**
+	 * P2's Gi Nattak chooses P1's {@code chosen}, the second of P1's two Forwards: {@code left} cannot
+	 * be chosen, so the CPU's pick is the one the test means. Driven through P2's context because
+	 * this parser asks {@code selectCharacters} directly, which on P1's side opens the in-place
+	 * picker and waits for a click.
+	 */
+	private static MainWindow giNattakChooses(CardData left, CardData chosen) {
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, left);
+		placeP1Forward(mw, chosen);
+		mw.cannotBeChosenByAbilities.add(left);
+		ActionResolver.parse(GI_NATTAK_EFFECT, makeForward("Gi Nattak", "Water", 3, 7000))
+				.accept(mw.buildGameContext(false));
+		return mw;
+	}
+
+	@Test
+	void giNattaksBreakFindsItsChoiceAfterTheRowClosesUp() {
+		// 28-043R Gi Nattak. The Forward to its left leaves during the opponent's turn: by slot,
+		// the break found nothing where the chosen Forward used to sit.
+		CardData left = makeForward("Left", "Fire", 3, 7000);
+		CardData chosen = makeForward("Chosen", "Fire", 3, 7000);
+		MainWindow mw = giNattakChooses(left, chosen);
+		mw.breakP1Forward(0);
+		assertSame(chosen, mw.p1ForwardCards.get(0));
+
+		mw.fireEndOfTurnEffects(true);
+		assertTrue(mw.p1ForwardCards.isEmpty());
+		assertTrue(mw.gameState.getP1BreakZone().contains(chosen), "the Forward it chose, wherever it sits now");
+	}
+
+	@Test
+	void giNattaksBreakDoesNotReachItsChoiceReplayedSince() {
+		CardData left = makeForward("Left", "Fire", 3, 7000);
+		CardData chosen = makeForward("Chosen", "Fire", 3, 7000);
+		MainWindow mw = giNattakChooses(left, chosen);
+		leaveAndReplay(mw, chosen, true);
+
+		mw.fireEndOfTurnEffects(true);
+		assertEquals(2, mw.p1ForwardCards.size(), "the Chosen there now was never chosen");
+		assertSame(left, mw.p1ForwardCards.get(0));
+		assertSame(chosen, mw.p1ForwardCards.get(1));
+	}
+
+	@Test
+	void rhitahtynsDamageFindsItsChoiceAfterTheRowClosesUp() {
+		// 9-020R Rhitahtyn's Magitek Missile.
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, makeForward("Rhitahtyn", "Water", 4, 8000));
+		CardData left = makeForward("Left", "Fire", 3, 7000);
+		CardData chosen = makeForward("Chosen", "Fire", 3, 9000);
+		placeP2Forward(mw, left);
+		placeP2Forward(mw, chosen);
+		GameContext ctx = mw.buildGameContext(true);
+		ctx.preloadTargets(List.of(new ForwardTarget(false, 1, ForwardTarget.CardZone.FORWARD)));
+		ActionResolver.parse("Choose 1 Forward. At the end of this turn, if you control Rhitahtyn, deal it 10000 damage.",
+				makeForward("Rhitahtyn", "Water", 4, 8000)).accept(ctx);
+		mw.breakP2Forward(0);
+
+		mw.fireEndOfTurnEffects(true);
+		assertTrue(mw.gameState.getP2BreakZone().contains(chosen), "10000 damage to the Forward it chose");
+	}
+
+	@Test
+	void kadajComesBackByIdentity() {
+		// 26-025C Kadaj: "At the end of your opponent's turn, play Kadaj onto the field." By name,
+		// another Kadaj in the removed-from-game zone would do.
+		CardData kadaj = makeForward("Kadaj", "Water", 3, 7000);
+		GameContext ctx = mock(GameContext.class);
+		ArgumentCaptor<Consumer<GameContext>> queued = captorForConsumer();
+		ActionResolver.parse("At the end of your opponent's turn, play Kadaj onto the field.", kadaj).accept(ctx);
+		verify(ctx).addEndOfOpponentTurnEffect(queued.capture());
+
+		GameContext later = mock(GameContext.class);
+		queued.getValue().accept(later);
+		verify(later).playSourceFromRfpOntoField(kadaj);
+		verify(later, never()).playNamedFromRfpOntoField(anyString());
+	}
+
+	@Test
+	void aDelayedSelfEffectFromAnAbilityOffTheStackStillKnowsItsCard() {
+		// An ability resolved inline names its card through currentAbilitySource.
+		CardData zed = makeTextCard("Zed", "Dark", "Forward", 4, 8000, "Warrior", LEAVES_AT_END_OF_TURN);
+		MainWindow mw = new MainWindow();
+		placeP2Forward(mw, zed);
+		mw.currentAbilitySource = zed;
+		try {
+			ActionResolver.parse("at the end of the turn, remove Zed from the game.", zed).accept(mw.buildGameContext(false));
+		} finally {
+			mw.currentAbilitySource = null;
+		}
+		leaveAndReplay(mw, zed, false);
+
+		mw.fireEndOfTurnEffects(false);
+		assertSame(zed, mw.p2ForwardCards.get(0), "the Zed there now did not queue its removal");
+	}
+
+	// ---- Records of a stay in another zone -----------------------------------------------------
+
+	@Test
+	void aCardPutFromTheFieldThisTurnIsNoLongerOneOnceItLeavesTheBreakZoneAndComesBack() {
+		// "1 Forward put in your Break Zone from the field during this turn" (Rydia 17-083C).
+		MainWindow mw = new MainWindow();
+		CardData broken = makeForward("Broken", "Fire", 3, 7000);
+		placeP1Forward(mw, broken);
+		mw.breakP1Forward(0);
+		assertTrue(mw.inBreakZoneSincePutFromFieldThisTurn(true, broken));
+
+		assertTrue(mw.gameState.getP1BreakZone().remove(broken));
+		mw.gameState.getP1Hand().add(broken);
+		assertTrue(mw.gameState.getP1Hand().remove(broken));
+		mw.gameState.getP1BreakZone().add(broken);
+		assertFalse(mw.inBreakZoneSincePutFromFieldThisTurn(true, broken), "discarded back, it was not put from the field");
+		assertTrue(mw.p1Turn.putToBzFromFieldThisTurn.contains(broken), "though it still happened, for the counts");
+	}
+
+	@Test
+	void leaveToCastFromTheBreakZoneEndsWhenTheCardLeavesIt() {
+		MainWindow mw = new MainWindow();
+		CardData summon = makeSummon("Shiva", "Ice", 3, "Deal 5000 damage to all the Forwards opponent controls.");
+		mw.gameState.getIdentity().put(summon, true);
+		mw.gameState.getP1BreakZone().add(summon);
+		mw.registerBorrowedPlayable(true, summon, PlayableEntry.bzThisTurn(0));
+		assertTrue(mw.bzPlayableP1.containsKey(summon));
+
+		assertTrue(mw.gameState.getP1BreakZone().remove(summon));
+		mw.gameState.getP1BreakZone().add(summon);
+		assertFalse(mw.bzPlayableP1.containsKey(summon), "the Shiva there now was given no leave");
+	}
+
+	@Test
+	void leavingTheDeckOrTheDamageZoneMakesANewCardButAShuffleDoesNot() {
+		MainWindow mw = new MainWindow();
+		CardData drawn = makeForward("Drawn", "Fire", 3, 7000);
+		CardData other = makeForward("Other", "Fire", 3, 7000);
+		mw.gameState.getP1MainDeck().addLast(drawn);
+		mw.gameState.getP1MainDeck().addLast(other);
+		CardRef inDeck = mw.gameState.refTo(drawn);
+		CardRef stillInDeck = mw.gameState.refTo(other);
+		assertSame(drawn, mw.gameState.getP1MainDeck().pollFirst());
+		assertFalse(mw.gameState.isCurrent(inDeck), "drawn");
+		assertTrue(mw.gameState.isCurrent(stillInDeck));
+
+		CardData damage = makeForward("Damage", "Fire", 3, 7000);
+		mw.gameState.getP1DamageZone().add(damage);
+		CardRef inDamage = mw.gameState.refTo(damage);
+		assertTrue(mw.gameState.getP1DamageZone().remove(damage));
+		assertFalse(mw.gameState.isCurrent(inDamage), "out of the Damage Zone");
+	}
+
+	@Test
+	void necronBringsBackNoCardThatLeftTheRemovedZoneAndReturned() {
+		// "Removed from the game for as long as Necron is on the field" (Necron 25-019C).
+		MainWindow mw = new MainWindow();
+		CardData necron = makeForward("Necron", "Dark", 5, 9000);
+		CardData exiled = makeForward("Exiled", "Fire", 3, 7000);
+		placeP1Forward(mw, necron);
+		placeP2Forward(mw, exiled);
+		mw.buildGameContext(true).removeTargetFromGameWhileNamedCardOnField(
+				new ForwardTarget(false, 0, ForwardTarget.CardZone.FORWARD), "Necron");
+		assertTrue(mw.gameState.getP2PermanentRfp().contains(exiled));
+		assertSame(necron, mw.tempExiledCards.get(exiled), "held while Necron is on the field");
+
+		assertTrue(mw.gameState.removeFromPermanentRfp(exiled));
+		mw.gameState.addToPermanentRfp(exiled, false);
+		mw.returnTempExiledOnLeave(necron);
+		assertTrue(mw.gameState.getP2PermanentRfp().contains(exiled), "the Exiled there now was never held");
+		assertTrue(mw.p2ForwardCards.isEmpty());
+	}
+
+	// ---- Two copies of one printing ------------------------------------------------------------
+
+	@Test
+	void aLookupFindsTheCopyItIsGivenAndNeverItsTwin() {
+		MainWindow mw = new MainWindow();
+		CardData first = makeForward("Twin", "Fire", 3, 7000);
+		CardData second = makeForward("Twin", "Fire", 3, 7000);
+		List<CardData> bz = mw.gameState.getP1BreakZone();
+		bz.add(first);
+		bz.add(second);
+		assertEquals(1, bz.indexOf(second));
+		assertTrue(bz.remove(second));
+		assertSame(first, bz.get(0), "the copy asked for left, not the first one alike");
+		assertEquals(2, new HashSet<>(List.of(first, second)).size(), "a set holds both copies");
+		assertFalse(Map.of(first, 1).containsKey(second));
 	}
 
 }

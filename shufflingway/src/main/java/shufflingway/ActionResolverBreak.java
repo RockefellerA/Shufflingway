@@ -355,8 +355,8 @@ final class ActionResolverBreak {
         if (!m.matches()) return null;
         if (!m.group("name").trim().equalsIgnoreCase(source.name())) return null;
         return ctx -> {
-            ctx.logEntry("Effect: Break " + source.name());
-            ctx.breakSourceCard(source);
+            ctx.logEntry("Effect: Put " + source.name() + " into the Break Zone");
+            ctx.putSourceIntoBreakZone(source);
         };
     }
     /**
@@ -396,10 +396,8 @@ final class ActionResolverBreak {
                 if (ctx.effectMadeProgress()) return;
                 ctx.logEntry(source.name() + " — the alternative could not be met");
             }
-            // Reuses the same primitive as tryParsePutSourceIntoBreakZone, which likewise reads
-            // the printed "put into the Break Zone" as a break.
-            ctx.logEntry("Effect: Break " + source.name());
-            ctx.breakSourceCard(source);
+            ctx.logEntry("Effect: Put " + source.name() + " into the Break Zone");
+            ctx.putSourceIntoBreakZone(source);
         };
     }
 
@@ -410,8 +408,8 @@ final class ActionResolverBreak {
         if (!m.group("name").trim().equalsIgnoreCase(source.name())) return null;
         return ctx -> {
             if (ctx.opponentForwardCount() > 0) return;
-            ctx.logEntry("Effect: opponent controls no Forwards — Break " + source.name());
-            ctx.breakSourceCard(source);
+            ctx.logEntry("Effect: opponent controls no Forwards — put " + source.name() + " into the Break Zone");
+            ctx.putSourceIntoBreakZone(source);
         };
     }
     /**

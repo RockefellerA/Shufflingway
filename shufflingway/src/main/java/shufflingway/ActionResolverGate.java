@@ -1002,12 +1002,20 @@ final class ActionResolverGate {
      * Characters his discard "does not go onto the stack". The effect's own gate checks it again at
      * resolution, which is the rule's second check.
      *
-     * <p>Read for the two gate shapes that can be decided off the board alone — "if you control N
-     * or less …" and "if you control [condition]" — and {@code null} for anything else, which
-     * triggers as it always has and is decided when it resolves.
+     * <p>Read for the gate shapes that can be decided off the board alone — "if you control N or
+     * less …", "if you control [condition]" and "if [you have | your opponent has] received N
+     * points of damage or [less | more]" (16-020L Luso, 25-005H Ace, 29-013H Bahamut's delayed
+     * ping) — and {@code null} for anything else, which triggers as it always has and is decided
+     * when it resolves.
      */
     static Boolean triggerConditionHolds(String effectText, GameContext ctx) {
         String t = effectText.trim();
+        Matcher damageAtMost = IF_DAMAGE_AT_MOST_INNER.matcher(t);
+        if (damageAtMost.matches())
+            return damageReceived(damageAtMost, ctx) <= Integer.parseInt(damageAtMost.group("count"));
+        Matcher damageAtLeast = IF_DAMAGE_AT_LEAST_INNER.matcher(t);
+        if (damageAtLeast.matches() && !damageAtLeast.group("inner").trim().matches("(?is).*\\binstead[.!]?"))
+            return damageReceived(damageAtLeast, ctx) >= Integer.parseInt(damageAtLeast.group("count"));
         Matcher atMost = IF_CONTROL_AT_MOST.matcher(t);
         if (atMost.matches()) {
             int max = Integer.parseInt(atMost.group("max"));
@@ -1023,6 +1031,12 @@ final class ActionResolverGate {
             return ctx.controlConditionMet(cc) != (gate.group("neg") != null);
         }
         return null;
+    }
+
+    /** The damage the player an {@code IF_DAMAGE_AT_*_INNER} match names in {@code who} has received. */
+    private static int damageReceived(Matcher damageGate, GameContext ctx) {
+        return damageGate.group("who").toLowerCase(Locale.ROOT).startsWith("your")
+                ? ctx.opponentDamageCount() : ctx.ownDamageCount();
     }
 
     static Consumer<GameContext> tryParseIfControlAtMost(String text, CardData source, int xValue) {

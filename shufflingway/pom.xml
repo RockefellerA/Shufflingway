@@ -15,6 +15,9 @@
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <!-- Test JVMs run side by side; see the surefire configuration. -->
     <forkCount>4</forkCount>
+    <!-- Tests tagged "display" open real windows, which pop up on screen while they run.
+         They are left out unless asked for with -Pdisplay. -->
+    <surefire.excludedGroups>display</surefire.excludedGroups>
   </properties>
 
   <build>
@@ -58,6 +61,7 @@
                Methods within a class never run concurrently: the board tests share the Swing
                event thread and MainWindow's static state. Override with -DforkCount=1. -->
           <forkCount>${forkCount}</forkCount>
+          <excludedGroups>${surefire.excludedGroups}</excludedGroups>
         </configuration>
       </plugin>
       <plugin>
@@ -168,5 +172,16 @@
     </dependency>
 
   </dependencies>
+
+  <profiles>
+    <!-- `mvn test -Pdisplay`: the whole suite, the tests tagged "display" included. Those open
+         real windows and post real input to them, so they need a desktop and pop up on it. -->
+    <profile>
+      <id>display</id>
+      <properties>
+        <surefire.excludedGroups></surefire.excludedGroups>
+      </properties>
+    </profile>
+  </profiles>
 
 </project>

@@ -414,6 +414,20 @@ public interface GameContext {
     ForwardTarget fieldSlotOf(CardData card);
 
     /**
+     * The cards at {@code targets} as they are now, held for an effect that acts on them later —
+     * 9-020R Rhitahtyn's damage at the end of the turn, 28-043R Gi Nattak's break at the end of the
+     * opponent's. A slot is no way to hold a card that long: the row closes up as cards leave it.
+     * {@link #slotsNowOf} finds them again.
+     */
+    List<CardRef> holdForLater(List<ForwardTarget> targets);
+
+    /**
+     * Where the cards {@code held} ({@link #holdForLater}) sit on the field now, in order. One
+     * that has left the field, or left it and come back as a new card (rule 7.4), is not among them.
+     */
+    List<ForwardTarget> slotsNowOf(List<CardRef> held);
+
+    /**
      * The plural form of {@link #cancelFilteredAbilityOnStack}: lets the resolving player pick as
      * many matching Stack entries as they like and cancels every one of them — Jecht 14-108H's
      * Jecht Block and Shelke 16-029R's Countertek.
@@ -2134,32 +2148,32 @@ public interface GameContext {
     void markTargetRfgInsteadOfBzThisTurn(ForwardTarget t);
 
     /**
-     * Marks {@code t} so that the player resolving this ability draws {@code count} card(s) when
-     * {@code t} is put from the field into the Break Zone during this turn — a delayed trigger,
-     * regardless of what later breaks it. Does not fire if the card is removed from the game
-     * instead of reaching the Break Zone.
+     * Marks {@code t} with {@code armed}'s delayed auto ability, controlled by the player resolving
+     * this ability, to go on the Stack when {@code t} is put from the field into the Break Zone
+     * during this turn, regardless of what later breaks it. Does not trigger if the card is removed
+     * from the game instead of reaching the Break Zone.
      */
     void markTargetEffectOnFieldToBzThisTurn(ForwardTarget t, DelayedBzEffect armed);
 
     /**
-     * Marks the Forward at {@code t} so that when it leaves the field this turn, {@code source} is
-     * put into the Break Zone — 7-055R Chocobo, which lends +3000 power and follows the borrower
-     * off the field if it goes. The put is a delayed auto ability of the ability user's, and waits
-     * on the Stack.
+     * Marks the Forward at {@code t} with {@code trigger}, a delayed auto ability of
+     * {@code source}'s ability and the ability user's, to go on the Stack when it leaves the field
+     * this turn — 7-055R Chocobo, which lends +3000 power and puts itself into the Break Zone if
+     * the borrower goes.
      *
      * <p>Fires on leaving the field by any route, not just the Break Zone one, which is what the
      * printed "leaves the field" says and what separates it from
-     * {@link #markTargetDrawOnFieldToBzThisTurn}. The mark is dropped with the rest of the turn's
+     * {@link #markTargetEffectOnFieldToBzThisTurn}. The mark is dropped with the rest of the turn's
      * state, so a borrower that survives the turn costs nothing.
      */
-    void markTargetPutSourceToBzOnLeaveThisTurn(ForwardTarget t, CardData source);
+    void markTargetLeavesFieldTriggerThisTurn(ForwardTarget t, CardData source, AutoAbility trigger);
 
     /**
-     * A delayed "when it is put from the field into the Break Zone this turn, …" effect, waiting to
-     * be attached to whatever the current selection chooses. {@code label} is what the log says
-     * when it fires.
+     * A delayed "when it is put from the field into the Break Zone this turn, …" auto ability,
+     * waiting to be attached to whatever the current selection chooses: {@code ability}, of
+     * {@code source}'s ability. {@code label} is what the log says when it is marked.
      */
-    record DelayedBzEffect(String label, Consumer<GameContext> effect) {}
+    record DelayedBzEffect(String label, CardData source, AutoAbility ability) {}
 
     /**
      * Arms {@link #markTargetEffectOnFieldToBzThisTurn} to be applied to the next set of targets
@@ -4037,7 +4051,8 @@ public interface GameContext {
 
     /**
      * Prompts the controlling player to optionally put {@code source} into the Break Zone.
-     * If the player accepts, the card is broken and {@code whenDoSo} is executed.
+     * If the player accepts, the card is put there ({@link #putSourceIntoBreakZone}) and
+     * {@code whenDoSo} is executed.
      * P2 AI always passes.
      */
     void mayBreakSourceWhenDoSo(CardData source, java.util.function.Consumer<GameContext> whenDoSo);
@@ -5112,6 +5127,20 @@ public interface GameContext {
     void removeFromGameAtEndOfTurn(CardData card);
 
     /**
+     * "At the end of the turn, break it." for a card this effect chose — 1-104H. Found on either
+     * field by identity at the end of the turn; one that has left the field, or left it and come
+     * back as a new card, is left alone.
+     */
+    void breakAtEndOfTurn(CardData card);
+
+    /**
+     * "At the end of the turn, play it onto the field." for the cards this effect just removed from
+     * the game — 15-047R Kytes. Each is played from the removed-from-game zone at the end of the
+     * turn; one that has left that zone in the meantime, even to come back, is not this one.
+     */
+    void playRemovedOntoFieldAtEndOfTurn(List<CardData> cards);
+
+    /**
      * Schedules {@code effect} to fire at the end of the opponent's next turn.
      * If the current context is P1, the effect fires at the end of P2's turn; if P2, at P1's.
      */
@@ -5952,6 +5981,16 @@ public interface GameContext {
      * identity and calls {@link #breakTarget} on the first match. No-op if already off the field.
      */
     void breakSourceCard(CardData source);
+
+    /**
+     * Puts {@code source} into the Break Zone — "put [Self] into the Break Zone" (12-008R Princess
+     * Goblin, 17-140S Golbez, 7-055R Chocobo's debt). Found by identity among the Forwards,
+     * Backups and Monsters on either field, since a delayed ability's controller need not control
+     * the card by then, and moved by {@link #forceTargetToBreakZone}: a put is not a break, so
+     * "cannot be broken" does not stop it and nothing watching for a break sees it. A no-op, logged,
+     * if the card has left the field.
+     */
+    void putSourceIntoBreakZone(CardData source);
 
     /**
      * Breaks the ability user's own field card named {@code name} — "break it and Leslie"

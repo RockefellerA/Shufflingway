@@ -42,6 +42,7 @@ import javax.swing.SwingUtilities;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import shufflingway.graphics.ResolvingGlow;
@@ -69,8 +70,10 @@ import shufflingway.net.MatchSetup;
  * queue rather than calling {@code doClick}, which would walk straight past whatever blocks input —
  * the thing under test. A click on the board is posted to the frame, where the OS delivers one, so
  * Swing routes it to whatever lies on top at that point. A control test clicks the Stack window with
- * no wait open, so a failure is the wait, not the synthesised click. They are skipped headless.
+ * no wait open, so a failure is the wait, not the synthesised click. They are skipped headless,
+ * and run only with {@code -Pdisplay}, since every one of them opens the board on screen.
  */
+@Tag("display")
 class StackResponseWindowTest {
 
     private ServerSocket   listener;

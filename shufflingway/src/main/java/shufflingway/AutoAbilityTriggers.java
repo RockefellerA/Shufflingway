@@ -226,7 +226,7 @@ final class AutoAbilityTriggers {
 
 	/**
 	 * The position of {@code item} itself in {@code list}. Not {@link List#indexOf}: two triggers of
-	 * one ability on two copies of one card are equal records.
+	 * one ability on one card can be equal records.
 	 */
 	private static int indexOfSame(List<StackOrderingDialog.Item> list, StackOrderingDialog.Item item) {
 		for (int i = 0; i < list.size(); i++) if (list.get(i) == item) return i;
@@ -3351,7 +3351,7 @@ final class AutoAbilityTriggers {
 				List<AutoAbility> pending = (registrantIsP1
 						? mw.p1TempBreakZoneTriggers : mw.p2TempBreakZoneTriggers).remove(broken);
 				if (pending == null) continue;
-				for (AutoAbility fa : pending) executeAutoAbility(fa, broken, registrantIsP1);
+				for (AutoAbility fa : pending) executeDelayedAutoAbility(fa, broken, registrantIsP1, null);
 			}
 		});
 		mw.showStackWindowIfNeeded();
@@ -3429,12 +3429,15 @@ final class AutoAbilityTriggers {
 				if (!fa.triggerCard().equalsIgnoreCase(departing.name())) continue;
 				executeAutoAbility(fa, departing, isP1);
 			}
+			// Then "When that Forward leaves the field this turn, …" (7-055R Chocobo), in the same
+			// batch: the same departure fires both. Removed as they trigger, since a Forward leaves
+			// the field once and one that is replayed owes nothing.
+			List<MainWindow.DelayedTrigger> delayed = mw.delayedLeavesFieldTriggers.remove(departing);
+			if (delayed != null)
+				for (MainWindow.DelayedTrigger d : delayed)
+					executeDelayedAutoAbility(d, departing);
 		});
 		mw.clearPermanentGrants(departing);
-		// "When that Forward leaves the field this turn, put [lender] into the Break Zone"
-		// (7-055R Chocobo). Collected before the grants are cleared above would be wrong — the
-		// lender is a separate card, and this is its debt coming due, not the borrower's ability.
-		fireLeavesFieldPutIntoBzMarks(departing);
 		// Per-turn attack/block restrictions are keyed by instance, so they have to be dropped
 		// here or they would follow the card back in when it is replayed from the Break Zone.
 		mw.clearCombatRestrictionsFor(departing);
@@ -3460,49 +3463,6 @@ final class AutoAbilityTriggers {
 		// If a Forward just left, check the other player's field cards for
 		// "if your opponent doesn't control Forwards" field abilities
 		if (departing.isForward()) mw.fireOppNoForwardsFieldAbilities(!isP1);
-	}
-
-	/**
-	 * Puts on the Stack, for every card that lent {@code departing} something this turn on the
-	 * promise of following it off the field, the delayed auto ability that collects the debt —
-	 * 7-055R Chocobo's "When that Forward leaves the field this turn, put Chocobo into the Break
-	 * Zone." It is controlled by the player who used the lending ability.
-	 *
-	 * <p>The mark is consumed on the way through: a Forward only leaves the field once, and if the
-	 * lender is replayed later it has no outstanding debt. A lender that has already left by some
-	 * other route is skipped rather than resurrected into the Break Zone, both here and as the
-	 * ability resolves.
-	 */
-	private void fireLeavesFieldPutIntoBzMarks(CardData departing) {
-		List<MainWindow.LeaveFieldDebt> debts = mw.putIntoBzWhenLeavesFieldThisTurn.remove(departing);
-		if (debts == null) return;
-		for (MainWindow.LeaveFieldDebt debt : debts) {
-			CardData lender = debt.lender();
-			if (!lenderOnField(lender)) continue;
-			AutoAbility collect = AutoAbility.delayed(departing.name(), "leaves the field",
-					"put " + lender.name() + " into the Break Zone.");
-			triggerDelayedAutoAbility(lender, debt.controllerIsP1(), debt.controllerIsP1(), collect, 0, null,
-					ctx -> putLenderIntoBreakZone(departing, lender));
-		}
-	}
-
-	/** Whether {@code lender} is still a Forward on either field, logging when it is not. */
-	private boolean lenderOnField(CardData lender) {
-		if (MainWindow.identityIndexOf(mw.p1ForwardCards, lender) >= 0
-				|| MainWindow.identityIndexOf(mw.p2ForwardCards, lender) >= 0) return true;
-		mw.logEntry(lender.name() + " already left the field — nothing to put into the Break Zone");
-		return false;
-	}
-
-	/** Resolves a {@link #fireLeavesFieldPutIntoBzMarks} debt: {@code lender}, by identity, to the Break Zone. */
-	private void putLenderIntoBreakZone(CardData departing, CardData lender) {
-		if (!lenderOnField(lender)) return;
-		int p1Idx = MainWindow.identityIndexOf(mw.p1ForwardCards, lender);
-		mw.logEntry(departing.name() + " left the field — " + lender.name() + " → Break Zone");
-		// A put, not a break: the printed wording is "put … into the Break Zone", so nothing
-		// watching for a break should fire.
-		if (p1Idx >= 0) mw.putP1ForwardIntoBreakZone(p1Idx);
-		else            mw.putP2ForwardIntoBreakZone(MainWindow.identityIndexOf(mw.p2ForwardCards, lender));
 	}
 
 
@@ -5927,6 +5887,40 @@ final class AutoAbilityTriggers {
 	private void executeAutoAbility(AutoAbility fa, CardData source, boolean isP1, boolean paidExtraCost,
 			CardData triggerCard) {
 		if (mw.lostAbilitiesCards.contains(source)) return;
+		triggerUnlessGated(fa, source, isP1, paidExtraCost, triggerCard);
+	}
+
+	/**
+	 * Triggers {@code fa}, a delayed auto ability an effect set up (rule 11.8.17): 3-082R
+	 * Scarmiglione's return, 7-055R Chocobo's debt, and the "When it is put from the field into the
+	 * Break Zone this turn, …" marks (1-192S Cid Raines, 20-062R Ritz, …). It goes through the same
+	 * gates, batch and Stack a printed ability does — a condition in front of its effect is checked
+	 * as it triggers (rule 11.8.13), and it chooses as it goes on the Stack — and resolves by its
+	 * text like one. {@code source} is the card of the ability that set it up and
+	 * {@code controllerIsP1} the player who used that ability (rule 11.8.17.5). It is not an ability
+	 * of {@code source}'s, so a source that has lost its abilities since does not stop it.
+	 *
+	 * @param triggerCard the card whose event fired it, as for a printed trigger; {@code null} when
+	 *                    the effect never names it back
+	 */
+	void executeDelayedAutoAbility(AutoAbility fa, CardData source, boolean controllerIsP1, CardData triggerCard) {
+		triggerUnlessGated(fa, source, controllerIsP1, false, triggerCard);
+	}
+
+	/**
+	 * {@link #executeDelayedAutoAbility(AutoAbility, CardData, boolean, CardData)} for one a marked
+	 * card was holding, which remembers the source it refers to: its own instance, so the
+	 * {@link MainWindow.DelayedTrigger#source} it carries cannot be another's, rides with it through
+	 * any batch to its Stack entry ({@link MainWindow#delayedSourceRefs}).
+	 */
+	void executeDelayedAutoAbility(MainWindow.DelayedTrigger d, CardData triggerCard) {
+		AutoAbility own = d.ability().withEffectText(d.ability().effectText());
+		mw.delayedSourceRefs.put(own, d.source());
+		executeDelayedAutoAbility(own, d.source().card(), d.controllerIsP1(), triggerCard);
+	}
+
+	private void triggerUnlessGated(AutoAbility fa, CardData source, boolean isP1, boolean paidExtraCost,
+			CardData triggerCard) {
 		// Checked before batching as well as at dispatch: an ability whose gate fails did not trigger
 		// at all, so it must not appear in the stack-ordering dialog beside the triggers that did
 		// (17-140S Golbez's discount drawback on a full-price cast; 17-088R Alisaie's "Damage 3 --"
@@ -6711,45 +6705,30 @@ final class AutoAbilityTriggers {
 
 	/**
 	 * Puts the payoff of "X. When you do so, Y" on the Stack as the delayed auto ability it is, now
-	 * that X is done — see {@link GameContext#triggerWhenYouDoSo} and
-	 * {@link #triggerDelayedAutoAbility}, which this is with {@link AutoAbility#whenYouDoSo}.
-	 */
-	void triggerWhenYouDoSo(CardData source, boolean controllerIsP1, boolean effectIsP1, String payoffText,
-			int xValue, List<ForwardTarget> carried, Consumer<GameContext> payoff) {
-		triggerDelayedAutoAbility(source, controllerIsP1, effectIsP1, AutoAbility.whenYouDoSo(payoffText),
-				xValue, carried, payoff);
-	}
-
-	/**
-	 * Puts {@code ability}, a delayed auto ability an effect set up rather than one {@code source}
-	 * prints (rule 11.8.17), on the Stack, to be resolved by {@code payoff}
-	 * ({@link MainWindow#delayedAbilityPayoffs}): the payoff of "When you do so", and 7-055R
-	 * Chocobo's debt coming due. The controller is {@code controllerIsP1}, and {@code effectIsP1}
-	 * is the side the payoff runs for, which differs only for an "opponent may" ability. It chooses
-	 * its targets now, as any auto ability does going on the Stack.
+	 * that X is done — see {@link GameContext#triggerWhenYouDoSo}. The controller is
+	 * {@code controllerIsP1}, and {@code effectIsP1} is the side the payoff runs for, which differs
+	 * only for an "opponent may" ability. It chooses its targets now, as any auto ability does going
+	 * on the Stack, and {@code payoff} resolves it ({@link MainWindow#whenYouDoSoPayoffs}).
 	 *
 	 * <p>{@code carried} are targets the parent settled for the payoff, which it takes instead of
 	 * choosing: "break that Character" in Mira 20-102L's payoff is the Forward whose arrival set
 	 * her off, preloaded by the parent. {@code null} when there are none. The card whose event
 	 * fired the parent rides on the entry too, as it does on any triggered entry.
 	 *
-	 * @param payoff resolves the ability; in the {@link #resolvingAtTrigger} case it is given the
+	 * @param payoff resolves the payoff; in the {@link #resolvingAtTrigger} case it is given the
 	 *               context {@code carried} came from, so those targets are still standing
 	 */
-	void triggerDelayedAutoAbility(CardData source, boolean controllerIsP1, boolean effectIsP1,
-			AutoAbility ability, int xValue, List<ForwardTarget> carried, Consumer<GameContext> payoff) {
-		String payoffText = ability.effectText();
-		String when = ability.triggerCard().isEmpty() ? ability.trigger()
-				: "when " + ability.triggerCard() + " " + ability.trigger();
+	void triggerWhenYouDoSo(CardData source, boolean controllerIsP1, boolean effectIsP1, String payoffText,
+			int xValue, List<ForwardTarget> carried, Consumer<GameContext> payoff) {
 		if (carried != null && carried.isEmpty()) carried = null;
 		if (resolvingAtTrigger > 0) {
-			mw.logEntry("[AutoAbility] " + source.name() + " — " + when + ": " + payoffText);
+			mw.logEntry("[AutoAbility] " + source.name() + " — when you do so: " + payoffText);
 			GameContext now = mw.buildGameContext(effectIsP1);
 			if (carried != null) now.preloadTargets(carried);
 			payoff.accept(now);
 			return;
 		}
-		mw.logEntry("[AutoAbility] " + source.name() + " — " + when + ": " + payoffText + " — pushed to stack");
+		mw.logEntry("[AutoAbility] " + source.name() + " — when you do so: " + payoffText + " — pushed to stack");
 		// Taken first, so a "when this is chosen" trigger the selection fires lands above this entry.
 		int depth = mw.gameState.stackSize();
 		GameContext selectCtx = mw.buildGameContext(effectIsP1);
@@ -6759,11 +6738,11 @@ final class AutoAbilityTriggers {
 						() -> ActionResolver.chooseForStack(payoffText, source, xValue, selectCtx)));
 		List<ForwardTarget> preTargets = carried != null ? carried
 				: targetsForStack(choices.targets(), choices.targetText(), source, selectCtx);
-		StackEntry entry = new StackEntry(source, null, ability, effectIsP1, xValue,
+		StackEntry entry = new StackEntry(source, null, AutoAbility.whenYouDoSo(payoffText), effectIsP1, xValue,
 				false, preTargets, false, false, 0, 0, mw.triggeringBrokenCard, mw.triggeringEnteredCard);
 		mw.gameState.insertStack(depth, entry);
 		PriceRecord paid = PriceRecord.capture(mw);
-		mw.delayedAbilityPayoffs.put(entry, ctx -> {
+		mw.whenYouDoSoPayoffs.put(entry, ctx -> {
 			PriceRecord since = PriceRecord.capture(mw);
 			paid.restore(mw);
 			try { payoff.accept(ctx); } finally { since.restore(mw); }
@@ -9799,8 +9778,8 @@ final class AutoAbilityTriggers {
 	 * printing is a statement about its own carrier, and the same sentence can appear quoted
 	 * inside an ability granted to somebody else.
 	 *
-	 * <p>The slot is found by identity, not by {@code indexOf}: {@link CardData} is a record, so
-	 * two copies of the same card are equal and the first copy on the row would be moved instead.
+	 * <p>The slot is found by identity: two copies of the same card are different cards, and the
+	 * first copy on the row must not be moved instead.
 	 */
 	void payBottomOfDeckCost(ActionAbility ability, CardData source, boolean isP1) {
 		String named = ability.bottomOfDeckCostCardName();

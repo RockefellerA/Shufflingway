@@ -6303,7 +6303,7 @@ class SummonBehaviorTest {
 
 		GameContext ctx = mw.buildGameContext(true);
 		ctx.preloadTargets(List.of(new ForwardTarget(false, 0, ForwardTarget.CardZone.FORWARD)));
-		ActionResolver.parse(BRYNHILDR_TEXT, null).accept(ctx);
+		ActionResolver.parse(BRYNHILDR_TEXT, makeSummon("Brynhildr", "Ice", 4, BRYNHILDR_TEXT)).accept(ctx);
 		return mw;
 	}
 
@@ -10843,13 +10843,17 @@ class SummonBehaviorTest {
 			+ "if your opponent has received 5 points of damage or less, Bahamut deals your opponent 1 point of "
 			+ "damage.";
 
-	/** P2 casts Bahamut at P1's {@code power} Forward with P1 on {@code damage} points. */
+	/**
+	 * P2 casts Bahamut at P1's {@code power} Forward with P1 on {@code damage} points, then resolves
+	 * the Stack: the mark is a delayed auto ability of P2's, so it waits there once it triggers.
+	 */
 	private static MainWindow castBahamut29(int power, int damage) {
 		MainWindow mw = new MainWindow();
 		placeP1Forward(mw, makeForward("Theirs", "Water", 6, power));
 		takeDamage(mw.gameState.getP1DamageZone(), damage);
 		for (int i = 0; i < 3; i++) mw.gameState.getP1MainDeck().add(makeForward("Deck " + i, "Water", 1, 1000));
 		castAsP2(mw, makeSummon("Bahamut", "Fire", 6, BAHAMUT_29_013H));
+		while (!mw.gameState.getStack().isEmpty()) mw.resolveTopOfStack();
 		return mw;
 	}
 

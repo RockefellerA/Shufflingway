@@ -641,8 +641,9 @@ final class ActionResolverSearch {
                     + (selfBreakCost >= 0 ? " — " + source.name() + " breaks if it cost " + selfBreakCost + " or more" : ""));
             int castCost = ctx.searchAndCastSummonFreeFromDeck(maxCost, element);
             if (selfBreakCost >= 0 && castCost >= selfBreakCost) {
-                ctx.logEntry("Effect: cast a Summon of cost " + castCost + " — Break " + source.name());
-                ctx.breakSourceCard(source);
+                ctx.logEntry("Effect: cast a Summon of cost " + castCost + " — put " + source.name()
+                        + " into the Break Zone");
+                ctx.putSourceIntoBreakZone(source);
             }
         };
     }

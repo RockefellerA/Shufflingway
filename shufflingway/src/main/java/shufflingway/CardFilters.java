@@ -1,5 +1,6 @@
 package shufflingway;
 
+import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -418,11 +419,18 @@ public final class CardFilters {
     /**
      * Whether {@code a} and {@code b} are copies of the same card number — Title's uniqueness
      * rule, under which two cards of one name but different numbers may share a field. Cards with
-     * no image to read a number from compare as the same card when they are equal.
+     * no image to read a number from compare as the same card when everything printed on them
+     * matches.
      */
     public static boolean sameCardNumber(CardData a, CardData b) {
         String na = cardNumber(a), nb = cardNumber(b);
-        if (na == null || nb == null) return a.equals(b);
+        if (na == null || nb == null) return samePrinting(a, b);
         return na.equalsIgnoreCase(nb);
+    }
+
+    private static boolean samePrinting(CardData a, CardData b) {
+        return a == b || (a.name().equalsIgnoreCase(b.name()) && a.element().equals(b.element())
+                && a.type().equals(b.type()) && a.cost() == b.cost() && a.power() == b.power()
+                && Objects.equals(a.textEn(), b.textEn()) && Objects.equals(a.job(), b.job()));
     }
 }

@@ -186,7 +186,7 @@ public class GameState {
     private final List<CardData>           p1LbDeck          = new ArrayList<>();
     private final HandList                 p1Hand            = new HandList(true);
     private final BreakZoneList            p1BreakZone       = new BreakZoneList(true);
-    private final List<CardData>           p1DamageZone      = new ArrayList<>();
+    private final DamageZoneList           p1DamageZone      = new DamageZoneList(true);
     private final List<WarpEntry>          p1WarpZone        = new ArrayList<>();
     private final List<WarpEntry>          p2WarpZone        = new ArrayList<>();
     private final List<CardData>           p1PermanentRfp    = new ArrayList<>();
@@ -211,7 +211,7 @@ public class GameState {
     // --- P2 ---
     private final MainDeck                 p2MainDeck    = new MainDeck();
     private final List<CardData>           p2LbDeck      = new ArrayList<>();
-    private final List<CardData>           p2DamageZone  = new ArrayList<>();
+    private final DamageZoneList           p2DamageZone  = new DamageZoneList(false);
     private final HandList                 p2Hand        = new HandList(false);
     private final BreakZoneList            p2BreakZone   = new BreakZoneList(false);
     private final Map<String, Integer>     p2CpByElement = new HashMap<>();
@@ -247,7 +247,7 @@ public class GameState {
         p1LbDeck.clear();
         p1Hand.clearSilently();
         p1BreakZone.clearSilently();
-        p1DamageZone.clear();
+        p1DamageZone.clearSilently();
         p1WarpZone.clear();
         p2WarpZone.clear();
         p1PermanentRfp.clear();
@@ -261,9 +261,11 @@ public class GameState {
         p1GameOver           = false;
         stack.clear();
         stackTargetCards.clear();
+        stackTargetRefs.clear();
+        stackSourceRefs.clear();
         p2MainDeck.clear();
         p2LbDeck.clear();
-        p2DamageZone.clear();
+        p2DamageZone.clearSilently();
         p2Hand.clearSilently();
         p2BreakZone.clearSilently();
         p2CpByElement.clear();
@@ -325,14 +327,14 @@ public class GameState {
             WarpEntry entry = it.next();
             if (entry.card == card) {
                 entry.counters--;
-                if (entry.counters <= 0) { it.remove(); return 0; }
+                if (entry.counters <= 0) { it.remove(); newIncarnation(card); return 0; }
                 return entry.counters;
             }
         }
         return -1;
     }
 
-    private static List<CardData> tickWarpCounters(List<WarpEntry> zone) {
+    private List<CardData> tickWarpCounters(List<WarpEntry> zone) {
         List<CardData> resolved = new ArrayList<>();
         java.util.Iterator<WarpEntry> it = zone.iterator();
         while (it.hasNext()) {
@@ -341,6 +343,7 @@ public class GameState {
             if (entry.counters <= 0) {
                 resolved.add(entry.card);
                 it.remove();
+                newIncarnation(entry.card);
             }
         }
         return resolved;
@@ -413,22 +416,42 @@ public class GameState {
         handLeftListener = listener != null ? listener : (c, p1) -> {};
     }
 
-    /** A Break Zone; see {@link ZoneList}. */
+    /**
+     * A Break Zone; see {@link ZoneList}. A card that leaves one is a new card wherever it goes
+     * ({@link #newIncarnation}), so a choice made from the Break Zone no longer reaches it should it
+     * come back.
+     */
     private final class BreakZoneList extends ZoneList {
         BreakZoneList(boolean p1) { super(p1); }
 
-        @Override void report(CardData c) { breakZoneLeftListener.accept(c, p1); }
+        @Override void report(CardData c) {
+            newIncarnation(c);
+            breakZoneLeftListener.accept(c, p1);
+        }
     }
 
     /**
-     * A hand; see {@link ZoneList}. A reorder empties and refills it, which reports every card as
-     * having left — harmless, since a card can only reach the field from a hand by leaving it
-     * again, and that departure is reported afresh.
+     * A hand; see {@link ZoneList}. A card that leaves one is a new card wherever it goes
+     * ({@link #newIncarnation}). A reorder is not a departure, and goes through
+     * {@link ZoneList#replaceSilently}.
      */
     private final class HandList extends ZoneList {
         HandList(boolean p1) { super(p1); }
 
-        @Override void report(CardData c) { handLeftListener.accept(c, p1); }
+        @Override void report(CardData c) {
+            newIncarnation(c);
+            handLeftListener.accept(c, p1);
+        }
+    }
+
+    /**
+     * A Damage Zone; see {@link ZoneList}. A card that leaves one — added to a hand, cast, put into
+     * the Break Zone — is a new card wherever it goes ({@link #newIncarnation}).
+     */
+    private final class DamageZoneList extends ZoneList {
+        DamageZoneList(boolean p1) { super(p1); }
+
+        @Override void report(CardData c) { newIncarnation(c); }
     }
 
     /**
@@ -452,6 +475,12 @@ public class GameState {
         /** Empties the zone for a new game, which no card "leaves". */
         void clearSilently() { super.clear(); }
 
+        /** Puts the same cards back in {@code order}, which no card "leaves" either. */
+        void replaceSilently(List<CardData> order) {
+            super.clear();
+            super.addAll(order);
+        }
+
         @Override public CardData remove(int index) {
             CardData c = super.remove(index);
             left(List.of(c));
@@ -463,6 +492,18 @@ public class GameState {
             if (i < 0) return false;
             remove(i);
             return true;
+        }
+
+        // ArrayList's own removeFirst and removeLast take the card out without going through
+        // remove(int), so they are routed through it here.
+        @Override public CardData removeFirst() {
+            if (isEmpty()) throw new java.util.NoSuchElementException();
+            return remove(0);
+        }
+
+        @Override public CardData removeLast() {
+            if (isEmpty()) throw new java.util.NoSuchElementException();
+            return remove(size() - 1);
         }
 
         @Override public boolean removeIf(java.util.function.Predicate<? super CardData> filter) {
@@ -498,7 +539,7 @@ public class GameState {
     /**
      * A Main Deck that remembers which of its cards both players know although they lie face down:
      * a Forward put back on top of it from the field, a top card revealed and left where it was.
-     * Held by identity, since two copies of one printing are equal and only the one seen is known.
+     * Held by identity: of two copies of one printing, only the one seen is known.
      *
      * <p>Cards go into a deck from a dozen places, each adding to the deque directly, so the deque
      * is where knowledge is lost. A card comes in unknown, and whoever put it in face up marks it
@@ -507,12 +548,62 @@ public class GameState {
      * forgets every card, and a shuffle empties it and refills it. A card that leaves keeps its mark,
      * but nothing reads it: only cards in the deck are asked about, and it comes back in unknown.
      */
-    private static final class MainDeck extends ArrayDeque<CardData> {
+    private final class MainDeck extends ArrayDeque<CardData> {
         private final Set<CardData> known = Collections.newSetFromMap(new IdentityHashMap<>());
 
         @Override public void addFirst(CardData c) { known.remove(c); super.addFirst(c); }
         @Override public void addLast(CardData c)  { known.remove(c); super.addLast(c); }
         @Override public void clear()              { known.clear();   super.clear(); }
+
+        // A card that leaves the deck is a new card wherever it goes (newIncarnation). Every way
+        // out of an ArrayDeque passes through one of the overrides below: removeFirst, poll, pop
+        // and remove() reach pollFirst, removeLast reaches pollLast, and remove(Object) reaches
+        // removeFirstOccurrence. A shuffle empties the deck through clear and refills it, which
+        // moves no card out of it.
+        @Override public CardData pollFirst() { return left(super.pollFirst()); }
+        @Override public CardData pollLast()  { return left(super.pollLast()); }
+
+        @Override public boolean removeFirstOccurrence(Object o) {
+            boolean removed = super.removeFirstOccurrence(o);
+            if (removed && o instanceof CardData c) newIncarnation(c);
+            return removed;
+        }
+
+        @Override public boolean removeLastOccurrence(Object o) {
+            boolean removed = super.removeLastOccurrence(o);
+            if (removed && o instanceof CardData c) newIncarnation(c);
+            return removed;
+        }
+
+        @Override public boolean removeIf(java.util.function.Predicate<? super CardData> filter) {
+            List<CardData> gone = new ArrayList<>();
+            for (CardData c : this) if (filter.test(c)) gone.add(c);
+            if (gone.isEmpty()) return false;
+            super.removeIf(filter);
+            for (CardData c : gone) newIncarnation(c);
+            return true;
+        }
+
+        @Override public boolean removeAll(Collection<?> c) { return removeIf(c::contains); }
+        @Override public boolean retainAll(Collection<?> c) { return removeIf(x -> !c.contains(x)); }
+
+        // ArrayDeque's iterators remove through a private method, so they are wrapped.
+        @Override public Iterator<CardData> iterator()           { return reporting(super.iterator()); }
+        @Override public Iterator<CardData> descendingIterator() { return reporting(super.descendingIterator()); }
+
+        private Iterator<CardData> reporting(Iterator<CardData> in) {
+            return new Iterator<>() {
+                private CardData last;
+                @Override public boolean hasNext() { return in.hasNext(); }
+                @Override public CardData next()   { return last = in.next(); }
+                @Override public void remove()     { in.remove(); newIncarnation(last); }
+            };
+        }
+
+        private CardData left(CardData c) {
+            if (c != null) newIncarnation(c);
+            return c;
+        }
 
         boolean holds(CardData c) {
             for (CardData d : this) if (d == c) return true;
@@ -637,6 +728,7 @@ public class GameState {
             if(zone.get(i) == card) {
                 zone.remove(i);
                 faceDownRfp.remove(card);
+                newIncarnation(card);
                 return true;
             }
         }
@@ -908,8 +1000,7 @@ public class GameState {
         if (!isPermutationOf(order, p2Hand.size())) return false;
         List<CardData> reordered = new ArrayList<>(order.size());
         for (int idx : order) reordered.add(p2Hand.get(idx));
-        p2Hand.clear();
-        p2Hand.addAll(reordered);
+        p2Hand.replaceSilently(reordered);
         return true;
     }
 
@@ -1023,7 +1114,7 @@ public class GameState {
     // -------------------------------------------------------------------------
 
     /** Pushes an entry onto the top of the Stack. */
-    public void pushStack(StackEntry entry)         { stack.add(entry); recordTargetCards(entry); }
+    public void pushStack(StackEntry entry)         { stack.add(entry); recordTargetCards(entry); recordSourceRef(entry); }
 
     /** Removes and returns the top entry of the Stack, or {@code null} if empty. */
     public StackEntry popStack() {
@@ -1051,16 +1142,101 @@ public class GameState {
         stackTargetLookup = lookup;
     }
 
+    /**
+     * The incarnation of each card {@link #stackTargetCards} recorded for {@code entry}, index for
+     * index ({@code null} for a target that named no card), or {@code null} when nothing was
+     * recorded. One that no longer {@link #isCurrent resolves} has changed zones since it was
+     * chosen, and is no longer the card chosen — {@code MainWindow.followTargets}.
+     */
+    public List<CardRef> stackTargetRefs(StackEntry entry) { return stackTargetRefs.get(entry); }
+
+    /**
+     * {@code entry}'s source as it went onto the Stack — or, for a delayed auto ability, as the
+     * ability that set it up was used — or {@code null} when nothing was recorded. An effect on the
+     * ability's own card refers to that incarnation only.
+     */
+    public CardRef stackSourceRef(StackEntry entry) { return stackSourceRefs.get(entry); }
+
+    /**
+     * Tells the Stack what an entry's source reference is, when it is not simply its source now (a
+     * delayed auto ability's); set once by the board that owns the field.
+     */
+    public void setStackSourceLookup(Function<StackEntry, CardRef> lookup) {
+        stackSourceLookup = lookup != null ? lookup : e -> refTo(e.source());
+    }
+
     private void recordTargetCards(StackEntry entry) {
         if (entry.preSelectedTargets() == null || stackTargetLookup == null) return;
         List<CardData> cards = new ArrayList<>();
-        for (ForwardTarget t : entry.preSelectedTargets()) cards.add(stackTargetLookup.apply(t));
+        List<CardRef> refs = new ArrayList<>();
+        for (ForwardTarget t : entry.preSelectedTargets()) {
+            CardData card = stackTargetLookup.apply(t);
+            cards.add(card);
+            refs.add(card == null ? null : refTo(card));
+        }
         stackTargetCards.put(entry, cards);
+        stackTargetRefs.put(entry, refs);
+    }
+
+    private void recordSourceRef(StackEntry entry) {
+        if (entry.source() != null) stackSourceRefs.put(entry, stackSourceLookup.apply(entry));
     }
 
     /** See {@link #stackTargetCards}; identity-keyed, because two entries can be equal records. */
     private final Map<StackEntry, List<CardData>> stackTargetCards = new IdentityHashMap<>();
+    /** See {@link #stackTargetRefs}; kept and dropped with {@link #stackTargetCards}. */
+    private final Map<StackEntry, List<CardRef>> stackTargetRefs = new IdentityHashMap<>();
+    /** See {@link #stackSourceRef}; kept past the pop, as {@link #stackTargetCards} is. */
+    private final Map<StackEntry, CardRef> stackSourceRefs = new IdentityHashMap<>();
     private Function<ForwardTarget, CardData> stackTargetLookup;
+    private Function<StackEntry, CardRef> stackSourceLookup = e -> refTo(e.source());
+
+    // -------------------------------------------------------------------------
+    // Card incarnations (rule 7.4)
+    // -------------------------------------------------------------------------
+
+    /**
+     * How many times each card has become a new card, by identity — see {@link CardRef}. Raised
+     * when a card enters the field ({@link #newIncarnation}, from the board's seating) and when it
+     * leaves a Break Zone, a hand or a removed-from-game zone ({@link ZoneList}, {@link
+     * #removeFromPermanentRfp} and the Warp zone's exits). A reference points at a card in one of
+     * those zones, and a card that has left one can be found there again only by one of those
+     * moves, so they are the ones that have to count. A deck and a Damage Zone go uncounted:
+     * nothing refers into them.
+     */
+    private final Map<CardData, Integer> incarnations = new IdentityHashMap<>();
+
+    /** How many times {@code card} has become a new card; 0 for one that has made none of those moves. */
+    public int incarnationOf(CardData card) {
+        return incarnations.getOrDefault(card, 0);
+    }
+
+    /**
+     * {@code card} has become a new card: it has entered the field, or left a Break Zone, a hand, a
+     * removed-from-game zone, a Main Deck or a Damage Zone. Whatever belonged to its stay in the zone
+     * it left goes with it ({@link #setIncarnationListener}).
+     */
+    public void newIncarnation(CardData card) {
+        incarnations.merge(card, 1, Integer::sum);
+        incarnationListener.accept(card);
+    }
+
+    private java.util.function.Consumer<CardData> incarnationListener = c -> {};
+
+    /** Told of each card that becomes a new card ({@link #newIncarnation}), after the count moves. */
+    public void setIncarnationListener(java.util.function.Consumer<CardData> listener) {
+        incarnationListener = listener != null ? listener : c -> {};
+    }
+
+    /** A reference to {@code card} as it is now. */
+    public CardRef refTo(CardData card) {
+        return new CardRef(card, incarnationOf(card));
+    }
+
+    /** Whether {@code ref}'s card is still the card it was taken from: it has not changed zones since. */
+    public boolean isCurrent(CardRef ref) {
+        return incarnationOf(ref.card()) == ref.incarnation();
+    }
 
     /** Returns the top entry of the Stack without removing it, or {@code null} if empty. */
     public StackEntry peekStack()                   { return stack.isEmpty() ? null : stack.get(stack.size() - 1); }
@@ -1085,6 +1261,7 @@ public class GameState {
     public void insertStack(int index, StackEntry entry) {
         stack.add(Math.max(0, Math.min(index, stack.size())), entry);
         recordTargetCards(entry);
+        recordSourceRef(entry);
     }
 
     /**
@@ -1102,7 +1279,11 @@ public class GameState {
             if (stack.get(i) == oldEntry) {
                 stack.set(i, newEntry);
                 stackTargetCards.remove(oldEntry);
+                stackTargetRefs.remove(oldEntry);
                 recordTargetCards(newEntry);
+                // The same ability, redirected: its source is the object it always was.
+                CardRef sourceRef = stackSourceRefs.remove(oldEntry);
+                if (sourceRef != null) stackSourceRefs.put(newEntry, sourceRef);
                 return true;
             }
         }

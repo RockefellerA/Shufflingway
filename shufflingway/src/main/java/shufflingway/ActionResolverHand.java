@@ -1678,8 +1678,8 @@ final class ActionResolverHand {
             ctx.logEntry("Effect: Add " + count + " card(s) removed by " + source.name() + " to hand");
             int remaining = ctx.addCardsRemovedBySourceToHand(source, count);
             if (breakWhenEmpty && remaining == 0) {
-                ctx.logEntry("Effect: no removed cards left — " + source.name() + " is broken");
-                ctx.breakSourceCard(source);
+                ctx.logEntry("Effect: no removed cards left — put " + source.name() + " into the Break Zone");
+                ctx.putSourceIntoBreakZone(source);
             }
         };
     }

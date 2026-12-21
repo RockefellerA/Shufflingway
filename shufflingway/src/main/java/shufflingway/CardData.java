@@ -59,6 +59,21 @@ public record CardData(
         String textEn
 ) {
 
+    /**
+     * A CardData is one physical copy of a card, built once as its deck is loaded
+     * ({@link MainWindow#buildCardData}), so it equals only itself: two copies of one printing are
+     * two cards, in a hand, a Break Zone or a mirror match's two fields alike. Every list, set and
+     * map of cards therefore tells copies apart, and a lookup cannot answer with another copy.
+     * Compare printings by name or card number ({@link CardFilters#sameCardNumber}).
+     */
+    @Override public boolean equals(Object o) {
+        return this == o;
+    }
+
+    @Override public int hashCode() {
+        return System.identityHashCode(this);
+    }
+
     public Set<Trait> getTraits() {
         return traits;
     }

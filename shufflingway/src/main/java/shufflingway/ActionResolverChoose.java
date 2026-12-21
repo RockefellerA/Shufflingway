@@ -1594,18 +1594,20 @@ final class ActionResolverChoose {
     // =========================================================================================
     static Consumer<GameContext> tryParseChooseCharacter(String text, CardData source, int xValue) {
         Matcher bzEffectM = CHOOSE_THEN_WHEN_PUT_TO_BZ_EFFECT.matcher(text.trim());
-        if (bzEffectM.matches()) {
+        if (bzEffectM.matches() && source != null) {
             String delayedText = bzEffectM.group("delayed").trim();
             // Both halves have to be readable for the pair to be claimed. A delayed clause this
             // engine cannot express falls through to the ordinary parser, which reads the head and
             // reports the tail as unread — visibly wrong, rather than silently running the
-            // consequence the moment the ability resolves.
+            // consequence the moment the ability resolves. The clause is a delayed auto ability of
+            // the source's (rule 11.8.17), read again by its text when it resolves off the Stack.
             Consumer<GameContext> delayed = parse(delayedText, source);
             Consumer<GameContext> inner   = delayed == null ? null
                     : tryParseChooseCharacterInner(bzEffectM.group("head").trim(), source, xValue);
             if (inner != null) {
-                GameContext.DelayedBzEffect armed =
-                        new GameContext.DelayedBzEffect(describeDelayed(delayedText, source), delayed);
+                GameContext.DelayedBzEffect armed = new GameContext.DelayedBzEffect(
+                        describeDelayed(delayedText, source), source,
+                        AutoAbility.delayed("it", "put into break zone", delayedText));
                 return ctx -> {
                     ctx.armEffectOnFieldToBzMark(armed);
                     inner.accept(ctx);
@@ -3051,10 +3053,7 @@ final class ActionResolverChoose {
                                     if (card == null) continue;
                                     if (act.startsWith("return"))      ctx.returnToOwnersHandAtEndOfTurn(card);
                                     else if (act.startsWith("remove")) ctx.removeFromGameAtEndOfTurn(card);
-                                    else ctx.addEndOfTurnEffect(later -> {
-                                        ForwardTarget at = later.fieldSlotOf(card);
-                                        if (at != null) later.breakTarget(at);
-                                    });
+                                    else ctx.breakAtEndOfTurn(card);
                                 }
                             };
                         } else if (secondaryConditionGatedAlsoAction(secondaryText, source, xValue) != null) {
@@ -3068,10 +3067,7 @@ final class ActionResolverChoose {
                             // unread, 15-047R Kytes removed the Forward and it never came back. Only
                             // behind a removal, which is what fills removedCards; behind anything
                             // else "it" means nothing here and the sentence stays unread.
-                            secondary = ctx -> {
-                                List<CardData> taken = List.copyOf(removedCards);
-                                ctx.addEndOfTurnEffect(later -> taken.forEach(later::playSourceFromRfpOntoField));
-                            };
+                            secondary = ctx -> ctx.playRemovedOntoFieldAtEndOfTurn(List.copyOf(removedCards));
                         } else if (FOLLOWUP_REMOVE_FROM_GAME.matcher(primaryFollowup).find()
                                 && searchSameNameAsRemoved(secondaryText, removedCards) != null) {
                             // 27-052H Chaos, Walker of the Wheel. "the same name" is the removed
@@ -3160,13 +3156,18 @@ final class ActionResolverChoose {
                             // "When that Forward leaves the field this turn, put [Self] into the
                             // Break Zone." — 7-055R Chocobo's drawback, armed on the Forward the
                             // primary just lent power to. Without it Chocobo handed out a free
-                            // +3000 and kept its side of the bargain to itself.
+                            // +3000 and kept its side of the bargain to itself. A delayed auto
+                            // ability (rule 11.8.17), read by its text when it resolves.
                             Matcher leaveM = SECONDARY_WHEN_TARGET_LEAVES_PUT_SELF_TO_BZ.matcher(secondaryText);
                             leaveM.matches();
                             String lender = leaveM.group("name").trim();
-                            secondary = lender.equalsIgnoreCase(source.name())
+                            // The sentence split takes the period; the Stack shows the printed sentence.
+                            String debtText = leaveM.group("effect").trim().replaceFirst("(?<![.!])$", ".");
+                            AutoAbility debt = AutoAbility.delayed(leaveM.group("subject").trim(),
+                                    "leaves the field", debtText);
+                            secondary = lender.equalsIgnoreCase(source.name()) && parse(debtText, source) != null
                                     ? ctx -> ctx.lastChosenTargets()
-                                            .forEach(t -> ctx.markTargetPutSourceToBzOnLeaveThisTurn(t, source))
+                                            .forEach(t -> ctx.markTargetLeavesFieldTriggerThisTurn(t, source, debt))
                                     : null;
                         } else {
                             Matcher rfpM = SECONDARY_PLAY_REMOVED_ONTO_FIELD.matcher(secondaryText);
@@ -8460,10 +8461,13 @@ final class ActionResolverChoose {
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
                 if (!ts.isEmpty()) {
+                    // By the card, not the slot: by the end of the turn the row may have closed up.
+                    List<CardRef> held = ctx.holdForLater(ts);
                     ctx.addEndOfTurnEffect(endCtx -> {
                         if (endCtx.abilityUserControlsCard(condCard)) {
-                            sortedByIdxDesc(ts, true) .forEach(t -> endCtx.damageTarget(t, damage));
-                            sortedByIdxDesc(ts, false).forEach(t -> endCtx.damageTarget(t, damage));
+                            List<ForwardTarget> now = endCtx.slotsNowOf(held);
+                            sortedByIdxDesc(now, true) .forEach(t -> endCtx.damageTarget(t, damage));
+                            sortedByIdxDesc(now, false).forEach(t -> endCtx.damageTarget(t, damage));
                         } else {
                             endCtx.logEntry("End-of-turn damage skipped: " + condCard + " not on field");
                         }
@@ -8580,16 +8584,11 @@ final class ActionResolverChoose {
                 List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
-                List<CardData> marked = new ArrayList<>();
-                for (ForwardTarget t : ts) {
-                    CardData card = ctx.targetCard(t);
-                    if (card != null) marked.add(card);
-                }
+                List<CardRef> marked = ctx.holdForLater(ts);
+                // One at a time: each put closes up the row the next one is found in.
                 if (!marked.isEmpty()) ctx.addPendingNextMainPhase1Effect(later -> {
-                    for (CardData card : marked) {
-                        ForwardTarget at = later.fieldSlotOf(card);
-                        if (at != null) later.forceTargetToBreakZone(at);
-                    }
+                    for (CardRef card : marked)
+                        for (ForwardTarget at : later.slotsNowOf(List.of(card))) later.forceTargetToBreakZone(at);
                 });
                 if (secondary != null) secondary.accept(ctx);
             };
@@ -9882,7 +9881,12 @@ final class ActionResolverChoose {
                 ctx.logEntry("End-of-opponent-turn effect: nothing chosen — not queued");
                 return;
             }
-            ctx.addEndOfOpponentTurnEffect(later -> action.accept(later, chosen));
+            // By the card, not the slot: a whole turn passes, and the opponent's row moves in it.
+            List<CardRef> held = ctx.holdForLater(chosen);
+            ctx.addEndOfOpponentTurnEffect(later -> {
+                List<ForwardTarget> now = later.slotsNowOf(held);
+                if (!now.isEmpty()) action.accept(later, now);
+            });
         };
     }
 }

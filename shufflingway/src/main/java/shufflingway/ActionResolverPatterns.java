@@ -1724,10 +1724,12 @@ final class ActionResolverPatterns {
     /**
      * Matches "When that Forward leaves the field this turn, put [Self] into the Break Zone." —
      * the drawback half of 7-055R Chocobo's power lend, attached to the Forward just chosen.
+     * Groups: {@code subject} — "that Forward"; {@code effect} — the delayed ability's effect;
+     * {@code name} — the card it puts.
      */
     static final Pattern SECONDARY_WHEN_TARGET_LEAVES_PUT_SELF_TO_BZ = Pattern.compile(
-        "(?i)^When\\s+that\\s+(?:Forward|Character)\\s+leaves\\s+the\\s+field\\s+this\\s+turn,\\s+" +
-        "put\\s+(?<name>.+?)\\s+into\\s+the\\s+Break\\s+Zone[.!]?$"
+        "(?i)^When\\s+(?<subject>that\\s+(?:Forward|Character))\\s+leaves\\s+the\\s+field\\s+this\\s+turn,\\s+" +
+        "(?<effect>put\\s+(?<name>.+?)\\s+into\\s+the\\s+Break\\s+Zone[.!]?)$"
     );
     /**
      * Matches "Choose 1 Summon or auto-ability. During this turn, if it deals damage to a Forward

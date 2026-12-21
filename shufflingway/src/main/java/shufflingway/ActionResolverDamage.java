@@ -961,7 +961,7 @@ final class ActionResolverDamage {
         return ctx -> {
             if (ctx.selfDamageCount() < threshold) return;
             ctx.logEntry("Effect: " + source.name() + " — Break Zone (received " + threshold + " damage)");
-            ctx.breakSourceCard(source);
+            ctx.putSourceIntoBreakZone(source);
         };
     }
     /**

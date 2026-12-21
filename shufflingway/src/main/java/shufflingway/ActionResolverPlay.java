@@ -140,11 +140,18 @@ final class ActionResolverPlay {
     /**
      * Parses "At the end of your opponent's turn, play [CardName] onto the field." — schedules
      * {@link GameContext#playNamedFromRfpOntoField} to fire at the end of the opponent's next turn.
+     *
+     * <p>When the name is the source's own (26-025C and 11-140S Kadaj, which removed themselves the
+     * turn before), it is that card that comes back, by identity: by name another copy in the
+     * removed-from-game zone would do, and so would this one after leaving that zone and returning
+     * to it as a new card.
      */
-    static Consumer<GameContext> tryParseEndOfOppTurnPlayNamedOntoField(String text) {
+    static Consumer<GameContext> tryParseEndOfOppTurnPlayNamedOntoField(String text, CardData source) {
         Matcher m = AT_END_OF_OPP_TURN_PLAY_NAMED_ONTO_FIELD.matcher(text.trim());
         if (!m.matches()) return null;
         String name = m.group("name").trim();
+        if (source != null && name.equalsIgnoreCase(source.name()))
+            return ctx -> ctx.addEndOfOpponentTurnEffect(later -> later.playSourceFromRfpOntoField(source));
         return ctx -> ctx.addEndOfOpponentTurnEffect(ctx2 -> ctx2.playNamedFromRfpOntoField(name));
     }
     /**
@@ -237,8 +244,8 @@ final class ActionResolverPlay {
         if (!m.group("name").trim().equalsIgnoreCase(source.name())) return null;
         return ctx -> {
             if (ctx.selfForwardCount() > 0 && ctx.opponentForwardCount() > 0) return;
-            ctx.logEntry("Effect: a player controls no Forwards — Break " + source.name());
-            ctx.breakSourceCard(source);
+            ctx.logEntry("Effect: a player controls no Forwards — put " + source.name() + " into the Break Zone");
+            ctx.putSourceIntoBreakZone(source);
         };
     }
     /** No-op recogniser for multi-play grant field abilities handled as static card properties. */
@@ -602,20 +609,14 @@ final class ActionResolverPlay {
         String name = m.group("name").trim();
         if (!name.equalsIgnoreCase(source.name())) return null;
         if (!m.group("name2").trim().equalsIgnoreCase(source.name())) return null;
-        // 17-056L Noel: the return waits on the removal, and brings back that card.
-        if (m.group("ifDoSo") != null)
-            return ctx -> {
-                if (!removeSourceStillOnField(ctx, source)) return;
-                ctx.logEntry("Effect: " + name + " returns at the beginning of the next Main Phase 1");
-                ctx.addPendingMainPhase1Effect(later -> later.playSourceFromRfpOntoField(source));
-            };
+        // 17-056L Noel's "If you do so" and 23-051L Hope's bare sequence come to the same thing: what
+        // returns is the card this removed, by identity, so a removal that found nothing returns
+        // nothing. By name, another copy would do, and so would this one after something else had
+        // moved it on — a new card by then (rule 7.4), which the return does not reach.
         return ctx -> {
-            ctx.logEntry("Effect: Remove " + name + " from the game, return at next Main Phase 1");
-            ctx.removeNamedCardFromGame(name);
-            // playNamedFromHoldingZoneOntoField, not the RFG-only route: by the time this fires a
-            // turn later the card may have been moved on by something else, and this one looks in
-            // the Break Zone too rather than silently doing nothing.
-            ctx.addPendingMainPhase1Effect(later -> later.playNamedFromHoldingZoneOntoField(name));
+            if (!removeSourceStillOnField(ctx, source)) return;
+            ctx.logEntry("Effect: " + name + " returns at the beginning of the next Main Phase 1");
+            ctx.addPendingMainPhase1Effect(later -> later.playSourceFromRfpOntoField(source));
         };
     }
 

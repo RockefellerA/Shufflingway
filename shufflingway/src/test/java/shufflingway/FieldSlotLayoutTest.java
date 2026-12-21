@@ -2,6 +2,7 @@ package shufflingway;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -100,7 +101,7 @@ class FieldSlotLayoutTest {
 		CardData leaving = forwardWithArt("Leaving", url);
 		CardData twin = forwardWithArt("Twin", url);
 		CardData otherTwin = forwardWithArt("Twin", url);
-		assertEquals(twin, otherTwin);
+		assertNotEquals(twin, otherTwin, "two copies of one printing are two cards");
 
 		MainWindow[] box = new MainWindow[1];
 		SwingUtilities.invokeAndWait(() -> {

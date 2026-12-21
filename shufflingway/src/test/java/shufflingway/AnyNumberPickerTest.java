@@ -30,6 +30,7 @@ import javax.swing.SwingUtilities;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -40,7 +41,11 @@ import org.junit.jupiter.api.Test;
  * Zone dialog (15-140S Rufus), in place of its Confirm and Skip, and the field's in-place target bar
  * (11-126R Rosa; 2-077L Vincent's "as many as you want", beside his running total). A bounded
  * "up to N" keeps the buttons it had.
+ *
+ * <p>The pickers are modal dialogs, shown on screen for the clicks to pass their event filter, so
+ * these run only with {@code -Pdisplay}.
  */
+@Tag("display")
 class AnyNumberPickerTest {
 
     private MainWindow mw;

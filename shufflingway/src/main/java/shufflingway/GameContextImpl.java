@@ -187,6 +187,101 @@ final class GameContextImpl implements GameContext {
 	 */
 	private boolean openingSearchAccepted;
 
+	/**
+	 * The card of the Stack entry this context resolves, as the entry refers to it; {@code null} for
+	 * a context that resolves no entry. Set by {@link #noteOwnCard}.
+	 */
+	private CardRef ownCard = null;
+	/**
+	 * The card of the ability this context runs, when that card has changed zones since the ability
+	 * referred to it; {@code null} otherwise. See {@link #isMovedOwnCard}.
+	 */
+	private CardData movedOwnCard = null;
+	/** Whether {@link #isMovedOwnCard} has said so in the log yet. */
+	private boolean movedOwnCardLogged = false;
+
+	/**
+	 * Tells the context of a Stack entry which card is its own, as the entry went on
+	 * ({@link GameState#stackSourceRef}). One that has changed zones since is a new card (rule 7.4),
+	 * which the entry's effects on "itself" do not reach. Set by {@code MainWindow.resolveTopOfStack}
+	 * on the context it builds for that resolution, and on no other: a trigger the card there now
+	 * fires meanwhile resolves in a context of its own, and reaches it.
+	 */
+	void noteOwnCard(CardRef ref) {
+		ownCard = ref;
+		movedOwnCard = ref != null && !mw.gameState.isCurrent(ref) ? ref.card() : null;
+		movedOwnCardLogged = false;
+	}
+
+	/**
+	 * Whether {@code source} is the ability's own card, back as a new card since the ability
+	 * referred to it: the one check every effect on "itself" makes before it acts, and does nothing
+	 * when it holds. 7-055R Chocobo's debt does not put a replayed Chocobo into the Break Zone;
+	 * 4-017R Marauder's attack boost does not reach a Marauder played back from the Break Zone.
+	 * Said in the log the first time it stops something.
+	 */
+	private boolean isMovedOwnCard(CardData source) {
+		if (source == null || source != movedOwnCard) return false;
+		if (!movedOwnCardLogged) {
+			movedOwnCardLogged = true;
+			logEntry(source.name() + " has changed zones since its ability referred to it — the "
+					+ source.name() + " there now is a new card, and effects on itself do not reach it");
+		}
+		return true;
+	}
+
+	/**
+	 * {@code effect}, queued to run later, still meaning this ability's own card as it is now
+	 * (rule 7.4): should the card change zones in the meantime, the effects on "itself" it runs do
+	 * nothing to the new card ({@link #isMovedOwnCard}). "At the end of the turn, remove [itself]
+	 * from the game" does not take a card that has left and come back since.
+	 *
+	 * <p>The card it means is the one this ability refers to: as it is now when it is still the
+	 * same card — which follows a move this resolution made itself, such as the removal before
+	 * "play it onto the field at the end of the turn" — and the moved card's old incarnation when
+	 * the ability's own card had already moved before it resolved. An ability resolved off the
+	 * Stack (an inline trigger, a damage replacement) has no entry to name its card, and the source
+	 * it runs under ({@code currentAbilitySource}) does instead; with neither, {@code effect} is
+	 * queued as it is.
+	 */
+	private Consumer<GameContext> followingOwnCard(Consumer<GameContext> effect) {
+		CardRef base = ownCard != null ? ownCard
+				: mw.currentAbilitySource != null ? mw.gameState.refTo(mw.currentAbilitySource) : null;
+		if (base == null) return effect;
+		CardRef own = movedOwnCard != null ? base : mw.gameState.refTo(base.card());
+		return later -> {
+			if (mw.gameState.isCurrent(own) || !(later instanceof GameContextImpl at)) { effect.accept(later); return; }
+			// Contexts are shared by everything queued for the same moment, so the mark is lifted
+			// again for the next one.
+			CardData savedMoved = at.movedOwnCard;
+			boolean savedLogged = at.movedOwnCardLogged;
+			at.movedOwnCard = own.card();
+			at.movedOwnCardLogged = false;
+			try {
+				effect.accept(later);
+			} finally {
+				at.movedOwnCard = savedMoved;
+				at.movedOwnCardLogged = savedLogged;
+			}
+		};
+	}
+
+	/**
+	 * {@code effect}, queued to act later on {@code card} as it is now: should {@code card} change
+	 * zones in the meantime, it is a new card (rule 7.4), and {@code effect} is skipped with a log
+	 * line naming {@code what} it would have done. For a delayed action on a card this ability
+	 * captured — returned, removed or broken at the end of the turn, played back from where an
+	 * effect put it.
+	 */
+	private Consumer<GameContext> whileStill(CardData card, String what, Consumer<GameContext> effect) {
+		CardRef ref = mw.gameState.refTo(card);
+		return later -> {
+			if (mw.gameState.isCurrent(ref)) effect.accept(later);
+			else later.logEntry(card.name() + " has changed zones since — the " + card.name()
+					+ " there now is a new card, and is not " + what);
+		};
+	}
+
 	GameContextImpl(MainWindow mw, boolean isP1, boolean exBurst) {
 		this(mw, isP1, exBurst, false);
 	}
@@ -528,6 +623,7 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void boostSelfOutgoingDamageThisTurn(CardData source, int amount) {
+				if (isMovedOwnCard(source)) return;
 				mw.outgoingDmgFlatBoostMap.merge(source, amount, Integer::sum);
 				logEntry(source.name() + " — outgoing combat damage +" + amount + " vs Forwards until end of turn");
 			}
@@ -1003,25 +1099,26 @@ final class GameContextImpl implements GameContext {
 				if (t.zone() != ForwardTarget.CardZone.FORWARD) return;
 				CardData c = mw.autoAbilityTriggers.fieldCardData(t);
 				if (c == null) return;
-				// isP1, not t.isP1(): the payoff belongs to whoever resolved the ability, while the
+				// isP1, not t.isP1(): the trigger belongs to whoever resolved the ability, while the
 				// marked Forward is usually the opponent's.
 				mw.effectOnFieldToBzThisTurn
 						.computeIfAbsent(c, k -> new ArrayList<>())
-						.add(new MainWindow.PendingBzEffect(isP1, armed.label(), armed.effect()));
+						.add(new MainWindow.DelayedTrigger(mw.gameState.refTo(armed.source()), isP1, armed.ability()));
 				logEntry((t.isP1() ? "" : "[P2] ") + c.name()
 						+ " — when put from the field into the Break Zone this turn, "
 						+ (isP1 ? "P1" : "P2") + ": " + armed.label());
 			}
 
-			@Override public void markTargetPutSourceToBzOnLeaveThisTurn(ForwardTarget t, CardData source) {
+			@Override public void markTargetLeavesFieldTriggerThisTurn(ForwardTarget t, CardData source,
+					AutoAbility trigger) {
 				if (t.zone() != ForwardTarget.CardZone.FORWARD || source == null) return;
-				CardData borrower = mw.autoAbilityTriggers.fieldCardData(t);
-				if (borrower == null) return;
-				mw.putIntoBzWhenLeavesFieldThisTurn
-						.computeIfAbsent(borrower, k -> new ArrayList<>())
-						.add(new MainWindow.LeaveFieldDebt(source, isP1));
-				logEntry((t.isP1() ? "" : "[P2] ") + borrower.name()
-						+ " — when it leaves the field this turn, " + source.name() + " → Break Zone");
+				CardData marked = mw.autoAbilityTriggers.fieldCardData(t);
+				if (marked == null) return;
+				mw.delayedLeavesFieldTriggers
+						.computeIfAbsent(marked, k -> new ArrayList<>())
+						.add(new MainWindow.DelayedTrigger(mw.gameState.refTo(source), isP1, trigger));
+				logEntry((t.isP1() ? "" : "[P2] ") + marked.name()
+						+ " — when it leaves the field this turn, " + source.name() + ": " + trigger.effectText());
 			}
 
 
@@ -1029,6 +1126,7 @@ final class GameContextImpl implements GameContext {
 	// Source-card protections and granted abilities
 	// =========================================================================================
 			@Override public void dullSourceForward(CardData source) {
+				if (isMovedOwnCard(source)) return;
 				List<CardData> fwds = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
 				for (int i = 0; i < fwds.size(); i++) {
 					if (fwds.get(i).name().equalsIgnoreCase(source.name())) {
@@ -1039,6 +1137,7 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public boolean dullActiveSource(CardData source) {
+				if (isMovedOwnCard(source)) return false;
 				List<CardData> fwds = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
 				List<CardState> states = isP1 ? mw.p1ForwardStates : mw.p2ForwardStates;
 				for (int i = 0; i < fwds.size(); i++) {
@@ -1051,6 +1150,7 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void shieldSourceForward(CardData source) {
+				if (isMovedOwnCard(source)) return;
 				List<CardData> fwds = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
 				List<EnumSet<CardData.Trait>> tempList =
 						isP1 ? mw.p1ForwardTempTraits : mw.p2ForwardTempTraits;
@@ -1064,6 +1164,7 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void shieldSourceForwardUntilOpponentTurnEnd(CardData source) {
+				if (isMovedOwnCard(source)) return;
 				List<CardData> fwds = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
 				for (CardData c : fwds) {
 					if (!c.name().equalsIgnoreCase(source.name())) continue;
@@ -1194,6 +1295,7 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void shieldSelfCannotBeChosenByAnySummonOrAbility(CardData source) {
+				if (isMovedOwnCard(source)) return;
 				if (source == null) return;
 				mw.cannotBeChosenBySummonsAnyone.add(source);
 				mw.cannotBeChosenByAbilitiesAnyone.add(source);
@@ -1273,6 +1375,7 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void setSourceElementUntilEndOfTurn(CardData source, String element) {
+				if (isMovedOwnCard(source)) return;
 				if (source == null || element == null) return;
 				mw.elementOverrideMap.put(source, element);
 				logEntry(source.name() + " → element becomes " + element + " until the end of the turn");
@@ -1381,6 +1484,7 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void giveSourceControlToOpponent(CardData source) {
+				if (isMovedOwnCard(source)) return;
 				mw.giveControlToOpponent(source);
 			}
 
@@ -2416,6 +2520,7 @@ final class GameContextImpl implements GameContext {
 			// Instance keying makes the grant a direct write: no row search, so it reaches a source
 			// attacking from the Monster or Backup row as readily as one on the Forward row.
 			@Override public void grantSelfCannotBeBlockedByCost(CardData source, int costVal, boolean isMore) {
+				if (isMovedOwnCard(source)) return;
 				if (source == null) return;
 				(isP1 ? mw.p1CannotBeBlockedByCost : mw.p2CannotBeBlockedByCost)
 						.put(source, new int[]{costVal, isMore ? 1 : 0});
@@ -2435,6 +2540,7 @@ final class GameContextImpl implements GameContext {
 						+ " or " + (isMore ? "more" : "less") + "\" until end of turn");
 			}
 			@Override public void grantSelfCannotBeBlockedByPower(CardData source, int powerVal, boolean isMore) {
+				if (isMovedOwnCard(source)) return;
 				if (source == null) return;
 				(isP1 ? mw.p1CannotBeBlockedByPower : mw.p2CannotBeBlockedByPower)
 						.put(source, new int[]{powerVal, isMore ? 1 : 0});
@@ -2442,12 +2548,14 @@ final class GameContextImpl implements GameContext {
 						+ " or " + (isMore ? "more" : "less") + "\" until end of turn");
 			}
 			@Override public void grantSelfCannotBeBlockedByHigherPower(CardData source) {
+				if (isMovedOwnCard(source)) return;
 				if (source == null) return;
 				(isP1 ? mw.p1CannotBeBlockedByHigherPower : mw.p2CannotBeBlockedByHigherPower).add(source);
 				logEntry(source.name() + " gains \"cannot be blocked by a Forward with a power"
 						+ " greater than its own\" until end of turn");
 			}
 			@Override public void grantSelfCannotBlockUntilEndOfTurn(CardData source) {
+				if (isMovedOwnCard(source)) return;
 				boolean applied = false;
 				for (int i = 0; i < mw.p1ForwardCards.size() && !applied; i++)
 					if (mw.p1ForwardCards.get(i) == source) { setP1ForwardCannotBlock(i); applied = true; }
@@ -2463,6 +2571,7 @@ final class GameContextImpl implements GameContext {
 						+ " in the same turn\" until end of turn");
 			}
 			@Override public boolean grantSelfAutoAbilityPermanently(CardData source, String abilityText) {
+				if (isMovedOwnCard(source)) return false;
 				List<AutoAbility> granted = CardData.parseAutoAbilities(abilityText);
 				if (granted.isEmpty()) return false;
 				mw.grantedAutoAbilities.computeIfAbsent(source, k -> new ArrayList<>()).addAll(granted);
@@ -2470,6 +2579,7 @@ final class GameContextImpl implements GameContext {
 				return true;
 			}
 			@Override public boolean grantSelfAutoAbilityUntilEndOfTurn(CardData source, String abilityText) {
+				if (isMovedOwnCard(source)) return false;
 				List<AutoAbility> granted = CardData.parseAutoAbilities(abilityText);
 				if (granted.isEmpty()) return false;
 				mw.grantedAutoAbilities.computeIfAbsent(source, k -> new ArrayList<>()).addAll(granted);
@@ -2491,6 +2601,7 @@ final class GameContextImpl implements GameContext {
 						+ " in the same turn\" (does not end at end of turn)");
 			}
 			@Override public void grantSelfFieldAbilityUntilEndOfTurn(CardData source, String abilityText) {
+				if (isMovedOwnCard(source)) return;
 				FieldAbility granted = new FieldAbility(abilityText, 0);
 				mw.grantedFieldAbilities.computeIfAbsent(source, k -> new ArrayList<>()).add(granted);
 				mw.endOfTurnEffects.add(ctx -> {
@@ -2557,6 +2668,7 @@ final class GameContextImpl implements GameContext {
 			}
 			@Override public void boostSourceWhileWardenOnField(CardData source, ForwardTarget warden,
 					int amount, EnumSet<CardData.Trait> traits) {
+				if (isMovedOwnCard(source)) return;
 				if (source == null || warden == null) return;
 				CardData wardenCard = mw.autoAbilityTriggers.fieldCardData(warden);
 				if (wardenCard == null) return;
@@ -3052,6 +3164,7 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void returnSourceFromBreakZoneToHand(CardData source) {
+				if (isMovedOwnCard(source)) return;
 				if (source == null) return;
 				Boolean ownerIsP1 = mw.gameState.getIdentity().get(source);
 				if (ownerIsP1 == null) return;
@@ -3070,6 +3183,7 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void returnSourceFromBreakZoneToField(CardData source, boolean dull) {
+				if (isMovedOwnCard(source)) return;
 				if (source == null) return;
 				List<CardData> bz = isP1 ? mw.gameState.getP1BreakZone() : mw.gameState.getP2BreakZone();
 				// Identity, not name: the trigger names the copy that just left the field, and a
@@ -3113,6 +3227,7 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void playSourceFromBreakZoneOntoOpponentField(CardData source) {
+				if (isMovedOwnCard(source)) return;
 				if (source == null) return;
 				List<CardData> bz = isP1 ? mw.gameState.getP1BreakZone() : mw.gameState.getP2BreakZone();
 				// Identity, as in the sibling above: the trigger names the copy that just left the
@@ -3339,7 +3454,7 @@ final class GameContextImpl implements GameContext {
 								withoutMulticard))
 							continue;
 						if (fromFieldThisTurnOnly
-								&& !mw.turn(sideIsP1).putToBzFromFieldThisTurn.contains(bz.get(i)))
+								&& !mw.inBreakZoneSincePutFromFieldThisTurn(sideIsP1, bz.get(i)))
 							continue;
 						eligible.add(new ForwardTarget(sideIsP1, i, ForwardTarget.CardZone.BREAK_ZONE));
 					}
@@ -3781,6 +3896,30 @@ final class GameContextImpl implements GameContext {
 				if (card == null) return null;
 				ForwardTarget slot = mw.findFieldSlot(card, true);
 				return slot != null ? slot : mw.findFieldSlot(card, false);
+			}
+
+			@Override public List<CardRef> holdForLater(List<ForwardTarget> targets) {
+				List<CardRef> held = new ArrayList<>();
+				for (ForwardTarget t : targets) {
+					CardData card = targetCard(t);
+					if (card != null) held.add(mw.gameState.refTo(card));
+				}
+				return held;
+			}
+
+			@Override public List<ForwardTarget> slotsNowOf(List<CardRef> held) {
+				List<ForwardTarget> now = new ArrayList<>();
+				for (CardRef ref : held) {
+					CardData card = ref.card();
+					if (!mw.gameState.isCurrent(ref)) {
+						logEntry(card.name() + " has changed zones since it was chosen — the " + card.name()
+								+ " there now is a new card");
+						continue;
+					}
+					ForwardTarget at = fieldSlotOf(card);
+					if (at != null) now.add(at);
+				}
+				return now;
 			}
 
 			/**
@@ -5151,6 +5290,7 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void playSourceFromHandOntoField(CardData source) {
+				if (isMovedOwnCard(source)) return;
 				List<CardData> hand = isP1 ? mw.gameState.getP1Hand() : mw.gameState.getP2Hand();
 				int handIdx = -1;
 				for (int i = 0; i < hand.size(); i++) if (hand.get(i) == source) { handIdx = i; break; }
@@ -6981,7 +7121,7 @@ final class GameContextImpl implements GameContext {
 						.legalWhen(a -> a.size() == 1 && a.get(0) >= 0 && a.get(0) < names.length,
 								"there are " + names.length + " cards to choose from here"));
 				CardData removed = seen.get(answer.isEmpty() ? aiPick : answer.get(0));
-				// Out of the deck by identity: two copies of one printing are equal records.
+				// Out of the deck by identity: two copies of one printing are two cards.
 				for (int i = 0; i < n; i++) oppDeck.removeFirst();
 				mw.gameState.addToPermanentRfpFromDeck(removed, !isP1);
 				for (CardData c : seen) if (c != removed) oppDeck.addLast(c);
@@ -7679,12 +7819,14 @@ final class GameContextImpl implements GameContext {
 			// same card were on the field and missed a source attacking from another row entirely.
 			// The set is keyed by instance, so the source can just be written in.
 			@Override public void setSourceForwardCannotBeBlocked(CardData source) {
+				if (isMovedOwnCard(source)) return;
 				if (source == null) return;
 				(isP1 ? mw.p1CannotBeBlocked : mw.p2CannotBeBlocked).add(source);
 			}
 
 			@Override public void boostSourceForward(CardData source, int amount,
 					EnumSet<CardData.Trait> traits) {
+				if (isMovedOwnCard(source)) return;
 				List<CardData> fwds = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
 				List<Integer> powerBoost = isP1 ? mw.p1ForwardPowerBoost : mw.p2ForwardPowerBoost;
 				List<EnumSet<CardData.Trait>> tempTraits = isP1 ? mw.p1ForwardTempTraits : mw.p2ForwardTempTraits;
@@ -7711,6 +7853,7 @@ final class GameContextImpl implements GameContext {
 
 			@Override public void boostSourceForwardPermanently(CardData source, int amount,
 					EnumSet<CardData.Trait> traits) {
+				if (isMovedOwnCard(source)) return;
 				List<CardData> fwds = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
 				for (int i = 0; i < fwds.size(); i++) {
 					CardData card = fwds.get(i);
@@ -7736,6 +7879,7 @@ final class GameContextImpl implements GameContext {
 
 			@Override public void doubleSourceForwardPower(CardData source,
 					EnumSet<CardData.Trait> traits) {
+				if (isMovedOwnCard(source)) return;
 				List<CardData> fwds = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
 				List<Integer> powerBoost = isP1 ? mw.p1ForwardPowerBoost : mw.p2ForwardPowerBoost;
 				List<EnumSet<CardData.Trait>> tempTraits = isP1 ? mw.p1ForwardTempTraits : mw.p2ForwardTempTraits;
@@ -7757,6 +7901,7 @@ final class GameContextImpl implements GameContext {
 
 			@Override public void setSourceForwardBasePower(CardData source, int power,
 					EnumSet<CardData.Trait> traits) {
+				if (isMovedOwnCard(source)) return;
 				List<CardData> fwds = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
 				List<EnumSet<CardData.Trait>> tempTraits = isP1 ? mw.p1ForwardTempTraits : mw.p2ForwardTempTraits;
 				for (int i = 0; i < fwds.size(); i++) {
@@ -7776,6 +7921,7 @@ final class GameContextImpl implements GameContext {
 
 			@Override public void setSourceForwardBasePowerPermanently(CardData source, int power,
 					EnumSet<CardData.Trait> traits) {
+				if (isMovedOwnCard(source)) return;
 				List<CardData> fwds = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
 				for (int i = 0; i < fwds.size(); i++) {
 					CardData card = fwds.get(i);
@@ -7796,6 +7942,7 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void grantSelfFieldAbilityPermanently(CardData source, String abilityText) {
+				if (isMovedOwnCard(source)) return;
 				mw.permanentFieldAbilities.computeIfAbsent(source, k -> new ArrayList<>())
 						.add(new FieldAbility(abilityText, 0));
 				logEntry(source.name() + " gains \"" + abilityText + "\" (does not end at end of turn)");
@@ -7803,6 +7950,7 @@ final class GameContextImpl implements GameContext {
 
 			@Override public void shieldSelfCannotBeChosenPermanently(CardData source, boolean bySummons,
 					boolean byAbilities) {
+				if (isMovedOwnCard(source)) return;
 				if (bySummons)   mw.permanentCannotBeChosenBySummons.add(source);
 				if (byAbilities) mw.permanentCannotBeChosenByAbilities.add(source);
 				logEntry(source.name() + " cannot be chosen by your opponent's "
@@ -7813,12 +7961,14 @@ final class GameContextImpl implements GameContext {
 
 			@Override public void shieldSelfCannotBeChosenByCheapCharacterAbilitiesPermanently(CardData source,
 					int maxCost) {
+				if (isMovedOwnCard(source)) return;
 				mw.permanentCannotBeChosenByCheapCharacterAbilities.merge(source, maxCost, Math::max);
 				logEntry(source.name() + " cannot be chosen by your opponent's abilities of Characters of cost "
 						+ maxCost + " or less (does not end at end of turn)");
 			}
 
 			@Override public void grantSelfMustAttackOncePerTurnPermanently(CardData source) {
+				if (isMovedOwnCard(source)) return;
 				mw.permanentMustAttackOncePerTurn.add(source);
 				logEntry(source.name() + " must attack once per turn if possible"
 						+ " (does not end at end of turn)");
@@ -7856,11 +8006,11 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void addPendingMainPhase1Effect(Consumer<GameContext> effect) {
-				mw.pendingMainPhase1Effects.add(new MainWindow.PendingMainPhase1(isP1, false, effect, mw.currentAbilitySource));
+				mw.pendingMainPhase1Effects.add(new MainWindow.PendingMainPhase1(isP1, false, followingOwnCard(effect), mw.currentAbilitySource));
 			}
 
 			@Override public void addPendingNextMainPhase1Effect(Consumer<GameContext> effect) {
-				mw.pendingMainPhase1Effects.add(new MainWindow.PendingMainPhase1(isP1, true, effect, mw.currentAbilitySource));
+				mw.pendingMainPhase1Effects.add(new MainWindow.PendingMainPhase1(isP1, true, followingOwnCard(effect), mw.currentAbilitySource));
 			}
 
 			@Override public void setTargetBasePower(ForwardTarget t, int power) {
@@ -8293,6 +8443,7 @@ final class GameContextImpl implements GameContext {
 
 			@Override public void reduceSourceForward(CardData source, int amount,
 					EnumSet<CardData.Trait> traits) {
+				if (isMovedOwnCard(source)) return;
 				List<CardData> fwds = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
 				for (int i = 0; i < fwds.size(); i++) {
 					if (fwds.get(i).name().equals(source.name())) {
@@ -8319,6 +8470,7 @@ final class GameContextImpl implements GameContext {
 				aiOwnPickSource = aiOwnPick == AiOwnPick.NONE ? null : source;
 			}
 			@Override public void grantSelfExBurstSuppression(CardData source) {
+				if (isMovedOwnCard(source)) return;
 				if (source == null) return;
 				// No printed grant wording carries a cost filter, so the grant covers any cost.
 				if (mw.exBurstSuppressingSources.put(source, Integer.MAX_VALUE) == null) {
@@ -8973,9 +9125,11 @@ final class GameContextImpl implements GameContext {
 				if (isP1) { mw.refreshP2HandCountLabel(); mw.refreshP2WarpZoneUI(); }
 				else      { mw.refreshP1HandLabel();      mw.refreshP1WarpZoneUI(); }
 				if (removed.isEmpty()) return;
+				List<CardRef> filed = removed.stream().map(mw.gameState::refTo).toList();
 				addEndOfOpponentTurnEffect(ctx -> {
-					for (CardData d : removed) {
-						if (!mw.gameState.removeFromPermanentRfp(d)) continue;
+					for (CardRef ref : filed) {
+						CardData d = ref.card();
+						if (!mw.gameState.isCurrent(ref) || !mw.gameState.removeFromPermanentRfp(d)) continue;
 						Boolean ownerIsP1 = mw.gameState.getIdentity().get(d);
 						if (ownerIsP1 == null) continue;
 						(ownerIsP1 ? mw.gameState.getP1Hand() : mw.gameState.getP2Hand()).add(d);
@@ -9012,9 +9166,13 @@ final class GameContextImpl implements GameContext {
 				if (victimIsP1) { mw.refreshP1HandLabel();      mw.refreshP1WarpZoneUI(); }
 				else            { mw.refreshP2HandCountLabel(); mw.refreshP2WarpZoneUI(); }
 
+				// Each as it is now: one that has left the zone and come back by the end of the turn
+				// is a new card (rule 7.4), and stays.
+				List<CardRef> filed = removed.stream().map(mw.gameState::refTo).toList();
 				addEndOfTurnEffect(ctx -> {
-					for (CardData d : removed) {
-						if (!mw.gameState.removeFromPermanentRfp(d)) continue;
+					for (CardRef ref : filed) {
+						CardData d = ref.card();
+						if (!mw.gameState.isCurrent(ref) || !mw.gameState.removeFromPermanentRfp(d)) continue;
 						Boolean ownerIsP1 = mw.gameState.getIdentity().get(d);
 						if (ownerIsP1 == null) continue;
 						(ownerIsP1 ? mw.gameState.getP1Hand() : mw.gameState.getP2Hand()).add(d);
@@ -9175,6 +9333,7 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void removeSourceCardFromGame(CardData source) {
+				if (isMovedOwnCard(source)) return;
 				if (source == null) { markEffectFizzled(); return; }
 				// Field first, by identity. Each zone delegates to the removal that already knows
 				// how to tear that row down and refresh it.
@@ -9504,10 +9663,12 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void playSourceFromRfpOntoField(CardData source) {
+				if (isMovedOwnCard(source)) return;
 				playSourceFromRfpOntoField(source, false);
 			}
 
 			@Override public void playSourceFromRfpOntoField(CardData source, boolean dull) {
+				if (isMovedOwnCard(source)) return;
 				for (boolean ownerIsP1 : new boolean[] { true, false }) {
 					List<CardData> rfp = ownerIsP1
 							? mw.gameState.getP1PermanentRfp() : mw.gameState.getP2PermanentRfp();
@@ -9742,8 +9903,9 @@ final class GameContextImpl implements GameContext {
 				// Adds a wrapper to endOfTurnEffects. When the current END phase fires that wrapper,
 				// it inserts the real effect into scheduledForP1/P2EndTurn AFTER that list was already
 				// cleared, so the real effect survives until the controller's next END phase.
+				Consumer<GameContext> later = followingOwnCard(effect);
 				mw.endOfTurnEffects.add(outerCtx ->
-					(isP1 ? mw.scheduledForP1EndTurn : mw.scheduledForP2EndTurn).add(effect));
+					(isP1 ? mw.scheduledForP1EndTurn : mw.scheduledForP2EndTurn).add(later));
 			}
 
 
@@ -10385,7 +10547,7 @@ final class GameContextImpl implements GameContext {
 					return false;
 				})) { logEntry("[Effect] Declined to break " + source.name()); return; }
 				logEntry("[Effect] " + source.name() + " → Break Zone (by choice)");
-				breakSourceCard(source);
+				putSourceIntoBreakZone(source);
 				whenDoSo.accept(this);
 			}
 
@@ -11521,7 +11683,7 @@ final class GameContextImpl implements GameContext {
 	// Scheduled effects and temporary triggers
 	// =========================================================================================
 			@Override public void addEndOfTurnEffect(Consumer<GameContext> effect) {
-				mw.endOfTurnEffects.add(effect);
+				mw.endOfTurnEffects.add(followingOwnCard(effect));
 			}
 
 			@Override public boolean joinAttackAsParty(CardData joiner, CardData partner) {
@@ -11534,7 +11696,7 @@ final class GameContextImpl implements GameContext {
 
 			@Override public void removeFromGameAtEndOfTurn(CardData card) {
 				if (card == null) return;
-				addEndOfTurnEffect(ctx -> {
+				addEndOfTurnEffect(whileStill(card, "removed from the game at the end of the turn", ctx -> {
 					for (boolean side : new boolean[] { true, false }) {
 						ForwardTarget at = mw.findFieldTarget(card, side);
 						if (at == null) continue;
@@ -11543,12 +11705,29 @@ final class GameContextImpl implements GameContext {
 						ctx.removeTargetFromGame(at);
 						return;
 					}
-				});
+				}));
+			}
+
+			@Override public void breakAtEndOfTurn(CardData card) {
+				if (card == null) return;
+				addEndOfTurnEffect(whileStill(card, "broken at the end of the turn", ctx -> {
+					ForwardTarget at = ctx.fieldSlotOf(card);
+					if (at != null) ctx.breakTarget(at);
+				}));
+			}
+
+			@Override public void playRemovedOntoFieldAtEndOfTurn(List<CardData> cards) {
+				if (cards == null || cards.isEmpty()) return;
+				List<Consumer<GameContext>> plays = new ArrayList<>();
+				for (CardData card : cards)
+					plays.add(whileStill(card, "played onto the field at the end of the turn",
+							ctx -> ctx.playSourceFromRfpOntoField(card)));
+				addEndOfTurnEffect(ctx -> plays.forEach(play -> play.accept(ctx)));
 			}
 
 			@Override public void returnToOwnersHandAtEndOfTurn(CardData card) {
 				if (card == null) return;
-				addEndOfTurnEffect(ctx -> {
+				addEndOfTurnEffect(whileStill(card, "returned to its owner's hand at the end of the turn", ctx -> {
 					for (boolean side : new boolean[] { true, false }) {
 						ForwardTarget at = mw.findFieldTarget(card, side);
 						if (at == null) continue;
@@ -11561,13 +11740,13 @@ final class GameContextImpl implements GameContext {
 						}
 						return;
 					}
-				});
+				}));
 			}
 
 			@Override public void addEndOfOpponentTurnEffect(Consumer<GameContext> effect) {
 				// Schedule to fire when the OTHER player ends their turn.
-				if (isP1) mw.scheduledForP2EndTurn.add(effect);
-				else      mw.scheduledForP1EndTurn.add(effect);
+				if (isP1) mw.scheduledForP2EndTurn.add(followingOwnCard(effect));
+				else      mw.scheduledForP1EndTurn.add(followingOwnCard(effect));
 			}
 
 			@Override public boolean promptYouMay(String prompt) {
@@ -12558,7 +12737,7 @@ final class GameContextImpl implements GameContext {
 	// Monsters as temporary Forwards; special abilities
 	// =========================================================================================
 			@Override public void makeMonsterTemporaryForward(CardData source, int power) {
-				// By identity: two copies of a Multi-card Monster (4-018R Bomb) are equal records,
+				// By identity: two copies of a Multi-card Monster (4-018R Bomb) are two cards,
 				// and the one promoted is the one whose ability it was.
 				if (isP1) {
 					int idx = MainWindow.identityIndexOf(mw.p1MonsterCards, source);
@@ -12591,7 +12770,7 @@ final class GameContextImpl implements GameContext {
 					logEntry(card.name() + " also becomes a Forward with " + power + " power until end of turn");
 					mw.endOfTurnEffects.add(ctx -> {
 						mw.p1MonsterTempForwardPower.remove(card);
-						int stillIdx = mw.p1MonsterCards.indexOf(card);
+						int stillIdx = MainWindow.identityIndexOf(mw.p1MonsterCards, card);
 						if (stillIdx >= 0) mw.refreshP1MonsterSlot(stillIdx);
 					});
 					mw.refreshP1MonsterSlot(t.idx());
@@ -12601,7 +12780,7 @@ final class GameContextImpl implements GameContext {
 					logEntry("[P2] " + card.name() + " also becomes a Forward with " + power + " power until end of turn");
 					mw.endOfTurnEffects.add(ctx -> {
 						mw.p2MonsterTempForwardPower.remove(card);
-						int stillIdx = mw.p2MonsterCards.indexOf(card);
+						int stillIdx = MainWindow.identityIndexOf(mw.p2MonsterCards, card);
 						if (stillIdx >= 0) mw.refreshP2MonsterSlot(stillIdx);
 					});
 					mw.refreshP2MonsterSlot(t.idx());
@@ -12635,6 +12814,7 @@ final class GameContextImpl implements GameContext {
 
 			@Override public boolean makeSourceForwardPermanently(
 					CardData source, int power, EnumSet<CardData.Trait> traits) {
+				if (isMovedOwnCard(source)) return false;
 				if (source == null) return false;
 				// Located on the resolving player's own side, by identity: the ability names the
 				// card that printed it, so an opposing copy of the same Monster is a different card.
@@ -12715,6 +12895,7 @@ final class GameContextImpl implements GameContext {
 					if (card != null && filter.test(card)) grantSelfAutoAbilityUntilEndOfTurn(card, abilityText);
 			}
 			@Override public void grantSelfAutoAbilityUntilEndOfYourNextTurn(CardData source, String abilityText) {
+				if (isMovedOwnCard(source)) return;
 				List<AutoAbility> granted = CardData.parseAutoAbilities(abilityText);
 				if (granted.isEmpty()) return;
 				mw.grantedAutoAbilities.computeIfAbsent(source, k -> new ArrayList<>()).addAll(granted);
@@ -12893,6 +13074,7 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void breakSourceCard(CardData source) {
+				if (isMovedOwnCard(source)) return;
 				List<CardData> fwds = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
 				for (int fi = 0; fi < fwds.size(); fi++) {
 					if (fwds.get(fi) == source) {
@@ -12909,6 +13091,17 @@ final class GameContextImpl implements GameContext {
 					if (bkps[bi] == source) { breakTarget(new ForwardTarget(isP1, bi, ForwardTarget.CardZone.BACKUP)); return; }
 			}
 
+			@Override public void putSourceIntoBreakZone(CardData source) {
+				if (isMovedOwnCard(source)) return;
+				if (source == null) return;
+				ForwardTarget t = locateOnField(source);
+				if (t == null) {
+					logEntry(source.name() + " is no longer on the field — nothing to put into the Break Zone");
+					return;
+				}
+				forceTargetToBreakZone(t);
+			}
+
 			@Override public void breakOwnFieldCardNamed(String name) {
 				List<CardData> own = new ArrayList<>(isP1 ? mw.p1ForwardCards : mw.p2ForwardCards);
 				own.addAll(isP1 ? mw.p1MonsterCards : mw.p2MonsterCards);
@@ -12919,7 +13112,8 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void breakSourceAtEndOfTurn(CardData source) {
-				addEndOfTurnEffect(ctx -> {
+				if (isMovedOwnCard(source)) return;
+				addEndOfTurnEffect(whileStill(source, "broken at the end of the turn", ctx -> {
 					List<CardData> fwds = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
 					for (int fi = 0; fi < fwds.size(); fi++) {
 						if (fwds.get(fi) == source) {
@@ -12930,7 +13124,7 @@ final class GameContextImpl implements GameContext {
 					List<CardData> mons = isP1 ? mw.p1MonsterCards : mw.p2MonsterCards;
 					int mi = mons.indexOf(source);
 					if (mi >= 0) ctx.breakTarget(new ForwardTarget(isP1, mi, ForwardTarget.CardZone.MONSTER));
-				});
+				}));
 			}
 
 			@Override public String selectJobFromDatabase() {
@@ -13362,6 +13556,7 @@ final class GameContextImpl implements GameContext {
 	// Source to deck; flip-until effects
 	// =========================================================================================
 			@Override public void putSourceToBottomOfDeck(CardData source) {
+				if (isMovedOwnCard(source)) return;
 				List<CardData> fwds = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
 				for (int i = fwds.size() - 1; i >= 0; i--) {
 					if (fwds.get(i) == source) {
@@ -13382,6 +13577,7 @@ final class GameContextImpl implements GameContext {
 			 * The field is checked first, the Break Zone second; missing both is a real fizzle.
 			 */
 			@Override public void putSourceOnTopOfDeck(CardData source) {
+				if (isMovedOwnCard(source)) return;
 				List<CardData> fwds = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
 				for (int i = fwds.size() - 1; i >= 0; i--) {
 					if (fwds.get(i) == source) {
@@ -13699,6 +13895,7 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void changeSourceCardElementAndJobUntilEOT(CardData source, String element, String job) {
+				if (isMovedOwnCard(source)) return;
 				for (boolean p1s : new boolean[]{true, false}) {
 					List<CardData> fwds = p1s ? mw.p1ForwardCards : mw.p2ForwardCards;
 					for (int i = 0; i < fwds.size(); i++) {
@@ -13713,7 +13910,13 @@ final class GameContextImpl implements GameContext {
 						final int idx = i;
 						final String prevJob = idx < tempJobs.size() ? tempJobs.get(idx) : null;
 						if (idx < tempJobs.size()) tempJobs.set(idx, job);
-						mw.endOfTurnEffects.add(x -> { if (idx < tempJobs.size()) tempJobs.set(idx, prevJob); });
+						// By the card, not the slot: the row may have closed up by the end of the turn. One that
+						// has left the field took its slot's Job with it, and comes back with its own.
+						CardRef held = mw.gameState.refTo(source);
+						mw.endOfTurnEffects.add(x -> {
+							int at = MainWindow.identityIndexOf(fwds, source);
+							if (at >= 0 && at < tempJobs.size() && mw.gameState.isCurrent(held)) tempJobs.set(at, prevJob);
+						});
 						logEntry(source.name() + " → becomes " + element + " element, Job [" + job + "] until end of turn");
 						return;
 					}
@@ -13722,6 +13925,7 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void changeSourceCardElementUntilEOT(CardData source, String element) {
+				if (isMovedOwnCard(source)) return;
 				for (boolean p1s : new boolean[]{true, false}) {
 					List<CardData> fwds = p1s ? mw.p1ForwardCards : mw.p2ForwardCards;
 					for (int i = 0; i < fwds.size(); i++) {

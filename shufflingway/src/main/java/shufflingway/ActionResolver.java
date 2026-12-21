@@ -1669,7 +1669,7 @@ public class ActionResolver {
         result = tryParseYouMayRemoveNamedFromGame(effectText, source);
         if (result != null) return claim("YouMayRemoveNamedFromGame", result);
 
-        result = tryParseEndOfOppTurnPlayNamedOntoField(effectText);
+        result = tryParseEndOfOppTurnPlayNamedOntoField(effectText, source);
         if (result != null) return claim("EndOfOppTurnPlayNamedOntoField", result);
 
         // Must precede tryParsePlaySourceOntoField: that parser matches with find() and its

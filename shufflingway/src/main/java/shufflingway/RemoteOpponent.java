@@ -1468,8 +1468,8 @@ class RemoteOpponent implements OpponentController {
 	 * Builds a PRIME for a Priming the local player has just settled.
 	 *
 	 * <p>{@code deckBefore} and {@code deckAfter} are the main deck either side of the search and
-	 * shuffle. The card that left is found by identity — two copies of a printing are equal
-	 * records but different cards — and the new order is written as positions in the old one.
+	 * shuffle. The card that left is found by identity — two copies of a printing are
+	 * different cards — and the new order is written as positions in the old one.
 	 */
 	static GameAction primeAction(CardData primer, int slot, List<Integer> discards,
 	                              List<Integer> backupDulls, List<CardData> deckBefore,

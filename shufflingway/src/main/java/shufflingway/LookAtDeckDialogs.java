@@ -450,8 +450,8 @@ class LookAtDeckDialogs {
     /**
      * Membership by identity, for the selections these dialogs build up.
      *
-     * <p>{@code CardData} is a record, so two copies of the same card are equal — a
-     * {@code Set<CardData>} silently holds one of them and reports the other as already selected.
+     * <p>Two copies of the same card are two cards — a selection that merged them would
+     * silently hold one of them and report the other as already selected.
      * That matters more than it used to: a decision has to be a permutation of the peeked cards,
      * and a lost copy is now a rejected answer rather than a slightly odd dialog.
      */

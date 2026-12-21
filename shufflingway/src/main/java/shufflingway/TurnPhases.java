@@ -46,6 +46,8 @@ class TurnPhases {
 		// owns the Break Zone. See PlayerTurnState.putToBzFromFieldThisTurn.
 		mw.p1Turn.putToBzFromFieldThisTurn.clear();
 		mw.p2Turn.putToBzFromFieldThisTurn.clear();
+		mw.p1Turn.putToBzFromFieldArrivals.clear();
+		mw.p2Turn.putToBzFromFieldArrivals.clear();
 		mw.dealtDamageToForwardThisTurn.clear();
 		mw.enteredOtherThanFromHandThisTurn.clear();
 		mw.leftHandAwaitingArrival.clear();
@@ -140,6 +142,8 @@ class TurnPhases {
 		// Both sides, as at the other turn boundary above.
 		mw.p1Turn.putToBzFromFieldThisTurn.clear();
 		mw.p2Turn.putToBzFromFieldThisTurn.clear();
+		mw.p1Turn.putToBzFromFieldArrivals.clear();
+		mw.p2Turn.putToBzFromFieldArrivals.clear();
 		mw.dealtDamageToForwardThisTurn.clear();
 		mw.enteredOtherThanFromHandThisTurn.clear();
 		mw.leftHandAwaitingArrival.clear();
