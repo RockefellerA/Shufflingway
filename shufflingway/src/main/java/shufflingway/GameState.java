@@ -303,6 +303,22 @@ public class GameState {
         p2WarpZone.add(new WarpEntry(card, counters));
     }
 
+    /**
+     * Places {@code count} Warp Counters on {@code card}, which is removed from the game: added to
+     * the ones it has, or, for a card with none, moving it from the plain removed pile into its
+     * Warp zone (18-115L Melvien, 24-041C Onion Knight). False when the card is not removed.
+     */
+    public boolean placeWarpCounters(CardData card, int count) {
+        for (List<WarpEntry> zone : List.of(p1WarpZone, p2WarpZone))
+            for (WarpEntry e : zone)
+                if (e.card == card) { e.counters += count; return true; }
+        boolean onP1 = p1PermanentRfp.stream().anyMatch(c -> c == card);
+        if (!onP1 && p2PermanentRfp.stream().noneMatch(c -> c == card)) return false;
+        (onP1 ? p1PermanentRfp : p2PermanentRfp).removeIf(c -> c == card);
+        (onP1 ? p1WarpZone : p2WarpZone).add(new WarpEntry(card, count));
+        return true;
+    }
+
     /** Returns an unmodifiable view of P2's Warp zone. */
     public List<WarpEntry> getP2WarpZone() {
         return Collections.unmodifiableList(p2WarpZone);

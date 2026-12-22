@@ -555,8 +555,8 @@ final class ActionResolverState {
             ctx.logEntry("Effect: Name 1 Job and 1 Element — " + source.name() + " gains both permanently");
             String[] choice = ctx.selectElementAndJob("Name 1 Job and 1 Element (" + source.name() + " gains both):", excluded);
             if (choice == null || choice[0] == null || choice[1] == null) return;
-            ctx.setCardElement(source.name(), choice[0]);
-            ctx.addCardJobPermanently(source.name(), choice[1]);
+            ctx.gainElementPermanently(source, choice[0]);
+            ctx.addCardJobPermanently(source, choice[1]);
         };
     }
     static Consumer<GameContext> tryParseChooseCounterScaleCharsActivate(String text, int xValue) {
@@ -1561,12 +1561,13 @@ final class ActionResolverState {
 
     /**
      * Whether {@code text} is the entire effect of one of {@code source}'s own watchers of another
-     * Forward's attack ("When a Forward [other than X] you control attacks, …").
+     * Forward's attack or block ("When a Forward [other than X] you control attacks, …").
      */
     private static boolean isOwnAttackWatcherEffect(String text, CardData source) {
         if (source == null) return false;
         return source.autoAbilities().stream().anyMatch(aa ->
-                (aa.trigger().equals("other forward attacks") || aa.trigger().equals("filtered forward attacks"))
+                (aa.trigger().equals("other forward attacks") || aa.trigger().equals("filtered forward attacks")
+                        || aa.trigger().equals("filtered forward blocks"))
                         && aa.effectText().trim().equalsIgnoreCase(text));
     }
 

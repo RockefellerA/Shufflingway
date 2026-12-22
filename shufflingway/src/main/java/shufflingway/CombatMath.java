@@ -1,6 +1,7 @@
 package shufflingway;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -37,7 +38,39 @@ final class CombatMath {
 	 * blocker standing if any does, then breaks the most cost.
 	 */
 	static PartyLoss partyLoss(List<Fighter> members, int[] costs, Fighter blocker, int blockerCost) {
-		int n = members.size();
+		List<Breakable> breakable = new ArrayList<>();
+		for (int i = 0; i < members.size(); i++) breakable.add(new Breakable(members.get(i), costs[i], i));
+		return partyLoss(members, breakable, blocker, blockerCost);
+	}
+
+	/**
+	 * A card a blocker's damage to a party can break, and what it costs: the party's {@code member} of
+	 * that index, or, at {@code -1}, one outside the party. {@code inReach} is whether the blocker's
+	 * spread can reach it: a member that takes its own damage, or whoever takes a member's for it.
+	 */
+	record Breakable(Fighter fighter, int cost, int member, boolean inReach) {
+		Breakable(Fighter fighter, int cost, int member) { this(fighter, cost, member, true); }
+	}
+
+	/**
+	 * {@link #partyLoss(List, int[], Fighter, int)} where the blocker's damage breaks {@code breakable}
+	 * rather than the members as they stand (Daisy 18-060H takes the damage of all of them): the
+	 * indices of the loss are into it. {@code blockerCost} is likewise that of the card the blocker's
+	 * side would lose. A blocker whose damage another card takes is never broken before it strikes.
+	 */
+	static PartyLoss partyLoss(List<Fighter> members, List<Breakable> breakable, Fighter blocker, int blockerCost) {
+		return partyLoss(members, breakable, blocker, blockerCost, -1);
+	}
+
+	/**
+	 * {@link #partyLoss(List, List, Fighter, int)} where the party's own blow on the blocker is dealt to
+	 * the card at {@code returnedTo} in {@code breakable} instead (22-037R Alexander), on top of what the
+	 * blocker deals it; {@code -1} when it is not. A blocker with First Strike turns back only what the
+	 * members left standing deal.
+	 */
+	static PartyLoss partyLoss(List<Fighter> members, List<Breakable> breakable, Fighter blocker, int blockerCost,
+			int returnedTo) {
+		int n = breakable.size();
 		boolean partyFirst = members.stream().allMatch(Fighter::firstStrike) && !blocker.firstStrike();
 		boolean blockerFirst = blocker.firstStrike() && !members.stream().allMatch(Fighter::firstStrike);
 		int total = members.stream().mapToInt(Fighter::power).sum();
@@ -48,16 +81,24 @@ final class CombatMath {
 			boolean reachable = true;
 			for (int i = 0; i < n; i++) {
 				if ((mask & (1 << i)) == 0) continue;
-				Fighter m = members.get(i);
-				if (m.shielded()) { reachable = false; break; }
+				Breakable b = breakable.get(i);
+				Fighter m = b.fighter();
+				if (m.shielded() || !b.inReach() && i != returnedTo) { reachable = false; break; }
+				lost += b.cost();
+				if (i == returnedTo) continue;   // broken by its own side's blow, so it dealt it
 				need += Math.max(0, m.power() - m.damage());
-				lost += costs[i];
-				standing -= m.power();
+				if (b.member() >= 0) standing -= m.power();
+			}
+			int blow = blockerFirst ? standing : total;
+			if (reachable && returnedTo >= 0 && (mask & (1 << returnedTo)) != 0) {
+				Breakable b = breakable.get(returnedTo);
+				int left = b.fighter().power() - b.fighter().damage() - blow;
+				if (left > 0 && !b.inReach()) reachable = false;
+				need += Math.max(0, left);
 			}
 			if (!reachable || need > blocker.power()) continue;
-			int blow = blockerFirst ? standing : total;
-			boolean blockerBroken = !blocker.shielded() && blocker.damage() + blow >= blocker.power();
-			if (partyFirst && blockerBroken) continue;   // it never strikes back
+			boolean blockerBroken = blocker.loses(blow);
+			if (partyFirst && blocker.falls(blow)) continue;   // it never strikes back
 			if (blockerBroken && lost <= blockerCost) continue;
 			boolean better = worst == null || (!blockerBroken && !worst.blockerSurvives())
 					|| (!blockerBroken == worst.blockerSurvives() && lost > worstCost);
@@ -85,8 +126,22 @@ final class CombatMath {
 	 * leave it for a later one to break. Tricks, triggers and parties are not in the search.
 	 */
 	static int lethalOpener(List<Fighter> attackers, List<Fighter> blockers, boolean[][] canBlock, int hitsNeeded) {
+		int[] cover = new int[blockers.size()];
+		Arrays.fill(cover, -1);
+		return lethalOpener(attackers, blockers, canBlock, cover, hitsNeeded);
+	}
+
+	/**
+	 * {@link #lethalOpener(List, List, boolean[][], int)} where, for as long as it stands, the blocker at
+	 * index {@code cover[b]} takes the damage blocker {@code b} is dealt ({@code -1}: none does). One
+	 * may take that of several, so the damage it carries is shared between their blocks. A cover that
+	 * cannot block is listed all the same, with {@code canBlock} false throughout. A blocker whose next
+	 * damage goes to another card once ({@link Fighter#across}) takes none in the first battle it is
+	 * dealt some; what that does to the other card is not in the search.
+	 */
+	static int lethalOpener(List<Fighter> attackers, List<Fighter> blockers, boolean[][] canBlock, int[] cover, int hitsNeeded) {
 		if (hitsNeeded <= 0 || attackers.size() < hitsNeeded || attackers.size() > 30) return -1;
-		Search s = new Search(attackers.toArray(new Fighter[0]), canBlock);
+		Search s = new Search(attackers.toArray(new Fighter[0]), canBlock, cover);
 		Fighter[] standing = blockers.toArray(new Fighter[0]);
 		try {
 			for (int a = 0; a < s.attackers.length; a++)
@@ -104,12 +159,14 @@ final class CombatMath {
 
 		final Fighter[] attackers;
 		final boolean[][] canBlock;
+		final int[] cover;
 		final Map<String, Boolean> memo = new HashMap<>();
 		int nodes = 0;
 
-		Search(Fighter[] attackers, boolean[][] canBlock) {
+		Search(Fighter[] attackers, boolean[][] canBlock, int[] cover) {
 			this.attackers = attackers;
 			this.canBlock = canBlock;
+			this.cover = cover;
 		}
 
 		/** Whether the attackers not in {@code used} force {@code hits} more through {@code standing} (a gone blocker is null). */
@@ -134,7 +191,8 @@ final class CombatMath {
 			for (int b = 0; b < standing.length; b++) {
 				if (standing[b] == null || !canBlock[a][b]) continue;
 				Fighter[] after = standing.clone();
-				after[b] = afterBlocking(attackers[a], standing[b]);
+				int hit = cover[b] >= 0 && standing[cover[b]] != null && !standing[b].across() ? cover[b] : b;
+				after[hit] = afterTaking(standing[hit], dealtTo(attackers[a], standing[b]));
 				if (!forces(next, after, hits)) return true;
 			}
 			return false;
@@ -142,7 +200,10 @@ final class CombatMath {
 
 		private static String key(int used, Fighter[] standing, int hits) {
 			StringBuilder sb = new StringBuilder().append(used).append(':').append(hits);
-			for (Fighter f : standing) sb.append(':').append(f == null ? -1 : f.damage());
+			for (Fighter f : standing) {
+				sb.append(':').append(f == null ? -1 : f.damage());
+				if (f != null && f.across()) sb.append('a');
+			}
 			return sb.toString();
 		}
 	}
@@ -152,10 +213,17 @@ final class CombatMath {
 	 * carrying the damage the attacker dealt — none from an attacker its First Strike broke first.
 	 */
 	static Fighter afterBlocking(Fighter attacker, Fighter blocker) {
-		boolean[] fought = ComputerPlayer.battle(attacker, blocker);
-		if (!fought[1]) return null;
+		return afterTaking(blocker, dealtTo(attacker, blocker));
+	}
+
+	/** What {@code attacker} deals to {@code blocker}'s side: nothing when a First Strike breaks it first. */
+	private static int dealtTo(Fighter attacker, Fighter blocker) {
 		boolean struckFirst = blocker.firstStrike() && !attacker.firstStrike();
-		int dealt = struckFirst && !fought[0] ? 0 : attacker.power();
-		return new Fighter(blocker.power(), blocker.damage() + dealt, blocker.firstStrike(), blocker.shielded());
+		return struckFirst && attacker.falls(blocker.power()) ? 0 : attacker.power();
+	}
+
+	/** {@code f} once dealt {@code damage}: {@code null} when that breaks it. */
+	private static Fighter afterTaking(Fighter f, int damage) {
+		return damage <= 0 ? f : f.falls(damage) ? null : f.struck(damage);
 	}
 }

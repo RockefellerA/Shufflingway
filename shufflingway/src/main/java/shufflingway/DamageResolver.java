@@ -1,6 +1,9 @@
 package shufflingway;
 
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -1336,9 +1339,17 @@ class DamageResolver {
 	 * and breaks the forward if accumulated damage reaches its effective power.
 	 */
 	void applyDamageToMonster(boolean isP1, int idx, int amount) {
+		List<CardData> mons = isP1 ? mw.p1MonsterCards : mw.p2MonsterCards;
+		if (idx >= mons.size() || amount <= 0) return;
+		boolean asFwd = isP1 ? mw.isP1MonsterTemporarilyForward(idx) : mw.isP2MonsterTemporarilyForward(idx);
+		if (asFwd && divertAbilityDamage(new ForwardTarget(isP1, idx, ForwardTarget.CardZone.MONSTER), amount, true, false)) return;
+		landDamageOnMonster(isP1, idx, amount);
+	}
+
+	/** {@link #applyDamageToMonster} on the Monster that takes the damage, whoever it was aimed at. */
+	private void landDamageOnMonster(boolean isP1, int idx, int amount) {
 		List<CardData> mons    = isP1 ? mw.p1MonsterCards  : mw.p2MonsterCards;
 		List<Integer>  dmgList = isP1 ? mw.p1MonsterDamage : mw.p2MonsterDamage;
-		if (idx >= mons.size() || amount <= 0) return;
 		boolean asFwd = isP1 ? mw.isP1MonsterTemporarilyForward(idx) : mw.isP2MonsterTemporarilyForward(idx);
 		// A Monster acting as a Forward is a Forward for every eligible purpose, its incoming-damage
 		// modifiers included — 7-111R Geosgaeno's granted "the damage is reduced by 1000 instead".
@@ -1380,38 +1391,133 @@ class DamageResolver {
 	}
 
 	void applyDamageToForward(boolean isP1, int idx, int rawAmount, boolean fromAbility, boolean unreduced) {
+		if (idx >= (isP1 ? mw.p1ForwardCards : mw.p2ForwardCards).size()) return;
+		if (rawAmount > 0 && divertAbilityDamage(new ForwardTarget(isP1, idx, ForwardTarget.CardZone.FORWARD),
+				rawAmount, fromAbility, unreduced)) return;
+		landDamageOnForward(isP1, idx, rawAmount, fromAbility, unreduced);
+	}
+
+	/**
+	 * Where damage aimed at a Forward is dealt once "is dealt to [X] instead" has been applied: the
+	 * slot it lands {@code on}, and the cards whose one-shot "the next damage dealt to it" that uses
+	 * up ({@link #settleRoute}).
+	 */
+	record DamageRoute(ForwardTarget aimed, ForwardTarget on, List<CardData> spent) {
+		boolean moved() { return !on.equals(aimed); }
+	}
+
+	/**
+	 * Works out who is dealt the damage about to be dealt to the Forward at {@code aimed}: itself,
+	 * whoever a one-shot "the next damage dealt to it is dealt to [X] instead" names (Kimahri 20-073C,
+	 * Alexander 22-037R), or a standing stand-in (Daisy 18-060H, Tidus 26-112H). Settled ahead of the
+	 * damage modifiers, so the ones that apply are those of the card the damage is dealt to. One
+	 * replacement can lead to another, and each applies once.
+	 *
+	 * <p>Changes nothing: a blow that turns out not to be dealt uses up no one-shot.
+	 *
+	 * @param gone a card on its way off the field, which can take no more damage, or {@code null}
+	 */
+	DamageRoute routeDamage(ForwardTarget aimed, CardData gone) {
+		List<CardData> spent = new ArrayList<>();
+		List<CardData> stoodIn = new ArrayList<>();
+		ForwardTarget on = aimed;
+		while (true) {
+			CardData card = mw.fieldCardAt(on.isP1(), on.zone(), on.idx());
+			ForwardTarget next = null;
+			if (mw.nextIncomingDmgRedirectMap.containsKey(card) && !spent.contains(card)) {
+				spent.add(card);
+				CardData named = mw.nextIncomingDmgRedirectMap.get(card);
+				if (named != gone) next = forwardSlotOf(named);
+			}
+			if (next == null) {
+				CardData standIn = mw.damageRedirectStandIn(card, on.isP1());
+				if (standIn != null && standIn != gone && !stoodIn.contains(standIn)) {
+					stoodIn.add(standIn);
+					next = forwardSlotOf(standIn);
+				}
+			}
+			if (next == null) return new DamageRoute(aimed, on, spent);
+			on = next;
+		}
+	}
+
+	/** Where the next damage dealt to the Character at {@code t} lands: itself, or whoever is dealt it instead ({@link #routeDamage}). */
+	ForwardTarget takerOf(ForwardTarget t) {
+		return mw.fieldForwardPower(t.isP1(), t.zone(), t.idx()) <= 0 ? t : routeDamage(t, null).on();
+	}
+
+	/**
+	 * Whether {@code damage} aimed at the Character at {@code t} breaks a card on its side:
+	 * {@link MainWindow#fieldForwardBreakableBy}, asked of whoever takes the damage ({@link #takerOf}).
+	 */
+	boolean breaksTaker(ForwardTarget t, int damage) {
+		ForwardTarget on = takerOf(t);
+		return on.isP1() == t.isP1() && mw.fieldForwardBreakableBy(on.isP1(), on.zone(), on.idx(), damage);
+	}
+
+	/** Whether {@code damage} aimed at the Character at {@code t} breaks that very card, taking its own damage. */
+	boolean breaksAimed(ForwardTarget t, int damage) {
+		return takerOf(t).equals(t) && breaksTaker(t, damage);
+	}
+
+	/**
+	 * The slots {@code damage} dealt to each of {@code swept} would break, on either side: a card that
+	 * takes the damage of several (Daisy 18-060H) is dealt all of it, until it breaks. In the order the
+	 * sweeps deal it — the Forward row from its end, then the Characters acting as Forwards — and as
+	 * optimistic as {@link MainWindow#fieldForwardBreakableBy}.
+	 */
+	List<ForwardTarget> sweepBreaks(Collection<ForwardTarget> swept, int damage) {
+		List<ForwardTarget> order = new ArrayList<>(swept);
+		order.sort(Comparator.comparing((ForwardTarget t) -> t.zone() != ForwardTarget.CardZone.FORWARD)
+				.thenComparing(Comparator.comparingInt(ForwardTarget::idx).reversed()));
+		Map<ForwardTarget, Integer> dealt = new HashMap<>();
+		List<ForwardTarget> broken = new ArrayList<>();
+		CardData gone = null;
+		for (ForwardTarget t : order) {
+			if (broken.contains(t)) continue;
+			ForwardTarget on = routeDamage(t, gone).on();
+			if (broken.contains(on)) on = t;
+			if (!mw.fieldForwardBreakableBy(on.isP1(), on.zone(), on.idx(), dealt.merge(on, damage, Integer::sum))) continue;
+			broken.add(on);
+			gone = mw.fieldCardAt(on.isP1(), on.zone(), on.idx());
+		}
+		return broken;
+	}
+
+	/** Uses up the one-shots {@code route} went through and says where the damage went, as it is dealt. */
+	void settleRoute(DamageRoute route) {
+		route.spent().forEach(mw.nextIncomingDmgRedirectMap::remove);
+		if (!route.moved()) return;
+		ForwardTarget from = route.aimed(), to = route.on();
+		mw.logEntry((from.isP1() ? "" : "[P2] ") + mw.fieldCardAt(from.isP1(), from.zone(), from.idx()).name()
+				+ " — damage dealt to " + (to.isP1() ? "" : "[P2] ")
+				+ mw.fieldCardAt(to.isP1(), to.zone(), to.idx()).name() + " instead");
+	}
+
+	/** The slot of {@code card} on either field while it is a Forward or acting as one, else {@code null}. */
+	private ForwardTarget forwardSlotOf(CardData card) {
+		Boolean side = mw.fieldSideOf(card);
+		return side != null && mw.isFieldForward(card, side) ? mw.findFieldSlot(card, side) : null;
+	}
+
+	/** Deals the damage aimed at {@code aimed} to whoever takes it instead; {@code false} when nobody does. */
+	private boolean divertAbilityDamage(ForwardTarget aimed, int amount, boolean fromAbility, boolean unreduced) {
+		DamageRoute route = routeDamage(aimed, null);
+		settleRoute(route);
+		if (!route.moved()) return false;
+		ForwardTarget on = route.on();
+		switch (on.zone()) {
+			case MONSTER -> landDamageOnMonster(on.isP1(), on.idx(), amount);
+			case BACKUP  -> landDamageOnBackup(on.isP1(), on.idx(), amount);
+			default      -> landDamageOnForward(on.isP1(), on.idx(), amount, fromAbility, unreduced);
+		}
+		return true;
+	}
+
+	/** {@link #applyDamageToForward} on the Forward that takes the damage, whoever it was aimed at. */
+	private void landDamageOnForward(boolean isP1, int idx, int rawAmount, boolean fromAbility, boolean unreduced) {
 		List<CardData>  fwds   = isP1 ? mw.p1ForwardCards   : mw.p2ForwardCards;
 		List<Integer>   dmgList = isP1 ? mw.p1ForwardDamage  : mw.p2ForwardDamage;
-		if (idx >= fwds.size()) return;
-		// One-time damage redirect: "the next damage dealt to A is received by B instead"
-		CardData redirectTarget = mw.nextIncomingDmgRedirectMap.remove(fwds.get(idx));
-		if (redirectTarget != null) {
-			int p1RedirIdx = mw.identityIndexOf(mw.p1ForwardCards, redirectTarget);
-			int p2RedirIdx = mw.identityIndexOf(mw.p2ForwardCards, redirectTarget);
-			if (p1RedirIdx >= 0) {
-				mw.logEntry(fwds.get(idx).name() + " — damage redirected to " + redirectTarget.name());
-				applyDamageToForward(true, p1RedirIdx, rawAmount, fromAbility, unreduced);
-				return;
-			} else if (p2RedirIdx >= 0) {
-				mw.logEntry(fwds.get(idx).name() + " — damage redirected to " + redirectTarget.name());
-				applyDamageToForward(false, p2RedirIdx, rawAmount, fromAbility, unreduced);
-				return;
-			}
-			// redirect target no longer on field — fall through to normal damage
-		}
-		// Continuous redirect from a field ability (Daisy 18-060H, Tidus 26-112H). Resolved before
-		// modifyIncomingDamage so the stand-in's own protections are the ones that apply, which is
-		// the order the replacement happens in: the damage is dealt to the stand-in, and what it
-		// then does about that damage is the stand-in's business.
-		CardData standIn = mw.damageRedirectStandIn(fwds.get(idx), isP1);
-		if (standIn != null) {
-			int standInIdx = mw.identityIndexOf(fwds, standIn);
-			if (standInIdx >= 0) {
-				mw.logEntry(fwds.get(idx).name() + " — damage dealt to " + standIn.name() + " instead");
-				applyDamageToForward(isP1, standInIdx, rawAmount, fromAbility, unreduced);
-				return;
-			}
-		}
 		int amount = modifyIncomingDamage(isP1, idx, rawAmount, fromAbility, unreduced);
 		// try/finally so every one of the early returns below still pays out the shields the
 		// reduction above just spent. Dealt here, at the end, because a kickback is damage:
@@ -1643,6 +1749,13 @@ class DamageResolver {
 		if (idx < 0 || idx >= backs.length || backs[idx] == null || amount <= 0) return;
 		boolean asFwd = isP1 ? mw.isP1BackupTemporarilyForward(idx) : mw.isP2BackupTemporarilyForward(idx);
 		if (!asFwd) return;
+		if (divertAbilityDamage(new ForwardTarget(isP1, idx, ForwardTarget.CardZone.BACKUP), amount, true, false)) return;
+		landDamageOnBackup(isP1, idx, amount);
+	}
+
+	/** {@link #applyDamageToBackup} on the Backup that takes the damage, whoever it was aimed at. */
+	private void landDamageOnBackup(boolean isP1, int idx, int amount) {
+		CardData[] backs = isP1 ? mw.p1BackupCards : mw.p2BackupCards;
 		CardData c = backs[idx];
 		Map<CardData, Integer> dmgMap = isP1 ? mw.p1BackupForwardDamage : mw.p2BackupForwardDamage;
 		int accum = dmgMap.getOrDefault(c, 0) + amount;

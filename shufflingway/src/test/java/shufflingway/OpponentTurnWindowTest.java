@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -2362,5 +2363,516 @@ class OpponentTurnWindowTest {
 		assertTrue(mw.bzPlayableP2.containsKey(bolt));
 		placeP1Forward(mw, makeForward("Target", "Water", 3, 7000));
 		assertTrue(cpu.tryP2BzPlay());
+	}
+
+	// =========================================================================================
+	// A Forward whose damage another card takes (Daisy 18-060H, Tidus 26-112H), as the CPU plans
+	// battles: it outlives any blow and strikes back at a First Strike, and what its side stands to
+	// lose is the card that takes the damage.
+	// =========================================================================================
+
+	/** Daisy 18-060H, dull so that she neither attacks nor blocks herself. */
+	private static CardData daisy(MainWindow mw, boolean isP1, int cost, int power) {
+		CardData d = makeTextCard("Daisy", "Earth", "Forward", cost, power, null,
+				"If a Forward you control other than Daisy is dealt damage, the damage is dealt to Daisy instead.");
+		if (isP1) { placeP1Forward(mw, d); mw.p1ForwardStates.set(mw.p1ForwardCards.indexOf(d), CardState.DULL); }
+		else      { placeP2Forward(mw, d); mw.p2ForwardStates.set(mw.p2ForwardCards.indexOf(d), CardState.DULL); }
+		return d;
+	}
+
+	private static String holdOfTheFirst(MainWindow mw) {
+		return new ComputerPlayer(mw).weighAttack(new ForwardTarget(false, 0, ForwardTarget.CardZone.FORWARD),
+				mw.p2ForwardCards.get(0)).hold();
+	}
+
+	@Test
+	void anEvenAttackIntoABlockerDaisyCoversIsNoTrade() {
+		MainWindow mw = p2sAttackPhase();
+		p2Forward(mw, "Striker", 9000);
+		p1Blocker(mw, "Blocker", 9000);
+		assertNull(holdOfTheFirst(mw), "3 for 3 is a trade it takes");
+
+		daisy(mw, true, 3, 12000);
+		assertEquals("Striker: Blocker would block and break it", holdOfTheFirst(mw));
+	}
+
+	@Test
+	void anAttackerDaisyCoversRisksDaisyAndNotItself() {
+		for (int power : new int[] { 8000, 12000 }) {
+			MainWindow mw = p2sAttackPhase();
+			p2Forward(mw, "Striker", 5000);
+			p1Blocker(mw, "Blocker", 9000);
+			daisy(mw, false, 3, power);
+
+			assertEquals(power == 12000 ? null : "Striker: Blocker would block and break Daisy, which takes its damage",
+					holdOfTheFirst(mw));
+		}
+	}
+
+	@Test
+	void aPartyDaisyCoversRisksDaisyAlone() {
+		for (int power : new int[] { 0, 8000, 9000 }) {
+			MainWindow mw = p2sAttackPhase();
+			p2Forward(mw, "Member A", 3000);
+			p2Forward(mw, "Member B", 3000);
+			p1Blocker(mw, "Blocker", 8000);
+			if (power > 0) daisy(mw, false, 3, power);
+
+			assertEquals(power == 0 ? "Blocker would break Member A and Member B and survive"
+					: power == 8000 ? "Blocker would break Daisy and survive" : null,
+					new ComputerPlayer(mw).partyLossReason(List.of(0, 1)));
+		}
+	}
+
+	/** The block the CPU makes of P1's 7000 attacker with its Guard, given {@code setUp}; {@code null} for none. */
+	private static ForwardTarget guardsBlock(int guardPower, Consumer<MainWindow> setUp) {
+		MainWindow mw = new MainWindow();
+		p1Attacker(mw, 7000);
+		p2Forward(mw, "Guard", guardPower);
+		setUp.accept(mw);
+		return new ComputerPlayer(mw).chooseBlocker(7000, new ForwardTarget(true, 0, ForwardTarget.CardZone.FORWARD));
+	}
+
+	@Test
+	void theCpuBlocksBehindADaisyThatLivesThroughIt() {
+		ForwardTarget guard = new ForwardTarget(false, 0, ForwardTarget.CardZone.FORWARD);
+		assertNull(guardsBlock(3000, mw -> { }), "3000 falls to 7000");
+		assertEquals(guard, guardsBlock(3000, mw -> daisy(mw, false, 3, 8000)), "8000 takes the 7000");
+		assertNull(guardsBlock(3000, mw -> daisy(mw, false, 3, 7000)), "Daisy for nothing");
+		assertNull(guardsBlock(9000, mw -> daisy(mw, false, 9, 7000)), "a 9-cost Daisy for the attacker");
+		assertEquals(guard, guardsBlock(9000, mw -> daisy(mw, false, 1, 7000)), "a 1-cost one");
+	}
+
+	@Test
+	void theCpuMakesNoEvenBlockOfAnAttackerDaisyCovers() {
+		assertNotNull(guardsBlock(7000, mw -> { }), "7000 for 7000 is a trade");
+		assertNull(guardsBlock(7000, mw -> daisy(mw, true, 3, 12000)), "the Guard for nothing");
+		assertNotNull(guardsBlock(8000, mw -> daisy(mw, true, 3, 12000)), "8000 survives it all the same");
+	}
+
+	@Test
+	void noTrickIsSpentOnABlockerWhoseDamageDaisyTakes() throws Exception {
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.ATTACK);
+		mw.attackSubStep = 1;
+		p1Attacker(mw, 7000);
+		p2Forward(mw, "Guard", 7000);
+		CardData daisy = daisy(mw, false, 1, 7000);
+		placeP2Backup(mw, makeTextCard("Drillmaster", "Fire", "Backup", 2, 0, null,
+				"《Dull》: Choose 1 Forward you control. It gains +1000 power until the end of the turn."));
+		mw.opponent = new ScriptedCpu(mw);
+
+		p1AttacksWith(mw);
+
+		assertFalse(mw.p2ForwardCards.contains(daisy), "the trade was made");
+		assertFalse(mw.gameLogText().contains("Combat trick"), "+1000 on the Guard does not save Daisy");
+	}
+
+	@Test
+	void theCpuBlocksAPartyDaisyCoversOnlyWhenItCouldBreakDaisy() {
+		for (int power : new int[] { 5000, 9000 }) {
+			MainWindow mw = new MainWindow();
+			p1Attacker(mw, 3000);
+			p1Blocker(mw, "Member B", 3000);
+			daisy(mw, true, 3, power);
+			p2Forward(mw, "Guard", 5000);
+			List<Integer> chosen = new ArrayList<>();
+			new ComputerPlayer(mw).requestPartyBlocker(List.of(0, 1), 6000, false, chosen::add);
+			assertEquals(power == 5000 ? 0 : null, chosen.get(0), "Daisy " + power);
+		}
+	}
+
+	@Test
+	void theCpusSpreadGoesToWhoeverTakesTheDamage() {
+		// Yuna's 2000 is Tidus's 9000, out of reach: the 6000 finishes the Ally first.
+		MainWindow mw = new MainWindow();
+		p1Blocker(mw, "Yuna", 2000);
+		p1Blocker(mw, "Ally", 5000);
+		assertEquals(Map.of(0, 2000, 1, 4000), mw.p2AiBuildDamageMap(List.of(0, 1), 6000));
+
+		placeP1Forward(mw, makeTextCard("Tidus", "Water", "Forward", 5, 9000, null,
+				"If a Card Name Yuna Forward you control is dealt damage, the damage is dealt to Tidus instead."));
+		assertEquals(Map.of(1, 5000, 0, 1000), mw.p2AiBuildDamageMap(List.of(0, 1), 6000));
+	}
+
+	@Test
+	void aBlockerDaisyCoversHoldsOffAttackAfterAttack() {
+		for (boolean covered : new boolean[] { false, true }) {
+			MainWindow mw = p2sAttackPhase();
+			for (int i = 0; i < 6; i++) mw.gameState.getP2DamageZone().add(makeForward("Damage", "Fire", 1, 1000));
+			p1Blocker(mw, "Attacker A", 5000);
+			p1Blocker(mw, "Attacker B", 5000);
+			p2Forward(mw, "Guard", 4000);
+			if (covered) daisy(mw, false, 3, 11000);
+			assertEquals(!covered, new ComputerPlayer(mw).p1ForcesLethalNextTurn(
+					mw.p2ForwardCards.subList(1, mw.p2ForwardCards.size())), "covered: " + covered);
+		}
+	}
+
+	// ---- Aiming Summons and abilities at one ---------------------------------------------------
+
+	/** The names of what the CPU picks for {@code text}, as it would when the effect is put on the Stack. */
+	private static List<String> aims(MainWindow mw, String text) {
+		CardData source = makeSummon("Aimed", "Fire", 1, text);
+		return ActionResolver.preSelectTargets(text, source, 0, mw.buildGameContext(false)).stream()
+				.map(t -> mw.fieldCardAt(t.isP1(), t.zone(), t.idx()).name()).toList();
+	}
+
+	@Test
+	void damageIsAimedByWhatItBreaksBehindDaisy() {
+		// Small falls to 5000 only while it takes its own damage.
+		String shot = "Choose 1 active Forward opponent controls. Deal it 5000 damage.";
+		for (int i = 0; i < 8; i++) {   // ties are left to chance
+			MainWindow mw = new MainWindow();
+			p1Blocker(mw, "Small", 3000);
+			p1Blocker(mw, "Big", 9000);
+			assertEquals(List.of("Small"), aims(mw, shot));
+
+			CardData daisy = daisy(mw, true, 3, 5000);
+			mw.p1ForwardStates.set(mw.p1ForwardCards.indexOf(daisy), CardState.ACTIVE);
+			assertEquals(List.of("Daisy"), aims(mw, shot), "she is what it breaks, so it is aimed at her");
+		}
+	}
+
+	@Test
+	void powerLossIsAimedAtTheForwardItselfWhoeverTakesItsDamage() {
+		for (int i = 0; i < 8; i++) {
+			MainWindow mw = new MainWindow();
+			p1Blocker(mw, "Small", 3000);
+			p1Blocker(mw, "Big", 9000);
+			daisy(mw, true, 3, 12000);
+			assertEquals(List.of("Small"), aims(mw,
+					"Choose 1 Forward opponent controls. It loses 5000 power until the end of the turn."));
+		}
+	}
+
+	@Test
+	void twoHitsThatOnlyTogetherBreakDaisyBothGoHerWay() {
+		MainWindow mw = new MainWindow();
+		p1Blocker(mw, "Yuna", 9000);
+		p1Blocker(mw, "Wall", 12000);
+		placeP1Forward(mw, makeTextCard("Tidus", "Water", "Forward", 5, 7000, null,
+				"If a Card Name Yuna Forward you control is dealt damage, the damage is dealt to Tidus instead."));
+		for (int i = 0; i < 8; i++)
+			assertEquals(List.of("Tidus", "Yuna"), aims(mw, "Choose 2 Forwards opponent controls. Deal them 4000 damage."));
+	}
+
+	@Test
+	void damageIsNotAimedWhereItWouldComeBack() {
+		// 22-037R Alexander on Small: 5000 at it would break the CPU's own Striker.
+		for (int i = 0; i < 8; i++) {
+			MainWindow mw = new MainWindow();
+			p1Blocker(mw, "Small", 3000);
+			p1Blocker(mw, "Big", 9000);
+			p2Forward(mw, "Striker", 5000);
+			alexander(mw, true, 0, 0);
+			assertEquals(List.of("Big"), aims(mw, "Choose 1 Forward opponent controls. Deal it 5000 damage."));
+		}
+	}
+
+	@Test
+	void aSummonWhoseDamageCouldOnlyComeBackIsNotCast() {
+		MainWindow mw = new MainWindow();
+		p1Blocker(mw, "Small", 3000);
+		p2Forward(mw, "Striker", 5000);
+		ComputerPlayer cpu = new ComputerPlayer(mw);
+		assertTrue(cpu.summonHasSomethingToHit(bolt()));
+		alexander(mw, true, 0, 0);
+		assertFalse(cpu.summonHasSomethingToHit(bolt()));
+		assertTrue(cpu.summonHasSomethingToHit(makeSummon("Break", "Fire", 1,
+				"Choose 1 Forward opponent controls. Break it.")), "a break is not damage");
+	}
+
+	@Test
+	void damageThatOnlyDaisyWouldTakeDoesNotStopHerSidesAttacker() throws Exception {
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.ATTACK);
+		mw.attackSubStep = 1;
+		p1Attacker(mw, 7000);
+		CardData daisy = daisy(mw, true, 3, 5000);
+		CardData bolt = bolt();
+		p2Holds(mw, bolt, 1);
+		mw.opponent = new ScriptedCpu(mw);
+
+		p1AttacksWith(mw);
+
+		assertTrue(mw.p1ForwardCards.contains(daisy), "breaking her would not have stopped the attack");
+		assertEquals(1, mw.gameState.getP2DamageZone().size());
+	}
+
+	@Test
+	void asYourTurnEndsTheCpuCountsDaisyForTheForwardsSheCovers() throws Exception {
+		// Dear, at 8000, would fall to the 9000 but for Daisy: it is her the Bolt breaks.
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.MAIN_2);
+		CardData dear = makeForward("Dear", "Water", 5, 8000);
+		placeP1Forward(mw, dear);
+		CardData daisy = daisy(mw, true, 3, 9000);
+		p2Holds(mw, bolt(), 1);
+		ScriptedCpu cpu = new ScriptedCpu(mw);
+		mw.opponent = cpu;
+
+		onEdt(mw::onNextPhase);
+		playOut(mw, () -> cpu.turnBegan, "P2's turn to begin");
+		onEdt(() -> mw.gameState.setP1GameOver(true));
+
+		assertTrue(mw.gameState.getP1BreakZone().contains(daisy));
+		assertTrue(mw.p1ForwardCards.contains(dear));
+		assertTrue(mw.gameLogText().contains("[P2] Removal — Bolt breaks Daisy before P2's turn"));
+	}
+
+	@Test
+	void theCpuShieldsItsDaisyAndNotTheForwardYouAimedAt() throws Exception {
+		for (int power : new int[] { 9000, 10000 }) {
+			MainWindow mw = p1sTurnAt(GameState.GamePhase.MAIN_1);
+			CardData guard = p2Forward(mw, "Guard", 7000);
+			CardData daisy = daisy(mw, false, 3, power);
+			p2Holds(mw, makeSummon("Veil", "Fire", 1,
+					"Choose 1 Forward. During this turn, the next damage dealt to it becomes 0 instead."), 1);
+			mw.opponent = new ScriptedCpu(mw);
+
+			p1CastsAt(mw, p1Bolt(), p2Slot(mw, guard));
+			playOut(mw, () -> mw.gameState.getStack().isEmpty(), "the Stack to empty");
+
+			assertTrue(mw.p2ForwardCards.containsAll(List.of(guard, daisy)));
+			assertEquals(power == 9000, mw.gameLogText().contains("[P2] Answers Thunder — shields Daisy with Veil"),
+					"at 10000 she lives through it");
+		}
+	}
+
+	@Test
+	void aSweepIsAddedUpOnDaisy() {
+		// 9000 to each breaks neither Forward behind her, and one hit would not break her; two do.
+		MainWindow mw = p2sMainPhaseWith(0);
+		ComputerPlayer cpu = new ComputerPlayer(mw);
+		CardData cyan = cyan();
+		placeP2Forward(mw, cyan);
+		mw.gameState.addP2Crystals(5);
+		ActionAbility shot = cyan.actionAbilities().get(1), sweep = cyan.actionAbilities().get(2);
+		placeP1Forward(mw, makeForward("Small", "Water", 1, 3000));
+		daisy(mw, true, 3, 16000);
+
+		assertTrue(cpu.p2HoldsAbility(shot, cyan, CardState.ACTIVE, -1), "3000 at Small is dealt to Daisy");
+		assertFalse(cpu.p2HoldsAbility(sweep, cyan, CardState.ACTIVE, -1), "18000 is");
+		assertEquals(List.of(new ForwardTarget(true, 1, ForwardTarget.CardZone.FORWARD)), mw.damageResolver.sweepBreaks(
+				List.of(new ForwardTarget(true, 0, ForwardTarget.CardZone.FORWARD),
+						new ForwardTarget(true, 1, ForwardTarget.CardZone.FORWARD)), 9000));
+	}
+
+	// ---- Alexander 22-037R: "the next damage dealt to the former is dealt to the latter instead" ----
+
+	/** {@code isP1}'s Alexander: the next damage dealt to its Forward {@code former} is dealt to the opponent's {@code latter}. */
+	private static void alexander(MainWindow mw, boolean isP1, int former, int latter) {
+		mw.buildGameContext(isP1).redirectNextIncomingDamage(new ForwardTarget(isP1, former, ForwardTarget.CardZone.FORWARD),
+				new ForwardTarget(!isP1, latter, ForwardTarget.CardZone.FORWARD));
+	}
+
+	@Test
+	void theCpuDoesNotAttackIntoABlockerThatTurnsItsDamageBack() {
+		MainWindow mw = p2sAttackPhase();
+		p2Forward(mw, "Striker", 9000);
+		p2Forward(mw, "Other", 8000);
+		p1Blocker(mw, "Blocker", 2000);
+		assertNull(holdOfTheFirst(mw), "2000 is no match for 9000");
+
+		alexander(mw, true, 0, 0);
+		assertEquals("Striker: Blocker would block and break it", holdOfTheFirst(mw));
+
+		alexander(mw, true, 0, 1);
+		assertEquals("Striker: Blocker would block and break Other, which takes the damage it deals", holdOfTheFirst(mw));
+	}
+
+	@Test
+	void theCpusAttackerThatTurnsDamageBackFearsNoBlocker() {
+		MainWindow mw = p2sAttackPhase();
+		p2Forward(mw, "Striker", 2000);
+		p1Blocker(mw, "Blocker", 9000);
+		assertNotNull(holdOfTheFirst(mw));
+		alexander(mw, false, 0, 0);
+		assertNull(holdOfTheFirst(mw));
+	}
+
+	@Test
+	void aPartyDoesNotAttackIntoABlockerThatTurnsItsBlowBack() {
+		for (int latter = 0; latter < 3; latter++) {
+			MainWindow mw = p2sAttackPhase();
+			p2Forward(mw, "Member A", 5000);
+			p2Forward(mw, "Member B", 5000);
+			p2Forward(mw, "Bystander", 5000);
+			p1Blocker(mw, "Blocker", 1000);
+			ComputerPlayer cpu = new ComputerPlayer(mw);
+			assertNull(cpu.partyLossReason(List.of(0, 1)));
+			alexander(mw, true, 0, latter);
+			assertEquals("Blocker would break " + mw.p2ForwardCards.get(latter).name() + " and survive",
+					cpu.partyLossReason(List.of(0, 1)));
+		}
+	}
+
+	@Test
+	void theCpuBlocksWithTheForwardThatTurnsTheAttackBack() {
+		ForwardTarget guard = new ForwardTarget(false, 0, ForwardTarget.CardZone.FORWARD);
+		assertEquals(guard, guardsBlock(1000, mw -> {
+			p2Forward(mw, "Big", 8000);
+			alexander(mw, false, 0, 0);
+		}), "ahead of the 8000 that would survive");
+		assertNull(guardsBlock(9000, mw -> alexander(mw, true, 0, 0)), "its own 9000 would come back on the Guard");
+	}
+
+	@Test
+	void theCpuBlocksAPartyWithTheForwardThatTurnsItsBlowBack() {
+		MainWindow mw = new MainWindow();
+		p1Attacker(mw, 5000);
+		p1Blocker(mw, "Member B", 5000);
+		p2Forward(mw, "Guard", 1000);
+		p2Forward(mw, "Big", 9000);
+		alexander(mw, false, 0, 1);
+		List<Integer> chosen = new ArrayList<>();
+		new ComputerPlayer(mw).requestPartyBlocker(List.of(0, 1), 10000, false, chosen::add);
+		assertEquals(List.of(0), chosen);
+	}
+
+	@Test
+	void theCpuShieldsTheForwardYourOwnShotWouldBeTurnedOnto() throws Exception {
+		// P1 aims at its own Forward, whose damage Alexander deals to the CPU's Guard.
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.MAIN_1);
+		p1Blocker(mw, "Lure", 9000);
+		CardData guard = p2Forward(mw, "Guard", 7000);
+		alexander(mw, true, 0, 0);
+		p2Holds(mw, makeSummon("Veil", "Fire", 1,
+				"Choose 1 Forward. During this turn, the next damage dealt to it becomes 0 instead."), 1);
+		mw.opponent = new ScriptedCpu(mw);
+
+		p1CastsAt(mw, makeSummon("Thunder", "Lightning", 2, "Choose 1 Forward. Deal it 9000 damage."),
+				new ForwardTarget(true, 0, ForwardTarget.CardZone.FORWARD));
+		playOut(mw, () -> mw.gameState.getStack().isEmpty(), "the Stack to empty");
+
+		assertTrue(mw.p2ForwardCards.contains(guard));
+		assertTrue(mw.gameLogText().contains("[P2] Answers Thunder — shields Guard with Veil"));
+	}
+
+	// ---- The CPU's own Alexander: kept for a battle, or for damage of yours ----------------------
+
+	private static CardData alexanderCard() {
+		return makeSummon("Alexander", "Fire", 1, "Choose 1 Forward you control and 1 Forward opponent controls. During "
+				+ "this turn, the next damage dealt to the former is dealt to the latter instead. If the CP paid to cast "
+				+ "Alexander was only produced by Backups, also draw 1 card.");
+	}
+
+	@Test
+	void theCpuNeverCastsAlexanderInItsMainPhase() {
+		for (boolean canAttack : new boolean[] { true, false }) {
+			MainWindow mw = p2sMainPhaseWith(3);
+			p2Forward(mw, "Striker", 7000);
+			if (!canAttack) mw.p2ForwardPlayedOnTurn.set(0, mw.gameState.getTurnNumber());
+			p1Blocker(mw, "Blocker", 8000);
+			CardData alexander = alexanderCard();
+			p2Draws(mw, alexander);
+			ComputerPlayer cpu = new ComputerPlayer(mw);
+
+			assertEquals(canAttack, cpu.heldTrick() != null, "with a Backup set aside while there is an attack to make");
+			assertFalse(cpu.castFromHandIfAble());
+			assertTrue(mw.gameState.getP2Hand().contains(alexander));
+		}
+	}
+
+	@Test
+	void theCpuBlocksAndTurnsYourAttackBackOnTheAttacker() throws Exception {
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.ATTACK);
+		mw.attackSubStep = 1;
+		CardData attacker = p1Attacker(mw, 9000);
+		CardData bystander = makeForward("Bystander", "Water", 9, 9000);
+		placeP1Forward(mw, bystander);
+		CardData guard = p2Forward(mw, "Guard", 1000);
+		CardData dear = dullDear(mw);
+		p2Holds(mw, alexanderCard(), 1);
+		mw.opponent = new ScriptedCpu(mw);
+
+		p1AttacksWith(mw);
+
+		assertTrue(mw.gameState.getP1BreakZone().contains(attacker), "by its own 9000");
+		assertTrue(mw.p1ForwardCards.contains(bystander));
+		assertTrue(mw.p2ForwardCards.containsAll(List.of(guard, dear)));
+		assertTrue(mw.gameState.getP2DamageZone().isEmpty());
+		assertTrue(mw.gameLogText().contains("[P2] Combat trick — Alexander so Guard can block Attacker and survive"));
+	}
+
+	/** A dearer Forward of the CPU's that cannot block: the shield picker's own choice for the former. */
+	private static CardData dullDear(MainWindow mw) {
+		CardData dear = makeForward("Dear", "Fire", 9, 2000);
+		placeP2Forward(mw, dear);
+		mw.p2ForwardStates.set(mw.p2ForwardCards.indexOf(dear), CardState.DULL);
+		return dear;
+	}
+
+	@Test
+	void theCpuSavesItsAttackerByTurningYourBlockBack() throws Exception {
+		MainWindow mw = p2sAttackPhase();
+		CardData striker = p2Forward(mw, "Striker", 2000);
+		CardData dear = dullDear(mw);
+		CardData blocker = p1Blocker(mw, "Blocker", 9000);
+		CardData bystander = makeForward("Bystander", "Water", 9, 9000);
+		placeP1Forward(mw, bystander);
+		p2Holds(mw, alexanderCard(), 1);
+
+		p1BlocksTheCpusAttack(mw, striker, blocker);
+
+		assertTrue(mw.gameLogText().contains("[P2] Combat trick — Alexander to save Striker"));
+		assertTrue(mw.p2ForwardCards.containsAll(List.of(striker, dear)));
+		assertTrue(mw.gameState.getP1BreakZone().contains(blocker));
+		assertTrue(mw.p1ForwardCards.contains(bystander));
+	}
+
+	@Test
+	void holdingAlexanderTheCpuAttacksIntoABiggerBlocker() {
+		MainWindow mw = p2sAttackPhase();
+		p2Forward(mw, "Striker", 2000);
+		p1Blocker(mw, "Blocker", 9000);
+		assertNotNull(holdOfTheFirst(mw));
+		p2Holds(mw, alexanderCard(), 1);
+		assertNull(holdOfTheFirst(mw));
+	}
+
+	@Test
+	void theCpuTurnsYourDamageOntoTheDearestForwardItBreaks() throws Exception {
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.MAIN_1);
+		CardData cheap = makeForward("Cheap", "Water", 2, 5000), dear = makeForward("Dearer", "Water", 5, 9000),
+				tooBig = makeForward("Too Big", "Water", 7, 10000);
+		for (CardData c : List.of(cheap, dear, tooBig)) placeP1Forward(mw, c);
+		CardData guard = p2Forward(mw, "Guard", 7000);
+		p2Holds(mw, alexanderCard(), 1);
+		mw.opponent = new ScriptedCpu(mw);
+
+		p1CastsAt(mw, p1Bolt(), p2Slot(mw, guard));
+		playOut(mw, () -> mw.gameState.getStack().isEmpty(), "the Stack to empty");
+
+		assertTrue(mw.gameLogText().contains("[P2] Answers Thunder — turns the damage from Guard onto Dearer with Alexander"));
+		assertTrue(mw.gameState.getP1BreakZone().contains(dear));
+		assertTrue(mw.p1ForwardCards.containsAll(List.of(cheap, tooBig)));
+		assertTrue(mw.p2ForwardCards.contains(guard));
+	}
+
+	@Test
+	void alexanderIsKeptFromABreakItCannotStop() throws Exception {
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.MAIN_1);
+		p1Blocker(mw, "Theirs", 5000);
+		CardData guard = p2Forward(mw, "Guard", 7000);
+		CardData alexander = alexanderCard();
+		p2Holds(mw, alexander, 1);
+		mw.opponent = new ScriptedCpu(mw);
+
+		p1CastsAt(mw, makeSummon("Odin", "Lightning", 2, "Choose 1 Forward opponent controls. Break it."), p2Slot(mw, guard));
+		playOut(mw, () -> mw.gameState.getStack().isEmpty(), "the Stack to empty");
+
+		assertTrue(mw.gameState.getP2Hand().contains(alexander));
+	}
+
+	@Test
+	void anAlexanderYouHaveShownKeepsTheCpuFromAttacking() {
+		MainWindow mw = p2sAttackPhase();
+		p2Forward(mw, "Striker", 9000);
+		p1Blocker(mw, "Blocker", 2000);
+		CardData alexander = alexanderCard();
+		mw.gameState.getIdentity().put(alexander, true);
+		mw.gameState.getP1Hand().addAll(List.of(alexander, makeForward("Spare", "Water", 2, 5000)));
+		assertNull(holdOfTheFirst(mw), "unseen, it is not known");
+		mw.noteShownInHand(true, List.of(alexander));
+		assertEquals("Striker: Blocker would block and break it with Alexander", holdOfTheFirst(mw));
 	}
 }

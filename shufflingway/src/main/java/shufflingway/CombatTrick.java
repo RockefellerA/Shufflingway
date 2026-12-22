@@ -23,8 +23,22 @@ import java.util.regex.Pattern;
  *                    block can afford
  * @param unbreakable whether the shield is "it cannot be broken", which stops a break effect as well as
  *                    lethal damage — "the next damage becomes 0" stops only the damage
+ * @param turns       whether the next damage dealt to the Forward is dealt to an opposing one instead
+ *                    (22-037R Alexander), chosen with {@link #FOE_CHOICE}: in a battle, the one it fights
  */
-record CombatTrick(String subject, int power, boolean firstStrike, boolean shield, boolean dulls, boolean unbreakable) {
+record CombatTrick(String subject, int power, boolean firstStrike, boolean shield, boolean dulls, boolean unbreakable,
+		boolean turns) {
+
+	/** The second choice of a trick that {@link #turns} damage, as a text {@link ActionResolver#targetSpec} reads. */
+	static final String FOE_CHOICE = "Choose 1 Forward opponent controls. The next damage is dealt to it.";
+
+	/** The first choice of such a trick, as a text {@link ActionResolver#targetSpec} reads. */
+	String ownChoice() { return subject + " The next damage is not dealt to it."; }
+
+	/** A trick that turns no damage. */
+	CombatTrick(String subject, int power, boolean firstStrike, boolean shield, boolean dulls, boolean unbreakable) {
+		this(subject, power, firstStrike, shield, dulls, unbreakable, false);
+	}
 
 	/** A trick that is no "cannot be broken" shield. */
 	CombatTrick(String subject, int power, boolean firstStrike, boolean shield, boolean dulls) {
@@ -34,9 +48,9 @@ record CombatTrick(String subject, int power, boolean firstStrike, boolean shiel
 	/** A leading EX BURST tag, which changes nothing about what the effect does. */
 	private static final Pattern EX_BURST = Pattern.compile("(?i)^(?:\\[\\[ex\\]\\])?\\s*EX\\s+BURST\\s*(?:\\[\\[/\\]\\])?\\s*");
 
-	/** Sentences a trick may end with that cost nothing: "Draw 1 card.", "If …, draw 1 card." */
+	/** Sentences a trick may end with that cost nothing: "Draw 1 card.", "If …, [also] draw 1 card." */
 	private static final Pattern HARMLESS_TAIL = Pattern.compile(
-			"(?i)^(?:\\s*(?:If\\s+[^,.]+,\\s+)?draw\\s+\\d+\\s+cards?\\.)*\\s*$");
+			"(?i)^(?:\\s*(?:If\\s+[^,.]+,\\s+)?(?:also\\s+)?draw\\s+\\d+\\s+cards?\\.)*\\s*$");
 
 	/** "choose 1 [filters] Forward [you control / other than X you control]." — the Forward the trick lands on. */
 	private static final String OWN_CHOICE =
@@ -59,6 +73,14 @@ record CombatTrick(String subject, int power, boolean firstStrike, boolean shiel
 	private static final Pattern CHOSEN_DULL_UNBREAKABLE = Pattern.compile("(?is)^" + OWN_CHOICE
 			+ "(?<dull>dull\\s+it\\.\\s+)?it\\s+cannot\\s+be\\s+broken\\s+this\\s+turn\\s*\\.(?<rest>.*)$");
 
+	/**
+	 * "Choose 1 Forward you control and 1 Forward opponent controls. During this turn, the next damage
+	 * dealt to the former is dealt to the latter instead." (22-037R Alexander)
+	 */
+	private static final Pattern NEXT_DAMAGE_TO_FOE = Pattern.compile("(?is)^(?<subject>choose\\s+1\\s+Forward\\s+you\\s+control)"
+			+ "\\s+and\\s+1\\s+Forward\\s+opponent\\s+controls\\.\\s+(?:during\\s+this\\s+turn,\\s+)?the\\s+next\\s+damage\\s+"
+			+ "dealt\\s+to\\s+the\\s+former\\s+is\\s+dealt\\s+to\\s+the\\s+latter\\s+instead\\s*\\.(?<rest>.*)$");
+
 	private static final Pattern PLUS_POWER = Pattern.compile("(?i)\\+(\\d+)\\s+power");
 
 	/** The trick {@code effectText} plays, or {@code null} when it is none this reads. */
@@ -80,6 +102,9 @@ record CombatTrick(String subject, int power, boolean firstStrike, boolean shiel
 		m = CHOSEN_DULL_UNBREAKABLE.matcher(text);
 		if (m.matches() && harmless(m.group("rest")))
 			return new CombatTrick(subject(m), 0, false, true, m.group("dull") != null, true);
+		m = NEXT_DAMAGE_TO_FOE.matcher(text);
+		if (m.matches() && harmless(m.group("rest")))
+			return new CombatTrick(subject(m), 0, false, false, false, false, true);
 		return null;
 	}
 

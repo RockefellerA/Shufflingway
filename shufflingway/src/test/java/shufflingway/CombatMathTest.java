@@ -2,6 +2,7 @@ package shufflingway;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.util.Collections;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -61,7 +62,47 @@ class CombatMathTest {
 				"the 6000 is past the 5000's reach, and the Wall cannot be broken");
 	}
 
+	@Test
+	void aFirstStrikePartyIsStillStruckBackWhenACoverTakesItsBlow() {
+		// The 10000 breaks the cover, not the 8000 blocker, which then breaks a 5-cost member for it.
+		List<Fighter> party = List.of(firstStrike(5000), firstStrike(5000));
+		CombatMath.PartyLoss loss = CombatMath.partyLoss(party, new int[] { 5, 5 }, f(8000).coveredBy(f(9000)), 3);
+		assertEquals(1, loss.broken().size());
+		assertFalse(loss.blockerSurvives(), "its side lost the cover");
+	}
+
+	@Test
+	void breakingACoverOutsideThePartyLeavesTheWholePartyToStrike() {
+		// A First Strike 8000 breaks the 7000 cover; both members still deal their 10000.
+		CombatMath.PartyLoss loss = CombatMath.partyLoss(List.of(f(5000).coveredBy(f(7000)), f(5000).coveredBy(f(7000))),
+				List.of(new CombatMath.Breakable(f(7000), 6, -1)), firstStrike(8000), 4);
+		assertEquals(List.of(0), loss.broken());
+		assertFalse(loss.blockerSurvives());
+	}
+
+	@Test
+	void aCoveredFighterStrikesBackAtAFirstStrikeAndItsSideLosesTheCover() {
+		assertArrayEquals(new boolean[] { false, false },
+				ComputerPlayer.battle(f(6000).coveredBy(f(5000)), firstStrike(6000)));
+		assertArrayEquals(new boolean[] { true, false },
+				ComputerPlayer.battle(f(6000).coveredBy(f(9000)), firstStrike(6000)));
+	}
+
 	// ---- Lethal ---------------------------------------------------------------------------
+
+	@Test
+	void oneCoverSharesTheDamageOfEveryBlockerItCovers() {
+		// Two 2000 blockers behind a 9000 that cannot block: it takes 5000 once, and the second breaks it;
+		// the third and fourth break the blockers, and the fifth is unblocked.
+		List<Fighter> blockers = List.of(f(2000), f(2000), f(9000));
+		int[] cover = { 2, 2, -1 };
+		for (int attacks = 4; attacks <= 5; attacks++) {
+			boolean[][] can = new boolean[attacks][3];
+			for (boolean[] row : can) { row[0] = true; row[1] = true; }
+			int a = CombatMath.lethalOpener(Collections.nCopies(attacks, f(5000)), blockers, can, cover, 1);
+			assertEquals(attacks == 5, a >= 0, attacks + " attacks");
+		}
+	}
 
 	@Test
 	void threeAttackersWearDownTheOneBlockerThatBeatsEachOfThem() {
@@ -106,5 +147,47 @@ class CombatMathTest {
 		assertEquals(5000, afterOne.damage());
 		assertNull(CombatMath.afterBlocking(f(5000), afterOne), "5000 more breaks it");
 		assertEquals(0, CombatMath.afterBlocking(f(5000), firstStrike(8000)).damage(), "broken first, it deals nothing");
+	}
+
+	// ---- Damage dealt back to the other side (22-037R Alexander) ----------------------------
+
+	private static Fighter turned(int power) { return f(power).turnedOnto(Fighter.FOE); }
+
+	@Test
+	void damageTurnedBackBreaksTheFighterDealingIt() {
+		assertArrayEquals(new boolean[] { false, true }, ComputerPlayer.battle(f(9000), turned(1000)));
+		assertArrayEquals(new boolean[] { true, false }, ComputerPlayer.battle(turned(1000), firstStrike(9000)),
+				"struck first, and by its own blow");
+		assertArrayEquals(new boolean[] { false, true }, ComputerPlayer.battle(f(9000).coveredBy(f(9500)), turned(1000)),
+				"9000 and 1000 are both dealt to its cover");
+		assertArrayEquals(new boolean[] { true, true }, ComputerPlayer.battle(f(9000).coveredBy(f(11000)), turned(1000)));
+	}
+
+	@Test
+	void damageTurnedOntoAThirdCardIsALossToTheSideDealingIt() {
+		assertArrayEquals(new boolean[] { false, true }, ComputerPlayer.battle(f(9000), f(1000).turnedOnto(f(8000))));
+		assertArrayEquals(new boolean[] { true, true }, ComputerPlayer.battle(f(9000), f(1000).turnedOnto(f(10000))));
+	}
+
+	@Test
+	void aPartysBlowTurnedBackBreaksTheMemberItLandsOn() {
+		// 10000 comes back on the first 6000; the blocker's own 5000 breaks nothing, with or without it.
+		List<Fighter> party = List.of(f(6000), f(4000).coveredBy(f(20000)));
+		List<CombatMath.Breakable> breakable = List.of(new CombatMath.Breakable(f(6000), 3, 0));
+		assertNull(CombatMath.partyLoss(party, breakable, f(5000), 3));
+		CombatMath.PartyLoss loss = CombatMath.partyLoss(party, breakable, turned(5000), 3, 0);
+		assertEquals(List.of(0), loss.broken());
+		assertTrue(loss.blockerSurvives());
+	}
+
+	@Test
+	void aBlockerWhoseNextDamageGoesElsewhereStopsOneAttackMore() {
+		// Three attacks break through the 4000; spared the first, it stops the second as well.
+		Fighter guard = f(4000);
+		assertTrue(CombatMath.lethalOpener(List.of(f(5000), f(5000)), List.of(guard), everyoneBlocks(2, 1), 1) >= 0);
+		assertEquals(-1, CombatMath.lethalOpener(List.of(f(5000), f(5000)), List.of(guard.turnedOnto(f(9000))),
+				everyoneBlocks(2, 1), 1));
+		assertTrue(CombatMath.lethalOpener(List.of(f(5000), f(5000), f(5000)), List.of(guard.turnedOnto(f(9000))),
+				everyoneBlocks(3, 1), 1) >= 0);
 	}
 }

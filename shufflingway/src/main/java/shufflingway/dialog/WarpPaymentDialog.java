@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
@@ -60,7 +61,6 @@ public class WarpPaymentDialog {
     private final CardData[]     backupCards;
     private final CardState[]    backupStates;
     private final String[]       backupUrls;
-    private final List<CardData> controlledForwards;
     /**
      * Backup slots that may be put into the Break Zone for CP — Sherlotta 8-053H. Each appears in
      * the Backups row a second time, captioned "Break".
@@ -71,70 +71,29 @@ public class WarpPaymentDialog {
     private final ConfirmCallback  onConfirm;
     private final java.util.Set<String> ldDiscardGrants;
     private final boolean          anyElement;
-    /** @see StandardPaymentDialog#gainedElementsOf */
-    private final java.util.function.Function<CardData, java.util.List<String>> gainedElements;
-    /** Board lookup for "this Backup has lost its Jobs this turn"; null = nothing is stripped. */
-    private final java.util.function.Predicate<CardData> jobsStripped;
-
-    /** Whether {@code backup} has lost its Jobs this turn; false when no board was supplied. */
-    private boolean jobsStrippedOf(CardData backup) {
-        return jobsStripped != null && jobsStripped.test(backup);
-    }
-
-    /** The Elements {@code backup} can produce beyond its printed ones; never null. */
-    private java.util.List<String> gainedElementsOf(CardData backup) {
-        java.util.List<String> gained = gainedElements == null ? null : gainedElements.apply(backup);
-        return gained == null ? java.util.List.of() : gained;
-    }
+    /** Every Element a Backup can produce CP of here; see {@code MainWindow.cpElementsOf}. */
+    private final Function<CardData, List<String>> cpElements;
 
     /**
      * @param ldDiscardGrants Light/Dark elements the player may discard from hand for CP via a
      *     field grant (see {@code MainWindow.lightDarkDiscardGrants}); empty when none apply.
      * @param anyElement true when a field grant ("Your Warp cost can be paid with CP of any
      *     Element.") lets any CP satisfy every element of the cost
-     */
-    public WarpPaymentDialog(JFrame owner, CardData card, int handIdx,
-            List<CardData> hand, CardData[] backupCards, CardState[] backupStates,
-            String[] backupUrls, List<CardData> controlledForwards,
-            Consumer<String> onZoom, Runnable onZoomHide,
-            java.util.Set<String> ldDiscardGrants, boolean anyElement,
-            ConfirmCallback onConfirm) {
-        this(owner, card, handIdx, hand, backupCards, backupStates, backupUrls, controlledForwards,
-                onZoom, onZoomHide, ldDiscardGrants, anyElement, onConfirm, b -> java.util.List.of());
-    }
-
-    /**
-     * @param gainedElements per-Backup lookup of Elements gained from the board on top of the
-     *     printed ones (Kimahri 1-103C); empty list for a Backup that has gained none.
-     */
-    public WarpPaymentDialog(JFrame owner, CardData card, int handIdx,
-            List<CardData> hand, CardData[] backupCards, CardState[] backupStates,
-            String[] backupUrls, List<CardData> controlledForwards,
-            Consumer<String> onZoom, Runnable onZoomHide,
-            java.util.Set<String> ldDiscardGrants, boolean anyElement,
-            ConfirmCallback onConfirm,
-            java.util.function.Function<CardData, java.util.List<String>> gainedElements) {
-        this(owner, card, handIdx, hand, backupCards, backupStates, backupUrls, controlledForwards,
-                onZoom, onZoomHide, ldDiscardGrants, anyElement, onConfirm, gainedElements,
-                Map.of(), null);
-    }
-
-    /**
+     * @param cpElements every Element a Backup can produce CP of here (see
+     *     {@code MainWindow.cpElementsOf})
      * @param breakForCpSlots backup slots that may be broken for CP, mapped to how much each
      *     produces (Sherlotta 8-053H); empty when none apply
      */
     public WarpPaymentDialog(JFrame owner, CardData card, int handIdx,
             List<CardData> hand, CardData[] backupCards, CardState[] backupStates,
-            String[] backupUrls, List<CardData> controlledForwards,
+            String[] backupUrls,
             Consumer<String> onZoom, Runnable onZoomHide,
             java.util.Set<String> ldDiscardGrants, boolean anyElement,
             ConfirmCallback onConfirm,
-            java.util.function.Function<CardData, java.util.List<String>> gainedElements,
-            Map<Integer, Integer> breakForCpSlots,
-            java.util.function.Predicate<CardData> jobsStripped) {
+            Function<CardData, List<String>> cpElements,
+            Map<Integer, Integer> breakForCpSlots) {
         this.breakForCpSlots    = breakForCpSlots == null ? Map.of() : breakForCpSlots;
-        this.gainedElements     = gainedElements;
-        this.jobsStripped       = jobsStripped;
+        this.cpElements         = cpElements;
         this.owner              = owner;
         this.card               = card;
         this.handIdx            = handIdx;
@@ -142,7 +101,6 @@ public class WarpPaymentDialog {
         this.backupCards        = backupCards;
         this.backupStates       = backupStates;
         this.backupUrls         = backupUrls;
-        this.controlledForwards = controlledForwards;
         this.onZoom             = onZoom;
         this.onZoomHide         = onZoomHide;
         this.ldDiscardGrants    = ldDiscardGrants;
@@ -282,44 +240,13 @@ public class WarpPaymentDialog {
                             return;
                         }
                         CardData bkp = backupCards[slot];
-                        String anyElemCat = bkp.backupCpAnyElementCategory();
-                        boolean isAnyElem = bkp.backupCpAnyElement()
-                                || (!anyElemCat.isEmpty()
-                                    && (anyElemCat.equalsIgnoreCase(card.category1())
-                                        || anyElemCat.equalsIgnoreCase(card.category2())))
-                                || isGrantedAnyElement(bkp);
-                        boolean isAnyElemOfFwds = bkp.backupCpAnyElementOfForwards()
-                                && !controlledForwards.isEmpty();
-                        java.util.List<String> grantedSpecific = getGrantedSpecificElements(bkp);
-                        java.util.List<String> gained = gainedElementsOf(bkp);
-                        boolean hasGrantedSpecific = !grantedSpecific.isEmpty() || !gained.isEmpty();
-                        // Under an any-element grant the produced element is irrelevant, so skip the
-                        // picker rather than recording an override the cost can't consume.
-                        if (!anyElement && (isAnyElem || isAnyElemOfFwds || hasGrantedSpecific)) {
-                            String[] available;
-                            if (isAnyElemOfFwds && !isAnyElem) {
-                                java.util.LinkedHashSet<String> fwdElems = new java.util.LinkedHashSet<>();
-                                for (CardData fwd : controlledForwards)
-                                    for (String fe : fwd.elements()) fwdElems.add(fe);
-                                available = fwdElems.toArray(String[]::new);
-                            } else if (hasGrantedSpecific && !isAnyElem && !isAnyElemOfFwds) {
-                                java.util.LinkedHashSet<String> opts = new java.util.LinkedHashSet<>(
-                                        java.util.Arrays.asList(bkp.elements()));
-                                opts.addAll(grantedSpecific);
-                                opts.addAll(gained);
-                                available = opts.toArray(String[]::new);
-                            } else {
-                                available = StandardPaymentDialog.ALL_ELEMENTS;
-                            }
-                            StandardPaymentDialog.showElementPicker(lbl, e, bkp.name(), available, picked -> {
-                                backupElementOverrides.put(slot, picked);
-                                selectedBackups.add(slot);
-                                updateAll.run();
-                            });
-                        } else {
+                        // Under an any-element grant the produced Element is irrelevant, so nothing is asked.
+                        StandardPaymentDialog.chooseElement(lbl, e, bkp,
+                                anyElement ? List.of(bkp.elements()) : cpElements.apply(bkp), null, picked -> {
+                            if (picked != null) backupElementOverrides.put(slot, picked);
                             selectedBackups.add(slot);
                             updateAll.run();
-                        }
+                        });
                     }
                     @Override public void mouseEntered(MouseEvent e) { if (lbl.getIcon() != null) onZoom.accept(url); }
                     @Override public void mouseExited(MouseEvent e)  { onZoomHide.run(); }
@@ -411,41 +338,6 @@ public class WarpPaymentDialog {
         dlg.getContentPane().add(topPanel,  java.awt.BorderLayout.NORTH);
         dlg.getContentPane().add(mainPanel, java.awt.BorderLayout.CENTER);
         dlg.pack(); dlg.setLocationRelativeTo(owner); dlg.setVisible(true);
-    }
-
-    private boolean isGrantedAnyElement(CardData backup) {
-        for (CardData b : backupCards) {
-            if (b != null) {
-                BackupCpGrant grant = b.backupCpGrant();
-                if (grant != null && grant.isAnyElementGrant() && grant.appliesTo(backup, jobsStrippedOf(backup))) return true;
-            }
-        }
-        for (CardData fwd : controlledForwards) {
-            BackupCpGrant grant = fwd.backupCpGrant();
-            if (grant != null && grant.isAnyElementGrant() && grant.appliesTo(backup, jobsStrippedOf(backup))) return true;
-        }
-        return false;
-    }
-
-    private java.util.List<String> getGrantedSpecificElements(CardData backup) {
-        java.util.List<String> result = null;
-        for (CardData b : backupCards) {
-            if (b != null) {
-                BackupCpGrant grant = b.backupCpGrant();
-                if (grant != null && !grant.isAnyElementGrant() && grant.appliesTo(backup, jobsStrippedOf(backup))) {
-                    if (result == null) result = new java.util.ArrayList<>();
-                    for (String e : grant.grantedElements()) if (!result.contains(e)) result.add(e);
-                }
-            }
-        }
-        for (CardData fwd : controlledForwards) {
-            BackupCpGrant grant = fwd.backupCpGrant();
-            if (grant != null && !grant.isAnyElementGrant() && grant.appliesTo(backup, jobsStrippedOf(backup))) {
-                if (result == null) result = new java.util.ArrayList<>();
-                for (String e : grant.grantedElements()) if (!result.contains(e)) result.add(e);
-            }
-        }
-        return result != null ? result : java.util.List.of();
     }
 
     private static JLabel makeCardLabel() {

@@ -138,4 +138,21 @@ class CombatTrickTest {
 		assertNull(Removal.of("Choose 1 Forward opponent controls. If its cost is equal to or less than "
 				+ "the number of Category MBM Characters you control, break it and Gurdy."));
 	}
+
+	@Test
+	void damageTurnedOntoAnOpposingForwardIsATrick() {
+		// 22-037R Alexander.
+		CombatTrick alexander = CombatTrick.of("Choose 1 Forward you control and 1 Forward opponent controls. During this "
+				+ "turn, the next damage dealt to the former is dealt to the latter instead. If the CP paid to cast Alexander "
+				+ "was only produced by Backups, also draw 1 card.");
+		assertTrue(alexander.turns());
+		assertEquals("Choose 1 Forward you control.", alexander.subject());
+		assertArrayEquals(new boolean[] { true, false }, ComputerPlayer.battle(f(1000, 0, false, false).with(alexander),
+				f(9000, 0, true, false)));
+		assertArrayEquals(new boolean[] { false, true }, ComputerPlayer.battle(f(1000, 0, false, false).with(alexander),
+				f(9000, 0, false, false).with(alexander)), "each undoes the other");
+		// 8-121C Paladin's: the latter is his own side's.
+		assertNull(CombatTrick.of("Choose 1 Forward you control and 1 other Forward you control. During this turn, the "
+				+ "next damage dealt to the former is received by the latter instead."));
+	}
 }

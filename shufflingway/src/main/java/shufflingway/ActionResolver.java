@@ -4838,6 +4838,10 @@ public class ActionResolver {
         if (s.equalsIgnoreCase("you have a Summon in your Break Zone"))
             return new DamageInsteadCondition.YouHaveSummonInBreakZone();
 
+        Matcher milledM = MILLED_ALL_OF_ELEMENT_CONDITION.matcher(s);
+        if (milledM.matches())
+            return new DamageInsteadCondition.MilledAllOfElement(milledM.group("element"));
+
         // Self damage count: "you have received N points of damage[ or more]". The tail is optional
         // because 16-140S Sin prints the bare form, and it means the same thing: damage is never
         // removed, and a seventh point ends the game, so "6 points" and "6 or more" name one state.
@@ -5809,6 +5813,8 @@ public class ActionResolver {
                 ctx.selfCardsDrawnThisTurn() >= min;
             case DamageInsteadCondition.OwnRemovedFromGameAtLeast(int min, String jobFilter) ->
                 ctx.countSelfRfgCards(null, jobFilter) >= min;
+            case DamageInsteadCondition.MilledAllOfElement(String element) ->
+                ctx.lastMilledAllOfElement(element);
             case DamageInsteadCondition.YouPaidCrystalsAtLeast(int min) ->
                 ctx.selfCrystalsPaidThisTurn() >= min;
             case DamageInsteadCondition.CostRemovedCardMatches(String filter) -> {
@@ -8471,9 +8477,14 @@ public class ActionResolver {
      * Immunity is evaluated dynamically against the resolving card's element.
      */
     static boolean hasCannotBeChosenByOwnElementFieldAbility(CardData card) {
+        return hasCannotBeChosenByOwnElementFieldAbility(card, false);
+    }
+
+    /** As above; with {@code byOpponent}, the "your opponent's Summons or abilities" printing (18-047H Bartz). */
+    static boolean hasCannotBeChosenByOwnElementFieldAbility(CardData card, boolean byOpponent) {
         for (FieldAbility fa : card.fieldAbilities()) {
             Matcher m = STANDALONE_NAMED_CANNOT_BE_CHOSEN_BY_OWN_ELEMENT.matcher(fa.effectText());
-            if (m.find() && m.group("name").trim().equalsIgnoreCase(card.name())) return true;
+            if (m.find() && (m.group("opp") != null) == byOpponent && m.group("name").trim().equalsIgnoreCase(card.name())) return true;
         }
         return false;
     }
@@ -9160,6 +9171,17 @@ public class ActionResolver {
         return m.find() ? Integer.parseInt(m.group("amount")) : 0;
     }
 
+    /** "It loses 4000 power" of the chosen card, or a group's bare "loses 5000 power" ({@link #setAiGroupHints}). */
+    private static final Pattern CHOSEN_LOSES_POWER = Pattern.compile(
+            "(?i)(?:\\b(?:it|they)|^Choose 1 Character\\.)\\s+loses?\\s+(?<amount>\\d+)\\s+power\\b(?!\\s+for\\s+each)");
+
+    /** The fixed power each chosen Character loses, or {@code 0} when {@code text} takes none or counts it. */
+    static int chooseTargetPowerLoss(String text) {
+        if (text == null) return 0;
+        Matcher m = CHOSEN_LOSES_POWER.matcher(text);
+        return m.find() ? Integer.parseInt(m.group("amount")) : 0;
+    }
+
     private static Consumer<GameContext> tryParseExtraTurnThenLose(String text) {
         if (!EXTRA_TURN_THEN_LOSE.matcher(text).find()) return null;
         return ctx -> {
@@ -9329,12 +9351,24 @@ public class ActionResolver {
                 spec.inclSummons(), spec.excludeElement(), spec.withoutMulticard());
     }
 
+    /**
+     * {@link #setAiChoiceHints} for one group of a "the former … and the latter …" choice: {@code
+     * groupEffect} is what happens to that group alone, written of "it". The two groups often want
+     * opposite sides — 18-123L Sonon raises the former and lowers the latter.
+     */
+    static void setAiGroupHints(String groupEffect, CardData source, GameContext ctx) {
+        setAiChoiceHints("Choose 1 Character. " + groupEffect, source, 0, ctx);
+    }
+
     /** Tells {@code ctx} what the cards {@code effectText} is about to choose are in for; read only by the AI's picker. */
     private static void setAiChoiceHints(String effectText, CardData source, int xValue, GameContext ctx) {
         // Every activation-time selection funnels through here — action abilities, Summons and auto
         // abilities alike — so it is the one place that can tell the context what the cards it is
         // about to pick are in for. Ignored unless the picker is the AI.
-        ctx.setAiDamageTargetHint(chooseTargetDamageAmount(effectText));
+        // Power lost is aimed the way damage is: at the Forward it takes to 0.
+        int damage = chooseTargetDamageAmount(effectText);
+        ctx.setAiDamageTargetHint(damage);
+        ctx.setAiPowerLossTargetHint(damage > 0 ? 0 : chooseTargetPowerLoss(effectText));
         // The other half of what the cards are in for, and it has to be said here rather than left
         // to {@link #withAiTargetPreference}: that wrapper sets the flag as the effect *resolves*,
         // which for an ability is long after this selection has already been made — an ability

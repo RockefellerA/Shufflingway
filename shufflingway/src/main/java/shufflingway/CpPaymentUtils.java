@@ -6,6 +6,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.function.Predicate;
 
 /** Pure static utilities for CP element-assignment during card payment. */
@@ -26,10 +27,16 @@ public class CpPaymentUtils {
 	 */
 	public static String contributingElement(CardData source, String[] playedElems,
 			Map<String, Integer> cpByElem, Map<String, Integer> costByElem) {
+		return contributingElement(source::containsElement, playedElems, cpByElem, costByElem);
+	}
+
+	/** As above, for a source known by the Elements it {@code makes} CP of ({@code MainWindow.cpElementsOf}). */
+	public static String contributingElement(Predicate<String> makes, String[] playedElems,
+			Map<String, Integer> cpByElem, Map<String, Integer> costByElem) {
 		String best = null;
 		int maxDeficit = Integer.MIN_VALUE;
 		for (String pe : playedElems) {
-			if (source.containsElement(pe)) {
+			if (makes.test(pe)) {
 				int deficit = costByElem.getOrDefault(pe, 0) - cpByElem.getOrDefault(pe, 0);
 				if (deficit > maxDeficit) {
 					maxDeficit = deficit;
@@ -66,21 +73,36 @@ public class CpPaymentUtils {
 	 */
 	public static boolean elementNeedsMet(Iterable<CardData> backups, Iterable<CardData> discards,
 			Map<String, Integer> needs) {
+		return elementNeedsMet(backups, discards, needs, b -> List.of(b.elements()));
+	}
+
+	/** As above, with {@code backupMakes} giving the Elements each Backup can produce CP of. */
+	public static boolean elementNeedsMet(Iterable<CardData> backups, Iterable<CardData> discards,
+			Map<String, Integer> needs, Function<CardData, List<String>> backupMakes) {
 		if (needs.isEmpty()) return true;
-		Map<String, Integer> paid = elementCpPaid(backups, discards, needs);
+		Map<String, Integer> paid = elementCpPaid(backups, discards, needs, backupMakes);
 		return needs.entrySet().stream().allMatch(e -> paid.getOrDefault(e.getKey(), 0) >= e.getValue());
 	}
 
 	/** Per element of {@code needs}, the CP {@code backups} and {@code discards} put toward it. */
 	public static Map<String, Integer> elementCpPaid(Iterable<CardData> backups, Iterable<CardData> discards,
 			Map<String, Integer> needs) {
+		return elementCpPaid(backups, discards, needs, b -> List.of(b.elements()));
+	}
+
+	/** As above, with {@code backupMakes} giving the Elements each Backup can produce CP of. */
+	public static Map<String, Integer> elementCpPaid(Iterable<CardData> backups, Iterable<CardData> discards,
+			Map<String, Integer> needs, Function<CardData, List<String>> backupMakes) {
 		String[] elems = needs.keySet().toArray(String[]::new);
 		Map<String, Integer> paid = new java.util.LinkedHashMap<>();
 		for (String e : elems) paid.put(e, 0);
 		if (elems.length == 0) return paid;
-		for (CardData c : backups)
-			if (c != null && matchesAnyElement(c, elems))
-				paid.merge(contributingElement(c, elems, paid, needs), 1, Integer::sum);
+		for (CardData c : backups) {
+			if (c == null) continue;
+			Predicate<String> makes = backupMakes.apply(c)::contains;
+			if (matchesAnyElement(makes, elems))
+				paid.merge(contributingElement(makes, elems, paid, needs), 1, Integer::sum);
+		}
 		for (CardData c : discards)
 			if (c != null && matchesAnyElement(c, elems))
 				paid.merge(contributingElement(c, elems, paid, needs), 2, Integer::sum);
@@ -174,8 +196,13 @@ public class CpPaymentUtils {
 
 	/** Returns true if {@code source} contains any element from {@code playedElems}. */
 	public static boolean matchesAnyElement(CardData source, String[] playedElems) {
+		return matchesAnyElement(source::containsElement, playedElems);
+	}
+
+	/** As above, for a source known by the Elements it {@code makes} CP of. */
+	public static boolean matchesAnyElement(Predicate<String> makes, String[] playedElems) {
 		for (String pe : playedElems)
-			if (source.containsElement(pe)) return true;
+			if (makes.test(pe)) return true;
 		return false;
 	}
 

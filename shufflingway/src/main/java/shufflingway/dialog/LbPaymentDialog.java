@@ -17,6 +17,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Predicate;
 
 import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
@@ -64,30 +66,25 @@ public class LbPaymentDialog {
      * the Backups row a second time, captioned "Break".
      */
     private final Map<Integer, Integer> breakForCpSlots;
+    /** Every Element a Backup can produce CP of here; see {@code MainWindow.cpElementsOf}. */
+    private final Function<CardData, List<String>> cpElements;
     private final java.util.Set<String> ldDiscardGrants;
 
     /**
      * @param ldDiscardGrants Light/Dark elements the player may discard from hand for CP via a
      *     field grant (see {@code MainWindow.lightDarkDiscardGrants}); empty when none apply.
-     */
-    public LbPaymentDialog(JFrame owner, CardData card,
-            List<CardData> hand, CardData[] backupCards, CardState[] backupStates,
-            String[] backupUrls, Consumer<String> onZoom, Runnable onZoomHide,
-            java.util.Set<String> ldDiscardGrants,
-            ConfirmCallback onConfirm) {
-        this(owner, card, hand, backupCards, backupStates, backupUrls, onZoom, onZoomHide,
-                ldDiscardGrants, onConfirm, Map.of());
-    }
-
-    /**
      * @param breakForCpSlots backup slots that may be broken for CP, mapped to how much each
      *     produces (Sherlotta 8-053H); empty when none apply
+     * @param cpElements every Element a Backup can produce CP of here (see
+     *     {@code MainWindow.cpElementsOf})
      */
     public LbPaymentDialog(JFrame owner, CardData card,
             List<CardData> hand, CardData[] backupCards, CardState[] backupStates,
             String[] backupUrls, Consumer<String> onZoom, Runnable onZoomHide,
             java.util.Set<String> ldDiscardGrants,
-            ConfirmCallback onConfirm, Map<Integer, Integer> breakForCpSlots) {
+            ConfirmCallback onConfirm, Map<Integer, Integer> breakForCpSlots,
+            Function<CardData, List<String>> cpElements) {
+        this.cpElements = cpElements;
         this.breakForCpSlots = breakForCpSlots == null ? Map.of() : breakForCpSlots;
         this.owner        = owner;
         this.card         = card;
@@ -148,20 +145,21 @@ public class LbPaymentDialog {
             // only one of the card's Elements go first, so a Fire/Ice card is left to cover Ice
             // after a Fire-only card has covered Fire.
             List<Integer> sortedBackups = new ArrayList<>(selectedBackups);
-            if (!isLD) sortedBackups.sort(Comparator.comparingInt(s -> matchingElementCount(backupCards[s], elems)));
+            if (!isLD) sortedBackups.sort(Comparator.comparingInt(s -> matchingElementCount(cpElements.apply(backupCards[s])::contains, elems)));
             for (int slot : sortedBackups) {
                 String produced = backupCards[slot].element();
+                Predicate<String> makes = cpElements.apply(backupCards[slot])::contains;
                 if (isLD)
                     cpByElem.merge(elem, 1, Integer::sum);
-                else if (matchesAnyElement(backupCards[slot], elems)) {
-                    produced = contributingElement(backupCards[slot], elems, cpByElem, costByElem);
+                else if (matchesAnyElement(makes, elems)) {
+                    produced = contributingElement(makes, elems, cpByElem, costByElem);
                     cpByElem.merge(produced, 1, Integer::sum);
                 } else
                     extraCp++;
                 paid.add(new CpPaymentBar.Contribution("b" + slot, produced, 1));
             }
             List<Integer> sortedDiscards = new ArrayList<>(selectedDiscards);
-            if (!isLD) sortedDiscards.sort(Comparator.comparingInt(i -> matchingElementCount(hand.get(i), elems)));
+            if (!isLD) sortedDiscards.sort(Comparator.comparingInt(i -> matchingElementCount(hand.get(i)::containsElement, elems)));
             for (int idx : sortedDiscards) {
                 String produced = hand.get(idx).element();
                 if (isLD)
@@ -315,9 +313,9 @@ public class LbPaymentDialog {
     }
 
     /** How many of {@code elems} {@code source} can pay. */
-    private static int matchingElementCount(CardData source, String[] elems) {
+    private static int matchingElementCount(Predicate<String> makes, String[] elems) {
         int n = 0;
-        for (String e : elems) if (source.containsElement(e)) n++;
+        for (String e : elems) if (makes.test(e)) n++;
         return n;
     }
 

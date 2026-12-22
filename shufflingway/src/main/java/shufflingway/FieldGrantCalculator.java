@@ -128,9 +128,8 @@ class FieldGrantCalculator {
                 CardData.SelfGainsQuotedGrant quoted =
                         CardData.parseSelfGainsQuotedGrant(grantText, src.name());
                 if (quoted != null) out.addAll(quoted.traits());
-                if (CardData.parseSelfNonDmgBreakShield(fa.effectText(), src.name())
-                        || CardData.parseSelfNonDmgBreakShieldDirect(fa.effectText(), src.name()))
-                    out.add(CardData.Trait.CANNOT_BE_BROKEN_BY_NON_DMG);
+                CardData.Trait nonDmgShield = CardData.selfNonDmgBreakShieldTrait(fa.effectText(), src.name());
+                if (nonDmgShield != null) out.add(nonDmgShield);
                 // The printed shield behind a Damage gate (30-081R Don Tonberry's "Damage 5 -- Don
                 // Tonberry cannot be broken."). The ungated sentence is a printed trait already
                 // (parseTraits); the gated one is left off it, so it is read here, past the gate.

@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
+import java.util.function.Predicate;
 
 import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
@@ -207,7 +208,7 @@ class Priming {
 		List<Integer> eligibleBackupSlots = new ArrayList<>();
 		for (int i = 0; i < mw.p1BackupCards.length; i++) {
 			if (mw.p1BackupCards[i] != null && mw.p1BackupStates[i] == CardState.ACTIVE
-					&& (genericNeeded > 0 || matchesAnyElement(mw.p1BackupCards[i], elems)))
+					&& (genericNeeded > 0 || matchesAnyElement(mw.cpElementsOf(mw.p1BackupCards[i], true, null)::contains, elems)))
 				eligibleBackupSlots.add(i);
 		}
 
@@ -228,8 +229,9 @@ class Priming {
 			Map<String, Integer> cpByElem = new LinkedHashMap<>(bankCpByElem);
 			int extraCp = 0;
 			for (int slot : selectedBackups) {
-				if (matchesAnyElement(mw.p1BackupCards[slot], elems))
-					cpByElem.merge(contributingElement(mw.p1BackupCards[slot], elems, cpByElem, costByElem), 1, Integer::sum);
+				Predicate<String> makes = mw.cpElementsOf(mw.p1BackupCards[slot], true, null)::contains;
+				if (matchesAnyElement(makes, elems))
+					cpByElem.merge(contributingElement(makes, elems, cpByElem, costByElem), 1, Integer::sum);
 				else extraCp++;
 			}
 			for (int idx : selectedDiscards) {

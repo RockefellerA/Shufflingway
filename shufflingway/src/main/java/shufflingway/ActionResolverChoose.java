@@ -855,12 +855,15 @@ final class ActionResolverChoose {
                 ctx.logChooseHeader(label);
                 String zone1 = td1.fromBreakZone()
                         ? "in " + (td1.opponentBz() ? "your opponent's" : "your") + " Break Zone" : null;
+                // To the AI the former is shielded, and the latter lost to the damage.
+                setAiGroupHints("The next damage dealt to it becomes 0 instead.", source, ctx);
                 List<ForwardTarget> ts1 = selectTargets(ctx, count1, upTo1,
                         td1.opponentOnly(), td1.selfOnly(),
                         td1.condition(), td1.element(), zone1, td1.opponentBz(), false,
                         td1.costVal(), td1.costCmp(), -1, null,
                         td1.fwd(), td1.bkp(), td1.mon(),
                         null, null, null, td1.excludeName(), false, null, false);
+                setAiGroupHints("Break it.", source, ctx);
 
                 String excludeForTs2r = fExcludeFirst && !ts1.isEmpty()
                         ? getTargetCardName(ctx, ts1.get(0)) : fDesc2Static;
@@ -1237,6 +1240,7 @@ final class ActionResolverChoose {
             ctx.logChooseHeader(label);
             String zone1 = td1.fromBreakZone()
                     ? "in " + (td1.opponentBz() ? "your opponent's" : "your") + " Break Zone" : null;
+            setAiGroupHints(formerEff, source, ctx);
             List<ForwardTarget> ts1 = selectTargets(ctx, count1, upTo1,
                     td1.opponentOnly(), td1.selfOnly(),
                     td1.condition(), td1.element(), zone1, td1.opponentBz(), false,
@@ -1256,6 +1260,7 @@ final class ActionResolverChoose {
 
             String zone2 = td2.fromBreakZone()
                     ? "in " + (td2.opponentBz() ? "your opponent's" : "your") + " Break Zone" : null;
+            setAiGroupHints(latterEff, source, ctx);
             List<ForwardTarget> ts2;
             try {
                 ts2 = selectTargets(ctx, count2, upTo2,

@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
@@ -85,6 +86,8 @@ public class AbilityPaymentDialog {
      * the Backups row a second time, captioned "Break".
      */
     private final Map<Integer, Integer> breakForCpSlots;
+    /** Every Element a Backup can produce CP of here; see {@code MainWindow.cpElementsOf}. */
+    private final Function<CardData, List<String>> cpElements;
 
     /**
      * @param primerName      name of the primer card beneath {@code source} when the source is a
@@ -95,27 +98,19 @@ public class AbilityPaymentDialog {
      * @param crystalMayPaySCost whether a Crystal may pay this ability's 《S》 cost in place of the
      *     discard (see {@code MainWindow.canPaySpecialCostWithCrystal}); adds the option to the
      *     S-cost row, and is the only way {@link #S_COST_CRYSTAL} is ever reported.
-     */
-    public AbilityPaymentDialog(JFrame owner, ActionAbility ability, CardData source,
-            List<CardData> hand, CardData[] backupCards, CardState[] backupStates,
-            String[] backupUrls, Consumer<String> onZoom, Runnable onZoomHide,
-            CardData.SpecialAbilityProxy proxy, String primerName,
-            java.util.Set<String> ldDiscardGrants, boolean crystalMayPaySCost,
-            Callback onConfirm) {
-        this(owner, ability, source, hand, backupCards, backupStates, backupUrls, onZoom, onZoomHide,
-                proxy, primerName, ldDiscardGrants, crystalMayPaySCost, onConfirm, Map.of());
-    }
-
-    /**
      * @param breakForCpSlots backup slots that may be broken for CP, mapped to how much each
      *     produces (Sherlotta 8-053H); empty when none apply
+     * @param cpElements every Element a Backup can produce CP of here (see
+     *     {@code MainWindow.cpElementsOf})
      */
     public AbilityPaymentDialog(JFrame owner, ActionAbility ability, CardData source,
             List<CardData> hand, CardData[] backupCards, CardState[] backupStates,
             String[] backupUrls, Consumer<String> onZoom, Runnable onZoomHide,
             CardData.SpecialAbilityProxy proxy, String primerName,
             java.util.Set<String> ldDiscardGrants, boolean crystalMayPaySCost,
-            Callback onConfirm, Map<Integer, Integer> breakForCpSlots) {
+            Callback onConfirm, Map<Integer, Integer> breakForCpSlots,
+            Function<CardData, List<String>> cpElements) {
+        this.cpElements   = cpElements;
         this.breakForCpSlots = breakForCpSlots == null ? Map.of() : breakForCpSlots;
         this.owner        = owner;
         this.ability      = ability;
@@ -164,7 +159,7 @@ public class AbilityPaymentDialog {
             if (backupCards[i] == source && !sourceIsPayable) continue;
             CardData bk = backupCards[i];
             if (!CpPaymentUtils.backupMayPayFor(ability,
-                    e -> bk.backupCpAnyElement() || bk.containsElement(e))) continue;
+                    cpElements.apply(bk)::contains)) continue;
             eligibleBackupSlots.add(i);
         }
 
@@ -329,19 +324,14 @@ public class AbilityPaymentDialog {
                             return;
                         }
                         if (!canAddBackup[0]) return;
-                        if (backupCards[slot].backupCpAnyElement()) {
-                            StandardPaymentDialog.showElementPicker(lbl, ev, backupCards[slot].name(),
-                                    ability.cpAllowedElements() != null
-                                            ? ability.cpAllowedElements().split("\\|")
-                                            : StandardPaymentDialog.ALL_ELEMENTS, picked -> {
-                                        backupElementOverrides.put(slot, picked);
-                                        selectedBackups.add(slot);
-                                        updateAll.run();
-                                    });
-                        } else {
+                        List<String> makes = new ArrayList<>(cpElements.apply(backupCards[slot]));
+                        if (ability.cpAllowedElements() != null)
+                            makes.retainAll(List.of(ability.cpAllowedElements().split("\\|")));
+                        StandardPaymentDialog.chooseElement(lbl, ev, backupCards[slot], makes, null, picked -> {
+                            if (picked != null) backupElementOverrides.put(slot, picked);
                             selectedBackups.add(slot);
                             updateAll.run();
-                        }
+                        });
                     }
                     @Override public void mouseEntered(MouseEvent ev) { if (lbl.getIcon() != null) onZoom.accept(url); }
                     @Override public void mouseExited(MouseEvent ev)  { onZoomHide.run(); }

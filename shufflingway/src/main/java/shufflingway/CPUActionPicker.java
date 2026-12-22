@@ -19,7 +19,7 @@ import java.util.regex.Pattern;
  *       another picked option dulls first ("Choose up to 2 Characters. Dull them …"). Dulling
  *       options are therefore always resolved ahead of the options that want dull targets.</li>
  *   <li>A dulling option needs an active opposing Character of the kind it names.</li>
- *   <li>"Your opponent discards …" needs cards in the opponent's hand.</li>
+ *   <li>"Your opponent discards …" or "… reveals their hand …" needs cards in the opponent's hand.</li>
  *   <li>"… your next Summon is reduced …" needs a Summon in the AI's own hand.</li>
  *   <li>Removing from the opponent's Break Zone is preferred when it holds cards and dropped when
  *       it is empty, since then it could only hit the AI's own.</li>
@@ -112,7 +112,8 @@ final class CPUActionPicker {
             + "(?:\\s+of\\s+cost\\s+(?<cost>\\d+)(?:\\s+or\\s+(?<cmp>less|more))?)?"
             + "(?:\\s+(?:your\\s+)?opponent\\s+controls)?\\.");
 
-    private static final Pattern OPP_DISCARDS = Pattern.compile("(?i)^Your\\s+opponent\\s+discards\\b");
+    private static final Pattern OPP_DISCARDS = Pattern.compile(
+            "(?i)^Your\\s+opponent\\s+(?:(?:randomly\\s+)?discards|reveals\\s+their\\s+hand)\\b");
 
     private static final Pattern SUMMON_DISCOUNT = Pattern.compile(
             "(?i)\\bcost\\s+required\\s+to\\s+cast\\s+your\\s+next\\s+Summon\\s+is\\s+reduced\\b");

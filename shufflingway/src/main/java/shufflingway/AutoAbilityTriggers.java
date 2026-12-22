@@ -2510,9 +2510,9 @@ final class AutoAbilityTriggers {
 	private static final Set<String> ARRIVAL_WATCHER_TRIGGERS = Set.of(
 			"enters your field", "enters opponent's field", "enters opponent's field not from hand");
 
-	/** The attack watchers whose attacker {@link #attackerTarget} can stand as an effect's target. */
+	/** The attack and block watchers whose attacker or blocker {@link #attackerTarget} can stand as an effect's target. */
 	private static final Set<String> ATTACK_WATCHER_TRIGGERS = Set.of(
-			"other forward attacks", "filtered forward attacks");
+			"other forward attacks", "filtered forward attacks", "filtered forward blocks");
 
 
 	// =========================================================================================
@@ -2701,21 +2701,23 @@ final class AutoAbilityTriggers {
 				return enteringCard != self;
 			return !CardFilters.meetsCardNameFilter(enteringCard, excludeName);
 		}
-		// "a Job X Forward/Backup/Monster/Character" — job + type (must precede plain "a Job X")
+		// "a Job X Forward/Backup/Monster/Character" — job + type (must precede plain "a Job X"). The
+		// article is optional here and below: "1 or more Job Manikin Forwards" (18-032C Phantasmal Girl)
+		// arrives with its count taken off.
 		Matcher jobTypeM = java.util.regex.Pattern.compile(
-				"(?i)^an?\\s+Job\\s+(?<job>.+?)\\s+(?<type>Forwards?|Backups?|Monsters?|Characters?)$").matcher(subject);
+				"(?i)^(?:an?\\s+)?Job\\s+(?<job>.+?)\\s+(?<type>Forwards?|Backups?|Monsters?|Characters?)$").matcher(subject);
 		if (jobTypeM.matches())
 			return enteringCard.hasJob(jobTypeM.group("job").trim())
 				&& meetsSubjectTypeFilter(enteringCard, jobTypeM.group("type"));
 		// "a Category X Forward/Backup/Monster/Character" — category + type
 		Matcher catTypeM = java.util.regex.Pattern.compile(
-				"(?i)^an?\\s+Category\\s+(?<cat>.+?)\\s+(?<type>Forwards?|Backups?|Monsters?|Characters?)$").matcher(subject);
+				"(?i)^(?:an?\\s+)?Category\\s+(?<cat>.+?)\\s+(?<type>Forwards?|Backups?|Monsters?|Characters?)$").matcher(subject);
 		if (catTypeM.matches())
 			return CardFilters.meetsCategoryFilter(enteringCard, catTypeM.group("cat").trim())
 				&& meetsSubjectTypeFilter(enteringCard, catTypeM.group("type"));
 		// "a [Element] Forward/Backup/Monster/Character" — element + type (includes Multi-Element)
 		Matcher elemTypeM = java.util.regex.Pattern.compile(
-				"(?i)^an?\\s+(?<elem>Fire|Ice|Wind|Earth|Lightning|Water|Light|Dark|Multi-Element)\\s+(?<type>Forwards?|Backups?|Monsters?|Characters?)$").matcher(subject);
+				"(?i)^(?:an?\\s+)?(?<elem>Fire|Ice|Wind|Earth|Lightning|Water|Light|Dark|Multi-Element)\\s+(?<type>Forwards?|Backups?|Monsters?|Characters?)$").matcher(subject);
 		if (elemTypeM.matches())
 			return mw.effectiveContainsElement(enteringCard, elemTypeM.group("elem"))
 				&& meetsSubjectTypeFilter(enteringCard, elemTypeM.group("type"));
@@ -2766,13 +2768,14 @@ final class AutoAbilityTriggers {
 	 * the unrestricted "a Forward you control" (Cloud 1-187S), which excludes nobody — the carrier
 	 * attacking answers its own subject.
 	 */
-	private boolean matchesOtherForwardSubject(String triggerCard, CardData attacker) {
+	private boolean matchesOtherForwardSubject(String triggerCard, CardData attacker, boolean isP1) {
+		boolean forward = attacker.isForward() || mw.actsAsForward(attacker, isP1);
 		if (CardData.ANY_OWN_FORWARD_SUBJECT.matcher(triggerCard.trim()).matches())
-			return attacker.isForward();
+			return forward;
 		java.util.regex.Matcher m = OTHER_FORWARD_SUBJECT_WITH_NAME.matcher(triggerCard);
 		if (!m.matches()) return false;
 		String excludedName = m.group("name").trim();
-		return attacker.isForward() && !CardFilters.meetsCardNameFilter(attacker, excludedName);
+		return forward && !CardFilters.meetsCardNameFilter(attacker, excludedName);
 	}
 
 	/**
@@ -2792,18 +2795,18 @@ final class AutoAbilityTriggers {
 		}
 		Matcher em = CardData.ELEMENT_FORWARD_SUBJECT.matcher(triggerCard.trim());
 		if (em.matches()) {
-			if (!attacker.isForward()) return false;
+			if (!attacker.isForward() && !mw.actsAsForward(attacker, isP1)) return false;
 			String exclude = em.group("exclude");
 			if (exclude != null && CardFilters.meetsCardNameFilter(attacker, exclude.trim())) return false;
 			for (String elem : em.group("elems").split("(?i)\\s+or\\s+"))
-				if (attacker.containsElement(elem.trim())) return true;
+				if (mw.effectiveContainsElement(attacker, elem.trim())) return true;
 			return false;
 		}
 		java.util.regex.Matcher m = CardData.FILTER_FORWARD_SUBJECT.matcher(triggerCard);
 		if (!m.matches()) return false;
 		// "…Forwards…" restricts the trigger to actual Forwards; without the noun any attacking
 		// card type qualifies, which is what the plain "a Job X you control" subjects expect.
-		if (m.group("fwdnoun") != null && !attacker.isForward()) return false;
+		if (m.group("fwdnoun") != null && !attacker.isForward() && !mw.actsAsForward(attacker, isP1)) return false;
 		String exclude = m.group("exclude");
 		if (exclude != null && CardFilters.meetsCardNameFilter(attacker, exclude.trim())) return false;
 		String type1 = m.group("type1").trim();
@@ -2812,6 +2815,18 @@ final class AutoAbilityTriggers {
 		String val2  = m.group("val2")  != null ? m.group("val2").trim()  : null;
 		return meetsSubjectFilter(attacker, type1, val1)
 				|| type2 != null && meetsSubjectFilter(attacker, type2, val2);
+	}
+
+	/**
+	 * {@link #matchesFilteredForwardSubject} for {@code watcher}'s ability, whose subject may also name
+	 * the watcher itself: "Ignis or a Card Name Noctis you control" (18-133S).
+	 */
+	private boolean matchesWatchedForwardSubject(String triggerCard, CardData watcher, CardData mover, boolean isP1) {
+		if (matchesFilteredForwardSubject(triggerCard, mover, isP1)) return true;
+		if (CardData.FILTER_FORWARD_SUBJECT.matcher(triggerCard).matches()) return false;
+		Matcher m = CardData.SELF_OR_FILTER_FORWARD_SUBJECT.matcher(triggerCard.trim());
+		return m.matches() && m.group("self").trim().equalsIgnoreCase(watcher.name())
+				&& (mover == watcher || matchesFilteredForwardSubject(m.group("rest"), mover, isP1));
 	}
 
 	/** {@code card} against one "Job X", "Card Name X" or "Category X" filter of an attack subject. */
@@ -3144,13 +3159,13 @@ final class AutoAbilityTriggers {
 			// cards. On the Stack as the watcher's own ability, with the attacker as the card whose
 			// event fired it: "it gains +1000 power" (1-187S Cloud) is the attacker, which goes on
 			// the Stack as that entry's target (see attackerTarget).
-			if (card.isForward()) {
+			if (card.isForward() || mw.actsAsForward(card, isP1)) {
 				List<CardData> watchFwds = new ArrayList<>(isP1 ? mw.p1ForwardCards : mw.p2ForwardCards);
 				for (CardData watcherCard : watchFwds) {
 					if (mw.lostAbilitiesCards.contains(watcherCard)) continue;
 					for (AutoAbility fa : mw.effectiveAutoAbilities(watcherCard)) {
 						if (!fa.trigger().equals("other forward attacks")) continue;
-						if (!matchesOtherForwardSubject(fa.triggerCard(), card)) continue;
+						if (!matchesOtherForwardSubject(fa.triggerCard(), card, isP1)) continue;
 						executeAutoAbility(fa, watcherCard, isP1, false, card);
 					}
 				}
@@ -3166,7 +3181,7 @@ final class AutoAbilityTriggers {
 					if (mw.lostAbilitiesCards.contains(watcherCard)) continue;
 					for (AutoAbility fa : mw.effectiveAutoAbilities(watcherCard)) {
 						if (!fa.trigger().equals("filtered forward attacks")) continue;
-						if (!matchesFilteredForwardSubject(fa.triggerCard(), card, isP1)) continue;
+						if (!matchesWatchedForwardSubject(fa.triggerCard(), watcherCard, card, isP1)) continue;
 						// A count-form subject ("1 or more …") is one event for the whole declaration:
 						// a party of three qualifying attackers still fires it once. This method runs
 						// per attacker, so the second and later members must be dropped here.
@@ -3214,6 +3229,15 @@ final class AutoAbilityTriggers {
 				String t = fa.trigger();
 				if (t.equals("blocks") || t.equals("attacks or blocks") || t.equals("blocks or is blocked"))
 					executeAutoAbility(fa, card, isP1);
+			}
+			// "When a Category VII Forward you control blocks" (8-143S Cloud), with the blocker as the
+			// card whose event fired it.
+			for (CardData watcher : fieldCards(isP1)) {
+				if (mw.lostAbilitiesCards.contains(watcher)) continue;
+				for (AutoAbility fa : mw.effectiveAutoAbilities(watcher))
+					if (fa.trigger().equals("filtered forward blocks")
+							&& matchesWatchedForwardSubject(fa.triggerCard(), watcher, card, isP1))
+						executeAutoAbility(fa, watcher, isP1, false, card);
 			}
 		});
 		mw.showStackWindowIfNeeded();
@@ -4102,7 +4126,8 @@ final class AutoAbilityTriggers {
 	 * For a payoff dealing damage to one opposing Forward — the one whose arrival fired it ("deal that
 	 * Forward 9000 damage", 28-010R Jack Garland; "deal it 8000 damage", 19-008R Buffasaur) or one it
 	 * chooses ("choose 1 Forward. Deal it 10000 damage.", 16-018C Lilty) — whether it is worth what is
-	 * sacrificed for it (you-may decision 16): the damage breaks a Forward it reaches by itself, or a
+	 * sacrificed for it (you-may decision 16): the damage breaks a Forward it reaches by itself — the one
+	 * that takes it, where that is another ({@link DamageResolver#takerOf}) — or a
 	 * follow-up the AI can still play this turn would then finish it
 	 * ({@link ComputerPlayer#followUpFinishes}, without {@code spent}). {@code null} for any other
 	 * payoff, or where the arrival cannot be found — the site's answer stands.
@@ -4128,7 +4153,9 @@ final class AutoAbilityTriggers {
 			return null;
 		}
 		ComputerPlayer cpu = !isP1 && mw.opponent instanceof ComputerPlayer c ? c : null;
-		for (ForwardTarget t : reach) {
+		for (ForwardTarget aimed : reach) {
+			ForwardTarget t = mw.damageResolver.takerOf(aimed);
+			if (t.isP1() != aimed.isP1()) continue;   // it would be dealt to the AI's own side
 			if (mw.fieldForwardBreakableBy(t.isP1(), t.zone(), t.idx(), 0)) continue;   // doomed already
 			boolean unbreakable = t.zone() == ForwardTarget.CardZone.FORWARD
 					&& mw.effectiveHasTrait(t.isP1(), t.idx(), CardData.Trait.CANNOT_BE_BROKEN);
@@ -4196,19 +4223,16 @@ final class AutoAbilityTriggers {
 			if (one.matches()) {
 				int n = Integer.parseInt(one.group("n"));
 				if (opposingChoiceTargets(e, card, isP1).stream()
-						.anyMatch(t -> mw.fieldForwardBreakableBy(t.isP1(), t.zone(), t.idx(), n)
-								&& !mw.fieldForwardBreakableBy(t.isP1(), t.zone(), t.idx(), 0)))
+						.anyMatch(t -> mw.damageResolver.breaksTaker(t, n) && !mw.damageResolver.breaksTaker(t, 0)))
 					return "its arrival's " + n + " damage breaks a Forward";
 				continue;
 			}
 			Matcher all = EFFECT_DAMAGES_ALL_OPPOSING.matcher(e);
 			if (all.matches()) {
 				int n = Integer.parseInt(all.group("n"));
-				List<CardData> theirs = mw.playerForwardCards(!isP1);
-				for (int i = 0; i < theirs.size(); i++)
-					if (theirs.get(i) != null && mw.fieldForwardBreakableBy(!isP1, ForwardTarget.CardZone.FORWARD, i, n)
-							&& !mw.fieldForwardBreakableBy(!isP1, ForwardTarget.CardZone.FORWARD, i, 0))
-						return "its arrival's " + n + " damage to every opposing Forward breaks one";
+				if (mw.damageResolver.sweepBreaks(forwardSlots(!isP1, null), n).stream().anyMatch(t -> t.isP1() != isP1
+						&& !mw.fieldForwardBreakableBy(t.isP1(), t.zone(), t.idx(), 0)))
+					return "its arrival's " + n + " damage to every opposing Forward breaks one";
 			}
 		}
 		return null;
@@ -4288,25 +4312,34 @@ final class AutoAbilityTriggers {
 	/**
 	 * For a payoff that sweeps every Forward on both sides, the summed printed cost of what it would
 	 * break — {@code [opponent's, own]} — or {@code null} for any other payoff. The Forward the sweep
-	 * excepts by name is left out; printed damage, or power lost, against power left.
+	 * excepts by name is left out; printed damage, or power lost, against power left. Damage is dealt to
+	 * whoever takes it ({@link DamageResolver#sweepBreaks}); power is lost by the Forward itself.
 	 */
 	private int[] sweepCosts(String payoff, boolean isP1) {
 		Matcher m = PAYOFF_SWEEP_DAMAGE.matcher(payoff.trim());
-		if (!m.matches()) m = PAYOFF_SWEEP_POWER_LOSS.matcher(payoff.trim());
+		boolean damage = m.matches();
+		if (!damage) m = PAYOFF_SWEEP_POWER_LOSS.matcher(payoff.trim());
 		if (!m.matches()) return null;
 		int amount = Integer.parseInt(m.group("n"));
 		String other = m.group("other") == null ? null : m.group("other").trim();
 		int[] broken = new int[2];
-		for (boolean side : new boolean[] { !isP1, isP1 }) {
-			List<CardData> fwds = mw.playerForwardCards(side);
-			for (int i = 0; i < fwds.size(); i++) {
-				CardData f = fwds.get(i);
-				if (f == null || (other != null && f.name().equalsIgnoreCase(other))) continue;
-				if (mw.fieldForwardBreakableBy(side, ForwardTarget.CardZone.FORWARD, i, amount))
-					broken[side == isP1 ? 1 : 0] += f.cost();
-			}
-		}
+		List<ForwardTarget> swept = new ArrayList<>(forwardSlots(false, other));
+		swept.addAll(forwardSlots(true, other));
+		List<ForwardTarget> falls = damage ? mw.damageResolver.sweepBreaks(swept, amount)
+				: swept.stream().filter(t -> mw.fieldForwardBreakableBy(t.isP1(), t.zone(), t.idx(), amount)).toList();
+		for (ForwardTarget t : falls)
+			broken[t.isP1() == isP1 ? 1 : 0] += mw.fieldCardAt(t.isP1(), t.zone(), t.idx()).cost();
 		return broken;
+	}
+
+	/** The slots of {@code isP1}'s Forwards, but for any named {@code except} ({@code null}: none). */
+	private List<ForwardTarget> forwardSlots(boolean isP1, String except) {
+		List<CardData> fwds = mw.playerForwardCards(isP1);
+		List<ForwardTarget> out = new ArrayList<>();
+		for (int i = 0; i < fwds.size(); i++)
+			if (fwds.get(i) != null && (except == null || !fwds.get(i).name().equalsIgnoreCase(except)))
+				out.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.FORWARD));
+		return out;
 	}
 
 	/**
@@ -4384,12 +4417,13 @@ final class AutoAbilityTriggers {
 	 */
 	private boolean damageBreaksNothing(String payoff, CardData source, boolean isP1) {
 		Matcher m = PAYOFF_DAMAGES_ONE.matcher(payoff.trim());
-		if (!m.matches()) m = PAYOFF_POWER_LOSS_ONE.matcher(payoff.trim());
+		boolean damage = m.matches();
+		if (!damage) m = PAYOFF_POWER_LOSS_ONE.matcher(payoff.trim());
 		if (!m.matches()) return false;
 		List<ForwardTarget> opposing = opposingChoiceTargets(payoff, source, isP1);
-		int damage = Integer.parseInt(m.group("n"));
-		return !opposing.isEmpty() && opposing.stream()
-				.noneMatch(t -> mw.fieldForwardBreakableBy(t.isP1(), t.zone(), t.idx(), damage));
+		int n = Integer.parseInt(m.group("n"));
+		return !opposing.isEmpty() && opposing.stream().noneMatch(t -> damage ? mw.damageResolver.breaksTaker(t, n)
+				: mw.fieldForwardBreakableBy(t.isP1(), t.zone(), t.idx(), n));
 	}
 
 	/** The opposing Forwards and Monsters the choice leading {@code payoff} can reach. */
@@ -4505,12 +4539,12 @@ final class AutoAbilityTriggers {
 				.mapToInt(t -> fieldCardData(t).cost()).max().orElse(-1);
 	}
 
-	/** The printed cost of the dearest opposing Forward {@code damage} would break, or {@code -1}. */
+	/** The printed cost of the dearest opposing Forward {@code damage} would break, wherever it lands, or {@code -1}. */
 	private int dearestBrokenBy(int damage, String payoff, CardData source, boolean isP1) {
 		if (damage <= 0) return -1;
 		return opposingChoiceTargets(payoff, source, isP1).stream()
-				.filter(t -> mw.fieldForwardBreakableBy(t.isP1(), t.zone(), t.idx(), damage))
-				.mapToInt(t -> fieldCardData(t).cost()).max().orElse(-1);
+				.filter(t -> mw.damageResolver.breaksTaker(t, damage))
+				.mapToInt(t -> fieldCardData(mw.damageResolver.takerOf(t)).cost()).max().orElse(-1);
 	}
 
 	/** A payoff that breaks one card and does nothing else: "break it." or "choose 1 … Break it." */
@@ -5411,7 +5445,7 @@ final class AutoAbilityTriggers {
 			+ "(?:his/her|his|her|their)\\s+hand[.!]?$");
 
 	/** Every card {@code isP1} has on the field, in Forward / Backup / Monster order. */
-	private List<CardData> fieldCards(boolean isP1) {
+	List<CardData> fieldCards(boolean isP1) {
 		List<CardData> cards = new ArrayList<>(isP1 ? mw.p1ForwardCards : mw.p2ForwardCards);
 		for (CardData c : isP1 ? mw.p1BackupCards : mw.p2BackupCards) if (c != null) cards.add(c);
 		cards.addAll(isP1 ? mw.p1MonsterCards : mw.p2MonsterCards);
@@ -6962,15 +6996,17 @@ final class AutoAbilityTriggers {
 
 	/**
 	 * What a price just settled that a payoff reads back by name: "the discarded card" (17-098R
-	 * Cissnei, 18-057C Kolka, 20-122R Leslie) and "the removed Forward" (14-072R Hojo). Taken as a
+	 * Cissnei, 18-057C Kolka, 20-122R Leslie), "the removed Forward" (14-072R Hojo) and "the cards
+	 * put into the Break Zone" (18-009H Tidus). Taken as a
 	 * {@link #triggerWhenYouDoSo} payoff goes on the Stack, and stood back up while it resolves,
 	 * because a response in between discards or removes over the same fields.
 	 */
 	private record PriceRecord(int discardedPower, String discardedName, CardData discarded,
-			CardData discardedAsCost, int removedCost, int removedPower) {
+			CardData discardedAsCost, int removedCost, int removedPower, List<CardData> milled) {
 		static PriceRecord capture(MainWindow mw) {
 			return new PriceRecord(mw.lastDiscardedForwardPower, mw.lastDiscardedCardName, mw.lastDiscardedCard,
-					mw.lastDiscardedCostCard, mw.lastRemovedFromGameCardCost, mw.lastRemovedFromGameCardPower);
+					mw.lastDiscardedCostCard, mw.lastRemovedFromGameCardCost, mw.lastRemovedFromGameCardPower,
+					mw.lastMilledCards);
 		}
 
 		void restore(MainWindow mw) {
@@ -6980,6 +7016,7 @@ final class AutoAbilityTriggers {
 			mw.lastDiscardedCostCard        = discardedAsCost;
 			mw.lastRemovedFromGameCardCost  = removedCost;
 			mw.lastRemovedFromGameCardPower = removedPower;
+			mw.lastMilledCards              = milled;
 		}
 	}
 
@@ -8111,7 +8148,7 @@ final class AutoAbilityTriggers {
 			int shortBy = need.getValue();
 			for (int i = 0; i < bkpCards.length && shortBy > 0; i++) {
 				if (bkpCards[i] == null || bkpStates[i] != CardState.ACTIVE || dulls.contains(i)) continue;
-				if (!bkpCards[i].containsElement(need.getKey()) || !may.test(bkpCards[i])) continue;
+				if (!mw.cpElementsOf(bkpCards[i], payerIsP1, null).contains(need.getKey()) || !may.test(bkpCards[i])) continue;
 				dulls.add(i); shortBy--; planned++;
 			}
 			for (int i = hand.size() - 1; i >= 0 && shortBy > 0; i--) {
@@ -8527,7 +8564,8 @@ final class AutoAbilityTriggers {
 			discarded.add(c);
 		}
 		if (plan.produced() < minCp) return "only " + plan.produced() + " CP of " + minCp;
-		if (!CpPaymentUtils.elementNeedsMet(dulled, discarded, elementNeeds)) return "the Elements the cost names are not all paid";
+		if (!CpPaymentUtils.elementNeedsMet(dulled, discarded, elementNeeds,
+				b -> mw.cpElementsOf(b, payerIsP1, null))) return "the Elements the cost names are not all paid";
 		return null;
 	}
 
@@ -8595,7 +8633,8 @@ final class AutoAbilityTriggers {
 			List<CardData> discarded = selectedDiscards.stream().map(hand::get).toList();
 			Map<String, Integer> elemPaid = CpPaymentUtils.elementCpPaid(dulled, discarded, elementNeeds);
 			confirmBtn.setEnabled(total >= minCp
-					&& CpPaymentUtils.elementNeedsMet(dulled, discarded, elementNeeds));
+					&& CpPaymentUtils.elementNeedsMet(dulled, discarded, elementNeeds,
+							b -> mw.cpElementsOf(b, isP1, null)));
 
 			String cap = maxCp == Integer.MAX_VALUE ? "" : " / " + maxCp;
 			StringBuilder elemProgress = new StringBuilder();
@@ -8872,7 +8911,7 @@ final class AutoAbilityTriggers {
 					if (bzTargets == null) return;
 					payAndReport(ability, eff, source, () -> {},
 							new AbilityPayment(discards, backups, bzTargets, xValue, sCostIdx, breaks), isP1);
-				}, mw.breakForCpBackupSlots(isP1))
+				}, mw.breakForCpBackupSlots(isP1), b -> mw.cpElementsOf(b, isP1, null))
 			.show();
 	}
 
@@ -9935,7 +9974,7 @@ final class AutoAbilityTriggers {
 				(discards, backups, xValue, sCostIdx, breaks) -> payAndReport(ability, eff, source, applyDull,
 						new AbilityPayment(discards, backups, autoResolveBzTargets(source, bzCosts, isP1),
 								xValue, sCostIdx, breaks), isP1),
-				mw.breakForCpBackupSlots(isP1))
+				mw.breakForCpBackupSlots(isP1), b -> mw.cpElementsOf(b, isP1, null))
 			.show();
 	}
 

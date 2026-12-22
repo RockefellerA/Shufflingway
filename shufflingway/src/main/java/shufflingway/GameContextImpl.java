@@ -17,6 +17,7 @@ import java.util.Deque;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -104,6 +105,8 @@ final class GameContextImpl implements GameContext {
 	 * is only ever true of the one selection this context is being used for.
 	 */
 	private int aiDamageTargetHint = 0;
+	/** Power the selection about to be made will lose, or {@code 0}: {@link #aiDamageTargetHint}'s other half. */
+	private int aiPowerLossTargetHint = 0;
 	/**
 	 * The printed-cost ceiling the selection about to be made is gated on, or {@code -1} when it is
 	 * not — see {@link GameContext#setAiCostCeiling}. An instance field for the same reason as
@@ -1199,25 +1202,40 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void shieldCannotBeBroken(ForwardTarget t) {
-				if (t.zone() != ForwardTarget.CardZone.FORWARD) return;
-				CardData c = mw.autoAbilityTriggers.fieldCardData(t);
+				CardData c = grantTraitThisTurn(t, CardData.Trait.CANNOT_BE_BROKEN);
 				if (c == null) return;
-				EnumSet<CardData.Trait> tempTraits = t.isP1()
-						? mw.p1ForwardTempTraits.get(t.idx())
-						: mw.p2ForwardTempTraits.get(t.idx());
-				tempTraits.add(CardData.Trait.CANNOT_BE_BROKEN);
 				logEntry((t.isP1() ? "" : "[P2] ") + c.name() + " cannot be broken until end of turn");
 			}
 
 			@Override public void shieldCannotBeBrokenByNonDmg(ForwardTarget t) {
-				if (t.zone() != ForwardTarget.CardZone.FORWARD) return;
-				CardData c = mw.autoAbilityTriggers.fieldCardData(t);
+				CardData c = grantTraitThisTurn(t, CardData.Trait.CANNOT_BE_BROKEN_BY_NON_DMG);
 				if (c == null) return;
-				EnumSet<CardData.Trait> tempTraits = t.isP1()
-						? mw.p1ForwardTempTraits.get(t.idx())
-						: mw.p2ForwardTempTraits.get(t.idx());
-				tempTraits.add(CardData.Trait.CANNOT_BE_BROKEN_BY_NON_DMG);
 				logEntry((t.isP1() ? "" : "[P2] ") + c.name() + " cannot be broken by opposing non-damage Summons or abilities until end of turn");
+			}
+
+			/**
+			 * Gives the card at {@code t} {@code trait} until the end of the turn, wherever on the
+			 * field it stands — "it cannot be broken" is as good on a Backup as on a Forward (18-053C
+			 * Delusory Knight, 5-087R Doga). Returns the card, or {@code null} when there is none.
+			 */
+			private CardData grantTraitThisTurn(ForwardTarget t, CardData.Trait trait) {
+				CardData c = mw.autoAbilityTriggers.fieldCardData(t);
+				if (c == null) return null;
+				switch (t.zone()) {
+					case FORWARD -> (t.isP1() ? mw.p1ForwardTempTraits : mw.p2ForwardTempTraits).get(t.idx()).add(trait);
+					case BACKUP  -> {
+						(t.isP1() ? mw.p1BackupTempTraits : mw.p2BackupTempTraits)
+								.computeIfAbsent(c, k -> EnumSet.noneOf(CardData.Trait.class)).add(trait);
+						if (t.isP1()) mw.refreshP1BackupSlot(t.idx()); else mw.refreshP2BackupSlot(t.idx());
+					}
+					case MONSTER -> {
+						(t.isP1() ? mw.p1MonsterTempTraits : mw.p2MonsterTempTraits)
+								.computeIfAbsent(c, k -> EnumSet.noneOf(CardData.Trait.class)).add(trait);
+						if (t.isP1()) mw.refreshP1MonsterSlot(t.idx()); else mw.refreshP2MonsterSlot(t.idx());
+					}
+					case BREAK_ZONE -> { return null; }
+				}
+				return c;
 			}
 
 
@@ -1505,7 +1523,7 @@ final class GameContextImpl implements GameContext {
 	// Element assignment and player prompts
 	// =========================================================================================
 			@Override public void setCardElement(String cardName, String element) {
-				for (boolean p1s : new boolean[]{true, false}) {
+				for (boolean p1s : new boolean[]{isP1, !isP1}) {
 					List<CardData> fwds = p1s ? mw.p1ForwardCards : mw.p2ForwardCards;
 					for (CardData c : fwds) {
 						if (c.name().equalsIgnoreCase(cardName)) {
@@ -1692,6 +1710,48 @@ final class GameContextImpl implements GameContext {
 			}
 
 			/**
+			 * The targets in {@code pool} for the AI to aim {@link #aiDamageTargetHint} damage at, best
+			 * first, or none where it would break nothing of the opponent's. Judged on the card that
+			 * takes each one's damage ({@link DamageResolver#takerOf}; Daisy 18-060H): the biggest it
+			 * breaks first — same cost, strictly more removed — and each such card once before any is
+			 * hit twice. Where no one hit breaks anything, the hits of a choice of several that break
+			 * a card between them. Equal ones are left in random order.
+			 */
+			private List<ForwardTarget> aiDamageAims(List<ForwardTarget> pool, int maxCount) {
+				List<ForwardTarget> shuffled = new ArrayList<>(pool);
+				java.util.Collections.shuffle(shuffled);
+				Set<ForwardTarget> alreadyHit = new HashSet<>();
+				if (tieredDamageLabel > 0) excludedTargets.forEach(t -> alreadyHit.add(mw.damageResolver.takerOf(t)));
+				Map<ForwardTarget, List<ForwardTarget>> byTaker = new LinkedHashMap<>();
+				for (ForwardTarget t : shuffled) {
+					ForwardTarget on = mw.damageResolver.takerOf(t);
+					// Not one the damage already on it dooms: mid-resolution it is still on the field,
+					// and a second hit on it (18-033R Yuna's replay) is a hit wasted.
+					if (on.isP1() == isP1 || alreadyHit.contains(on) || wouldBreakUnderDamage(on, 0)) continue;
+					byTaker.computeIfAbsent(on, k -> new ArrayList<>()).add(t);
+				}
+				List<ForwardTarget> takers = new ArrayList<>(byTaker.keySet());
+				takers.sort(Comparator.comparingInt(this::fieldPowerAt).reversed());
+				for (ForwardTarget on : takers)
+					byTaker.get(on).sort(Comparator.comparing((ForwardTarget t) -> !t.equals(on)));   // itself, when it can be chosen
+				List<ForwardTarget> first = new ArrayList<>(), again = new ArrayList<>();
+				for (ForwardTarget on : takers) {
+					if (!wouldBreakUnderDamage(on, aiDamageTargetHint)) continue;
+					List<ForwardTarget> ways = byTaker.get(on);
+					first.add(ways.get(0));
+					again.addAll(ways.subList(1, ways.size()));
+				}
+				first.addAll(again);
+				if (!first.isEmpty()) return first;
+				for (ForwardTarget on : takers) {
+					List<ForwardTarget> ways = byTaker.get(on);
+					int hits = Math.min(maxCount, ways.size());
+					if (hits > 1 && wouldBreakUnderDamage(on, hits * aiDamageTargetHint)) return ways.subList(0, hits);
+				}
+				return List.of();
+			}
+
+			/**
 			 * Every target a {@link #selectCharacters} call with these filters could offer: the
 			 * whole of that method bar the prompt that picks from the list.
 			 *
@@ -1778,10 +1838,8 @@ final class GameContextImpl implements GameContext {
 							// halves of it — its Summons and its abilities alike.
 							String pe = ActionResolver.cannotBeChosenByElementFieldAbility(c);
 							if (pe != null && resElems.contains(pe)) { sumTmp.add(c); ablTmp.add(c); }
-							if (ActionResolver.hasCannotBeChosenByOwnElementFieldAbility(c)) {
-								String ce = mw.effectiveElement(c);
-								if (ce != null && resElems.contains(ce)) { sumTmp.add(c); ablTmp.add(c); }
-							}
+							if (mw.shieldedFromOwnElements(c, resElems, false)) { sumTmp.add(c); ablTmp.add(c); }
+							if (mw.shieldedFromOwnElements(c, resElems, true))  { sumOpp.add(c); ablOpp.add(c); }
 							// 30-083H Ravana's printed self form of the EX Burst shield below: both sets,
 							// for the reason Wol's gives, and only while an EX Burst resolves.
 							if (exBurst && !mw.lostAbilitiesCards.contains(c)
@@ -2215,7 +2273,7 @@ final class GameContextImpl implements GameContext {
 						&& mw.aiAimedTarget != null) {
 					for (ForwardTarget t : pool)
 						if (cardAtTarget(t) == mw.aiAimedTarget) {
-							mw.aiAimedTarget = null;
+							mw.aiAimTaken();
 							return List.of(t);
 						}
 				}
@@ -2316,7 +2374,7 @@ final class GameContextImpl implements GameContext {
 				if (mw.aiAimedTarget != null) {
 					for (ForwardTarget t : pool)
 						if (t.isP1() != isP1 && cardAtTarget(t) == mw.aiAimedTarget) {
-							mw.aiAimedTarget = null;
+							mw.aiAimTaken();
 							logEntry("[AI] chose " + cardAtTarget(t).name());
 							return List.of(t);
 						}
@@ -2325,15 +2383,30 @@ final class GameContextImpl implements GameContext {
 				// the damage would actually break. Left to the shuffle below, a 5000-damage
 				// ability is as likely to pick the 7000-power Forward that shrugs it off as
 				// the 5000-power one it would remove — the same cost paid for nothing.
+				if (aiDamageTargetHint > 0) {
+					List<ForwardTarget> aims = aiDamageAims(pool, maxCount);
+					if (!aims.isEmpty()) {
+						List<ForwardTarget> picked = List.copyOf(aims.subList(0, Math.min(maxCount, aims.size())));
+						picked.forEach(t -> logEntry("[AI] chose " + cardAtTarget(t).name()));
+						return picked;
+					}
+					// Nor at one whose damage would come back on a card of the AI's own (22-037R Alexander).
+					List<ForwardTarget> landsThere = pool.stream()
+							.filter(t -> t.isP1() == isP1 || mw.damageResolver.takerOf(t).isP1() != isP1).toList();
+					if (!landsThere.isEmpty()) pool = landsThere;
+					else if (upTo) {
+						logEntry("[AI] chose nothing — the damage would be dealt to its own side");
+						return List.of();
+					}
+				}
+				// Power lost is aimed the same way, at the card itself: no other loses it in its place.
 				// Narrowing the pool rather than sorting it keeps the pick random among the
 				// choices that are equally the best one.
 				boolean orderByPower = false;
-				if (aiDamageTargetHint > 0) {
-					// Not one the damage already on it dooms: mid-resolution it is still on the field,
-					// and a second hit on it (18-033R Yuna's replay) is a hit wasted.
+				if (aiPowerLossTargetHint > 0) {
 					List<ForwardTarget> lethal = pool.stream()
 							.filter(t -> t.isP1() != isP1)
-							.filter(t -> wouldBreakUnderDamage(t, aiDamageTargetHint) && !wouldBreakUnderDamage(t, 0))
+							.filter(t -> wouldBreakUnderDamage(t, aiPowerLossTargetHint) && !wouldBreakUnderDamage(t, 0))
 							.toList();
 					if (!lethal.isEmpty()) { pool = lethal; orderByPower = true; }
 				}
@@ -4697,6 +4770,7 @@ final class GameContextImpl implements GameContext {
 				Point end   = SwingUtilities.convertPoint(breakLbl, breakLbl.getWidth() / 2, breakLbl.getHeight() / 2, lp);
 				BufferedImage img = CardAnimation.fieldCard(mw.loadCardbackImage());
 				List<CardData> milled = new ArrayList<>();
+				mw.lastMilledCards = milled;
 				for (int i = 0; i < count && !deck.isEmpty(); i++) {
 					CardData card = deck.pop();
 					// addToBreakZone places the card by its owner; a card in a deck belongs to that deck's player.
@@ -7184,7 +7258,7 @@ final class GameContextImpl implements GameContext {
 						logEntry((t.isP1() ? "" : "[P2] ") + breakCard.name() + " cannot be broken (protected until end of turn)");
 						return;
 					}
-					if (breakCard.hasTrait(CardData.Trait.CANNOT_BE_BROKEN_BY_NON_DMG)) {
+					if (nonDmgShieldAnswers(t.isP1(), breakCard::hasTrait)) {
 						logEntry((t.isP1() ? "" : "[P2] ") + breakCard.name() + " cannot be broken by this effect (protected from non-damage breaks)");
 						return;
 					}
@@ -7198,25 +7272,20 @@ final class GameContextImpl implements GameContext {
 							logEntry((t.isP1() ? "" : "[P2] ") + breakCard.name() + " cannot be broken");
 							return;
 						}
-						if (tmp.contains(CardData.Trait.CANNOT_BE_BROKEN_BY_NON_DMG)
-								|| (t.isP1() ? mw.effectiveP1HasTrait(t.idx(), CardData.Trait.CANNOT_BE_BROKEN_BY_NON_DMG)
-								             : mw.effectiveP2HasTrait(t.idx(), CardData.Trait.CANNOT_BE_BROKEN_BY_NON_DMG))) {
+						if (nonDmgShieldAnswers(t.isP1(), trait -> tmp.contains(trait)
+								|| (t.isP1() ? mw.effectiveP1HasTrait(t.idx(), trait) : mw.effectiveP2HasTrait(t.idx(), trait)))) {
 							logEntry((t.isP1() ? "" : "[P2] ") + breakCard.name() + " cannot be broken by this effect (protected from non-damage breaks)");
 							return;
 						}
 					} else {
-						// Off the Forward row the traits above are read straight off the printed card,
-						// which misses every field-granted one — a Backup could not be protected at all
-						// until Auron 1-002R ("The Backups you control cannot be broken by your
-						// opponent's Summons or abilities.") needed it to be. The per-slot temp-trait
-						// lists are Forward-only, so only the conditional grants are consulted here.
-						EnumSet<CardData.Trait> granted = mw.fieldGrantCalculator
-								.computeConditionalTraitsForTarget(breakCard, t.isP1());
-						if (granted.contains(CardData.Trait.CANNOT_BE_BROKEN)) {
+						// A Backup or Monster is shielded by what this turn's effects gave it (18-053C
+						// Delusory Knight) and by the field grants (Auron 1-002R's "The Backups you
+						// control cannot be broken by your opponent's Summons or abilities.").
+						if (mw.effectiveCardHasTrait(breakCard, t.isP1(), CardData.Trait.CANNOT_BE_BROKEN)) {
 							logEntry((t.isP1() ? "" : "[P2] ") + breakCard.name() + " cannot be broken");
 							return;
 						}
-						if (granted.contains(CardData.Trait.CANNOT_BE_BROKEN_BY_NON_DMG)) {
+						if (nonDmgShieldAnswers(t.isP1(), trait -> mw.effectiveCardHasTrait(breakCard, t.isP1(), trait))) {
 							logEntry((t.isP1() ? "" : "[P2] ") + breakCard.name() + " cannot be broken by this effect (protected from non-damage breaks)");
 							return;
 						}
@@ -7227,6 +7296,20 @@ final class GameContextImpl implements GameContext {
 					case BACKUP  -> breakBackupSlot(t.isP1(), t.idx());
 					case MONSTER -> breakMonsterSlot(t.isP1(), t.idx());
 				}
+			}
+
+			/**
+			 * Whether one of the "cannot be broken by … that don't deal damage" shields among the traits
+			 * {@code has} answers this effect, breaking a card on {@code cardIsP1}'s side. Each printing
+			 * names what it stops: opposing Summons and abilities (18-029R Hein), opposing abilities
+			 * (25-044C Ceodore), or abilities of either side (28-077R Wicked Thunder).
+			 */
+			private boolean nonDmgShieldAnswers(boolean cardIsP1, Predicate<CardData.Trait> has) {
+				boolean opposing = cardIsP1 != isP1;
+				if (opposing && has.test(CardData.Trait.CANNOT_BE_BROKEN_BY_NON_DMG)) return true;
+				if (mw.summonIsResolving()) return false;
+				return has.test(CardData.Trait.CANNOT_BE_BROKEN_BY_ABILITY_NON_DMG)
+						|| opposing && has.test(CardData.Trait.CANNOT_BE_BROKEN_BY_OPP_ABILITY_NON_DMG);
 			}
 
 			/**
@@ -8351,6 +8434,17 @@ final class GameContextImpl implements GameContext {
 	// Counters
 	// =========================================================================================
 			@Override public void placeCounters(CardData card, String counterName, int count) {
+				// A Warp Counter lives on the removed card's entry in the Warp zone, where it ticks down.
+				if ("Warp".equalsIgnoreCase(counterName)) {
+					if (!mw.gameState.placeWarpCounters(card, count)) {
+						logEntry(card.name() + " is not removed from the game — no Warp Counter placed");
+						return;
+					}
+					logEntry(card.name() + " — placed " + count + " Warp Counter(s)");
+					mw.refreshP1WarpZoneUI();
+					mw.refreshP2WarpZoneUI();
+					return;
+				}
 				mw.gameState.placeCounters(card, counterName, count, isP1);
 				Map<String, Integer> all = mw.gameState.getCountersMap(card);
 				logEntry(card.name() + " — placed " + count + " " + counterName
@@ -8725,7 +8819,10 @@ final class GameContextImpl implements GameContext {
 	// =========================================================================================
 			@Override public void reduceTarget(ForwardTarget t, int amount,
 					EnumSet<CardData.Trait> traits) {
-				if (t.zone() == ForwardTarget.CardZone.BACKUP) return;
+				if (t.zone() != ForwardTarget.CardZone.FORWARD) {
+					reduceActingForward(t, amount);
+					return;
+				}
 				// "The power of this Forward cannot be decreased by your opponent's Summons or
 				// abilities." (23-039R Asura) — the power half is refused; lost traits still apply.
 				if (amount > 0 && t.isP1() != isP1
@@ -8761,6 +8858,30 @@ final class GameContextImpl implements GameContext {
 				mw.enforceForwardBreakRuleProcess();
 			}
 
+			/**
+			 * {@link #reduceTarget} for a Monster or Backup acting as a Forward, whose power this turn
+			 * is kept by card rather than by Forward slot. One that is not acting as a Forward has no
+			 * power to lose. There is no store for a trait taken from one, so only power is.
+			 */
+			private void reduceActingForward(ForwardTarget t, int amount) {
+				CardData c = mw.autoAbilityTriggers.fieldCardData(t);
+				if (c == null || amount <= 0 || !mw.actsAsForward(c, t.isP1())) return;
+				String tag = t.isP1() ? "" : "[P2] ";
+				if (t.isP1() != isP1 && mw.oppCannotLowerPowerOf(c, t.isP1(), true)) {
+					logEntry(tag + c.name() + " — power cannot be decreased by opponent's effects");
+					return;
+				}
+				if (t.zone() == ForwardTarget.CardZone.MONSTER) {
+					(t.isP1() ? mw.p1MonsterPowerBoost : mw.p2MonsterPowerBoost).merge(c, -amount, Integer::sum);
+					if (t.isP1()) mw.refreshP1MonsterSlot(t.idx()); else mw.refreshP2MonsterSlot(t.idx());
+				} else if (t.zone() == ForwardTarget.CardZone.BACKUP) {
+					(t.isP1() ? mw.p1BackupForwardBoost : mw.p2BackupForwardBoost).merge(c, -amount, Integer::sum);
+					if (t.isP1()) mw.refreshP1BackupSlot(t.idx()); else mw.refreshP2BackupSlot(t.idx());
+				}
+				logEntry(tag + c.name() + " loses " + amount + " power until end of turn");
+				mw.enforceForwardBreakRuleProcess();
+			}
+
 			@Override public void reduceSourceForward(CardData source, int amount,
 					EnumSet<CardData.Trait> traits) {
 				if (isMovedOwnCard(source)) return;
@@ -8780,6 +8901,7 @@ final class GameContextImpl implements GameContext {
 			@Override public void suppressExBurstsThisAbility() { mw.suppressExBurstsThisAbility = true; }
 			@Override public void setAiPrefersOwnTargets(boolean preferOwn) { mw.aiPrefersOwnTargets = preferOwn; }
 			@Override public void setAiDamageTargetHint(int damage) { aiDamageTargetHint = Math.max(0, damage); }
+			@Override public void setAiPowerLossTargetHint(int powerLoss) { aiPowerLossTargetHint = Math.max(0, powerLoss); }
 			@Override public void setAiCostCeiling(int ceiling) { aiCostCeiling = ceiling; }
 
 			@Override public void setAiCostExactly(int cost) { aiCostExactly = cost; }
@@ -8818,6 +8940,10 @@ final class GameContextImpl implements GameContext {
 				return mw.lastDiscardedCard != null && mw.lastDiscardedCard.containsElement("Multi-Element");
 			}
 			@Override public CardData lastDiscardedCard() { return mw.lastDiscardedCard; }
+			@Override public boolean lastMilledAllOfElement(String element) {
+				return !mw.lastMilledCards.isEmpty()
+						&& mw.lastMilledCards.stream().allMatch(c -> c.containsElement(element));
+			}
 			@Override public List<CardData> cardsDiscardedByEffect() { return List.copyOf(mw.discardedByEffect); }
 			@Override public boolean lastDiscardedCardIsCategory(String category) {
 				return mw.lastDiscardedCard != null
@@ -10518,8 +10644,8 @@ final class GameContextImpl implements GameContext {
 
 			/**
 			 * Why the damage an optional price buys is not worth it, or {@code null} when it is: it
-			 * breaks no opposing Forward it can reach — printed damage against power left — or every
-			 * one it would break, declining breaks too.
+			 * breaks no opposing Forward it can reach, or that takes the damage of one it can — printed
+			 * damage against power left — or every one it would break, declining breaks too.
 			 */
 			private String optionalDamageIdle(OptionalDamage advice) {
 				List<ForwardTarget> reach;
@@ -10535,14 +10661,13 @@ final class GameContextImpl implements GameContext {
 				List<ForwardTarget> theirs = reach.stream()
 						.filter(t -> t.isP1() != isP1 && (t.zone() == ForwardTarget.CardZone.FORWARD
 								|| t.zone() == ForwardTarget.CardZone.MONSTER))
-						.filter(t -> !mw.fieldForwardBreakableBy(t.isP1(), t.zone(), t.idx(), 0))
+						.filter(t -> !mw.damageResolver.breaksTaker(t, 0))
 						.toList();
 				if (theirs.isEmpty()) return "no opposing Forward for its damage to reach";
-				Predicate<ForwardTarget> brokenByIt =
-						t -> mw.fieldForwardBreakableBy(t.isP1(), t.zone(), t.idx(), advice.ifDone());
+				Predicate<ForwardTarget> brokenByIt = t -> mw.damageResolver.breaksTaker(t, advice.ifDone());
 				if (theirs.stream().noneMatch(brokenByIt)) return "its damage would break no opposing Forward";
 				if (advice.ifNot() > 0 && theirs.stream().filter(brokenByIt)
-						.allMatch(t -> mw.fieldForwardBreakableBy(t.isP1(), t.zone(), t.idx(), advice.ifNot())))
+						.allMatch(t -> mw.damageResolver.breaksTaker(t, advice.ifNot())))
 					return advice.ifNot() + " damage already breaks what " + advice.ifDone() + " would";
 				return null;
 			}
@@ -11026,7 +11151,7 @@ final class GameContextImpl implements GameContext {
 				boolean breaks = done.matches("^break\\s+the\\s+chosen\\s+forwards?\\.?$");
 				if (breaks && dmg.matches()) {
 					int n = Integer.parseInt(dmg.group(1));
-					return theirs.stream().allMatch(t -> mw.fieldForwardBreakableBy(t.isP1(), t.zone(), t.idx(), n))
+					return theirs.stream().allMatch(t -> mw.damageResolver.breaksAimed(t, n))
 							? n + " damage already breaks every chosen Forward" : null;
 				}
 				if (not.matches("^break\\s+the\\s+chosen\\s+forwards?\\.?$")
@@ -13638,7 +13763,8 @@ final class GameContextImpl implements GameContext {
 				List<NamedThing> named = askToName(
 						"Waiting for your opponent to name an Element and a Job...",
 						interactive -> {
-							String[] pair = NameSelectionDialogs.selectElementAndJob(
+							String[] pair = interactive ? null : aiElementAndJob(excluded);
+							if (pair == null) pair = NameSelectionDialogs.selectElementAndJob(
 									mw.frame, prompt, excluded, interactive, mw::logEntry);
 							if (pair == null || pair[0] == null || pair[1] == null) return List.of();
 							return List.of(new NamedThing(NamedThing.Vocabulary.ELEMENT, pair[0]),
@@ -13648,30 +13774,53 @@ final class GameContextImpl implements GameContext {
 						: new String[] { named.get(0).value(), named.get(1).value() };
 			}
 
+			/**
+			 * The Element and Job the AI gives the card asking — 18-047H Bartz, who counts the
+			 * Forwards sharing his Job and cannot be chosen by what shares his Element. The Job is
+			 * the one most of its other Forwards have that shares none with the card yet, and the
+			 * Element the one most of the opponent's Characters are of. {@code null} when its other
+			 * Forwards offer no Job, which leaves both to chance.
+			 */
+			private String[] aiElementAndJob(Set<String> excluded) {
+				CardData asking = mw.currentAbilitySource;
+				if (asking == null) return null;
+				Map<String, Integer> jobs = new LinkedHashMap<>();
+				for (CardData c : mw.playerForwardCards(isP1)) {
+					if (c == asking || c.jobs().stream().anyMatch(asking::hasJob)) continue;
+					for (String j : c.jobs()) jobs.merge(j, 1, Integer::sum);
+				}
+				if (jobs.isEmpty()) return null;
+				String job = Collections.max(jobs.entrySet(), Map.Entry.comparingByValue()).getKey();
+				Map<String, Integer> elements = new LinkedHashMap<>();
+				for (String e : Elements.ALL)
+					if (excluded.stream().noneMatch(e::equalsIgnoreCase) && !mw.effectiveContainsElement(asking, e))
+						elements.put(e, 0);
+				if (elements.isEmpty()) return null;
+				for (CardData c : mw.autoAbilityTriggers.fieldCards(!isP1))
+					for (String e : mw.effectiveElements(c)) elements.computeIfPresent(e, (k, n) -> n + 1);
+				String element = Collections.max(elements.entrySet(), Map.Entry.comparingByValue()).getKey();
+				logEntry("[AI] named Element: " + element + ", Job: " + job);
+				return new String[] { element, job };
+			}
+
 			@Override public String[] selectElementAndJob(String prompt) {
 				return selectElementAndJob(prompt, Set.of());
 			}
 
-			@Override public void addCardJobPermanently(String cardName, String job) {
-				for (boolean p1s : new boolean[]{true, false}) {
-					List<CardData> fwds = p1s ? mw.p1ForwardCards : mw.p2ForwardCards;
-					for (CardData c : fwds) {
-						if (c.name().equalsIgnoreCase(cardName)) {
-							mw.permanentExtraJobMap.put(c, job);
-							logEntry("[Field] " + cardName + " gains permanent Job [" + job + "]");
-							return;
-						}
-					}
-					CardData[] bkps = p1s ? mw.p1BackupCards : mw.p2BackupCards;
-					for (CardData c : bkps) {
-						if (c != null && c.name().equalsIgnoreCase(cardName)) {
-							mw.permanentExtraJobMap.put(c, job);
-							logEntry("[Field] " + cardName + " gains permanent Job [" + job + "]");
-							return;
-						}
-					}
-				}
-				logEntry("[Field] addCardJobPermanently: " + cardName + " not found");
+			@Override public void addCardJobPermanently(CardData card, String job) {
+				if (isMovedOwnCard(card)) return;
+				if (card == null || job == null || mw.fieldSideOf(card) == null) return;
+				mw.permanentExtraJobMap.put(card, job);
+				logEntry("[Field] " + card.name() + " gains permanent Job [" + job + "]");
+			}
+
+			@Override public void gainElementPermanently(CardData card, String element) {
+				if (isMovedOwnCard(card)) return;
+				if (card == null || element == null || mw.fieldSideOf(card) == null) return;
+				mw.permanentGainedElements.computeIfAbsent(card, k -> new LinkedHashSet<>()).add(element);
+				logEntry("[Field] " + card.name() + " gains the Element " + element);
+				mw.refreshAllForwardSlots();
+				for (int i = 0; i < mw.p2ForwardCards.size(); i++) mw.refreshP2ForwardSlot(i);
 			}
 
 			@Override public String[] selectJobOrElement(String prompt) {

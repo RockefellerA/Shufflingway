@@ -16,6 +16,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Predicate;
 
 import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
@@ -67,33 +69,26 @@ public class AltCostPaymentDialog {
      * the Backups row a second time, captioned "Break".
      */
     private final Map<Integer, Integer> breakForCpSlots;
+    /** Every Element a Backup can produce CP of here; see {@code MainWindow.cpElementsOf}. */
+    private final Function<CardData, List<String>> cpElements;
     private final java.util.Set<String> ldDiscardGrants;
 
     /**
      * @param ldDiscardGrants Light/Dark elements the player may discard from hand for CP via a
      *     field grant (see {@code MainWindow.lightDarkDiscardGrants}); empty when none apply.
-     */
-    public AltCostPaymentDialog(JFrame owner, CardData card, int handIdx,
-            int altCp, long genericNeeded, String[] elems, LinkedHashMap<String, Integer> costByElem,
-            boolean backupOnly, List<CardData> hand, CardData[] backupCards, CardState[] backupStates,
-            String[] backupUrls, Consumer<String> onZoom, Runnable onZoomHide,
-            java.util.Set<String> ldDiscardGrants,
-            ConfirmCallback onConfirm) {
-        this(owner, card, handIdx, altCp, genericNeeded, elems, costByElem, backupOnly, hand,
-                backupCards, backupStates, backupUrls, onZoom, onZoomHide, ldDiscardGrants,
-                onConfirm, Map.of());
-    }
-
-    /**
      * @param breakForCpSlots backup slots that may be broken for CP, mapped to how much each
      *     produces (Sherlotta 8-053H); empty when none apply
+     * @param cpElements every Element a Backup can produce CP of here (see
+     *     {@code MainWindow.cpElementsOf})
      */
     public AltCostPaymentDialog(JFrame owner, CardData card, int handIdx,
             int altCp, long genericNeeded, String[] elems, LinkedHashMap<String, Integer> costByElem,
             boolean backupOnly, List<CardData> hand, CardData[] backupCards, CardState[] backupStates,
             String[] backupUrls, Consumer<String> onZoom, Runnable onZoomHide,
             java.util.Set<String> ldDiscardGrants,
-            ConfirmCallback onConfirm, Map<Integer, Integer> breakForCpSlots) {
+            ConfirmCallback onConfirm, Map<Integer, Integer> breakForCpSlots,
+            Function<CardData, List<String>> cpElements) {
+        this.cpElements = cpElements;
         this.breakForCpSlots = breakForCpSlots == null ? Map.of() : breakForCpSlots;
         this.owner         = owner;
         this.card          = card;
@@ -147,8 +142,9 @@ public class AltCostPaymentDialog {
             Map<String, Integer> cp = new LinkedHashMap<>(bankCp);
             int extra = 0;
             for (int s : selectedBackups) {
-                if (matchesAnyElement(backupCards[s], elems))
-                    cp.merge(contributingElement(backupCards[s], elems, cp, costByElem), 1, Integer::sum);
+                Predicate<String> makes = cpElements.apply(backupCards[s])::contains;
+                if (matchesAnyElement(makes, elems))
+                    cp.merge(contributingElement(makes, elems, cp, costByElem), 1, Integer::sum);
                 else extra++;
             }
             for (int idx : selectedDiscards) {

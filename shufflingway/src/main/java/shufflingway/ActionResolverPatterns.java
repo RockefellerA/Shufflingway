@@ -181,7 +181,7 @@ final class ActionResolverPatterns {
      * back as Elements.
      */
     static final Pattern ELEMENTS_ONLY_EXCLUSION = Pattern.compile(
-            "(?i)(?:Fire|Ice|Wind|Earth|Lightning|Water|Light|Dark)" +
+            "(?i)Multi-Element|(?:Fire|Ice|Wind|Earth|Lightning|Water|Light|Dark)" +
             "(?:\\s+(?:or|and)\\s+(?:Fire|Ice|Wind|Earth|Lightning|Water|Light|Dark))*"
     );
     /** The "Card Name " that may stand in front of {@link #CHOOSE_CHARACTER_PATTERN}'s excluded name. */
@@ -6711,11 +6711,13 @@ final class ActionResolverPatterns {
         "(?<name>[A-Z][A-Za-z''\\-\\s()]+?)\\s+cannot\\s+be\\s+chosen\\s+by\\s+Summons?\\s+or\\s+abilities\\s+of\\s+the\\s+named\\s+Element\\s+this\\s+turn\\s*\\.?"
     );
     /**
-     * "[CardName] cannot be chosen by Summons or abilities that share its Element."
+     * "[CardName] cannot be chosen by [your opponent's] Summons or abilities that share its Element."
+     * — 5-148H Kam'lanaut, and 18-047H Bartz with the opponent named (group {@code opp}).
      * Passive field ability: immunity is checked dynamically against the resolving card's element.
      */
     static final Pattern STANDALONE_NAMED_CANNOT_BE_CHOSEN_BY_OWN_ELEMENT = Pattern.compile(
-        "(?i)(?<name>[A-Z][A-Za-z''\\-\\s()]+?)\\s+cannot\\s+be\\s+chosen\\s+by\\s+Summons?\\s+or\\s+abilities\\s+that\\s+share\\s+its\\s+Element\\s*\\.?"
+        "(?i)(?<name>[A-Z][A-Za-z''\\-\\s()]+?)\\s+cannot\\s+be\\s+chosen\\s+by\\s+(?<opp>(?:your\\s+)?opponent's\\s+)?" +
+        "Summons?\\s+or\\s+abilities\\s+that\\s+share\\s+its\\s+Element\\s*\\.?"
     );
     /**
      * "[CardName] cannot be chosen by EX Bursts." — 30-083H Ravana, Savior of the Gnath. The printed
@@ -12757,6 +12759,14 @@ final class ActionResolverPatterns {
      */
     static final Pattern FOLLOWUP_IF_STATE_CONDITION_CLAUSE = Pattern.compile(
         "(?i)If\\s+(?<cond>[^,]+?),\\s*"
+    );
+    /**
+     * "all the cards put into the Break Zone are of Fire Element" (18-009H Tidus, 22-005R Ignacio),
+     * read by {@link ActionResolver#parseDamageInsteadCondition}. Group {@code element}.
+     */
+    static final Pattern MILLED_ALL_OF_ELEMENT_CONDITION = Pattern.compile(
+        "(?i)all\\s+the\\s+cards\\s+put\\s+into\\s+the\\s+Break\\s+Zone\\s+are\\s+of\\s+"
+        + "(?<element>Fire|Ice|Wind|Earth|Lightning|Water|Light|Dark)\\s+Element"
     );
     /**
      * A Choose followup whose last sentence is a gated addition to the chosen card: "&lt;head&gt;.

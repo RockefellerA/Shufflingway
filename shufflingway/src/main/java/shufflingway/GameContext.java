@@ -2142,6 +2142,13 @@ public interface GameContext {
     void setCardElement(String cardName, String element);
 
     /**
+     * {@code card} gains {@code element} beside the Elements it already has, for as long as it stays
+     * on the field — 18-047H Bartz's "gains named Job and Element". {@link #setCardElement} is the
+     * other wording, "becomes", which replaces them.
+     */
+    void gainElementPermanently(CardData card, String element);
+
+    /**
      * Stores a permanent element override on the card at {@code t} — the chosen-target twin of
      * {@link #setCardElement(String, String)}, which can only reach a card by name.
      *
@@ -2948,6 +2955,12 @@ public interface GameContext {
     void setAiDamageTargetHint(int damage);
 
     /**
+     * {@link #setAiDamageTargetHint} for power the targets are about to lose: a Character is broken by
+     * it at the same amount, but no other card takes it in its place.
+     */
+    void setAiPowerLossTargetHint(int powerLoss);
+
+    /**
      * Tells this context the printed-cost ceiling that the payoff of the selection it is about to
      * make is gated on — "If its cost is equal to or less than the number of Job Ninja or Card Name
      * Ninja you control, return it to its owner's hand." (11-107C Izayoi) — so an AI controller
@@ -3095,6 +3108,13 @@ public interface GameContext {
      * an empty hand this still names whatever was discarded earlier in the chain.
      */
     CardData lastDiscardedCard();
+
+    /**
+     * Whether every card the last "put the top N cards of your deck into the Break Zone" in the
+     * current ability chain milled is of {@code element} — a Multi-Element card is of each of its
+     * Elements. False when nothing was milled.
+     */
+    boolean lastMilledAllOfElement(String element);
 
     /**
      * Every card discarded by an effect (not a cost) since the stack last emptied, oldest first.
@@ -6261,10 +6281,10 @@ public interface GameContext {
     String[] selectElementAndJob(String prompt);
 
     /**
-     * Permanently adds {@code job} as an additional job to the named card on the field.
+     * Permanently adds {@code job} as an additional job to {@code card}, while it stays on the field.
      * The extra job persists across turns and is considered in all job-filter checks.
      */
-    void addCardJobPermanently(String cardName, String job);
+    void addCardJobPermanently(CardData card, String job);
 
     /**
      * Shows a modal dialog for the ability user to name either one Job or one Element.

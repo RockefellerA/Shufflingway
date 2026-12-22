@@ -52,6 +52,7 @@ class StayScopedStateTest {
         NOT_STAY_SCOPED.put("MainWindow.abilityGlows", DISPLAY);
         NOT_STAY_SCOPED.put("MainWindow.idleAbilityGlows", DISPLAY);
         NOT_STAY_SCOPED.put("MainWindow.promotionsBeingRead", TRANSIENT);
+        NOT_STAY_SCOPED.put("MainWindow.leavingTogether", TRANSIENT);
     }
 
     @Test

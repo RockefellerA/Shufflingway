@@ -43,7 +43,8 @@ public sealed interface DamageInsteadCondition
                 DamageInsteadCondition.CostRemovedCardMatches,
                 DamageInsteadCondition.YouDrewAtLeast,
                 DamageInsteadCondition.OwnRemovedFromGameAtLeast,
-                DamageInsteadCondition.YouPaidCrystalsAtLeast {
+                DamageInsteadCondition.YouPaidCrystalsAtLeast,
+                DamageInsteadCondition.MilledAllOfElement {
 
     /** "If it is active" */
     record TargetIsActive() implements DamageInsteadCondition {}
@@ -226,4 +227,10 @@ public sealed interface DamageInsteadCondition
 
     /** "If you have paid N or more 《C》 this turn" (20-129H Spiritus). */
     record YouPaidCrystalsAtLeast(int min) implements DamageInsteadCondition {}
+
+    /**
+     * "If all the cards put into the Break Zone are of [element] Element" (18-009H Tidus, 22-005R
+     * Ignacio) — the cards this effect's own "put the top N cards of your deck" just milled.
+     */
+    record MilledAllOfElement(String element) implements DamageInsteadCondition {}
 }

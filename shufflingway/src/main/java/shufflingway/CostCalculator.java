@@ -772,27 +772,12 @@ class CostCalculator {
 			if (mw.p1BackupCards[i] != null && mw.p1BackupStates[i] == CardState.ACTIVE
 					&& backupMayPay(mw.p1BackupCards[i], backupElemOnly)) {
 				CardData bkp = mw.p1BackupCards[i];
-				String anyElemCat = bkp.backupCpAnyElementCategory();
-				boolean isAnyElem = bkp.backupCpAnyElement()
-						|| (bkp.backupCpAnyElementOfForwards() && !mw.p1ForwardCards.isEmpty())
-						|| (!anyElemCat.isEmpty()
-							&& (anyElemCat.equalsIgnoreCase(card.category1())
-								|| anyElemCat.equalsIgnoreCase(card.category2())))
-						|| mw.isGrantedAnyElementCp(bkp);
-				if (isAnyElem) {
+				Set<String> producible = elementsProducible(elems, mw.cpElementsOf(bkp, true, card)::contains);
+				// An off-Element Backup still pays the generic part of the cost.
+				if (!producible.isEmpty() || offElementPays) {
 					totalGenerate += 1;
-					sources.add(elementsProducible(elems, e -> true));
+					sources.add(producible);
 					sourceCp.add(1);
-				} else {
-					List<String> grantedSpecific = mw.getGrantedSpecificElementsCp(bkp);
-					Set<String> producible = elementsProducible(elems,
-							e -> mw.effectiveContainsElement(bkp, e) || grantedSpecific.contains(e));
-					// An off-Element Backup still pays the generic part of the cost.
-					if (!producible.isEmpty() || offElementPays) {
-						totalGenerate += 1;
-						sources.add(producible);
-						sourceCp.add(1);
-					}
 				}
 			}
 		}
@@ -926,7 +911,8 @@ class CostCalculator {
 		for (String e : elems) totalSources += mw.gameState.getP1CpForElement(e);
 		for (int i = 0; i < mw.p1BackupCards.length && !mw.backupCpSuppressed(true); i++)
 			if (mw.p1BackupCards[i] != null && mw.p1BackupStates[i] == CardState.ACTIVE && !reserved.contains(i)
-					&& (genericNeeded > 0 || matchesAnyElement(mw.p1BackupCards[i], elems))) totalSources++;
+					&& (genericNeeded > 0
+							|| matchesAnyElement(mw.cpElementsOf(mw.p1BackupCards[i], true, card)::contains, elems))) totalSources++;
 		if (!card.altBackupOnlyCp()) {
 			Set<String> ldGrants = mw.lightDarkDiscardGrants(true);
 			for (int i = 0; i < mw.gameState.getP1Hand().size(); i++) {
@@ -977,8 +963,9 @@ class CostCalculator {
 		for (int i = 0; i < mw.p1BackupCards.length && !mw.backupCpSuppressed(true); i++) {
 			if (mw.p1BackupCards[i] == null || mw.p1BackupStates[i] != CardState.ACTIVE) continue;
 			boolean matched = false;
+			List<String> makes = mw.cpElementsOf(mw.p1BackupCards[i], true, card);
 			for (int ei = 0; ei < elems.length; ei++) {
-				if (mw.effectiveContainsElement(mw.p1BackupCards[i], elems[ei])) {
+				if (makes.contains(elems[ei])) {
 					available++;
 					hasSrc[ei] = true;
 					matched = true;
@@ -1120,12 +1107,7 @@ class CostCalculator {
 			if (bkpCards[i] == null || bkpStates[i] != CardState.ACTIVE) continue;
 			if (reserved.holdsBackup(bkpCards[i])) continue;
 			CardData bkp = bkpCards[i];
-			boolean isAnyElem = bkp.backupCpAnyElement()
-					|| (bkp.backupCpAnyElementOfForwards() && !mw.playerForwardCards(isP1).isEmpty())
-					|| mw.isGrantedAnyElementCp(bkp);
-			List<String> grantedSpecific = isAnyElem ? List.of() : mw.getGrantedSpecificElementsCp(bkp);
-			Predicate<String> makes = e -> isAnyElem
-					|| mw.effectiveContainsElement(bkp, e) || grantedSpecific.contains(e);
+			Predicate<String> makes = mw.cpElementsOf(bkp, isP1, null)::contains;
 			if (ability != null && !CpPaymentUtils.backupMayPayFor(ability, makes)) continue;
 			sources.add(elementsProducible(elems, makes));
 			sourceCp.add(1);
@@ -1171,8 +1153,9 @@ class CostCalculator {
 		for (int i = 0; i < mw.p1BackupCards.length && !mw.backupCpSuppressed(true); i++) {
 			if (mw.p1BackupCards[i] == null || mw.p1BackupStates[i] != CardState.ACTIVE) continue;
 			boolean matched = false;
+			List<String> makes = mw.cpElementsOf(mw.p1BackupCards[i], true, null);
 			for (int ei = 0; ei < elems.length; ei++) {
-				if (mw.effectiveContainsElement(mw.p1BackupCards[i], elems[ei])) { available++; hasSrc[ei] = true; matched = true; break; }
+				if (makes.contains(elems[ei])) { available++; hasSrc[ei] = true; matched = true; break; }
 			}
 			if (!matched && hasGeneric) available++;
 		}

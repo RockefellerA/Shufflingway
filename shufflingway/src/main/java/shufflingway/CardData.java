@@ -85,7 +85,12 @@ public record CardData(
         WARP,
         PRIMING,
         CANNOT_BE_BROKEN,
+        /** "cannot be broken by opposing Summons or abilities that don't deal damage" (18-029R Hein). */
         CANNOT_BE_BROKEN_BY_NON_DMG,
+        /** The same against opposing abilities alone, not Summons (25-044C Ceodore). */
+        CANNOT_BE_BROKEN_BY_OPP_ABILITY_NON_DMG,
+        /** The same against any player's abilities, not Summons (28-077R Wicked Thunder). */
+        CANNOT_BE_BROKEN_BY_ABILITY_NON_DMG,
         CANNOT_BE_DULLED_BY_OPP,
         CANNOT_BE_RETURNED_TO_HAND_BY_OPP,
         CANNOT_LEAVE_FIELD_BY_OPP,
@@ -1727,6 +1732,21 @@ public record CardData(
         Matcher m = SELF_NON_DMG_BREAK_SHIELD_DIRECT.matcher(effectText.trim());
         if (!m.matches()) return false;
         return m.group("name").trim().equalsIgnoreCase(cardName);
+    }
+
+    private static final Pattern NON_DMG_SHIELD_SCOPE = Pattern.compile(
+        "(?i)cannot\\s+be\\s+broken\\s+by\\s+(?<opp>opposing\\s+)?(?<summon>Summons?\\s+or\\s+)?abilit"
+    );
+
+    /**
+     * The trait that stands for the non-damage break shield {@code effectText} prints on its own card,
+     * in either self form, by what the shield answers — or {@code null} when it prints none.
+     */
+    static Trait selfNonDmgBreakShieldTrait(String effectText, String cardName) {
+        if (!parseSelfNonDmgBreakShield(effectText, cardName) && !parseSelfNonDmgBreakShieldDirect(effectText, cardName)) return null;
+        Matcher m = NON_DMG_SHIELD_SCOPE.matcher(effectText);
+        if (!m.find() || m.group("summon") != null) return Trait.CANNOT_BE_BROKEN_BY_NON_DMG;
+        return m.group("opp") != null ? Trait.CANNOT_BE_BROKEN_BY_OPP_ABILITY_NON_DMG : Trait.CANNOT_BE_BROKEN_BY_ABILITY_NON_DMG;
     }
 
     // Unconditional printed self-protection: "[CardName] cannot be broken." (Cid (WOFF) 4-034R,
@@ -4468,6 +4488,15 @@ public record CardData(
         "\\s+you\\s+control$"
     );
 
+    /**
+     * "[Self] or a Card Name Noctis you control" (18-133S Ignis) — a card's own attack joined to a
+     * filtered one. Groups: {@code self}, and {@code rest}, itself a {@link #FILTER_FORWARD_SUBJECT}.
+     * Tried after that pattern, which owns "a Job X or a Card Name Y you control".
+     */
+    static final Pattern SELF_OR_FILTER_FORWARD_SUBJECT = Pattern.compile(
+        "(?i)^(?<self>.+?)\\s+or\\s+(?<rest>a\\s+(?:Job|Card\\s+Name|Category)\\s+.+\\s+you\\s+control)$"
+    );
+
     /** Matches the restriction sentence appended to a auto-ability effect, capturing flags. */
     private static final Pattern FA_TRIGGER_RESTRICTION = Pattern.compile(
         "(?i)[.!,]?\\s*This\\s+effect\\s+will\\s+trigger\\s+only\\s+" +
@@ -5264,7 +5293,8 @@ public record CardData(
             else if (triggerRaw.contains("attack")
                     && (FILTER_FORWARD_SUBJECT.matcher(card).matches()
                         || ELEMENT_FORWARD_SUBJECT.matcher(card).matches()
-                        || ATTRIBUTE_FORWARD_SUBJECT.matcher(card).matches()))                               trigger = "filtered forward attacks";
+                        || ATTRIBUTE_FORWARD_SUBJECT.matcher(card).matches()
+                        || SELF_OR_FILTER_FORWARD_SUBJECT.matcher(card).matches()))                          trigger = "filtered forward attacks";
             else if (triggerRaw.contains("attack")
                     && OTHER_FORWARD_SUBJECT.matcher(card).matches())                                        trigger = "other forward attacks";
             else if (triggerRaw.contains("attack")
@@ -5280,6 +5310,8 @@ public record CardData(
             // one does, and it would file a targeting trigger as a purely combat one — losing the
             // chosen-by half outright.
             else if (triggerRaw.contains("is blocked") && triggerRaw.contains("chosen"))       trigger = "is blocked or chosen by opponent's ability";
+            // 8-143S Cloud, a watcher of every Category VII Forward's block and not only its own.
+            else if (triggerRaw.matches("blocks?") && FILTER_FORWARD_SUBJECT.matcher(card).matches())       trigger = "filtered forward blocks";
             else if (triggerRaw.equals("is blocked"))                                                       trigger = "is blocked";
             else if (triggerRaw.contains("block") && triggerRaw.contains("is blocked"))                    trigger = "blocks or is blocked";
             else if (triggerRaw.contains("block"))                                                          trigger = "blocks";
@@ -11586,7 +11618,7 @@ public record CardData(
         for (String raw : textEn.split("(?i)\\[\\[br\\]\\]")) {
             String seg = SUMMON_MARKUP.matcher(raw.trim()).replaceAll("").trim();
             if (parseSelfCannotBeBroken(seg, cardName))            found.add(Trait.CANNOT_BE_BROKEN);
-            if (parseSelfNonDmgBreakShieldDirect(seg, cardName))   found.add(Trait.CANNOT_BE_BROKEN_BY_NON_DMG);
+            if (parseSelfNonDmgBreakShieldDirect(seg, cardName))   found.add(selfNonDmgBreakShieldTrait(seg, cardName));
             if (parseSelfCannotLeaveFieldByOpp(seg, cardName))     found.add(Trait.CANNOT_LEAVE_FIELD_BY_OPP);
         }
         return found;
