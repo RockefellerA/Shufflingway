@@ -742,14 +742,16 @@ final class ActionResolverCost {
         String spec = m.group("spec").trim();
         Predicate<CardData> kind = revealKindFilter(spec);
         int n1 = Integer.parseInt(m.group("n1")), n2 = Integer.parseInt(m.group("n2"));
-        Consumer<GameContext> first  = parse(m.group("sub1").trim(), source);
-        Consumer<GameContext> second = parse(m.group("sub2").trim(), source);
+        String sub1 = m.group("sub1").trim(), sub2 = m.group("sub2").trim();
+        Consumer<GameContext> first  = parse(sub1, source);
+        Consumer<GameContext> second = parse(sub2, source);
         // Both tiers or neither: running one while dropping the other misreads the card.
         if (kind == null || first == null || second == null) return null;
         return ctx -> {
             int n = ctx.revealAnyNumberFromHandMatching(kind, spec);
-            if (n >= n1) first.accept(ctx);
-            if (n >= n2) second.accept(ctx);
+            // "When you reveal N or more" is a delayed auto ability: each goes on the Stack by itself.
+            if (n >= n1) ctx.triggerWhenYouDoSo(source, sub1, 0, first);
+            if (n >= n2) ctx.triggerWhenYouDoSo(source, sub2, 0, second);
         };
     }
 }

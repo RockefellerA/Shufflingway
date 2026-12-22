@@ -1987,7 +1987,15 @@ public class MainWindow {
 		if (choices.division() != null && entry.preSelectedTargets() == choices.targets())
 			stackDivisions.put(entry, choices.division());
 		if (choices.selections() != null && entry.preSelectedTargets() == choices.targets())
-			stackSelections.put(entry, choices.selections());
+			recordSelections(entry, choices.selections());
+	}
+
+	/** Keeps the {@code selections} {@code entry} made, and logs those that name no card on the board. */
+	private void recordSelections(StackEntry entry, List<StackChoice> selections) {
+		stackSelections.put(entry, selections);
+		String picked = selections.stream().flatMap(s -> s.picks().stream()).map(StackPick::label)
+				.collect(Collectors.joining(", "));
+		if (!picked.isEmpty()) logEntry("[Stack] \"" + entry.source().name() + "\" is choosing " + picked);
 	}
 
 	/**
@@ -1998,7 +2006,7 @@ public class MainWindow {
 	final Map<StackEntry, List<StackChoice>> stackSelections = new IdentityHashMap<>();
 
 	/** Hands {@code ctx} everything {@code entry} settled as it went on the Stack: targets, option, division. */
-	private void preloadForResolution(StackEntry entry, GameContext ctx) {
+	void preloadForResolution(StackEntry entry, GameContext ctx) {
 		List<StackChoice> selections = stackSelections.remove(entry);
 		if (selections != null)             ctx.preloadStackChoices(liveSelections(entry, selections));
 		else if (entry.preSelectedTargets() != null) ctx.preloadTargets(liveTargets(entry));
@@ -2020,7 +2028,7 @@ public class MainWindow {
 				targets.add(t.now());
 				if (amounts != null) amounts.add(s.amounts().get(at));
 			}
-			out.add(s.with(targets, amounts));
+			out.add(s.with(targets, amounts).withPicks(s.picks().stream().filter(p -> p.isLive(gameState)).toList()));
 			from += s.targets().size();
 		}
 		return out;
@@ -14719,8 +14727,8 @@ public class MainWindow {
 	}
 
 	/**
-	 * The choices of a Summon that makes them by rehearsal ({@link ActionResolver#choosesByRehearsal}),
-	 * or {@code null} for one that does not.
+	 * The choices of a Summon that makes them by rehearsal ({@link ActionResolver#choosesByRehearsal},
+	 * or a menu with two declared options that choose), or {@code null} for one that does not.
 	 *
 	 * <p>Asked on both clients, as the declaration is ({@link #declareSummonSelection}): a PLAY_CARD
 	 * carries one flat list of targets, not which of several sets each was chosen for, so the
@@ -14729,8 +14737,8 @@ public class MainWindow {
 	private ActionResolver.StackChoices rehearseSummonChoice(CardData card, boolean isP1, boolean paidExtraCost,
 			int xValue, List<String> declared) {
 		String text = narrowedAsCast(card, resolvedSummonEffectText(card, paidExtraCost, xValue));
-		if (!ActionResolver.choosesByRehearsal(ActionResolver.targetTextAfterDeclaring(text, declared, card), card))
-			return null;
+		if (!ActionResolver.severalOptionsChoose(declared, card) && !ActionResolver.choosesByRehearsal(
+				ActionResolver.targetTextAfterDeclaring(text, declared, card), card)) return null;
 		boolean travels = choiceTravelsWithThePlay;
 		choiceTravelsWithThePlay = false;
 		try {
@@ -14824,8 +14832,10 @@ public class MainWindow {
 		List<String> declared = whileChoosingForStack(() -> declareSummonSelection(card, isP1, paidExtraCost, xValue));
 		ActionResolver.StackChoices rehearsed =
 				whileChoosingForStack(() -> rehearseSummonChoice(card, isP1, paidExtraCost, xValue, declared));
+		boolean picked = rehearsed != null && rehearsed.selections() != null
+				&& rehearsed.selections().stream().anyMatch(s -> !s.picks().isEmpty());
 		List<ForwardTarget> targets = rehearsed != null
-				? (rehearsed.targets() == null || rehearsed.targets().isEmpty() ? null : rehearsed.targets())
+				? (picked || rehearsed.targets() != null && !rehearsed.targets().isEmpty() ? rehearsed.targets() : null)
 				: targetsKnown
 				? (preTargets == null || preTargets.isEmpty() ? null : preTargets)
 				: whileChoosingForStack(() -> chooseSummonTargets(card, isP1, paidExtraCost, xValue, declared));
@@ -14839,7 +14849,7 @@ public class MainWindow {
 		if (declared != null) declaredSelectActions.put(entry, declared);
 		if (division != null) stackDivisions.put(entry, division);
 		if (rehearsed != null && targets != null && rehearsed.selections() != null)
-			stackSelections.put(entry, rehearsed.selections());
+			recordSelections(entry, rehearsed.selections());
 		// Every cast path records its payment before pushing; a record for another card means
 		// this one was cast by an effect without paying.
 		summonCastPayments.put(card, lastCastPaymentCard == card
@@ -17176,7 +17186,7 @@ public class MainWindow {
 	 *
 	 * <p>Asked only when the selection made on the Stack is the whole of what the effect chooses
 	 * ({@link ActionResolver#stackPickIsWholeChoice}); one that chooses more as it resolves is left
-	 * to resolve. A select menu is read through the option it declared, which is where its targets
+	 * to resolve. A select menu is read through the options it declared, which is where its targets
 	 * came from.
 	 */
 	boolean hasNoTargetLeft(StackEntry entry) {
@@ -17184,8 +17194,14 @@ public class MainWindow {
 		if (chosen == null) return false;
 		List<String> declared = declaredSelectActions.get(entry);
 		String text = declared != null && !declared.isEmpty() ? String.join(" ", declared) : entry.effectText();
-		if (!(stackSelections.containsKey(entry) ? ActionResolver.choosesOnce(text)
-				: ActionResolver.stackPickIsWholeChoice(text))) return false;
+		List<StackChoice> selections = stackSelections.get(entry);
+		boolean whole = selections == null ? ActionResolver.stackPickIsWholeChoice(text)
+				: selections.stream().anyMatch(StackChoice::isOptionStart)
+						? ActionResolver.optionChoicesAreWhole(declared, selections)
+				: ActionResolver.choosesOnce(text);
+		if (!whole) return false;
+		if (stackSelections.getOrDefault(entry, List.of()).stream()
+				.anyMatch(s -> s.picks().stream().anyMatch(p -> p.isLive(gameState)))) return false;
 		return chosen.isEmpty() || liveTargets(entry, false).isEmpty();
 	}
 
@@ -17198,6 +17214,18 @@ public class MainWindow {
 		List<ForwardTarget> live = new ArrayList<>();
 		for (LiveTarget t : followTargets(entry, announce)) live.add(t.now());
 		return live;
+	}
+
+	/**
+	 * Where the card chosen at {@code t}, held as {@code chosen}, is now; {@code null} once it has
+	 * changed zones. What an earlier part of the same effect did may have moved the slots along.
+	 */
+	ForwardTarget targetNow(ForwardTarget t, CardRef chosen) {
+		if (!gameState.isCurrent(chosen)) return null;
+		if (t.zone() != ForwardTarget.CardZone.BREAK_ZONE)
+			return currentFieldTargetOf(chosen.card(), t.isP1(), t.idx());
+		int at = indexByIdentity(t.isP1() ? gameState.getP1BreakZone() : gameState.getP2BreakZone(), chosen.card());
+		return at < 0 ? null : new ForwardTarget(t.isP1(), at, ForwardTarget.CardZone.BREAK_ZONE);
 	}
 
 	/** One of an entry's pre-selected targets that is still there: where it is now, and its place in the choice. */
@@ -17661,6 +17689,9 @@ public class MainWindow {
 		if (division != null) stackDivisions.put(updated, division);
 		stackSelections.remove(entry);
 		if (selections != null) stackSelections.put(updated, selections);
+		// An effect that chose this entry on the Stack has chosen it still.
+		stackSelections.replaceAll((e, made) -> made.stream()
+				.map(s -> s.withPicks(s.picks().stream().map(p -> p.following(entry, updated)).toList())).toList());
 		Consumer<GameContext> payoff = whenYouDoSoPayoffs.remove(entry);
 		if (payoff != null) whenYouDoSoPayoffs.put(updated, payoff);
 		Integer paidElements = abilityPaymentElementCounts.remove(entry);

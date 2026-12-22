@@ -1945,6 +1945,9 @@ final class AutoAbilityTriggers {
 			Pattern.DOTALL
 		);
 
+	/** Fusoya 16-119H's shape, whose menu is declared by {@link #declareDynamicElementsMenu}. */
+	private static final String DYNAMIC_ELEMENTS_MENU = "SelectFollowingActionsDynamicElements";
+
 	/**
 	 * Matches "select the following actions from top to bottom up to the same number of Elements
 	 * other than [excludeelem] as the cost you paid to cast [cardname]. "a." "b." ..."
@@ -6313,9 +6316,14 @@ final class AutoAbilityTriggers {
 		// out once here, ahead of the inline shapes as well as the push below, so every route
 		// resolves the branch that was taken — Fina 8-060L's "select 2 of the 2" upgrade is read by
 		// the inline select shape, which on the printed text only ever offered 1.
-		String resolvedText = paidExtraCost
+		String branchText = paidExtraCost
 				? ActionResolver.applyExtraCostPaid(fa.effectText())
 				: ActionResolver.stripExtraCostClause(fa.effectText());
+		String resolvedText = ActionResolverGate.pastExactElementsGate(branchText, source, mw.buildGameContext(effectIsP1));
+		if (resolvedText == null) {
+			mw.logEntry("[AutoAbility] " + source.name() + " — cast payment condition not met, does not trigger");
+			return;
+		}
 
 		// Nothing left after stripping means the whole ability was the condition and the condition
 		// was not met — 27-064C Summoner, the only printing with no unconditional lead-in in front
@@ -6451,9 +6459,16 @@ final class AutoAbilityTriggers {
 		// A select menu declares its options now, as it goes on the Stack (rule 11.8.10), and only the
 		// declared option's targets are chosen with them (ActionResolver.chooseForStack).
 		// An inline shape chooses nothing yet: its payoff's targets are chosen once the price is paid,
-		// as the entry resolves.
+		// as the entry resolves. Fusoya's actions are the exception: a menu with its own count.
 		ActionResolver.StackChoices choices = null;
 		List<ForwardTarget> preTargets = null;
+		if (shapeOnStack && DYNAMIC_ELEMENTS_MENU.equals(inlineShapeOf(resolvedText))) {
+			List<String> declared = declareDynamicElementsMenu(resolvedText, source, isP1, selectCtx);
+			if (declared.isEmpty()) return;
+			choices = mw.withAbilityFocus(source, effectText, () -> mw.whileChoosingForStack(
+					() -> ActionResolver.chooseForStack(effectText, declared, source, entryX, selectCtx)));
+			preTargets = targetsForStack(choices, source, selectCtx);
+		}
 		if (!effectText.isBlank() && !shapeOnStack) {
 			choices = mw.withAbilityFocus(source, effectText, () -> mw.whileChoosingForStack(
 					() -> ActionResolver.chooseForStack(effectText, source, entryX, selectCtx)));
@@ -6478,7 +6493,9 @@ final class AutoAbilityTriggers {
 		// The trigger's own card travels with the entry. The field it is read from here is unwound
 		// the moment this push returns — resolution comes later, off the Stack — so an effect that
 		// names the card back ("add it to your hand") found nothing there and fizzled.
-		StackEntry entry = new StackEntry(source, null, fa, effectIsP1, entryX, false, preTargets, false,
+		// A payment condition met as it triggered is settled, and the entry carries what is behind it.
+		AutoAbility pushed = resolvedText.equals(branchText) ? fa : fa.withEffectText(resolvedText);
+		StackEntry entry = new StackEntry(source, null, pushed, effectIsP1, entryX, false, preTargets, false,
 				paidExtraCost, 0, 0, mw.triggeringBrokenCard, mw.triggeringEnteredCard);
 		mw.gameState.insertStack(depth, entry);
 		mw.recordStackChoices(entry, choices);
@@ -6650,7 +6667,7 @@ final class AutoAbilityTriggers {
 				AutoAbilityTriggers::executeRevealSummonsSameNumberAutoAbility,
 				m -> List.of(withRevealedCount(m.group("effect").trim(), 2))),
 		// "select the following actions from top to bottom up to the same number of Elements other than X as the cost you paid to cast [CardName]."
-		new InlineShape("SelectFollowingActionsDynamicElements", FA_SELECT_FOLLOWING_ACTIONS_DYNAMIC_ELEMENTS,
+		new InlineShape(DYNAMIC_ELEMENTS_MENU, FA_SELECT_FOLLOWING_ACTIONS_DYNAMIC_ELEMENTS,
 				AutoAbilityTriggers::executeSelectFollowingActionsDynamicElements,
 				m -> ActionResolver.selectFollowingOptions(m.group("actions"))),
 		// "if [cast count | control count], you may put/pay …" — gate, then the rest re-dispatched
@@ -6737,17 +6754,11 @@ final class AutoAbilityTriggers {
 	}
 
 	/**
-	 * The inline shapes that still resolve as they trigger instead of going on the Stack:
-	 * <ul>
-	 *   <li>a "chosen by your opponent's …" trigger, which has to resolve inside the selection that
-	 *       fired it — see the matching branch in {@link #executeAutoAbilityImpl};</li>
-	 *   <li>Fusoya's "the same number of Elements … as the cost you paid to cast" select
-	 *       (SelectFollowingActionsDynamicElements), whose count reads the payment record a cast
-	 *       made in response would replace.</li>
-	 * </ul>
+	 * The inline shapes that still resolve as they trigger instead of going on the Stack: a "chosen
+	 * by your opponent's …" trigger, which has to resolve inside the selection that fired it — see
+	 * the matching branch in {@link #executeAutoAbilityImpl}.
 	 */
 	private boolean resolvesInlineAtTrigger(AutoAbility fa) {
-		if ("SelectFollowingActionsDynamicElements".equals(inlineShapeOf(fa.effectText()))) return true;
 		return fa.trigger().startsWith("chosen by opponent's")
 				|| (resolvingChosenBySelection && CHOSEN_BY_COMPOUND_TRIGGERS.contains(fa.trigger()));
 	}
@@ -6774,6 +6785,18 @@ final class AutoAbilityTriggers {
 	boolean resolveInlineShapeOnStack(StackEntry entry, String effectText) {
 		if (inlineShapeOf(effectText) == null) return false;
 		AutoAbility ab = entry.autoAbility();
+		// Fusoya's actions were declared as the ability went on the Stack, and their targets chosen.
+		List<String> declared = mw.declaredSelectActions.get(entry);
+		if (declared != null) {
+			mw.logEntry("[AutoAbility] Resolving \"" + entry.source().name() + "\": " + effectText);
+			GameContext ctx = mw.buildGameContext(entry.isP1());
+			mw.preloadForResolution(entry, ctx);
+			withAbilitySource(entry.source(), effectText, () -> {
+				ActionResolverChoose.resolveOptions(declared, entry.source(), entry.isP1(), ctx);
+				return true;
+			});
+			return true;
+		}
 		AutoAbility resolved = effectText.equals(ab.effectText()) ? ab : ab.withEffectText(effectText);
 		// The entry carries the side the effect runs for; the controller is the other side only for
 		// an "opponent may" ability.
@@ -7366,12 +7389,12 @@ final class AutoAbilityTriggers {
 		if (count == 0) {
 			mw.logEntry("[AutoAbility] " + source.name() + " — revealed 0 Summons → " + effect0);
 			Consumer<GameContext> fn = ActionResolver.parse(effect0, source);
-			if (fn != null) fn.accept(mw.buildGameContext(effectIsP1));
+			if (fn != null) triggerWhenYouDoSo(source, isP1, effectIsP1, effect0, 0, null, fn);
 			else mw.logEntry("[AutoAbility] Unrecognized zero-reveal effect: " + effect0);
 		} else if (count >= minN) {
 			mw.logEntry("[AutoAbility] " + source.name() + " — revealed " + count + " Summon(s) → " + effectN);
 			Consumer<GameContext> fn = ActionResolver.parse(effectN, source);
-			if (fn != null) fn.accept(mw.buildGameContext(effectIsP1));
+			if (fn != null) triggerWhenYouDoSo(source, isP1, effectIsP1, effectN, 0, null, fn);
 			else mw.logEntry("[AutoAbility] Unrecognized min-reveal effect: " + effectN);
 		} else {
 			mw.logEntry("[AutoAbility] " + source.name() + " — revealed " + count + " Summon(s), no additional effect");
@@ -8045,55 +8068,46 @@ final class AutoAbilityTriggers {
 		return checkAutoAbilityCondition(m.group("condition").trim(), isP1);
 	}
 
-	private void executeSelectFollowingActionsDynamicElements(
-			AutoAbility fa, CardData source, boolean isP1, boolean effectIsP1, Matcher m) {
+	/**
+	 * The actions Fusoya 16-119H takes, from the top, declared as his ability goes on the Stack: up
+	 * to one for each Element other than the named one in the CP paid to cast him. The count is
+	 * settled then too (rule 11.8.10.1), before a cast made in response replaces the payment on
+	 * record. Empty when it comes to none, or the player takes none.
+	 */
+	private List<String> declareDynamicElementsMenu(String effectText, CardData source, boolean isP1, GameContext ctx) {
+		Matcher m = FA_SELECT_FOLLOWING_ACTIONS_DYNAMIC_ELEMENTS.matcher(effectText);
+		if (!m.find()) return List.of();
 		String excludeElem = m.group("excludeelem");
-		String actionsRaw  = m.group("actions");
-
-		List<String> actions = ActionResolver.selectFollowingOptions(actionsRaw);
-		if (actions.isEmpty()) {
-			mw.logEntry("[AutoAbility] " + source.name() + " — no actions found in dynamic select");
-			return;
-		}
+		List<String> actions = ActionResolver.selectFollowingOptions(m.group("actions"));
 
 		// The payment on record counts only if it was made for this copy: nothing clears it when a
 		// card reaches the field without being cast, and such a Fusoya was paid for by nothing.
-		int maxCount = mw.lastCastPaymentCard != source ? 0
-				: (int) mw.lastCastActualPaymentElements.stream()
-						.filter(e -> !e.equalsIgnoreCase(excludeElem))
-						.count();
-		maxCount = Math.min(maxCount, actions.size());
-		mw.logEntry("[AutoAbility] " + source.name() + " — " + maxCount
-				+ " non-" + excludeElem + " element(s) used, up to " + maxCount + " action(s) available");
+		int max = mw.lastCastPaymentCard != source ? 0 : Math.min(actions.size(),
+				(int) mw.lastCastActualPaymentElements.stream().filter(e -> !e.equalsIgnoreCase(excludeElem)).count());
+		mw.logEntry("[AutoAbility] " + source.name() + " — " + max + " non-" + excludeElem
+				+ " element(s) used, up to " + max + " action(s) available");
+		if (max == 0) return List.of();
 
-		if (maxCount == 0) return;
-
-		// How many to take, from 0 to maxCount — the answer is the number itself, a position in that
-		// range. The AI takes them all.
-		int max = maxCount;
-		int chosenCount = Math.max(0, mw.decideOption(isP1, maxCount + 1,
+		// How many to take, from 0 to max — the answer is the number itself, a position in that range.
+		// The AI takes them all, less any at the end with nothing to choose.
+		int taken = Math.max(0, mw.decideOption(isP1, max + 1,
 				"Waiting for your opponent to choose how many actions to take...",
 				() -> showChooseActionCountDialog(source, actions, max, excludeElem),
 				() -> {
-					mw.logEntry("[AutoAbility] [AI] " + source.name() + " takes " + max + " action(s) from top");
-					return max;
+					int n = max;
+					while (n > 0 && ctx instanceof GameContextImpl impl
+							&& !impl.aiHasTargetFor(actions.get(n - 1), source)) n--;
+					mw.logEntry("[AutoAbility] [AI] " + source.name() + " takes " + n + " action(s) from top");
+					return n;
 				}));
+		return List.copyOf(actions.subList(0, Math.min(taken, max)));
+	}
 
-		if (fa.oncePerTurn())
-			mw.usedOncePerTurnAbilities.computeIfAbsent(source, k -> new HashSet<>())
-					.add(fa.effectText());
-
+	/** A Fusoya ability put on the Stack without being declared, as a retrigger is: declared as it resolves. */
+	private void executeSelectFollowingActionsDynamicElements(
+			AutoAbility fa, CardData source, boolean isP1, boolean effectIsP1, Matcher m) {
 		GameContext ctx = mw.buildGameContext(effectIsP1);
-		for (int i = 0; i < chosenCount; i++) {
-			String actionText = actions.get(i);
-			Consumer<GameContext> effect = ActionResolver.parse(actionText, source);
-			if (effect == null) {
-				ctx.logEntry(source.name() + " action " + (i + 1) + " — unrecognized: " + actionText);
-			} else {
-				ctx.logEntry((isP1 ? "Selected: " : "[AI] Selected: ") + actionText);
-				effect.accept(ctx);
-			}
-		}
+		ActionResolverChoose.resolveOptions(declareDynamicElementsMenu(fa.effectText(), source, isP1, ctx), source, isP1, ctx);
 	}
 
 	private int showChooseActionCountDialog(

@@ -3967,6 +3967,14 @@ final class ActionResolverPatterns {
         "(?!\\s+at\\s+(?:the\\s+)?end\\s+of)[.!]?"
     );
     /**
+     * "Play [Self] onto the field. When [Self] enters the field, [effect]." — 26-122H Ardyn. Anchored.
+     * Groups: {@code name}, {@code name2} (each must name the source), {@code dull}, {@code inner}.
+     */
+    static final Pattern PLAY_SOURCE_THEN_WHEN_IT_ENTERS = Pattern.compile(
+        "(?is)^Play\\s+(?<name>[^.]+?)\\s+onto\\s+the\\s+field(?:\\s+(?<dull>dull))?\\.\\s+" +
+        "When\\s+(?<name2>[^.,]+?)\\s+enters\\s+the\\s+field,\\s*(?<inner>.+)$"
+    );
+    /**
      * "if 1 or more X Counters are placed on [Self], remove 1 X Counter from [Self]. Then, if
      * there are no X Counters on [Self], play [Self] onto the field" — 16-067L Aerith's Reraise
      * countdown, used while she is removed from the game. Anchored end to end: read with find(),
@@ -13286,6 +13294,19 @@ final class ActionResolverPatterns {
      * Stack ends, since what follows is a delayed auto ability that chooses its own (rule 11.8.17).
      */
     static final Pattern WHEN_YOU_DO_SO_CLAUSE = Pattern.compile("(?i)\\bWhen\\s+you\\s+do\\s+so\\b");
+    /**
+     * A later sentence that is a delayed auto ability with a choice of its own: "When you discard a
+     * Forward by this effect, choose …" (20-112C), "In addition, when you reveal 4 or more, choose …"
+     * (12-089C), "When it is put from the field into the Break Zone this turn, choose …" (1-211S).
+     */
+    static final Pattern DELAYED_ABILITY_THAT_CHOOSES = Pattern.compile(
+        "(?i)(?<=[.!)])\\s+(?:In\\s+addition,\\s+)?When\\s[^.\"]*?\\bchoose\\b"
+    );
+    /** An effect that takes what it chose off the field: read by the AI, which aims a second one elsewhere. */
+    static final Pattern TAKES_CHOSEN_OFF_FIELD = Pattern.compile(
+        "(?i)\\bbreak\\s+(?:it|them)\\b|\\breturn\\s+(?:it|them)\\s+to\\b|\\bremove\\s+(?:it|them)\\s+from\\s+the\\s+game\\b" +
+        "|\\bput\\s+(?:it|them)\\s+(?:at|on|into|under)\\b"
+    );
     /**
      * Matches the optional-cost replay clause appended to Special abilities:
      * "You may [cost]. When/If you do so, use this (special) ability again without paying the cost."

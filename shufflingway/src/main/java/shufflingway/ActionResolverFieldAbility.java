@@ -512,14 +512,18 @@ final class ActionResolverFieldAbility {
      * sweep woke up — rather than from a count of eligible cards taken beforehand: "activated by
      * this effect" excludes the ones that were already active, and a card can only be counted by
      * the code that changed it.
+     *
+     * <p>The payoff is a delayed auto ability (rule 11.8.17), so it goes on the Stack by itself.
      */
-    static Consumer<GameContext> tryParseAllFieldActivateThenDraw(String text) {
+    static Consumer<GameContext> tryParseAllFieldActivateThenDraw(String text, CardData source) {
         Matcher m = ALL_FIELD_ACTIVATE_THEN_DRAW.matcher(text.trim());
         if (!m.matches()) return null;
         Consumer<GameContext> sweep = tryParseAllFieldEffect(m.group("sweep"));
         if (sweep == null) return null;
         int threshold = Integer.parseInt(m.group("threshold"));
         int draw      = Integer.parseInt(m.group("draw"));
+        Consumer<GameContext> payoff = afterPaying(true, source,
+                "draw " + draw + (draw == 1 ? " card." : " cards."), 0, ctx -> ctx.drawCards(draw));
         return ctx -> {
             sweep.accept(ctx);
             int activated = ctx.lastMassActivateCount();
@@ -529,7 +533,7 @@ final class ActionResolverFieldAbility {
                 return;
             }
             ctx.logEntry("Effect: " + activated + " dull Character(s) activated — draw " + draw);
-            ctx.drawCards(draw);
+            payoff.accept(ctx);
         };
     }
 
@@ -628,7 +632,8 @@ final class ActionResolverFieldAbility {
     /**
      * Parses 17-079L Shadow Lord's naming, sweep and payoff as one effect; see
      * {@link ActionResolverPatterns#NAME_JOB_BREAK_NAMED_OR_JOB}. The payoff reads the sweep's own
-     * tally, so a Forward that could not be broken does not count toward the damage.
+     * tally, so a Forward that could not be broken does not count toward the damage, and it goes on
+     * the Stack by itself: "When 3 or more …" is a delayed auto ability (rule 11.8.17).
      */
     static Consumer<GameContext> tryParseNameJobBreakNamedOrJob(String text, CardData source) {
         if (source == null) return null;
@@ -639,6 +644,8 @@ final class ActionResolverFieldAbility {
         String printedJob = m.group("job").trim();
         int threshold = hasPayoff ? Integer.parseInt(m.group("threshold")) : 0;
         int amount    = hasPayoff ? Integer.parseInt(m.group("amount"))    : 0;
+        Consumer<GameContext> payoff = afterPaying(true, source,
+                source.name() + " deals you " + pointsOfDamage(amount), 0, ctx -> ctx.dealDamageToSelf(amount));
 
         return ctx -> {
             // Against the opponent: the sweep takes both sides, so a Job the AI shortlists from its
@@ -666,8 +673,13 @@ final class ActionResolverFieldAbility {
             }
             ctx.logEntry("Effect: " + broken + " Forward(s) broken — " + source.name()
                     + " deals you " + amount + " point(s) of damage");
-            ctx.dealDamageToSelf(amount);
+            payoff.accept(ctx);
         };
+    }
+
+    /** "1 point of damage." */
+    private static String pointsOfDamage(int amount) {
+        return amount + (amount == 1 ? " point" : " points") + " of damage.";
     }
 
     static Consumer<GameContext> tryParseBreakForwardsBelowSelfPower(String text, CardData source) {
@@ -680,6 +692,11 @@ final class ActionResolverFieldAbility {
         if (hasPayoff && !m.group("dmgcard").trim().equalsIgnoreCase(source.name())) return null;
         int threshold = hasPayoff ? Integer.parseInt(m.group("threshold")) : 0;
         int amount    = hasPayoff ? Integer.parseInt(m.group("amount"))    : 0;
+        // "When 5 or more …" is a delayed auto ability (rule 11.8.17), on the Stack by itself.
+        Consumer<GameContext> payoff = afterPaying(true, source,
+                source.name() + " deals your opponent " + pointsOfDamage(amount), 0, ctx -> {
+                    if (ctx.dealDamageToOpponent(amount) > 0) ctx.fireDealtDamageToOpponent(source);
+                });
 
         return ctx -> {
             int broken = ctx.breakForwardsWithPowerBelow(source);
@@ -691,7 +708,7 @@ final class ActionResolverFieldAbility {
             }
             ctx.logEntry("Effect: " + broken + " Forward(s) broken — " + source.name()
                     + " deals your opponent " + amount + " point(s) of damage");
-            if (ctx.dealDamageToOpponent(amount) > 0) ctx.fireDealtDamageToOpponent(source);
+            payoff.accept(ctx);
         };
     }
 

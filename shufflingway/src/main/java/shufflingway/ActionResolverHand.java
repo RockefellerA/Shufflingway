@@ -1905,7 +1905,8 @@ final class ActionResolverHand {
      *
      * <p>One reveal answers every threshold. The reveal happens first and unconditionally — it is
      * what the thresholds are measured against — and each arm then fires on its own count, in
-     * printed order, with both able to fire off the same reveal.
+     * printed order, with both able to fire off the same reveal. "When you reveal 3 or more" is a
+     * delayed auto ability, so an arm goes on the Stack by itself and chooses then.
      *
      * <p>Every arm must parse or the whole ability is declined. Half of this read is worse than
      * none of it: the arms share a reveal, so an unread arm is not a missing sentence somewhere
@@ -1927,7 +1928,7 @@ final class ActionResolverHand {
             arms.add(new RevealThreshold(
                     c.group("element").trim().toLowerCase(Locale.ROOT),
                     Integer.parseInt(c.group("count")),
-                    effect,
+                    afterPaying(true, source, effectText, 0, effect),
                     desc != null ? desc : effectText));
         }
         if (arms.isEmpty()) return null;

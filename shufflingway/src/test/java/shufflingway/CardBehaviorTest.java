@@ -43706,7 +43706,8 @@ public class CardBehaviorTest {
 		Consumer<GameContext> fn = ActionResolver.parse(ardynBreakZoneAbility().effectText(), ardyn);
 		assertNotNull(fn);
 
-		GameContext ctx = mock(GameContext.class);
+		GameContext ctx = resolvingPayoffsAtOnce(mock(GameContext.class));
+		when(ctx.returnSourceFromBreakZoneToField(ardyn, false)).thenReturn(true);
 		fn.accept(ctx);
 
 		// Order matters: he is on the field before the damage his arrival costs is dealt.
@@ -47922,7 +47923,7 @@ public class CardBehaviorTest {
 		effect.accept(four);
 		verify(four, never()).dealDamageToOpponent(anyInt());
 
-		GameContext five = mock(GameContext.class);
+		GameContext five = resolvingPayoffsAtOnce(mock(GameContext.class));
 		when(five.breakForwardsWithPowerBelow(titan)).thenReturn(5);
 		effect.accept(five);
 		verify(five).dealDamageToOpponent(1);
@@ -65773,6 +65774,7 @@ public class CardBehaviorTest {
 				anyInt(), any(), anyInt(), any(), anyBoolean(), anyBoolean(), anyBoolean(),
 				any(), any(), any(), any(), anyBoolean(), any(), anyBoolean()))
 				.thenReturn(List.of(fwd(false, 0)));
+		resolvingPayoffsAtOnce(ctx);
 		fn.accept(ctx);
 		return ctx;
 	}
@@ -67474,7 +67476,7 @@ public class CardBehaviorTest {
 				org.mockito.AdditionalAnswers.delegatesTo(mw.buildGameContext(true)));
 		doReturn(job).when(ctx).selectJobNamedAgainstOpponent();
 		doNothing().when(ctx).dealDamageToSelf(anyInt());
-		return ctx;
+		return resolvingPayoffsAtOnce(ctx);
 	}
 
 	@Test
@@ -70019,6 +70021,7 @@ public class CardBehaviorTest {
 
 			ActionResolver.parse(DRAGOON_12_089C, makeForward("Dragoon", "Lightning", 3, 7000))
 					.accept(mw.buildGameContext(false));
+			resolveStack(mw);
 
 			assertEquals(held < 4, mw.p1ForwardCards.contains(target), held + " revealed");
 		}
@@ -75341,7 +75344,10 @@ public class CardBehaviorTest {
 	/** A P2 Fusoya and one target for each of his four actions. */
 	private record FusoyaBoard(MainWindow mw, CardData fusoya, CardData summon, CardData cecil,
 			CardData kain) {
-		void enter() { mw.autoAbilityTriggers.triggerAutoAbilitiesForEntersField(fusoya, false); }
+		void enter() {
+			mw.autoAbilityTriggers.triggerAutoAbilitiesForEntersField(fusoya, false);
+			resolveStack(mw);
+		}
 	}
 
 	/**
@@ -84905,5 +84911,464 @@ public class CardBehaviorTest {
 			assertEquals(waltrill ? Set.of("Norschtalen", "Waltrill") : Set.of("Norschtalen"), namesOf(mw.p2ForwardCards));
 			assertEquals(waltrill ? Set.of() : Set.of("Yuri"), namesOf(mw.gameState.getP2Hand()));
 		}
+	}
+
+	// =========================================================================================
+	// Choices that are no card on the field or in a Break Zone — another entry on the Stack, a card in
+	// a Damage Zone, a card removed from the game — are made as the effect goes on the Stack too.
+	// (Board behaviour.)
+	// =========================================================================================
+
+	/** P1's Summon goes on the Stack and waits there, choosing {@code targets}. */
+	private static StackEntry p1SummonWaits(MainWindow mw, String name, String text, List<ForwardTarget> targets) {
+		CardData summon = makeSummon(name, "Fire", 2, text);
+		mw.gameState.getIdentity().put(summon, true);
+		for (int i = 0; i < 9; i++) {
+			CardData filler = makeForward("Filler" + i, "Fire", 9, 1000);
+			mw.gameState.getIdentity().put(filler, true);
+			mw.gameState.getP1MainDeck().add(filler);
+		}
+		mw.pushSummonOnStack(summon, true, 0, 0, false, targets, true);
+		return mw.gameState.peekStack();
+	}
+
+	/** P2's ability goes on the Stack above what is there. */
+	private static StackEntry p2Answers(MainWindow mw, String name, String text) {
+		int before = mw.gameState.stackSize();
+		placeP2Forward(mw, dealt(name, "Ice", "Forward", 5, 7000, null, null, "When " + name + " enters the field, " + text));
+		assertEquals(before + 1, mw.gameState.stackSize(), name);
+		return mw.gameState.peekStack();
+	}
+
+	/** What {@code entry} chose that is no target slot. */
+	private static List<StackPick> picksOf(MainWindow mw, StackEntry entry) {
+		assertNotNull(mw.stackSelections.get(entry), entry.source().name() + " chose nothing on the Stack");
+		return mw.stackSelections.get(entry).stream().flatMap(c -> c.picks().stream()).toList();
+	}
+
+	@Test
+	void aCancelChoosesItsEntryAsItGoesOnTheStack() {
+		// 5-068L, 16-029R, and 25-104L — whose payment is P1's to decide, so only its choice is looked at.
+		for (String text : List.of("choose 1 Summon or auto-ability. Cancel its effect.",
+				"choose any number of auto-abilities. Cancel their effects.",
+				"choose 1 Summon or auto-ability. If your opponent doesn't pay 《1》, cancel its effect.")) {
+			MainWindow mw = new MainWindow();
+			p1SummonWaits(mw, "First", "Draw 1 card.", null);
+			mw.gameState.popStack();
+			CardData owner = makeForward("Owner", "Fire", 2, 5000);
+			mw.gameState.getIdentity().put(owner, true);
+			StackEntry first = new StackEntry(owner, null, AutoAbility.whenYouDoSo("Draw 1 card."), true, 0, false, null, false, false, 0, 0);
+			mw.gameState.pushStack(first);
+			StackEntry cancel = p2Answers(mw, "Judge", text);
+			List<StackPick> picks = picksOf(mw, cancel);
+			assertEquals(1, picks.size(), text);
+			assertSame(first, picks.get(0).entry(), text);
+			assertFalse(mw.cancelledStackEntries.contains(first), text + ": chosen, and nothing done yet");
+			assertFalse(mw.hasNoTargetLeft(cancel), text);
+			if (text.contains("pay")) continue;
+			resolveStack(mw);
+			assertTrue(mw.gameState.getP1Hand().isEmpty(), text + ": First was cancelled");
+		}
+	}
+
+	@Test
+	void aCancelKeepsToTheEntryItChoseWhenSeveralWait() {
+		MainWindow mw = new MainWindow();
+		StackEntry first = p1SummonWaits(mw, "First", "Draw 1 card.", null);
+		StackEntry cancel = p2Answers(mw, "Judge", "choose 1 Summon or auto-ability. Cancel its effect.");
+		CardData second = makeSummon("Second", "Fire", 2, "Draw 2 cards."), third = makeSummon("Third", "Fire", 2, "Draw 4 cards.");
+		mw.gameState.getIdentity().put(second, true);
+		mw.gameState.getIdentity().put(third, true);
+		mw.gameState.insertStack(0, new StackEntry(second, null, true));
+		mw.gameState.insertStack(2, new StackEntry(third, null, true));
+		assertSame(first, picksOf(mw, cancel).get(0).entry());
+		resolveStack(mw);
+		assertEquals(6, mw.gameState.getP1Hand().size(), "only First's 1 card is not drawn");
+	}
+
+	@Test
+	void aRedirectedEntryIsStillTheOneChosen() {
+		MainWindow mw = new MainWindow();
+		placeP2Forward(mw, makeForward("Mine", "Ice", 3, 7000));
+		placeP2Forward(mw, makeForward("Other", "Ice", 3, 7000));
+		StackEntry bolt = p1SummonWaits(mw, "Bolt", "Choose 1 Forward. Deal it 1000 damage.", List.of(fwd(false, 0)));
+		StackEntry cancel = p2Answers(mw, "Judge", "choose 1 Summon choosing a Forward you control. Cancel its effect.");
+		assertSame(bolt, picksOf(mw, cancel).get(0).entry());
+		mw.redirectStackEntryTargets(bolt, List.of(fwd(false, 1)));
+		assertSame(mw.gameState.getStack().get(0), picksOf(mw, cancel).get(0).entry());
+		resolveStack(mw);
+		assertEquals(0, mw.p2ForwardDamage.get(1), "Bolt was cancelled where it now stood");
+	}
+
+	@Test
+	void aChosenEntryThatNoLongerQualifiesTakesTheRestOfTheEffectWithIt() {
+		MainWindow mw = new MainWindow();
+		mw.gameState.initializeP2MainDeck(new ArrayList<>(List.of(makeForward("Top", "Fire", 1, 1000))), new Random(1));
+		placeBackup(mw, makePlainBackup("Shop", "Ice", 2), false);
+		placeBackup(mw, makePlainBackup("Inn", "Fire", 2), true);
+		StackEntry quake = p1SummonWaits(mw, "Quake", "Choose 1 Backup. Break it.",
+				List.of(new ForwardTarget(false, 0, ForwardTarget.CardZone.BACKUP)));
+		StackEntry cancel = p2Answers(mw, "Mist", "choose 1 Summon or ability choosing a Backup you control. Cancel its effect. Draw 1 card.");
+		assertSame(quake, picksOf(mw, cancel).get(0).entry());
+		mw.redirectStackEntryTargets(quake, List.of(new ForwardTarget(true, 0, ForwardTarget.CardZone.BACKUP)));
+		assertTrue(mw.hasNoTargetLeft(cancel));
+		resolveStack(mw);
+		assertNull(mw.p1BackupCards[0], "Quake was not cancelled");
+		assertTrue(mw.gameState.getP2Hand().isEmpty(), "no card is drawn (rule 11.11.2)");
+	}
+
+	@Test
+	void aDamageZoneCardIsChosenOnTheStack() {
+		String swap = "choose 1 card in your Damage Zone. Add it to your hand. Put 1 card from your hand into the Damage Zone "
+				+ "(its EX Burst effect will not trigger).";
+		for (boolean leaves : new boolean[] { false, true }) {
+			MainWindow mw = new MainWindow();
+			CardData cheap = makeForward("Cheap", "Fire", 1, 1000), dear = makeForward("Dear", "Fire", 7, 9000);
+			for (CardData c : List.of(dear, cheap)) {
+				mw.gameState.getIdentity().put(c, false);
+				mw.gameState.getP2DamageZone().add(c);
+			}
+			handP2(mw, makeForward("Held", "Fire", 1, 1000));
+			StackEntry entry = p2Answers(mw, "Sage", swap);
+			CardData chosen = picksOf(mw, entry).get(0).card().card();
+			assertEquals(2, mw.gameState.getP2DamageZone().size(), "chosen, and nothing done yet");
+			if (leaves) {
+				mw.gameState.getP2DamageZone().removeIf(c -> c == chosen);
+				mw.gameState.newIncarnation(chosen);
+			} else {
+				CardData later = makeForward("Later", "Fire", 0, 1000);
+				mw.gameState.getIdentity().put(later, false);
+				mw.gameState.getP2DamageZone().add(0, later);
+			}
+			resolveStack(mw);
+			assertEquals(!leaves, !mw.gameState.getP2DamageZone().contains(chosen) && mw.gameState.getP2DamageZone().size() == 3);
+			if (leaves) assertEquals(Set.of("Held"), namesOf(mw.gameState.getP2Hand()), "nothing else is taken instead");
+		}
+	}
+
+	@Test
+	void anExBurstInTheDamageZoneIsChosenOnTheStack() {
+		MainWindow mw = new MainWindow();
+		CardData burst = MainWindow.buildCardData(new DeckCardDetail(null, "Burst", "Fire", 2, 0, "Summon", false, 0, true,
+				"[[ex]]EX BURST[[/]] Draw 1 card.", true, null, null, null));
+		mw.gameState.getIdentity().put(burst, false);
+		mw.gameState.getP2DamageZone().add(burst);
+		StackEntry entry = p2Answers(mw, "Sage", "choose 1 card with EX Burst in your Damage Zone. You may trigger its EX Burst effect. "
+				+ "(This effect is put on the stack.)");
+		assertSame(burst, picksOf(mw, entry).get(0).card().card());
+		assertEquals(1, mw.gameState.stackSize());
+		mw.resolveTopOfStack();
+		assertSame(burst, mw.gameState.peekStack().source());
+	}
+
+	@Test
+	void aWarpingCardIsChosenOnTheStack() {
+		for (String text : List.of("choose 1 card removed from the game. Remove 1 Warp Counter from it.",
+				"choose 1 card removed from the game with a Warp Counter on it. You may remove 1 Warp Counter from it.")) {
+			MainWindow mw = new MainWindow();
+			CardData one = makeForward("One", "Fire", 3, 7000), two = makeForward("Two", "Fire", 3, 7000);
+			for (CardData c : List.of(one, two)) mw.gameState.getIdentity().put(c, false);
+			mw.gameState.addToP2WarpZone(one, 3);
+			StackEntry entry = p2Answers(mw, "Seer", text);
+			assertSame(one, picksOf(mw, entry).get(0).card().card(), text);
+			mw.gameState.addToP2WarpZone(two, 3);
+			if (text.contains("may")) continue;   // the CPU declines what it may do
+			resolveStack(mw);
+			Map<String, Integer> left = new LinkedHashMap<>();
+			mw.gameState.getP2WarpZone().forEach(w -> left.put(w.card.name(), w.counters));
+			assertEquals(Map.of("One", 2, "Two", 3), left, text);
+		}
+	}
+
+	@Test
+	void aCardRemovedByNecronIsChosenOnTheStack() {
+		MainWindow mw = new MainWindow();
+		CardData necron = dealt("Necron", "Dark", "Forward", 5, 9000, null, "IX", "When Necron attacks, choose 1 card removed by Necron's "
+				+ "ability. Put it into the Break Zone.");
+		CardData held = makeForward("Held", "Fire", 3, 7000);
+		mw.gameState.getIdentity().put(held, true);
+		mw.gameState.addToPermanentRfp(held);
+		placeP2Forward(mw, necron);
+		mw.tempExiledCards.put(held, necron);
+		ActionResolver.StackChoices made = ActionResolver.chooseForStack(necron.autoAbilities().get(0).effectText(), necron, 0,
+				mw.buildGameContext(false));
+		assertSame(held, made.selections().get(0).picks().get(0).card().card());
+		assertTrue(mw.tempExiledCards.containsKey(held), "chosen, and nothing done yet");
+	}
+
+	// =========================================================================================
+	// Choices past an effect's opening words: a menu's second option, a delayed ability, a condition
+	// =========================================================================================
+
+	/** 27-125S's menu. */
+	private static final String STRIKE_AND_FETCH = "select up to 2 of the 2 following actions. \"Choose 1 Forward. Deal it "
+			+ "3000 damage.\" \"Choose 1 Character in your Break Zone. Add it to your hand.\"";
+
+	@Test
+	void everyDeclaredOptionChoosesAsTheMenuGoesOnTheStack() {
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, makeForward("Victim", "Fire", 2, 3000));
+		buryP2(mw, makeForward("Fetched", "Fire", 2, 3000));
+		StackEntry entry = p2Triggers(mw, "Cloud", STRIKE_AND_FETCH);
+		assertEquals(Set.of("Victim", "Fetched"), chosenBy(mw, entry));
+		// Better picks that arrive in response are not chosen instead.
+		placeP1Forward(mw, makeForward("Late", "Fire", 9, 3000));
+		buryP2(mw, makeForward("LateToo", "Fire", 9, 9000));
+		resolveStack(mw);
+		assertEquals(Set.of("Late"), namesOf(mw.p1ForwardCards));
+		assertEquals(Set.of("Fetched"), namesOf(mw.gameState.getP2Hand()));
+	}
+
+	@Test
+	void anOptionWhoseTargetIsGoneLeavesTheOtherToResolve() {
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, makeForward("Victim", "Fire", 2, 3000));
+		buryP2(mw, makeForward("Fetched", "Fire", 2, 3000));
+		p2Triggers(mw, "Cloud", STRIKE_AND_FETCH);
+		mw.gameState.getP2BreakZone().clear();
+		buryP2(mw, makeForward("LateToo", "Fire", 9, 9000));
+		assertFalse(mw.hasNoTargetLeft(mw.gameState.peekStack()));
+		resolveStack(mw);
+		assertTrue(mw.p1ForwardCards.isEmpty());
+		assertTrue(mw.gameState.getP2Hand().isEmpty(), "the card it chose is gone, and it does not choose another");
+	}
+
+	@Test
+	void aMenuIsCancelledOnceEveryOptionHasLostItsTarget() {
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, makeForward("Victim", "Fire", 2, 3000));
+		buryP2(mw, makeForward("Fetched", "Fire", 2, 3000));
+		StackEntry entry = p2Triggers(mw, "Cloud", STRIKE_AND_FETCH);
+		mw.gameState.getP2BreakZone().clear();
+		assertFalse(mw.hasNoTargetLeft(entry));
+		mw.returnP1ForwardToHand(0);
+		assertTrue(mw.hasNoTargetLeft(entry), "rule 11.11.2");
+	}
+
+	@Test
+	void aCpuDoesNotBreakOneForwardWithTwoOptions() {
+		// 28-087H's options on a menu without its surcharge.
+		for (int run = 0; run < 8; run++) {
+			MainWindow mw = new MainWindow();
+			placeP1Forward(mw, makeForward("One", "Fire", 3, 7000));
+			placeP1Forward(mw, makeForward("Two", "Fire", 2, 5000));
+			CardData summon = makeSummon("Bahamut SIN", "Fire", 5, "Select up to 2 of the 2 following actions. "
+					+ "\"Choose 1 active Forward. Break it.\" \"Choose 1 Forward of cost 3 or less. Break it.\"");
+			mw.gameState.getIdentity().put(summon, false);
+			castSummon(mw, summon);
+			assertEquals(Set.of("One", "Two"), chosenBy(mw, mw.gameState.peekStack()));
+			resolveStack(mw);
+			assertTrue(mw.p1ForwardCards.isEmpty());
+		}
+	}
+
+	/** Resolves the top entry, which must leave a delayed ability of its own waiting; returns that. */
+	private static StackEntry delayedAbilityOf(MainWindow mw, StackEntry parent) {
+		assertNull(parent.preSelectedTargets(), "it chooses nothing until its event has happened");
+		mw.resolveTopOfStack();
+		assertEquals(1, mw.gameState.stackSize(), parent.source().name());
+		return mw.gameState.peekStack();
+	}
+
+	@Test
+	void frimeldaChoosesOnceAForwardIsDiscarded() {
+		// 20-112C
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, makeForward("Victim", "Fire", 2, 3000));
+		mw.gameState.getP2MainDeck().clear();
+		stackP2Deck(mw, makeForward("Drawn", "Water", 2, 3000), makeForward("Under", "Water", 2, 3000));
+		StackEntry payoff = delayedAbilityOf(mw, p2Triggers(mw, "Frimelda", "draw 1 card, then discard 1 card. When you discard a "
+				+ "Forward by this effect, choose 1 Forward. Until the end of the turn, it loses 3000 power and Frimelda gains "
+				+ "+3000 power."));
+		assertEquals(Set.of("Victim"), chosenBy(mw, payoff));
+		resolveStack(mw);
+		assertTrue(mw.p1ForwardCards.isEmpty());
+	}
+
+	@Test
+	void shantottoChoosesForTheTierSheRevealed() {
+		// 10-072L
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, makeForward("Victim", "Fire", 2, 3000));
+		buryP2(mw, makeSummon("Buried", "Fire", 2, "Draw 1 card."));
+		stackP2Deck(mw, makeForward("Dear", "Earth", 7, 9000));
+		StackEntry payoff = delayedAbilityOf(mw, p2Triggers(mw, "Shantotto", "reveal the top card of your deck. When the revealed "
+				+ "card's cost is 2 or less, choose 1 Summon in your Break Zone. Add it to your hand. When the revealed card's cost "
+				+ "is 4 or 5, choose 1 Character in your Break Zone. Add it to your hand. When the revealed card's cost is 6 or more, "
+				+ "choose 1 Forward opponent controls. Break it."));
+		assertEquals(Set.of("Victim"), chosenBy(mw, payoff));
+		resolveStack(mw);
+		assertTrue(mw.p1ForwardCards.isEmpty());
+		assertTrue(mw.gameState.getP2Hand().isEmpty(), "the Summon's tier was not the one revealed");
+	}
+
+	@Test
+	void levnatoChoosesOnceTwoSummonsAreRevealed() {
+		// 13-033R
+		String text = "reveal any number of Summons from your hand. When you reveal no Summons, put Levnato into the Break Zone. "
+				+ "When you reveal 2 or more Summons, choose 1 dull Forward. Break it.";
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, makeForward("Victim", "Fire", 2, 3000));
+		mw.p1ForwardStates.set(0, CardState.DULL);
+		handP2(mw, makeSummon("A", "Ice", 2, "Draw 1 card."), makeSummon("B", "Ice", 2, "Draw 1 card."));
+		StackEntry payoff = delayedAbilityOf(mw, p2Triggers(mw, "Levnato", text));
+		assertEquals(Set.of("Victim"), chosenBy(mw, payoff));
+		resolveStack(mw);
+		assertTrue(mw.p1ForwardCards.isEmpty());
+
+		MainWindow none = new MainWindow();
+		placeP1Forward(none, makeForward("Victim", "Fire", 2, 3000));
+		none.p1ForwardStates.set(0, CardState.DULL);
+		p2Triggers(none, "Levnato", text);
+		resolveStack(none);
+		assertEquals(Set.of("Victim"), namesOf(none.p1ForwardCards));
+		assertTrue(none.p2ForwardCards.isEmpty(), "with no Summon to reveal he goes himself");
+	}
+
+	/** Kefka 7-029H entering on P2's side, paid for with {@code elements} different Elements. */
+	private static MainWindow kefkaEnters(int elements) {
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, makeForward("Victim", "Fire", 2, 3000));
+		placeBackup(mw, makePlainBackup("Shop", "Fire", 2), true);
+		CardData kefka = dealt("Kefka", "Ice", "Forward", 5, 8000, null, null, "When Kefka enters the field, if the cost to play "
+				+ "Kefka was paid with CP of exactly 3 different Elements, choose up to 1 Forward, up to 1 Backup and up to 1 "
+				+ "Monster. Dull them and Freeze them.");
+		Set<String> paid = Set.copyOf(List.of("Ice", "Fire", "Wind", "Earth").subList(0, elements));
+		new CastPaymentRecord(kefka, elements, paid, paid, 0, 0, List.of(), false, List.of()).restore(mw);
+		placeP2Forward(mw, kefka);
+		return mw;
+	}
+
+	@Test
+	void kefkasConditionIsReadAsHeTriggersAndHisChoiceMadeThen() {
+		assertEquals(0, kefkaEnters(2).gameState.stackSize(), "rule 11.8.13: he does not trigger");
+
+		MainWindow mw = kefkaEnters(3);
+		assertEquals(Set.of("Victim", "Shop"), chosenBy(mw, mw.gameState.peekStack()));
+		// A cast in response replaces the payment on record.
+		CastPaymentRecord.unpaid(makeForward("Response", "Fire", 1, 1000)).restore(mw);
+		resolveStack(mw);
+		assertEquals(CardState.DULL, mw.p1ForwardStates.get(0));
+		assertEquals(CardState.DULL, mw.p1BackupStates[0]);
+	}
+
+	@Test
+	void fusoyasActionsAndTheirTargetsAreSettledAsHeGoesOnTheStack() {
+		FusoyaBoard b = fusoyaBoard(true, "Water", "Fire", "Ice", "Wind", "Earth");
+		b.mw().autoAbilityTriggers.triggerAutoAbilitiesForEntersField(b.fusoya(), false);
+		assertEquals(1, b.mw().gameState.stackSize());
+		assertEquals(Set.of("Leviathan", "Cecil", "Kain"), chosenBy(b.mw(), b.mw().gameState.peekStack()));
+		CastPaymentRecord.unpaid(makeForward("Response", "Fire", 1, 1000)).restore(b.mw());
+		resolveStack(b.mw());
+		assertEquals(2, b.mw().gameState.getP2Hand().size());
+		assertTrue(b.mw().p1ForwardCards.isEmpty());
+	}
+
+	@Test
+	void aCpuFusoyaStopsAtTheLastActionWithATarget() {
+		FusoyaBoard b = fusoyaBoard(true, "Water", "Fire", "Ice");
+		b.mw().gameState.getP2BreakZone().clear();
+		b.enter();
+		assertEquals(1, b.mw().gameState.getP2Hand().size(), "the draw is not lost to a Summon that is not there");
+	}
+
+	// =========================================================================================
+	// "When N or more … by this effect" and "When it enters the field" payoffs: delayed auto
+	// abilities (rule 11.8.17), each on the Stack by itself
+	// =========================================================================================
+
+	/** Resolves the top entry and returns the payoff it must leave waiting, which reads {@code text}. */
+	private static StackEntry payoffLeftBy(MainWindow mw, String text) {
+		mw.resolveTopOfStack();
+		assertEquals(1, mw.gameState.stackSize(), "the payoff waits on the Stack: " + text);
+		assertEquals(text, mw.gameState.peekStack().effectText());
+		return mw.gameState.peekStack();
+	}
+
+	@Test
+	void titansDamageWaitsOnTheStack() {
+		// 14-062L
+		MainWindow mw = new MainWindow();
+		for (int i = 0; i < 8; i++) {
+			CardData deck = makeForward("Deck" + i, "Fire", 1, 1000);
+			mw.gameState.getIdentity().put(deck, true);
+			mw.gameState.getP1MainDeck().add(deck);
+		}
+		for (int i = 0; i < 5; i++) placeP1Forward(mw, makeForward("Victim" + i, "Fire", 2, 3000));
+		placeP2Forward(mw, dealt("Titan, Lord of Crags", "Earth", "Forward", 7, 9000, null, null,
+				"When Titan, Lord of Crags enters the field, " + TITAN_ETF));
+		payoffLeftBy(mw, "Titan, Lord of Crags deals your opponent 1 point of damage.");
+		assertTrue(mw.p1ForwardCards.isEmpty(), "the sweep is done");
+		assertEquals(0, mw.gameState.getP1DamageZone().size());
+		resolveStack(mw);
+		assertEquals(1, mw.gameState.getP1DamageZone().size());
+	}
+
+	@Test
+	void refiasDrawWaitsOnTheStack() {
+		// 19-102L
+		MainWindow mw = new MainWindow();
+		stackP2Deck(mw, makeForward("Drawn", "Water", 2, 3000), makeForward("Under", "Water", 2, 3000));
+		for (int i = 0; i < 4; i++) {
+			placeP2Forward(mw, jobCard("Ally" + i, "Water", "Forward", 2, "Warrior of Light"));
+			mw.p2ForwardStates.set(i, CardState.DULL);
+		}
+		p2Triggers(mw, "Refia", "activate all the Job Warrior of Light you control. When 4 or more dull Characters are "
+				+ "activated by this effect, draw 1 card.");
+		payoffLeftBy(mw, "draw 1 card.");
+		assertTrue(mw.gameState.getP2Hand().isEmpty());
+		resolveStack(mw);
+		assertEquals(Set.of("Drawn"), namesOf(mw.gameState.getP2Hand()));
+	}
+
+	@Test
+	void shadowLordHandsHisDamageToTheStack() {
+		// 17-079L. The naming is stubbed, so the handover is looked at rather than the board.
+		MainWindow mw = new MainWindow();
+		CardData lord = makeForward("Shadow Lord", "Earth", 7, 9000);
+		placeP1Forward(mw, lord);
+		for (int i = 0; i < 3; i++) placeP2Forward(mw, makeJobCard("Unit" + i, "Fire", "Forward", "Standard Unit"));
+		GameContext ctx = namingContext(mw, "Warrior");
+		ActionResolver.parse(SHADOW_LORD_ETB, lord).accept(ctx);
+		verify(ctx).triggerWhenYouDoSo(eq(lord), eq("Shadow Lord deals you 1 point of damage."), eq(0), any());
+	}
+
+	@Test
+	void samuraisDamageWaitsOnTheStackForAForwardThatArrived() {
+		// 16-009C
+		String text = CardData.parseActionAbilities(SAMURAI_16_009C).get(0).effectText();
+		for (String job : List.of("Samurai", "Warrior")) {
+			MainWindow mw = new MainWindow();
+			placeP1Forward(mw, makeForward("Victim", "Fire", 2, 2000));
+			buryP2(mw, jobCard("Hero", "Fire", "Forward", 3, job));
+			CardData samurai = makePlainBackup("Samurai", "Fire", 4);
+			mw.gameState.getIdentity().put(samurai, false);
+			ActionResolver.parse(text, samurai).accept(mw.buildGameContext(false));
+			assertEquals(Set.of("Hero"), namesOf(mw.p2ForwardCards));
+			assertEquals(job.equals("Samurai") ? 1 : 0, mw.gameState.stackSize(), job);
+			assertEquals(1, mw.p1ForwardCards.size(), "no damage yet");
+			resolveStack(mw);
+			assertEquals(job.equals("Samurai") ? 0 : 1, mw.p1ForwardCards.size(), job);
+		}
+	}
+
+	@Test
+	void ardynsDamageWaitsOnTheStackAndNeedsHimToArrive() {
+		// 26-122H
+		MainWindow mw = new MainWindow();
+		stackP2Deck(mw, makeForward("A", "Fire", 1, 1000), makeForward("B", "Fire", 1, 1000), makeForward("C", "Fire", 1, 1000));
+		CardData ardyn = makeForwardWithText("Ardyn", "Dark", 4, 8000, ARDYN_26_122H);
+		buryP2(mw, ardyn);
+		Consumer<GameContext> effect = ActionResolver.parse(ardynBreakZoneAbility().effectText(), ardyn);
+		effect.accept(mw.buildGameContext(false));
+		assertEquals(List.of(ardyn), mw.p2ForwardCards);
+		assertEquals(1, mw.gameState.stackSize());
+		assertEquals(0, mw.gameState.getP2DamageZone().size());
+		resolveStack(mw);
+		assertEquals(1, mw.gameState.getP2DamageZone().size());
+
+		// No longer in the Break Zone, he does not enter and nothing triggers.
+		effect.accept(mw.buildGameContext(false));
+		assertEquals(0, mw.gameState.stackSize());
 	}
 }

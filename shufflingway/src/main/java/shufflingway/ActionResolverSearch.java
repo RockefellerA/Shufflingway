@@ -880,6 +880,10 @@ final class ActionResolverSearch {
             String cond = (m.group("costkw") != null ? "cost " : "") + m.group("cond").trim();
             RevealClause clause = buildRevealClause(cond, m.group("action").trim(), source);
             if (clause == null) return null;
+            // "When the revealed card's cost is …" is a delayed auto ability, on the Stack by itself.
+            if (m.group("costkw") != null && clause.effect() != null)
+                clause = new RevealClause(clause.condition(), null,
+                        afterPaying(true, source, m.group("action").trim(), 0, clause.effect()));
             clauses.add(clause);
         }
         if (clauses.isEmpty()) return null;

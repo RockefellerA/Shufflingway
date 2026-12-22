@@ -34,7 +34,15 @@ final class ChoiceRehearsal {
     private static final Set<String> CHOOSE_THEN_ACT = Set.of("chooseSummonInBzByMaxCostFreeCastRfgAfterUse",
             "chooseSummonsFromBzMakeCastable", "chooseFromOpponentBzMakeCastable", "chooseSummonInBzMakeCastable",
             "chooseCardsInOwnBzRemoveFromGame", "chooseSummonFromOwnBzToHand", "chooseWarpCardFromBreakZoneToHand",
-            "chooseSummonsFromBzPickOneToHandRestRfg", "chooseAnyNumberReturnToHand");
+            "chooseSummonsFromBzPickOneToHandRestRfg", "chooseAnyNumberReturnToHand",
+            // An entry on the Stack.
+            "cancelStackEntry", "cancelChosenSummonOnStack", "chooseStackEntryZeroItsDamageThisTurn",
+            "cancelAutoAbilityAndDamageSourceIfForward", "copyChosenAutoAbilityOnStack", "cancelFilteredAbilityOnStack",
+            "chooseAbilityOnStack", "cancelAnyNumberOfAbilitiesOnStack", "cancelFilteredAbilityOnStackUnlessOpponentPays",
+            "redirectChosenTarget",
+            // A card in a Damage Zone or removed from the game.
+            "swapDamageZoneCardWithHandCard", "triggerExBurstFromDamageZone", "chooseAndRemoveWarpCounter",
+            "chooseAndMayRemoveWarpCounter", "putCardRemovedBySourceIntoBreakZone");
 
     /** Questions about the board, and the bookkeeping a selection does on its own context. */
     private static final Set<String> PASSED_ON = Set.of("isP1", "p1Forward", "p2Forward", "p1ForwardCount",
@@ -47,7 +55,7 @@ final class ChoiceRehearsal {
             "countSelfPutFromFieldToBzThisTurn", "lastRemovedFromGameCardCost", "namedJob", "controlConditionMet",
             "recordChosenTargets", "lastChosenTargets", "setSelectionExclusions", "clearSelectionExclusions",
             "setAiDamageTargetHint", "setAiPrefersOwnTargets", "setAiOwnPick", "setAiTargetStateHint", "setAiCostCeiling",
-            "adviseDoSoPayoff", "hasStackChoices");
+            "adviseDoSoPayoff", "hasStackChoices", "choosingOnlyOwnForward", "stackEntryChoosingOwn", "stackEntryChoosing");
 
     /** What belongs to the resolution, not to the choice: skipped, and the run goes on. */
     private static final Set<String> SKIPPED = Set.of("logEntry", "logChooseHeader", "markEffectFizzled",
@@ -94,14 +102,14 @@ final class ChoiceRehearsal {
                 }
                 if (PASSED_ON.contains(name)) return method.invoke(ctx, args);
                 if (CHOOSE_THEN_ACT.contains(name)) {
-                    List<ForwardTarget> chosen = ctx.chooseOnly(() -> {
+                    StackChoice chosen = ctx.chooseOnly(name, () -> {
                         try {
                             method.invoke(ctx, args);
                         } catch (IllegalAccessException | InvocationTargetException e) {
                             throw new IllegalStateException(e);
                         }
                     });
-                    if (chosen != null) made.add(new StackChoice(name, chosen, null, null));
+                    if (chosen != null) made.add(chosen);
                 }
             } catch (InvocationTargetException e) {
                 throw e.getCause();

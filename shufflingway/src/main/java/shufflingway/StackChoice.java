@@ -11,17 +11,44 @@ import java.util.Locale;
  * @param amounts the damage each target is dealt, for the one primitive that settles it with the
  *                choice ({@link GameContext#selectOppForwardsForTieredDamage}); {@code null} otherwise
  * @param spec    what the selection asked of its targets, when it is one a spec states; {@code null} otherwise
+ * @param picks   what was chosen that is no target slot — an entry on the Stack, a card in a Damage
+ *                Zone or removed from the game; empty for every selection of field and Break Zone cards
  */
-record StackChoice(String primitive, List<ForwardTarget> targets, List<Integer> amounts, TargetSpec spec) {
+public record StackChoice(String primitive, List<ForwardTarget> targets, List<Integer> amounts, TargetSpec spec,
+        List<StackPick> picks) {
 
-    StackChoice {
+    public StackChoice {
         targets = List.copyOf(targets);
         amounts = amounts == null ? null : List.copyOf(amounts);
+        picks   = List.copyOf(picks);
+    }
+
+    StackChoice(String primitive, List<ForwardTarget> targets, List<Integer> amounts, TargetSpec spec) {
+        this(primitive, targets, amounts, spec, List.of());
+    }
+
+    private static final String OPTION_START = "menu option";
+
+    /**
+     * Marks where the selections of one declared menu option begin, when more than one option
+     * chooses ({@link GameContext#beginMenuOption}): it holds none itself.
+     */
+    static StackChoice optionStart() {
+        return new StackChoice(OPTION_START, List.of(), null, null);
+    }
+
+    boolean isOptionStart() {
+        return primitive.equals(OPTION_START);
     }
 
     /** This selection with other targets, everything it asked of them unchanged. */
     StackChoice with(List<ForwardTarget> newTargets, List<Integer> newAmounts) {
-        return new StackChoice(primitive, newTargets, newAmounts, spec);
+        return new StackChoice(primitive, newTargets, newAmounts, spec, picks);
+    }
+
+    /** This selection with other {@code picks}. */
+    StackChoice withPicks(List<StackPick> newPicks) {
+        return new StackChoice(primitive, targets, amounts, spec, newPicks);
     }
 
     /** "dull" or "active" when the selection asked its targets to be so, else {@code null}. */

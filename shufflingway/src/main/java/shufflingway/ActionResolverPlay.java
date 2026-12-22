@@ -589,6 +589,28 @@ final class ActionResolverPlay {
     }
 
     /**
+     * {@link ActionResolverPatterns#PLAY_SOURCE_THEN_WHEN_IT_ENTERS}. "When Ardyn enters the field" is
+     * a delayed auto ability this play sets off (rule 11.8.17): it goes on the Stack by itself once he
+     * is there, and a play that put nothing onto the field triggers nothing.
+     */
+    static Consumer<GameContext> tryParsePlaySourceThenWhenItEnters(String text, CardData source, int xValue) {
+        if (source == null) return null;
+        Matcher m = PLAY_SOURCE_THEN_WHEN_IT_ENTERS.matcher(stripRestrictionSentences(text).trim());
+        if (!m.matches() || !m.group("name").trim().equalsIgnoreCase(source.name())
+                || !m.group("name2").trim().equalsIgnoreCase(source.name())) return null;
+        String innerText = m.group("inner").trim();
+        Consumer<GameContext> inner = parse(innerText, source, xValue);
+        // Played from the hand, it would not come out of the Break Zone.
+        if (inner == null || CardData.WHILE_CARD_IN_HAND_PATTERN.matcher(text).find()) return null;
+        boolean dull = m.group("dull") != null;
+        return ctx -> {
+            ctx.logEntry("Effect: Play " + source.name() + " from Break Zone → field" + (dull ? " dull" : ""));
+            if (ctx.returnSourceFromBreakZoneToField(source, dull))
+                ctx.triggerWhenYouDoSo(source, innerText, xValue, inner);
+        };
+    }
+
+    /**
      * Parses "Remove [Self] from the game. At the beginning of your next Main Phase 1, play [Self]
      * onto the field." - 23-051L Hope, a self-blink that spans the turn boundary.
      *

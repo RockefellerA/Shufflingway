@@ -580,11 +580,11 @@ public interface GameContext {
     default boolean hasStackChoices() { return false; }
 
     /**
-     * Runs {@code primitive}, one that chooses cards and then acts on them, for its choice alone:
-     * the player chooses, nothing is done, and the choice is handed back. {@code null} when this
-     * context cannot.
+     * Runs {@code primitive}, one that chooses and then acts on the choice, for its choice alone:
+     * the player chooses, nothing is done, and the choice is handed back under {@code name}.
+     * {@code null} when this context cannot.
      */
-    default java.util.List<ForwardTarget> chooseOnly(Runnable primitive) { return null; }
+    default StackChoice chooseOnly(String name, Runnable primitive) { return null; }
 
     /**
      * Moves a Stack entry's chosen target, for the five abilities whose criteria {@code spec}
@@ -2957,6 +2957,18 @@ public interface GameContext {
      */
     void setAiCostCeiling(int ceiling);
 
+    /**
+     * Tells the AI's picker which cards the effect going on the Stack has already chosen to take off
+     * the field, so another choice of the same effect is aimed at something else when it can be.
+     */
+    default void setAiAlreadyRemoving(List<ForwardTarget> targets) {}
+
+    /**
+     * The next option of a select menu is about to resolve: the choices replayed to it are the ones
+     * made for it ({@link StackChoice#optionStart}), whatever the option before it left unread.
+     */
+    default void beginMenuOption() {}
+
     /** What a "choose …" effect does to a pick that is its controller's own card — see {@link #setAiOwnPick}. */
     enum AiOwnPick {
         /** Nothing the AI's pick among its own cards is steered by. */
@@ -5056,8 +5068,10 @@ public interface GameContext {
      *
      * <p>A no-op when {@code source} is not in that Break Zone — the trigger can fire for a card
      * some other effect has already moved on.
+     *
+     * @return whether it entered the field
      */
-    void returnSourceFromBreakZoneToField(CardData source, boolean dull);
+    boolean returnSourceFromBreakZoneToField(CardData source, boolean dull);
 
     /**
      * Moves {@code source} itself from its owner's Break Zone into its owner's hand — 12-074H

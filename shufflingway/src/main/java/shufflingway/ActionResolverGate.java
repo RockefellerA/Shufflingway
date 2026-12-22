@@ -791,6 +791,20 @@ final class ActionResolverGate {
     }
 
     /**
+     * What a "If the cost to play &lt;Self&gt; was paid with CP of exactly &lt;n&gt; different
+     * Elements, …" ability puts on the Stack: the effect behind the condition, or {@code null} when
+     * it is not met and the ability does not trigger (rule 11.8.13). {@code text} itself when it
+     * opens with no such condition. How a card was paid for does not change afterwards, so the
+     * second look the rule takes at resolution would find the same.
+     */
+    static String pastExactElementsGate(String text, CardData source, GameContext ctx) {
+        Matcher m = CAST_PAYMENT_EXACT_ELEMENTS_GATE.matcher(text.trim());
+        if (!m.matches() || !m.group("card").trim().equalsIgnoreCase(source.name())) return text;
+        return ctx.castPaymentDistinctElementsFor(source) == Integer.parseInt(m.group("count"))
+                ? m.group("effect").trim() : null;
+    }
+
+    /**
      * Parses "If the cost to play/cast &lt;Self&gt; was paid with CP of exactly &lt;n&gt; different
      * Elements, &lt;effect&gt;." — 7-029H Kefka and 9-021R Varis.
      *

@@ -275,17 +275,22 @@ final class ActionResolverChoose {
                 ctx.logEntry("Select actions — none chosen");
                 return;
             }
-            for (String actionText : chosen) {
-                Consumer<GameContext> effect = parse(actionText, source);
-                if (effect == null) {
-                    ctx.logEntry("Select actions — unrecognized: " + actionText);
-                } else {
-                    ctx.logEntry((ctx.isP1() != menu.oppSelects() ? "Selected: " : "[AI] Selected: ")
-                            + actionText);
-                    effect.accept(ctx);
-                }
-            }
+            resolveOptions(chosen, source, ctx.isP1() != menu.oppSelects(), ctx);
         };
+    }
+
+    /** Resolves the {@code chosen} options of a menu in order; {@code byP1} is who selected them, for the log. */
+    static void resolveOptions(List<String> chosen, CardData source, boolean byP1, GameContext ctx) {
+        for (String actionText : chosen) {
+            ctx.beginMenuOption();
+            Consumer<GameContext> effect = parse(actionText, source);
+            if (effect == null) {
+                ctx.logEntry("Select actions — unrecognized: " + actionText);
+            } else {
+                ctx.logEntry((byP1 ? "Selected: " : "[AI] Selected: ") + actionText);
+                effect.accept(ctx);
+            }
+        }
     }
 
     /**
@@ -6983,7 +6988,8 @@ final class ActionResolverChoose {
             final boolean lockSelfWhilePlayedStands =
                     selfNotActivateWhilePlayedStandsNamesSource(secondaryText, source);
             // Check for "When it enters the field, if it is [cond], [inner]" conditional secondary.
-            // Peek at the chosen card's data before playing so we can evaluate the condition after.
+            // A delayed auto ability (rule 11.8.17): it triggers off the card that reached the field and
+            // goes on the Stack by itself.
             final Predicate<CardData> etfCond;
             final Consumer<GameContext> etfInner;
             final String etfInnerText;
@@ -7009,24 +7015,14 @@ final class ActionResolverChoose {
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard,
                         pickGate);
-                List<CardData> chosenCards = new ArrayList<>();
-                if (etfCond != null) {
-                    for (ForwardTarget t : ts) {
-                        CardData c = zone != null
-                                ? (t.isP1() ? ctx.p1BreakZoneCard(t.idx()) : ctx.p2BreakZoneCard(t.idx()))
-                                : null;
-                        if (c != null) chosenCards.add(c);
-                    }
-                }
-                // What actually reached the field, in play order. Collected only for the lock that
-                // needs it, so the ordinary play costs one empty list.
+                // What actually reached the field, in play order. Collected only for the two riders
+                // that need it, so the ordinary play costs one empty list.
                 List<CardData> landedCards = new ArrayList<>();
+                boolean trackLanded = lockSelfWhilePlayedStands || etfCond != null;
                 sortedByIdxDesc(ts, true) .forEach(t ->
-                        playOneFromBreakZone(ctx, t, zone, noAutoAbility, dull,
-                                lockSelfWhilePlayedStands, landedCards));
+                        playOneFromBreakZone(ctx, t, zone, noAutoAbility, dull, trackLanded, landedCards));
                 sortedByIdxDesc(ts, false).forEach(t ->
-                        playOneFromBreakZone(ctx, t, zone, noAutoAbility, dull,
-                                lockSelfWhilePlayedStands, landedCards));
+                        playOneFromBreakZone(ctx, t, zone, noAutoAbility, dull, trackLanded, landedCards));
                 // Armed off the card that landed, not the one that was picked: a play the board
                 // refused leaves it in the Break Zone, and "as long as it is on the field" is false
                 // of a card that never got there. The sentence says "it", singular, and its one
@@ -7034,10 +7030,10 @@ final class ActionResolverChoose {
                 if (lockSelfWhilePlayedStands && !landedCards.isEmpty())
                     ctx.sourceDoesNotActivateWhileWardenOnField(source, landedCards.get(0));
                 if (etfCond != null && etfInner != null) {
-                    boolean anyMatched = chosenCards.stream().anyMatch(etfCond);
+                    boolean anyMatched = landedCards.stream().anyMatch(etfCond);
                     if (anyMatched) {
                         ctx.logEntry("ETF Condition met — " + etfInnerText);
-                        etfInner.accept(ctx);
+                        ctx.triggerWhenYouDoSo(source, etfInnerText, 0, etfInner);
                     }
                 } else if (secondary != null) {
                     secondary.accept(ctx);

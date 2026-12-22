@@ -399,6 +399,11 @@ public class ActionResolver {
         // Same reason, generalised: whichever sentence a pattern happens to match claims the whole
         // ability and the rest is discarded. Where every sentence stands alone, resolve them all.
         // Must stay ahead of the effect patterns for the same reason tryParseTrailingDraw does.
+        // Must precede the sentence split just below, which reads "When Ardyn enters the field, …" as
+        // a sentence of the same effect and runs it inside this one.
+        result = tryParsePlaySourceThenWhenItEnters(effectText, source, xValue);
+        if (result != null) return claim("PlaySourceThenWhenItEnters", result);
+
         result = tryParseIndependentSentences(effectText, source, xValue);
         if (result != null) return claim("IndependentSentences", result);
 
@@ -1209,7 +1214,7 @@ public class ActionResolver {
 
         // Must precede tryParseAllFieldEffect: that one matches with find() and would claim the
         // sweep sentence on its own, silently dropping the draw that counts what the sweep woke up.
-        result = tryParseAllFieldActivateThenDraw(effectText);
+        result = tryParseAllFieldActivateThenDraw(effectText, source);
         if (result != null) return claim("AllFieldActivateThenDraw", result);
 
         // Must precede tryParseAllFieldEffect: that one refuses a power filter rather than
@@ -2698,7 +2703,7 @@ public class ActionResolver {
                 String head = trailingGainCrystalHead(text);
                 if (head != null) return nameOrUnread(head, source) + " + GainCrystal";
             }
-            case "IndependentSentences" -> {
+            case "IndependentSentences", "PlaySourceThenWhenItEnters" -> {
                 String composed = composeOverSentences(text, s -> matchedPatternName(s, source));
                 if (composed != null) return composed;
             }
@@ -3489,7 +3494,7 @@ public class ActionResolver {
         // gate is the ability, but which effect it guards is the thing a reader wants to see.
         if (site.equals("ChooseBzCardsRfgElementGate"))
             return chooseBzCardsRfgElementGateDescription(effectText, source);
-        if (site.equals("IndependentSentences")) {
+        if (site.equals("IndependentSentences") || site.equals("PlaySourceThenWhenItEnters")) {
             String composed = composeOverSentences(effectText, s -> fullDescription(s, source));
             if (composed != null) return composed;
         }
@@ -7705,15 +7710,16 @@ public class ActionResolver {
      * Restricts {@code filter} to entries whose recorded targets include a card the canceller
      * controls — the "choosing a Character you control" qualifier.
      *
-     * <p>An entry that recorded no targets stays eligible: target pre-selection is not modelled
-     * for every effect, so excluding those would make the qualifier stricter than the engine can
-     * actually verify.
+     * <p>An entry that recorded no choice at all stays eligible: what it chooses is not known until
+     * it resolves, so excluding it would make the qualifier stricter than the engine can actually
+     * verify. One that recorded its choice and holds no card slot — it chose nothing, or an entry on
+     * the Stack — is not choosing a Character.
      */
     static Predicate<StackEntry> withControllerTargetRequirement(Predicate<StackEntry> filter,
             boolean cancellerIsP1) {
         return filter.and(e -> {
             List<ForwardTarget> stored = e.preSelectedTargets();
-            if (stored == null || stored.isEmpty()) return true;
+            if (stored == null) return true;
             return stored.stream().anyMatch(t -> t.isP1() == cancellerIsP1);
         });
     }
@@ -9381,8 +9387,13 @@ public class ActionResolver {
      * asks, save a Summon's cast, which sends its choices over the wire differently.
      */
     static StackChoices chooseForStack(String effectText, CardData source, int xValue, GameContext ctx) {
-        StackChoices chosen = chooseTargetsAfterDeclaring(effectText, declareForStack(effectText, source, ctx),
-                source, xValue, ctx);
+        return chooseForStack(effectText, declareForStack(effectText, source, ctx), source, xValue, ctx);
+    }
+
+    /** {@link #chooseForStack(String, CardData, int, GameContext)}, for a menu whose options are {@code declared} already. */
+    static StackChoices chooseForStack(String effectText, List<String> declared, CardData source, int xValue,
+            GameContext ctx) {
+        StackChoices chosen = chooseTargetsAfterDeclaring(effectText, declared, source, xValue, ctx);
         List<Integer> division = settleDivisionForStack(chosen.targetText(), source, chosen.targets(), ctx);
         return division == null ? chosen
                 : new StackChoices(chosen.declared(), chosen.targets(), chosen.targetText(), division, chosen.selections());
@@ -9426,15 +9437,19 @@ public class ActionResolver {
 
     /**
      * The targets chosen as an effect goes on the Stack, once any select menu in it has declared
-     * {@code declared}: the first declared option that chooses anything is read, not the whole
-     * menu. Read off the menu, the first "choose" in any option was answered, whichever option was
-     * taken, and the declared option then consumed those targets as its own.
+     * {@code declared}: the declared options that choose anything are read, not the whole menu. Read
+     * off the menu, the first "choose" in any option was answered, whichever option was taken, and
+     * the declared option then consumed those targets as its own. Two or more options that choose
+     * each make their choice, in order ({@link #rehearseOptions}).
      *
-     * <p>Only the text ahead of "When you do so" chooses now ({@link #beforeWhenYouDoSo}). The payoff
-     * after it chooses its own targets once its price is paid.
+     * <p>Only the text ahead of a delayed auto ability chooses now ({@link #beforeDelayedChoice}).
+     * That ability chooses its own targets as it goes on the Stack in turn.
      */
     static StackChoices chooseTargetsAfterDeclaring(String effectText, List<String> declared, CardData source,
             int xValue, GameContext ctx) {
+        if (severalOptionsChoose(declared, source))
+            return StackChoices.rehearsed(declared, String.join(" ", declared),
+                    rehearseOptions(declared, source, xValue, ctx));
         String own = targetTextAfterDeclaring(effectText, declared, source);
         if (own == null) return new StackChoices(declared, null, effectText);
         if (choosesByRehearsal(own, source)) {
@@ -9465,6 +9480,53 @@ public class ActionResolver {
         return spec.zone() != null && !breakZonePickIsMadeOnStack(own, source);
     }
 
+    /** Whether two or more of the {@code declared} options choose something, so one set of targets cannot hold it all. */
+    static boolean severalOptionsChoose(List<String> declared, CardData source) {
+        return declared != null && declared.stream().filter(o -> choosesNow(beforeDelayedChoice(o), source)).count() > 1;
+    }
+
+    /** Whether {@code text} makes a choice as it goes on the Stack. */
+    private static boolean choosesNow(String text, CardData source) {
+        return targetSpec(text, source) != null || choosesByRehearsal(text, source);
+    }
+
+    /**
+     * The choices of every {@code declared} option, made now in printed order, each option's behind a
+     * {@link StackChoice#optionStart}. The AI does not take one card off the field with two options.
+     */
+    private static List<StackChoice> rehearseOptions(List<String> declared, CardData source, int xValue, GameContext ctx) {
+        List<StackChoice>   made     = new ArrayList<>();
+        List<ForwardTarget> removing = new ArrayList<>();
+        for (String option : declared) {
+            made.add(StackChoice.optionStart());
+            String own = beforeDelayedChoice(option);
+            if (!choosesNow(own, source)) continue;
+            ctx.setAiAlreadyRemoving(removing);
+            List<StackChoice> selections = rehearseChoices(own, source, xValue, ctx);
+            made.addAll(selections);
+            if (TAKES_CHOSEN_OFF_FIELD.matcher(own).find())
+                selections.forEach(s -> removing.addAll(s.targets()));
+        }
+        ctx.setAiAlreadyRemoving(List.of());
+        return made;
+    }
+
+    /**
+     * Whether {@code selections} hold every choice {@code declared} makes: each option chooses at most
+     * once, and one that does has its choice there.
+     */
+    static boolean optionChoicesAreWhole(List<String> declared, List<StackChoice> selections) {
+        int option = -1;
+        boolean[] made = new boolean[declared.size()];
+        for (StackChoice s : selections) {
+            if (s.isOptionStart()) option++;
+            else if (option >= 0)  made[option] = true;
+        }
+        for (int i = 0; i < made.length; i++)
+            if (CHOOSE_WORD.matcher(declared.get(i)).find() && !(made[i] && choosesOnce(declared.get(i)))) return false;
+        return true;
+    }
+
     /** The selections {@code text} makes before it does anything, made now; see {@link ChoiceRehearsal}. */
     private static List<StackChoice> rehearseChoices(String text, CardData source, int xValue, GameContext ctx) {
         Consumer<GameContext> effect = parse(text, source, xValue);
@@ -9475,7 +9537,7 @@ public class ActionResolver {
 
     /**
      * The text {@link #chooseTargetsAfterDeclaring} reads its targets off, without choosing them:
-     * the effect before "When you do so", or the first declared option that chooses anything.
+     * the effect before any delayed ability of its own, or the first declared option that chooses anything.
      * {@code null} when no declared option does. What a client replaying a cast, which receives
      * the targets rather than choosing them, reads to settle anything else chosen with them.
      *
@@ -9487,10 +9549,10 @@ public class ActionResolver {
      */
     static String targetTextAfterDeclaring(String effectText, List<String> declared, CardData source) {
         if (declared == null)
-            return choosesOnlyInGrantedClauses(effectText) ? null : beforeWhenYouDoSo(effectText);
+            return choosesOnlyInGrantedClauses(effectText) ? null : beforeDelayedChoice(effectText);
         for (String option : declared) {
-            String own = beforeWhenYouDoSo(option);
-            if (targetSpec(own, source) != null || choosesByRehearsal(own, source)) return own;
+            String own = beforeDelayedChoice(option);
+            if (choosesNow(own, source)) return own;
         }
         return null;
     }
@@ -9527,6 +9589,18 @@ public class ActionResolver {
         if (text == null) return null;
         Matcher m = WHEN_YOU_DO_SO_CLAUSE.matcher(text);
         return m.find() ? text.substring(0, m.start()).trim() : text;
+    }
+
+    /**
+     * {@link #beforeWhenYouDoSo}, stopping as well at any other delayed auto ability with a choice of
+     * its own: "draw 1 card, then discard 1 card. When you discard a Forward by this effect, choose 1
+     * Forward." chooses nothing until the Forward has been discarded.
+     */
+    static String beforeDelayedChoice(String text) {
+        String own = beforeWhenYouDoSo(text);
+        if (own == null) return null;
+        Matcher m = DELAYED_ABILITY_THAT_CHOOSES.matcher(own);
+        return m.find() ? own.substring(0, m.start()).trim() : own;
     }
 
     /** {@code text} after its first "When you do so,": the payoff, as the Stack shows it. */

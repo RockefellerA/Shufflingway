@@ -499,26 +499,47 @@ final class GameContextImpl implements GameContext {
 				List<Integer> d = settledDivision; settledDivision = null; return d;
 			}
 
+			/** See {@link GameContext#setAiAlreadyRemoving}. */
+			private List<ForwardTarget> aiAlreadyRemoving = List.of();
+
 			/** The selections still to be replayed to the primitives that made them ({@link #preloadStackChoices}). */
 			private final Deque<StackChoice> stackChoices = new ArrayDeque<>();
 			/** Whether a primitive that chooses and then acts is running for its choice alone ({@link #chooseOnly}). */
 			private boolean             choosingOnly;
 			/** What it chose: nothing, until it says otherwise. */
 			private List<ForwardTarget> chosenOnly = List.of();
+			private List<StackPick>     picksOnly  = List.of();
+
+			/** The cards {@link #stackChoices} chose, held from the start of the resolution, by the target that named each then. */
+			private final Map<ForwardTarget, CardRef> stackChoiceCards = new HashMap<>();
 
 			@Override public void preloadStackChoices(List<StackChoice> choices) {
 				stackChoices.clear();
 				stackChoices.addAll(choices);
+				stackChoiceCards.clear();
+				for (StackChoice c : choices)
+					for (ForwardTarget t : c.targets()) {
+						CardData card = mw.stackTargetCardOrNull(t);
+						if (card != null) stackChoiceCards.put(t, mw.gameState.refTo(card));
+					}
 			}
 
-			@Override public boolean hasStackChoices() { return !stackChoices.isEmpty(); }
+			@Override public boolean hasStackChoices() {
+				return stackChoices.stream().anyMatch(c -> !c.isOptionStart());
+			}
 
-			@Override public List<ForwardTarget> chooseOnly(Runnable primitive) {
+			@Override public void beginMenuOption() {
+				if (stackChoices.stream().noneMatch(StackChoice::isOptionStart)) return;
+				while (!stackChoices.poll().isOptionStart()) { }
+			}
+
+			@Override public StackChoice chooseOnly(String name, Runnable primitive) {
 				choosingOnly = true;
 				chosenOnly   = List.of();
+				picksOnly    = List.of();
 				try {
 					primitive.run();
-					return chosenOnly;
+					return new StackChoice(name, chosenOnly, null, null, picksOnly);
 				} finally {
 					choosingOnly = false;
 				}
@@ -527,7 +548,20 @@ final class GameContextImpl implements GameContext {
 			/** What {@code primitive} chose as this effect went on the Stack, or {@code null} when it is still to ask. */
 			private StackChoice takeStackChoice(String primitive) {
 				StackChoice next = stackChoices.peek();
-				return next == null || !next.primitive().equals(primitive) ? null : stackChoices.poll();
+				if (next == null || !next.primitive().equals(primitive)) return null;
+				stackChoices.poll();
+				// An option of the menu resolved before this one may have moved the slots, or taken the card.
+				List<ForwardTarget> targets = new ArrayList<>();
+				List<Integer>       amounts = next.amounts() == null ? null : new ArrayList<>();
+				for (int i = 0; i < next.targets().size(); i++) {
+					ForwardTarget t = next.targets().get(i);
+					CardRef chosen  = stackChoiceCards.get(t);
+					ForwardTarget now = chosen == null ? t : mw.targetNow(t, chosen);
+					if (now == null) continue;
+					targets.add(now);
+					if (amounts != null) amounts.add(next.amounts().get(i));
+				}
+				return next.with(targets, amounts);
 			}
 
 			private List<ForwardTarget> settledChoice(String primitive) {
@@ -539,6 +573,41 @@ final class GameContextImpl implements GameContext {
 			private List<CardData> settledCards(String primitive) {
 				List<ForwardTarget> made = settledChoice(primitive);
 				return made == null ? null : made.stream().map(this::cardAtTarget).filter(Objects::nonNull).toList();
+			}
+
+			/**
+			 * The entry {@code primitive} acts on, 1 of {@code targets}: the one it chose as its effect
+			 * went on the Stack, or else {@code ask}'s answer. {@code null} — so that the caller does
+			 * nothing — when the one chosen can no longer be, and when only the choice is wanted
+			 * ({@link #chooseOnly}).
+			 *
+			 * @param legal what the choice asks of an entry; see {@link StackPick}
+			 */
+			private StackEntry chosenEntry(String primitive, List<StackEntry> targets, Predicate<StackEntry> legal,
+					Supplier<StackEntry> ask) {
+				StackChoice made = takeStackChoice(primitive);
+				if (made != null)
+					return made.picks().stream().map(StackPick::entry).filter(e -> indexOfEntry(targets, e) >= 0)
+							.findFirst().orElse(null);
+				StackEntry chosen = targets.size() == 1 ? targets.get(0) : ask.get();
+				if (!choosingOnly) return chosen;
+				if (chosen != null) picksOnly = List.of(StackPick.of(chosen, legal));
+				return null;
+			}
+
+			/**
+			 * {@link #chosenEntry} for a card in a zone no {@link ForwardTarget} names: its place in
+			 * {@code candidates}, or -1.
+			 */
+			private int chosenCardIndex(String primitive, List<CardData> candidates, IntSupplier ask) {
+				StackChoice made = takeStackChoice(primitive);
+				if (made != null)
+					return made.picks().isEmpty() ? -1
+							: MainWindow.identityIndexOf(candidates, made.picks().get(0).card().card());
+				int at = ask.getAsInt();
+				if (!choosingOnly) return at;
+				if (at >= 0) picksOnly = List.of(StackPick.of(mw.gameState.refTo(candidates.get(at))));
+				return -1;
 			}
 
 			/** Records {@code cards}, each in a Break Zone, as what {@link #chooseOnly} was asked for. */
@@ -694,7 +763,7 @@ final class GameContextImpl implements GameContext {
 				List<GameState.WarpEntry> zone = isP1
 						? mw.gameState.getP1WarpZone() : mw.gameState.getP2WarpZone();
 				if (zone.isEmpty()) { logEntry(p + "Warp zone is empty — no target."); return; }
-				GameState.WarpEntry chosen = pickWarpEntry(zone);
+				GameState.WarpEntry chosen = pickWarpEntry("chooseAndRemoveWarpCounter", zone);
 				if (chosen == null) return;
 				logEntry(p + "Remove Warp Counter from \"" + chosen.card.name()
 						+ "\" (" + chosen.counters + " → " + (chosen.counters - 1) + ")");
@@ -717,7 +786,7 @@ final class GameContextImpl implements GameContext {
 				List<GameState.WarpEntry> zone = isP1
 						? mw.gameState.getP1WarpZone() : mw.gameState.getP2WarpZone();
 				if (zone.isEmpty()) { logEntry(p + "Warp zone is empty — no target."); return; }
-				GameState.WarpEntry chosen = pickWarpEntry(zone);
+				GameState.WarpEntry chosen = pickWarpEntry("chooseAndMayRemoveWarpCounter", zone);
 				if (chosen == null) return;
 				if (!promptYouMay("Remove 1 Warp Counter from \"" + chosen.card.name() + "\" ("
 						+ chosen.counters + " → " + (chosen.counters - 1) + ")?")) {
@@ -743,14 +812,13 @@ final class GameContextImpl implements GameContext {
 			 * picked none. A lone card is taken without asking. Both clients hold the zone in the
 			 * order the cards were Warped, so the position is the answer; the AI takes the first.
 			 */
-			private GameState.WarpEntry pickWarpEntry(List<GameState.WarpEntry> zone) {
-				if (zone.size() == 1) return zone.get(0);
+			private GameState.WarpEntry pickWarpEntry(String primitive, List<GameState.WarpEntry> zone) {
 				List<CardData> cards = new ArrayList<>();
 				for (GameState.WarpEntry e : zone) cards.add(e.card);
-				int idx = mw.decideOption(isP1, zone.size(),
+				int idx = chosenCardIndex(primitive, cards, () -> zone.size() == 1 ? 0 : mw.decideOption(isP1, zone.size(),
 						"Waiting for your opponent to choose a card in their Warp zone...",
 						() -> mw.showCardImageChooser(cards, "Choose 1 card — Remove Warp Counter", false),
-						() -> 0);
+						() -> 0));
 				return idx < 0 ? null : zone.get(idx);
 			}
 
@@ -1002,11 +1070,12 @@ final class GameContextImpl implements GameContext {
 				List<CardData> rfgOrder = new ArrayList<>(mw.gameState.getP1RemovedFromGame());
 				rfgOrder.addAll(mw.gameState.getP2RemovedFromGame());
 				removed.sort(Comparator.comparingInt(c -> MainWindow.identityIndexOf(rfgOrder, c)));
-				int idx = removed.size() == 1 ? 0 : mw.decideOption(isP1, removed.size(),
+				int idx = chosenCardIndex("putCardRemovedBySourceIntoBreakZone", removed,
+						() -> removed.size() == 1 ? 0 : mw.decideOption(isP1, removed.size(),
 						"Waiting for your opponent to choose a card removed by " + source.name() + "...",
 						() -> mw.showCardImageChooser(removed,
 								"Choose 1 card removed by " + source.name() + "'s ability", true),
-						() -> 0);
+						() -> 0));
 				if (idx < 0) { markEffectFizzled(); return; }
 				CardData pick = removed.get(idx);
 				mw.tempExiledCards.remove(pick);
@@ -2156,6 +2225,12 @@ final class GameContextImpl implements GameContext {
 						return List.of();
 					}
 				}
+				// One card is not taken off the field twice (setAiAlreadyRemoving).
+				if (!aiAlreadyRemoving.isEmpty()) {
+					List<ForwardTarget> others = pool.stream().filter(t -> !aiAlreadyRemoving.contains(t)).toList();
+					if (upTo && others.isEmpty()) return List.of();
+					if (upTo || others.size() >= Math.min(maxCount, pool.size())) pool = others;
+				}
 				// The payoff only reaches a pick within the cost ceiling (setAiCostCeiling). A harm
 				// to the opponent, or a help to itself, is aimed inside it: 11-107C Izayoi chooses
 				// a Forward his Ninja count can bounce, not the dearest one on the board. A harm
@@ -3302,15 +3377,15 @@ final class GameContextImpl implements GameContext {
 				}
 			}
 
-			@Override public void returnSourceFromBreakZoneToField(CardData source, boolean dull) {
-				if (isMovedOwnCard(source)) return;
-				if (source == null) return;
+			@Override public boolean returnSourceFromBreakZoneToField(CardData source, boolean dull) {
+				if (isMovedOwnCard(source)) return false;
+				if (source == null) return false;
 				List<CardData> bz = isP1 ? mw.gameState.getP1BreakZone() : mw.gameState.getP2BreakZone();
 				// Identity, not name: the trigger names the copy that just left the field, and a
 				// twin already in the Break Zone is a different card that stays where it is.
 				int at = -1;
 				for (int i = bz.size() - 1; i >= 0 && at < 0; i--) if (bz.get(i) == source) at = i;
-				if (at < 0) return;
+				if (at < 0) return false;
 				CardData card = bz.remove(at);
 				mw.entryOrigin.put(card, MainWindow.EntryOrigin.BREAK_ZONE);
 				logEntry(card.name() + " returned from Break Zone → field" + (dull ? " dull" : ""));
@@ -3344,6 +3419,7 @@ final class GameContextImpl implements GameContext {
 					}
 				}
 				if (isP1) mw.refreshP1BreakLabel(); else mw.refreshP2BreakLabel();
+				return true;
 			}
 
 			@Override public void playSourceFromBreakZoneOntoOpponentField(CardData source) {
@@ -3738,7 +3814,7 @@ final class GameContextImpl implements GameContext {
 	// The stack: cancelling abilities and Summons
 	// =========================================================================================
 			@Override public void cancelStackEntry() {
-				StackEntry chosen = chooseSummonOrAutoAbilityOnStack("cancel", true);
+				StackEntry chosen = chooseSummonOrAutoAbilityOnStack("cancelStackEntry", "cancel", true);
 				if (chosen == null) return;
 				if (mw.cancelStackEntry(chosen)) {
 					String type = chosen.isSummon() ? "Summon" : "auto-ability";
@@ -3747,7 +3823,7 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void cancelChosenSummonOnStack(int costVal, String costCmp) {
-				StackEntry chosen = chooseStackEntry("cancel", true, "Summon",
+				StackEntry chosen = chooseStackEntry("cancelChosenSummonOnStack", "cancel", true, "Summon",
 						e -> e.isSummon() && meetsCostConstraint(e.source().cost(), costVal, costCmp));
 				if (chosen == null) return;
 				if (mw.cancelStackEntry(chosen))
@@ -3757,7 +3833,8 @@ final class GameContextImpl implements GameContext {
 			@Override public void chooseStackEntryZeroItsDamageThisTurn() {
 				// Not a cancel, so cancel protection (29-116H Madeen, Yoran-Oran 29-075H) does not
 				// keep an entry out of reach: the effect still resolves, only its damage becomes 0.
-				StackEntry chosen = chooseSummonOrAutoAbilityOnStack("blank the damage of", false);
+				StackEntry chosen = chooseSummonOrAutoAbilityOnStack("chooseStackEntryZeroItsDamageThisTurn",
+						"blank the damage of", false);
 				if (chosen == null) return;
 				// Keyed on the source card, which is how both damage paths identify whatever is
 				// dealing right now (mw.currentAbilitySource).
@@ -3779,8 +3856,8 @@ final class GameContextImpl implements GameContext {
 			 * @param forCancel {@code true} when the choice is for a cancel, which leaves out entries
 			 *                  that cannot be cancelled; other uses of the choice may reach them
 			 */
-			private StackEntry chooseSummonOrAutoAbilityOnStack(String verb, boolean forCancel) {
-				return chooseStackEntry(verb, forCancel, "Summon or auto-ability",
+			private StackEntry chooseSummonOrAutoAbilityOnStack(String primitive, String verb, boolean forCancel) {
+				return chooseStackEntry(primitive, verb, forCancel, "Summon or auto-ability",
 						e -> e.isSummon() || e.isAutoAbility());
 			}
 
@@ -3788,7 +3865,7 @@ final class GameContextImpl implements GameContext {
 			 * {@link #chooseSummonOrAutoAbilityOnStack} over the entries {@code eligible} admits,
 			 * {@code what} naming them in the dialog — "Summon" for the Summon-only cancels.
 			 */
-			private StackEntry chooseStackEntry(String verb, boolean forCancel, String what,
+			private StackEntry chooseStackEntry(String primitive, String verb, boolean forCancel, String what,
 					Predicate<StackEntry> eligible) {
 				List<StackEntry> targets = mw.gameState.getStack().stream()
 						.filter(eligible)
@@ -3798,7 +3875,6 @@ final class GameContextImpl implements GameContext {
 					logEntry("No " + what + " on the stack to " + verb);
 					return null;
 				}
-				if (targets.size() == 1) return targets.get(0);
 				String[] options = new String[targets.size()];
 				for (int i = 0; i < targets.size(); i++) {
 					StackEntry e = targets.get(i);
@@ -3806,14 +3882,14 @@ final class GameContextImpl implements GameContext {
 					String owner = e.isP1() ? "P1" : "P2";
 					options[i] = e.source().name() + " (" + type + ", " + owner + ")";
 				}
-				return pickOneStackEntry(targets,
+				return chosenEntry(primitive, targets, eligible, () -> pickOneStackEntry(targets,
 						() -> askFromList("Choose 1 " + what + " to " + verb + ":",
 								"Choose Effect", options),
 						() -> {
 							StackEntry chosen = latestOpponentEntry(targets);
 							logEntry("[AI] Chose to " + verb + ": " + chosen.source().name());
 							return chosen;
-						});
+						}));
 			}
 
 			/**
@@ -3875,24 +3951,17 @@ final class GameContextImpl implements GameContext {
 					logEntry("No auto-abilities on the stack to cancel");
 					return;
 				}
-				StackEntry chosen;
-				if (targets.size() == 1) {
-					chosen = targets.get(0);
-				} else {
-					String[] options = new String[targets.size()];
-					for (int i = 0; i < targets.size(); i++) {
-						StackEntry e = targets.get(i);
-						options[i] = e.source().name() + " (Auto, " + (e.isP1() ? "P1" : "P2") + ")";
-					}
-					chosen = pickOneStackEntry(targets,
-							() -> askFromList("Choose 1 auto-ability to cancel:", "Cancel Effect", options),
-							() -> {
-								StackEntry pick = latestOpponentEntry(targets);
-								logEntry("[AI] Chose to cancel: " + pick.source().name());
-								return pick;
-							});
-					if (chosen == null) return;
-				}
+				String[] options = new String[targets.size()];
+				for (int i = 0; i < targets.size(); i++) options[i] = describeStackEntry(targets.get(i));
+				StackEntry chosen = chosenEntry("cancelAutoAbilityAndDamageSourceIfForward", targets,
+						StackEntry::isAutoAbility, () -> pickOneStackEntry(targets,
+								() -> askFromList("Choose 1 auto-ability to cancel:", "Cancel Effect", options),
+								() -> {
+									StackEntry pick = latestOpponentEntry(targets);
+									logEntry("[AI] Chose to cancel: " + pick.source().name());
+									return pick;
+								}));
+				if (chosen == null) return;
 				if (mw.cancelStackEntry(chosen))
 					logEntry("Effect: " + chosen.source().name() + "'s auto-ability effect will be cancelled");
 
@@ -3923,34 +3992,34 @@ final class GameContextImpl implements GameContext {
 					logEntry("No matching auto-ability on the stack to copy");
 					return;
 				}
-				StackEntry chosen;
-				if (targets.size() == 1) {
-					chosen = targets.get(0);
-				} else {
-					String[] options = new String[targets.size()];
-					for (int i = 0; i < targets.size(); i++) options[i] = describeStackEntry(targets.get(i));
-					chosen = pickOneStackEntry(targets,
-							() -> askFromList(prompt, "Copy Auto-Ability", options),
-							() -> {
-								// The AI copies the dearest source it can reach, on the reading that a
-								// bigger Forward's trigger is the better one to have twice.
-								StackEntry pick = targets.stream()
-										.max(Comparator.comparingInt(e -> e.source().cost()))
-										.orElse(targets.get(0));
-								logEntry("[AI] copying " + pick.source().name() + "'s auto-ability");
-								return pick;
-							});
-					if (chosen == null) return;
-				}
+				String[] options = new String[targets.size()];
+				for (int i = 0; i < targets.size(); i++) options[i] = describeStackEntry(targets.get(i));
+				StackEntry chosen = chosenEntry("copyChosenAutoAbilityOnStack", targets, filter,
+						() -> pickOneStackEntry(targets,
+								() -> askFromList(prompt, "Copy Auto-Ability", options),
+								() -> {
+									// The AI copies the dearest source it can reach, on the reading that a
+									// bigger Forward's trigger is the better one to have twice.
+									StackEntry pick = targets.stream()
+											.max(Comparator.comparingInt(e -> e.source().cost()))
+											.orElse(targets.get(0));
+									logEntry("[AI] copying " + pick.source().name() + "'s auto-ability");
+									return pick;
+								}));
+				if (chosen == null) return;
 
 				// A fresh selection for the copy: its targets are chosen by its new controller,
 				// against the board as it stands now, and are not the ones the original picked. A
-				// select menu in it is declared afresh the same way.
+				// select menu in it is declared afresh the same way, save Fusoya's, whose count is what
+				// was paid for him: the copy takes the actions he declared.
 				AutoAbility copied = chosen.autoAbility();
 				GameContext selectCtx = mw.buildGameContext(isP1);
+				List<String> declared = AutoAbilityTriggers.inlineShapeOf(copied.effectText()) == null ? null
+						: mw.declaredSelectActions.get(chosen);
 				ActionResolver.StackChoices choices = mw.withAbilityFocus(newSource, copied.effectText(),
-						() -> mw.whileChoosingForStack(
-								() -> ActionResolver.chooseForStack(copied.effectText(), newSource, 0, selectCtx)));
+						() -> mw.whileChoosingForStack(() -> declared != null
+								? ActionResolver.chooseForStack(copied.effectText(), declared, newSource, 0, selectCtx)
+								: ActionResolver.chooseForStack(copied.effectText(), newSource, 0, selectCtx)));
 				List<ForwardTarget> preTargets = AutoAbilityTriggers.targetsForStack(choices, newSource, selectCtx);
 				StackEntry copyEntry = new StackEntry(newSource, null, copied, isP1, 0, false, preTargets,
 						false, false, 0, 0, chosen.triggerCard(), chosen.enteredCard());
@@ -3965,8 +4034,8 @@ final class GameContextImpl implements GameContext {
 				java.util.function.Predicate<StackEntry> fullFilter = requiresControllerTarget
 						? ActionResolver.withControllerTargetRequirement(filter, isP1)
 						: filter;
-				StackEntry chosen = pickStackEntry(fullFilter.and(e -> !mw.stackEntryProtectedFromCancel(e)),
-						prompt, "Cancel Effect", "to cancel");
+				StackEntry chosen = pickStackEntry("cancelFilteredAbilityOnStack", fullFilter,
+						e -> !mw.stackEntryProtectedFromCancel(e), prompt, "Cancel Effect", "to cancel");
 				if (chosen == null) return null;
 				if (!mw.cancelStackEntry(chosen)) return null;
 				String type = chosen.isSummon() ? "Summon" : chosen.isAutoAbility() ? "auto-ability"
@@ -3988,7 +4057,8 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public StackEntry chooseAbilityOnStack(java.util.function.Predicate<StackEntry> filter, String prompt) {
-				StackEntry chosen = pickStackEntry(filter, prompt, "Choose Ability", "to choose");
+				StackEntry chosen = pickStackEntry("chooseAbilityOnStack", filter, e -> true, prompt,
+						"Choose Ability", "to choose");
 				if (chosen != null) logEntry("Chose " + chosen.source().name() + "'s ability on the stack");
 				return chosen;
 			}
@@ -3997,26 +4067,28 @@ final class GameContextImpl implements GameContext {
 			 * One Stack entry matching {@code filter}, chosen by this context's player: the only
 			 * candidate outright, a dialog for P1, and for the AI the most recent of P1's entries
 			 * (falling back to the newest of any). {@code null} when none match or P1 declines.
+			 *
+			 * @param offered narrows what is offered beyond what the choice itself asks for
 			 */
-			private StackEntry pickStackEntry(java.util.function.Predicate<StackEntry> filter,
-					String prompt, String dialogTitle, String purpose) {
+			private StackEntry pickStackEntry(String primitive, Predicate<StackEntry> filter,
+					Predicate<StackEntry> offered, String prompt, String dialogTitle, String purpose) {
 				List<StackEntry> targets = mw.gameState.getStack().stream()
 						.filter(filter)
+						.filter(offered)
 						.collect(java.util.stream.Collectors.toList());
 				if (targets.isEmpty()) {
 					logEntry("No matching abilities on the stack " + purpose);
 					return null;
 				}
-				if (targets.size() == 1) return targets.get(0);
 				String[] options = new String[targets.size()];
 				for (int i = 0; i < targets.size(); i++) options[i] = describeStackEntry(targets.get(i));
-				return pickOneStackEntry(targets,
+				return chosenEntry(primitive, targets, filter, () -> pickOneStackEntry(targets,
 						() -> askFromList(prompt, dialogTitle, options),
 						() -> {
 							StackEntry chosen = latestOpponentEntry(targets);
 							logEntry("[AI] Chose " + purpose + ": " + chosen.source().name());
 							return chosen;
-						});
+						}));
 			}
 
 			@Override public ForwardTarget fieldSlotOf(CardData card) {
@@ -4092,7 +4164,10 @@ final class GameContextImpl implements GameContext {
 					logEntry("No matching abilities on the stack to cancel");
 					return;
 				}
-				List<Integer> picks = mw.decideOptions(isP1, targets.size(), targets.size(),
+				StackChoice made = takeStackChoice("cancelAnyNumberOfAbilitiesOnStack");
+				List<Integer> picks = made != null
+						? made.picks().stream().map(p -> indexOfEntry(targets, p.entry())).filter(i -> i >= 0).toList()
+						: mw.decideOptions(isP1, targets.size(), targets.size(),
 						"Waiting for your opponent to choose effects on the Stack to cancel...",
 						() -> {
 							String[] options = new String[targets.size()];
@@ -4117,6 +4192,10 @@ final class GameContextImpl implements GameContext {
 						});
 				List<StackEntry> chosen = new ArrayList<>(picks.size());
 				for (int i : picks) chosen.add(targets.get(i));
+				if (choosingOnly) {
+					picksOnly = chosen.stream().map(e -> StackPick.of(e, filter)).toList();
+					return;
+				}
 				if (chosen.isEmpty()) { logEntry("Cancel — none chosen"); return; }
 				for (StackEntry e : chosen) {
 					if (mw.cancelStackEntry(e))
@@ -4147,21 +4226,17 @@ final class GameContextImpl implements GameContext {
 					logEntry("No matching abilities on the stack to threaten");
 					return;
 				}
-				StackEntry chosen;
-				if (targets.size() == 1) {
-					chosen = targets.get(0);
-				} else {
-					String[] options = new String[targets.size()];
-					for (int i = 0; i < targets.size(); i++) options[i] = describeStackEntry(targets.get(i));
-					chosen = pickOneStackEntry(targets,
-							() -> askFromList(prompt, "Cancel Effect", options),
-							() -> {
-								StackEntry pick = latestOpponentEntry(targets);
-								logEntry("[AI] Chose to threaten: " + pick.source().name());
-								return pick;
-							});
-					if (chosen == null) return;
-				}
+				String[] options = new String[targets.size()];
+				for (int i = 0; i < targets.size(); i++) options[i] = describeStackEntry(targets.get(i));
+				StackEntry chosen = chosenEntry("cancelFilteredAbilityOnStackUnlessOpponentPays", targets, filter,
+						() -> pickOneStackEntry(targets,
+								() -> askFromList(prompt, "Cancel Effect", options),
+								() -> {
+									StackEntry pick = latestOpponentEntry(targets);
+									logEntry("[AI] Chose to threaten: " + pick.source().name());
+									return pick;
+								}));
+				if (chosen == null) return;
 				String type = chosen.isSummon() ? "Summon" : chosen.isAutoAbility() ? "auto-ability"
 						: chosen.isSpecialAbility() ? "special ability" : "action ability";
 				int[] paidHolder = {-1};
@@ -4320,7 +4395,8 @@ final class GameContextImpl implements GameContext {
 							+ " can redirect");
 					return;
 				}
-				StackEntry chosen = pickRedirectEntry(eligible);
+				StackEntry chosen = chosenEntry("redirectChosenTarget", eligible,
+						mw.redirectEligibility(spec, source, isP1), () -> pickRedirectEntry(eligible));
 				if (chosen == null) return;
 
 				ForwardTarget replacement = switch (spec.replacement()) {
@@ -4343,7 +4419,6 @@ final class GameContextImpl implements GameContext {
 
 			/** Lets the player settle which eligible entry to redirect; the AI takes the topmost. */
 			private StackEntry pickRedirectEntry(List<StackEntry> eligible) {
-				if (eligible.size() == 1) return eligible.get(0);
 				String[] options = new String[eligible.size()];
 				for (int i = 0; i < eligible.size(); i++) {
 					StackEntry e = eligible.get(i);
@@ -8645,6 +8720,7 @@ final class GameContextImpl implements GameContext {
 			@Override public void setAiPrefersOwnTargets(boolean preferOwn) { mw.aiPrefersOwnTargets = preferOwn; }
 			@Override public void setAiDamageTargetHint(int damage) { aiDamageTargetHint = Math.max(0, damage); }
 			@Override public void setAiCostCeiling(int ceiling) { aiCostCeiling = ceiling; }
+			@Override public void setAiAlreadyRemoving(List<ForwardTarget> targets) { aiAlreadyRemoving = List.copyOf(targets); }
 			@Override public void setAiTargetStateHint(CardState preferred) { aiTargetStateHint = preferred; }
 			@Override public void planAiDiscard(String effectText, CardData source) {
 				aiDiscardPick = mw.autoAbilityTriggers.discardPlan(effectText, source, isP1).pick();
@@ -8844,7 +8920,7 @@ final class GameContextImpl implements GameContext {
 			 * meant for counts — an own card for one that benefits it, an opposing one for damage. An
 			 * option that chooses nothing, or whose choice cannot be decoded, is taken to have them.
 			 */
-			private boolean aiHasTargetFor(String option, CardData source) {
+			boolean aiHasTargetFor(String option, CardData source) {
 				if (!option.regionMatches(true, 0, "choose ", 0, 7)) return true;
 				TargetSpec spec = ActionResolver.targetSpec(option, source);
 				if (spec == null) return true;
@@ -13252,7 +13328,7 @@ final class GameContextImpl implements GameContext {
 				if (dz.isEmpty()) { logEntry("Damage Zone swap — no cards in Damage Zone"); return; }
 
 				// The Damage Zone is public and held in the same order on both clients.
-				int dzIdx = mw.decideOption(isP1, dz.size(),
+				int dzIdx = chosenCardIndex("swapDamageZoneCardWithHandCard", dz, () -> mw.decideOption(isP1, dz.size(),
 						"Waiting for your opponent to choose a card from their Damage Zone...",
 						() -> mw.showPickOneCardDialog(
 								"Choose a card from your Damage Zone",
@@ -13266,7 +13342,7 @@ final class GameContextImpl implements GameContext {
 								if (score < worstScore) { worstScore = score; worst = i; }
 							}
 							return worst;
-						});
+						}));
 				if (dzIdx < 0) { logEntry("Damage Zone swap — cancelled"); return; }
 
 				CardData taken = dz.remove(dzIdx);
@@ -13309,13 +13385,13 @@ final class GameContextImpl implements GameContext {
 					logEntry("[EX Burst] No triggerable EX Burst cards in Damage Zone");
 					return;
 				}
-				int pick = mw.decideOption(isP1, eligible.size(),
+				int pick = chosenCardIndex("triggerExBurstFromDamageZone", eligible, () -> mw.decideOption(isP1, eligible.size(),
 						"Waiting for your opponent to choose an EX Burst...",
 						() -> {
 							CardData chosen = mw.showPickExBurstFromDamageZoneDialog(eligible);
 							return chosen == null ? -1 : MainWindow.identityIndexOf(eligible, chosen);
 						},
-						() -> 0);
+						() -> 0));
 				if (pick < 0) return;
 				CardData chosen = eligible.get(pick);
 				logEntry((isP1 ? "" : "[P2] ") + "[EX Burst] " + chosen.name() + " — placed on stack");
