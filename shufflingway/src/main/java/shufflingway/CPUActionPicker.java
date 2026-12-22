@@ -245,6 +245,9 @@ final class CPUActionPicker {
         if (PLAYS_FROM_HAND.matcher(a).find()) return Kind.PLAYS_FROM_HAND;
         // Options aimed at the AI's own side are not about opposing targets; take them at face value.
         if (a.toLowerCase(Locale.ROOT).contains("you control")) return Kind.OTHER;
+        // So are the ones that only help what they choose (17-138S Rosa's "Choose 1 Forward. Activate
+        // it."): Board.hasTarget has already asked for a card of the AI's own to aim them at.
+        if (ActionResolver.chooseEffectBenefitsTarget(a)) return Kind.OTHER;
         Matcher m = NEEDS_DULL.matcher(a);
         if (m.find())
             return m.group("kind").equalsIgnoreCase("Forward") ? Kind.NEEDS_DULL_FORWARD : Kind.NEEDS_DULL_CHARACTER;

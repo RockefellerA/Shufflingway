@@ -142,6 +142,8 @@ final class GameContextImpl implements GameContext {
 	private GameContext.NumberUse numberUseAdvice = null;
 	/** Whether the next named Element picks what is damaged — see {@link GameContext#adviseElementHurtsForwards}. */
 	private boolean elementHurtsForwards = false;
+	/** Whether the next named Element reads the opponent's Forwards alone — see {@link GameContext#adviseElementOfOpposingForwards}. */
+	private boolean elementOfOpposingForwards = false;
 	/** What the next optional price buys in damage — see {@link GameContext#adviseOptionalDamage}. */
 	private record OptionalDamage(List<ForwardTarget> chosen, String chooseText, int ifDone, int ifNot) {}
 	private OptionalDamage optionalDamageAdvice = null;
@@ -1573,8 +1575,10 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public String selectElement(String prompt, Set<String> excluded) {
-				String best = elementHurtsForwards ? aiElementAgainstForwards(excluded) : null;
+				String best = elementHurtsForwards || elementOfOpposingForwards
+						? aiElementAgainstForwards(excluded, !elementOfOpposingForwards) : null;
 				elementHurtsForwards = false;
+				elementOfOpposingForwards = false;
 				return firstNamed(askToName("Waiting for your opponent to name an Element...",
 						interactive -> {
 							if (!interactive && best != null) {
@@ -1589,18 +1593,21 @@ final class GameContextImpl implements GameContext {
 
 			@Override public void adviseElementHurtsForwards() { elementHurtsForwards = true; }
 
+			@Override public void adviseElementOfOpposingForwards() { elementOfOpposingForwards = true; }
+
 			/**
-			 * The Element the most opposing Forwards have, net of the CPU's own, or {@code null} when
-			 * no Element catches more of theirs than of its own.
+			 * The Element the most opposing Forwards have — net of the CPU's own when
+			 * {@code sparingOwn} — or {@code null} when none comes out ahead.
 			 */
-			private String aiElementAgainstForwards(Set<String> excluded) {
+			private String aiElementAgainstForwards(Set<String> excluded, boolean sparingOwn) {
 				String best = null;
 				int bestNet = 0;
 				for (String e : Elements.ALL) {
 					if (excluded.stream().anyMatch(e::equalsIgnoreCase)) continue;
 					int net = 0;
 					for (CardData c : mw.playerForwardCards(!isP1)) if (mw.effectiveContainsElement(c, e)) net++;
-					for (CardData c : mw.playerForwardCards(isP1))  if (mw.effectiveContainsElement(c, e)) net--;
+					if (sparingOwn)
+						for (CardData c : mw.playerForwardCards(isP1)) if (mw.effectiveContainsElement(c, e)) net--;
 					if (net > bestNet) { best = e; bestNet = net; }
 				}
 				return best;
@@ -2289,6 +2296,11 @@ final class GameContextImpl implements GameContext {
 					case SHIELD   -> mw.aiBestOwnShieldTargets(pool, maxCount);
 					case ACTIVATE -> mw.aiBestOwnBuffTargets(pool, maxCount, true);
 					case BUFF     -> mw.aiBestOwnBuffTargets(pool, maxCount, false);
+					case SPECIAL  -> {
+						List<ForwardTarget> able = pool.stream().filter(t -> cardAtTarget(t).actionAbilities()
+								.stream().anyMatch(ActionAbility::isSpecial)).toList();
+						yield mw.aiBestOwnBuffTargets(able.isEmpty() ? pool : able, maxCount, false);
+					}
 					case NONE     -> List.copyOf(pool.subList(0, Math.min(maxCount, pool.size())));
 				};
 			}
@@ -4977,16 +4989,17 @@ final class GameContextImpl implements GameContext {
 
 				// Every matching clause resolves, in printed order: the "If it is …" sentences are
 				// independent, and a multi-Element card can meet two of them — 28-029C Shantotto's
-				// Ice/Fire reveal both makes the opponent discard and draws. A clause that moves the
-				// revealed card still ends the reveal, since the card can only go one place, and one
-				// reached after an effect has put the card back on the deck is skipped.
-				boolean returnedToDeck = false;
+				// Ice/Fire reveal both makes the opponent discard and draws, and 17-059C Hope's Category
+				// XIII Character goes to the hand and also activates him. The card can only go one
+				// place, so once it has one — moved by a clause, or put back on the deck for an effect —
+				// a later clause that would move it is skipped.
+				boolean cardPlaced = false;
 				boolean anyMatched = false;
 				for (RevealClause clause : clauses) {
 					if (!clause.condition().test(card)) continue;
 					anyMatched = true;
 					logEntry(p + "Condition matched for " + card.name());
-					if (clause.cardOp() != null && returnedToDeck) continue;
+					if (clause.cardOp() != null && cardPlaced) continue;
 					// A card that may not enter the field stays where it is — on top of the deck. A
 					// revealed Arc beside the Arc already there "cannot be played" (27-017R Luneth's
 					// FAQ); played anyway, the uniqueness rule took both.
@@ -5079,15 +5092,16 @@ final class GameContextImpl implements GameContext {
 							}
 						}
 						refreshDeck.run();
-						return;
+						cardPlaced = true;
+						continue;
 					}
-					// Standalone effect — return card to top of appropriate deck first
+					// Standalone effect — a card still in the air goes back on top of its deck first,
 					// so any subsequent draw includes it
-					if (!returnedToDeck) {
+					if (!cardPlaced) {
 						deck.addFirst(card);
 						mw.noteKnownInDeck(card);
 						refreshDeck.run();
-						returnedToDeck = true;
+						cardPlaced = true;
 					}
 					clause.effect().accept(this);
 				}
@@ -6532,6 +6546,27 @@ final class GameContextImpl implements GameContext {
 				}
 				logEntry("Effect: opponent discarded " + count + " card(s)");
 				return true;
+			}
+
+			@Override public void opponentMayDiscardToPreventAction(int count, String sourceName,
+					List<ForwardTarget> at, Runnable onNotDiscarded) {
+				boolean oppIsP1 = !isP1;
+				if (mw.playerHand(oppIsP1).size() < count) {
+					logEntry("Effect: opponent cannot discard " + count + " card(s) — effect applies");
+					onNotDiscarded.run();
+					return;
+				}
+				String aimedAt = at.stream().map(this::targetCard).filter(Objects::nonNull)
+						.map(CardData::name).collect(Collectors.joining(", "));
+				if (seatMayDiscard(oppIsP1, count,
+						sourceName + " (choosing " + aimedAt + ") — discard " + count + " card"
+								+ (count == 1 ? "" : "s") + " to prevent its effect?",
+						"Discard or Decline", () -> at.stream().anyMatch(t -> t.isP1() == oppIsP1))) {
+					logEntry("Effect: opponent discarded " + count + " card(s) — effect prevented");
+				} else {
+					logEntry("Effect: opponent declined to discard — effect applies");
+					onNotDiscarded.run();
+				}
 			}
 
 			/**
@@ -8452,6 +8487,8 @@ final class GameContextImpl implements GameContext {
 				refreshSlotFor(card);
 				// After the pile has grown, so an ability counting it sees the counter that fired it.
 				mw.autoAbilityTriggers.fireCounterPlacedWatchers(card, counterName);
+				// Counters can cost a Forward power (17-045R Gargas's Poison Counters).
+				mw.enforceForwardBreakRuleProcess();
 			}
 
 			@Override public int getCounters(CardData card, String counterName) {
@@ -8514,6 +8551,7 @@ final class GameContextImpl implements GameContext {
 					}
 				}
 				logEntry("Placed " + count + " " + counterName + " Counter(s) on " + touched + " Forward(s)");
+				mw.enforceForwardBreakRuleProcess();
 			}
 
 			@Override public void grantEotActionAbility(ForwardTarget target, String abilityText) {
@@ -13727,7 +13765,8 @@ final class GameContextImpl implements GameContext {
 								isP1 ? mw.p1BackupCards  : mw.p2BackupCards,
 								isP1 ? mw.p1MonsterCards : mw.p2MonsterCards),
 						NameSelectionDialogs.collectJobs(isP1
-								? mw.gameState.getP2BreakZone() : mw.gameState.getP1BreakZone()));
+								? mw.gameState.getP2BreakZone() : mw.gameState.getP1BreakZone()),
+						mw.playerForwardCards(!isP1));
 				return firstNamed(askToName("Waiting for your opponent to name a Job...",
 						interactive -> NamedThing.of(NamedThing.Vocabulary.JOB,
 								NameSelectionDialogs.selectJob(mw.frame, candidates, interactive,

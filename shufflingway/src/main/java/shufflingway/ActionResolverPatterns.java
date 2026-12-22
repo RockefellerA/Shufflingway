@@ -1403,6 +1403,7 @@ final class ActionResolverPatterns {
      *   <li>{@code bztype}     — card type in P1's Break Zone: "Forwards in your Break Zone";
      *       the value "card" means the whole zone regardless of type</li>
      *   <li>{@code opphand}    — source is the opponent's hand size</li>
+     *   <li>{@code ownhand}    — source is the controller's hand size</li>
      *   <li>{@code xpaid}      — source is the X CP value paid for this ability</li>
      * </ul>
      */
@@ -1443,6 +1444,8 @@ final class ActionResolverPatterns {
             // "card" is the untyped whole-zone count (Atomos, Cyan), not another card type.
             "|(?<bztype>Forwards?|Characters?|Backups?|Monsters?|Summons?|Cards?)\\s+in\\s+your\\s+Break\\s+Zone" +
             "|(?<opphand>card\\s+in\\s+your\\s+opponent'?s?\\s+hand)" +
+            // 17-122C Miranda. Unread, the followup fell to the flat-damage branch and dealt 3000.
+            "|(?<ownhand>card\\s+in\\s+your\\s+hand)" +
             "|(?<xpaid>CP\\s+paid\\s+as\\s+X)" +
             "|(?<crystal>《C》)\\s+you\\s+have" +
             "|(?<cpDiffElem>CP\\s+of\\s+a\\s+different\\s+Element\\s+you\\s+paid\\s+to\\s+cast\\s+\\S+)" +
@@ -3907,6 +3910,18 @@ final class ActionResolverPatterns {
         "(?:remove\\s+it\\s+from\\s+the\\s+game|(?<bz>put\\s+it\\s+into\\s+the\\s+Break\\s+Zone))\\.\\s+" +
         "(?:(?<when>When)|If)\\s+you\\s+do\\s+so,\\s+(?<effect>.+)$",
         Pattern.DOTALL
+    );
+    /**
+     * "Search for up to N Card Name X and remove them from the game. Then, draw M card(s) and place
+     * K [Name] Counter(s) on [Self], for each card you removed due to this ability." — 17-130L The
+     * Emperor. Both halves of the payoff are per card removed. Groups: {@code count}, {@code name},
+     * {@code draw}, {@code amount}, {@code counter}, {@code oncard}.
+     */
+    static final Pattern SEARCH_NAMED_RFG_THEN_DRAW_AND_COUNTER_PER_CARD = Pattern.compile(
+        "(?i)^search\\s+for\\s+up\\s+to\\s+(?<count>\\d+)\\s+Card\\s+Name\\s+(?<name>.+?)\\s+and\\s+" +
+        "remove\\s+them\\s+from\\s+the\\s+game\\.\\s+Then,?\\s+draw\\s+(?<draw>\\d+)\\s+cards?\\s+and\\s+" +
+        "place\\s+(?<amount>\\d+)\\s+(?<counter>[A-Za-z][A-Za-z ]*?)\\s+Counters?\\s+on\\s+(?<oncard>.+?),?\\s+" +
+        "for\\s+each\\s+card\\s+you\\s+removed\\s+due\\s+to\\s+this\\s+ability[.!]?$"
     );
     /**
      * "Play [Self] from your Break Zone onto the field [dull] at the end of the turn." — the
@@ -7034,6 +7049,14 @@ final class ActionResolverPatterns {
     /** Matches "Each player draws N card(s)." Group {@code count} = N. */
     static final Pattern EACH_PLAYER_DRAW = Pattern.compile(
         "(?i)each\\s+player\\s+draws?\\s+(?<count>\\d+)\\s+cards?[.!]?"
+    );
+    /**
+     * Matches "At the end of the/this turn, each player draws N card(s)." whole (17-037C Harley).
+     * Group {@code draw} = the {@link #EACH_PLAYER_DRAW} sentence that waits.
+     */
+    static final Pattern END_OF_TURN_EACH_PLAYER_DRAW = Pattern.compile(
+        "(?i)At\\s+the\\s+end\\s+of\\s+(?:the|this)\\s+turn,\\s+" +
+        "(?<draw>each\\s+player\\s+draws?\\s+\\d+\\s+cards?[.!]?)"
     );
     /**
      * Matches "Each player selects N [card|Forward|Backup|Monster|Character](s) from their Break
@@ -11474,6 +11497,16 @@ final class ActionResolverPatterns {
         "(?i)^If\\s+your\\s+opponent\\s+doesn'?t\\s+pay\\s+《\\s*(?<cost>\\d+)\\s*》,?\\s+(?<effect>.+)$",
         Pattern.DOTALL
     );
+    /**
+     * "If your opponent doesn't discard N card(s), [target action]." — 17-041C Yotsuyu, the
+     * discard-priced form of {@link #FOLLOWUP_IF_OPP_NOT_PAY_ACTION}. The reactive "…, cancel its
+     * effect" printings (18-081H Melusine) are about a Stack entry and never reach a followup.
+     * Groups: {@code count} — cards to discard; {@code effect} — the target action text.
+     */
+    static final Pattern FOLLOWUP_IF_OPP_NOT_DISCARD_ACTION = Pattern.compile(
+        "(?i)^If\\s+your\\s+opponent\\s+doesn'?t\\s+discard\\s+(?<count>\\d+)\\s+cards?,?\\s+(?<effect>.+)$",
+        Pattern.DOTALL
+    );
     static final Pattern DRAW_DISCARD_RETRIGGER_IF_CARD_NAME = Pattern.compile(
         "(?i)^Draw\\s+(?<draw>\\d+)\\s+cards?\\s+then\\s+discard\\s+(?<discard>\\d+)\\s+cards?[.!]?\\s+" +
         "If\\s+you\\s+discard\\s+a\\s+Card\\s+Name\\s+(?<name>.+?)\\s+by\\s+this\\s+effect,\\s+" +
@@ -12632,12 +12665,13 @@ final class ActionResolverPatterns {
         "(?<instead>\\s+instead)?[.!]?$"
     );
     /**
-     * Matches "If your opponent has N cards or more in their hand, [effect]."
+     * Matches "If your opponent has N cards or more in their hand, [effect]." — or "N or more
+     * cards", as 17-029L Xezat prints it.
      * Fires the inner effect only when the opponent's hand meets the minimum threshold.
      * Groups: {@code n} — minimum hand size; {@code effect} — the conditional effect text.
      */
     static final Pattern OPPONENT_HAND_MIN_CONDITION_PATTERN = Pattern.compile(
-        "(?i)^If\\s+your\\s+opponent\\s+has\\s+(?<n>\\d+)\\s+cards?\\s+or\\s+more\\s+in\\s+" +
+        "(?i)^If\\s+your\\s+opponent\\s+has\\s+(?<n>\\d+)\\s+(?:cards?\\s+or\\s+more|or\\s+more\\s+cards?)\\s+in\\s+" +
         "(?:his/her|his|her|their)\\s+hand,?\\s*" +
         "(?<effect>.+?)\\s*[.!]?$"
     );
@@ -12874,6 +12908,9 @@ final class ActionResolverPatterns {
         // 30-057H Kimahri, which prints no side: the turn-long shield goes on the AI's own Forward.
         + "|\\bif\\s+(?:it|they)\\s+(?:is|are)\\s+dealt\\s+damage(?:\\s+by\\s+abilities)?,\\s+"
         + "the\\s+damage\\s+becomes\\s+0\\b");
+    /** 17-002L Edgar's waiver, inside the whole "choose …" text: what it chooses needs a special ability. */
+    static final Pattern CHOOSE_FOLLOWUP_FREES_SPECIAL = Pattern.compile(
+        "(?i)\\bThe\\s+next\\s+time\\s+you\\s+use\\s+its\\s+special\\s+ability\\s+this\\s+turn\\b");
     /**
      * Followup wordings that harm the chosen target.  Checked first so a mixed effect
      * ("Deal it 5000 damage … it gains …") is never treated as a pure buff.

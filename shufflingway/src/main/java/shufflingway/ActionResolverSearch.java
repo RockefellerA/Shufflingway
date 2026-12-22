@@ -2276,6 +2276,34 @@ final class ActionResolverSearch {
     }
 
     /**
+     * Parses "Search for up to N Card Name X and remove them from the game. Then, draw M card(s) and
+     * place K [Name] Counter(s) on [Self], for each card you removed due to this ability." — 17-130L
+     * The Emperor. The payoff is paid once per card the search took, so a search that finds nothing
+     * draws nothing and places nothing. Any counter target but the source declines.
+     */
+    static Consumer<GameContext> tryParseSearchNamedRfgThenDrawAndCounterPerCard(String text, CardData source) {
+        Matcher m = SEARCH_NAMED_RFG_THEN_DRAW_AND_COUNTER_PER_CARD.matcher(text.trim());
+        if (!m.matches() || !namesThisCard(m.group("oncard").trim(), source)) return null;
+        int upTo          = Integer.parseInt(m.group("count"));
+        String searchName = m.group("name").trim();
+        int draw          = Integer.parseInt(m.group("draw"));
+        int amount        = Integer.parseInt(m.group("amount"));
+        String counter    = m.group("counter").trim();
+        return ctx -> {
+            ctx.logEntry("Effect: Search up to " + upTo + " Card Name " + searchName + " -> Removed From Game");
+            int removed = ctx.searchDeckForCardCollecting(false, false, false, false,
+                    -1, null, searchName, null, null, null, null, null,
+                    "removedFromGame", upTo, false, null).size();
+            if (removed == 0) {
+                ctx.logEntry("Effect: no card removed — nothing drawn, no " + counter + " Counter placed");
+                return;
+            }
+            ctx.drawCards(draw * removed);
+            ctx.placeCounters(source, counter, amount * removed);
+        };
+    }
+
+    /**
      * "Return [source] (onto|to) the field [dull]" — plays the source back out of its Break Zone.
      *
      * <p>Vanille 1-093H's payoff, and now a top-level parse of its own: Calbrena 5-079H grants

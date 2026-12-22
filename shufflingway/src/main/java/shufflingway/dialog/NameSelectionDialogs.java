@@ -213,7 +213,26 @@ public class NameSelectionDialogs {
      *       the best evidence of what that is;</li>
      *   <li>nothing, which leaves the caller to fall back on the whole vocabulary.</li>
      * </ol>
+     *
+     * <p>Within whichever of those wins, only the Jobs the most of {@code opponentForwards} hold are
+     * kept: what the named Job hits is Forwards (17-079L Shadow Lord, Jack Garland), so the one two
+     * of them share beats the one a single Forward or a Backup has.
      */
+    public static List<String> jobsToNameAgainstOpponent(List<String> opponentField, List<String> ownField,
+                                                  List<String> opponentBreakZone, List<CardData> opponentForwards) {
+        List<String> shortlist = jobsToNameAgainstOpponent(opponentField, ownField, opponentBreakZone);
+        List<String> best = new ArrayList<>();
+        long most = 0;
+        for (String job : shortlist) {
+            long held = opponentForwards.stream()
+                    .filter(c -> collectJobs(List.of(c)).contains(job)).count();
+            if (held > most) { best.clear(); most = held; }
+            if (held == most) best.add(job);
+        }
+        return best;
+    }
+
+    /** The preference order of the four-argument form, with no Forwards to break ties by. */
     public static List<String> jobsToNameAgainstOpponent(List<String> opponentField, List<String> ownField,
                                                   List<String> opponentBreakZone) {
         List<String> unshared = new ArrayList<>(opponentField);

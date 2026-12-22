@@ -3025,7 +3025,9 @@ public interface GameContext {
          * Given power or a keyword ({@link ActionResolver#chooseEffectBenefitsTarget}): what is in
          * battle first, then the strongest ({@link MainWindow#aiBestOwnBuffTargets}).
          */
-        BUFF
+        BUFF,
+        /** Let off the 《S》 of its next special ability (17-002L Edgar): one that has a special ability. */
+        SPECIAL
     }
 
     /**
@@ -4079,6 +4081,17 @@ public interface GameContext {
     boolean opponentMayDiscardCards(int count, String sourceName);
 
     /**
+     * Yotsuyu 17-041C: "If your opponent doesn't discard 1 card, break it." Offers the ability
+     * controller's <em>opponent</em> a discard of exactly {@code count} cards; {@code onNotDiscarded}
+     * runs if they decline or hold too few.
+     *
+     * @param at the cards the pending action is aimed at, which is what the AI weighs the discard
+     *           against: it pays for its own cards and never for the other side's
+     */
+    void opponentMayDiscardToPreventAction(int count, String sourceName, List<ForwardTarget> at,
+            Runnable onNotDiscarded);
+
+    /**
      * Offers the <em>turn player</em> the chance to put one Character they control into the Break
      * Zone, and deals them {@code damage} points if they do not — Ardyn 28-002R's toll, collected
      * at the start of every Main Phase 1 on either player's turn.
@@ -4886,6 +4899,14 @@ public interface GameContext {
      * selection; no effect on a human's answer.
      */
     default void adviseElementHurtsForwards() {}
+
+    /**
+     * Tells this context that the next named Element is only ever read against the opponent's
+     * Forwards (17-133S Scarmiglione hits Forwards of it for double), so the CPU names the one most
+     * of them have without counting its own. Spent and advisory as
+     * {@link #adviseElementHurtsForwards} is.
+     */
+    default void adviseElementOfOpposingForwards() {}
 
     /**
      * The resolving player's opponent picks a number in {@code [min, max]} — the second half of

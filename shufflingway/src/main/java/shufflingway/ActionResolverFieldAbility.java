@@ -98,6 +98,7 @@ final class ActionResolverFieldAbility {
             if (permanentGrantForSelfClause(namedElementClause(template, e), source) == null) return null;
 
         return ctx -> {
+            ctx.adviseElementOfOpposingForwards();
             String elem = ctx.selectElement("Name 1 Element (" + source.name() + "):");
             if (elem == null) return;
             Consumer<GameContext> grant =

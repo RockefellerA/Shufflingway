@@ -2500,6 +2500,14 @@ public record CardData(
             // reads the turn-held form (Folka 22-104R's "During your turn, …").
             if (selfCannotBeChosenByOppScope(clause, cardName) != null
                     || selfCannotBeChosenByOppInTurn(clause, cardName) != null) { passives.add(clause); continue; }
+            // "[Self] cannot become dull by your opponent's Summons or abilities." — 17-066C Cardian,
+            // 11-011R Dadaluma. ActionResolver.hasCannotBeDulledByOppFieldAbility finds the sentence
+            // inside the quotes of the printed text.
+            Matcher dullM = ActionResolverPatterns.STANDALONE_NAMED_CANNOT_BECOME_DULL_OPP.matcher(clause);
+            if (dullM.matches() && dullM.group("name").trim().equalsIgnoreCase(cardName)) {
+                passives.add(clause);
+                continue;
+            }
             // "If [Self] deals damage to a Forward or your opponent, double the damage instead."
             // — Kefka 23-004R. Every reader of the doubler goes through selfPassiveClauses, so a
             // granted copy is seen wherever a printed one is.
@@ -4773,6 +4781,9 @@ public record CardData(
     private static final Pattern DAMAGE_GATE_AHEAD_OF_EX_BURST = Pattern.compile(
             "(?i)Damage\\s+(\\d+)\\s+--\\s*(\\[\\[ex\\]\\]\\s*EX\\s+BURST\\s*\\[\\[/\\]\\])\\s*");
 
+    /** The "when paying for …" of a payment permission, which is not a trigger. */
+    private static final Pattern WHEN_PAYING_FOR = Pattern.compile("(?i)\\bwhen\\s+paying\\s+for\\b");
+
     /**
      * "During your opponent's turn, [trigger sentence]" — Lunafreya 8-132L.
      *
@@ -5026,6 +5037,11 @@ public record CardData(
         // and six others): every pass reads its "Damage N -- " gate straight ahead of the trigger
         // word, so the markup between them is moved in front of the gate.
         textForSearch = DAMAGE_GATE_AHEAD_OF_EX_BURST.matcher(textForSearch).replaceAll("$2 Damage $1 -- ");
+
+        // "You can pay with 《C》 instead of 《S》 when paying for the special abilities of …"
+        // (17-113L Glaciela Wezette, 26-076H Tifa): that "when" opens no trigger. Read as one, its
+        // subject ran on through the next sentence and took her enters-the-field ability with it.
+        textForSearch = WHEN_PAYING_FOR.matcher(textForSearch).replaceAll("to pay for");
 
         // Zeroth pass: the "If you do so, [trigger sentence]" half of an alternate cast cost —
         // Golbez 17-140S's optional reduction ("You may reduce the cost required to cast Golbez by

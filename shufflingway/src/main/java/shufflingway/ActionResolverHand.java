@@ -865,6 +865,20 @@ final class ActionResolverHand {
             ctx.drawCardsForOpponent(count);
         };
     }
+    /**
+     * Parses "At the end of the/this turn, each player draws N card(s)." — 17-037C Harley. The draw
+     * waits for the end of the turn, in the frame of the player whose effect this is.
+     */
+    static Consumer<GameContext> tryParseEndOfTurnEachPlayerDraw(String text) {
+        Matcher m = END_OF_TURN_EACH_PLAYER_DRAW.matcher(text.trim());
+        if (!m.matches()) return null;
+        Consumer<GameContext> draw = tryParseEachPlayerDraw(m.group("draw"));
+        if (draw == null) return null;
+        return ctx -> {
+            ctx.logEntry("End-of-turn effect queued: " + m.group("draw"));
+            ctx.addEndOfTurnEffect(draw);
+        };
+    }
     /** Parses "select N [type] in/from your Break Zone and add it to your hand." */
     static Consumer<GameContext> tryParseSelectCharacterFromBzToHand(String text) {
         Matcher m = SELECT_CHARACTER_FROM_BZ_TO_HAND.matcher(text);

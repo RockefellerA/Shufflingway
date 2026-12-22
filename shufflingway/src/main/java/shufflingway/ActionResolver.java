@@ -493,6 +493,9 @@ public class ActionResolver {
         //    Counters from Shadow" as the thing to remove from the game.
         result = tryParseSearchNamedRfgThenIfDoSo(effectText, source);
         if (result != null) return claim("SearchNamedRfgThenIfDoSo", result);
+        // Must precede SearchDeck and PlaceCounters, each of which find()s its own piece of the text.
+        result = tryParseSearchNamedRfgThenDrawAndCounterPerCard(effectText, source);
+        if (result != null) return claim("SearchNamedRfgThenDrawAndCounterPerCard", result);
         // Must precede SearchDeck for the same reason: it find()s the search and drops the
         // "Then, you may play …" sentence (25-007R Glenn, B-036 Shinra Soldier).
         result = tryParseSearchToHandThenMayPlayFromHand(effectText, source, xValue);
@@ -1902,6 +1905,10 @@ public class ActionResolver {
         result = tryParseChooseWarpCardFromBzToHand(effectText);
         if (result != null) return claim("ChooseWarpCardFromBzToHand", result);
 
+        // Must precede EachPlayerDraw, which find()s the draw and would make it at once.
+        result = tryParseEndOfTurnEachPlayerDraw(effectText);
+        if (result != null) return claim("EndOfTurnEachPlayerDraw", result);
+
         result = tryParseEachPlayerDraw(effectText);
         if (result != null) return claim("EachPlayerDraw", result);
 
@@ -2800,6 +2807,18 @@ public class ActionResolver {
                 if (parseTargetAction(innerText, 0) != null) {
                     String inner = matchedFollowupName(innerText, source);
                     return "IfOpponentNotPay(" + notPayM.group("cost").trim() + ": "
+                            + (inner != null ? inner : "?") + ")";
+                }
+            }
+        }
+        // The same gate priced in cards — 17-041C Yotsuyu.
+        {
+            Matcher notDiscardM = FOLLOWUP_IF_OPP_NOT_DISCARD_ACTION.matcher(followupText.trim());
+            if (notDiscardM.matches()) {
+                String innerText = notDiscardM.group("effect").trim();
+                if (parseTargetAction(innerText, 0) != null) {
+                    String inner = matchedFollowupName(innerText, source);
+                    return "IfOpponentNotDiscard(" + notDiscardM.group("count") + ": "
                             + (inner != null ? inner : "?") + ")";
                 }
             }
@@ -5440,10 +5459,11 @@ public class ActionResolver {
             int    count       = Integer.parseInt(placeCounterM.group("count"));
             String counterName = placeCounterM.group("name").trim();
             return (ctx, ts) -> {
-                for (ForwardTarget ft : ts) {
-                    CardData card = ctx.targetCard(ft);
+                // By card, not slot: a counter that takes a Forward's last power empties its slot.
+                List<CardData> cards = new ArrayList<>();
+                for (ForwardTarget ft : ts) cards.add(ctx.targetCard(ft));
+                for (CardData card : cards)
                     if (card != null) ctx.placeCounters(card, counterName, count);
-                }
             };
         }
 
@@ -6017,6 +6037,7 @@ public class ActionResolver {
      */
     static GameContext.AiOwnPick aiOwnPickOf(String effectText) {
         if (effectText == null) return GameContext.AiOwnPick.NONE;
+        if (CHOOSE_FOLLOWUP_FREES_SPECIAL.matcher(effectText).find()) return GameContext.AiOwnPick.SPECIAL;
         if (chooseEffectSpendsTarget(effectText)) return GameContext.AiOwnPick.SPEND;
         if (chooseEffectBlinksTarget(effectText)) return GameContext.AiOwnPick.BLINK;
         if (CHOOSE_FOLLOWUP_BOUNCES_TARGET.matcher(effectText).find()) return GameContext.AiOwnPick.BOUNCE;

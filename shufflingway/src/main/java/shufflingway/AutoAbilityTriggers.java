@@ -509,10 +509,9 @@ final class AutoAbilityTriggers {
 		"(?i)^(?:During\\s+(?<turnpre>your\\s+opponent's|your)\\s+turn,\\s+)?" +
 		"If\\s+(?<card>.+?)\\s+(?:is\\s+dealt|receives)\\s+(?:(?<threshold>\\d+)\\s+damage\\s+or\\s+(?<threshcmp>more|less)|damage)" +
 		"(?<sourceclause>" +
-			// Must precede the bare "by a Forward" branch, which names the source of battle damage.
-			// This one names the source of an *ability's* damage (Gawain 7-107R) — the narrower
-			// reading, and the opposite answer: one applies only to battle damage, the other only
-			// to ability damage.
+			// Must precede the bare "by a Forward" branch, which covers a Forward's battle damage and
+			// its abilities' alike (DamageResolver.dealtByForward). This one names the source of an
+			// *ability's* damage (Gawain 7-107R), and applies to nothing else.
 			"\\s+(?:by|from)\\s+a\\s+Forward(?:'s|s')\\s+abilit(?:y|ies)" +
 			"|\\s+(?:by|from)\\s+a\\s+Forward" +
 			// Ahead of the Summon and ability branches, which would otherwise never see it —
@@ -898,7 +897,7 @@ final class AutoAbilityTriggers {
 		"(?<sourceclause>" +
 			"\\s+less\\s+than\\s+its\\s+power" +
 			"|\\s+by\\s+a\\s+Backup" +
-			// Battle damage, the mirror of the same clause on FA_DAMAGE_MODIFIER (Amber Bahamut
+			// Read as the same clause on FA_DAMAGE_MODIFIER is, battle or ability (Amber Bahamut
 			// 17-036R). Must follow the Backup branch and precede nothing that starts "by a" —
 			// the two name different sources and neither is a prefix of the other.
 			"|\\s+by\\s+a\\s+Forward" +

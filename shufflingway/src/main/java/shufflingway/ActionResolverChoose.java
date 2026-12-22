@@ -4124,6 +4124,31 @@ final class ActionResolverChoose {
             }
         }
 
+        // --- "If your opponent doesn't discard N card(s), [target action]." (17-041C Yotsuyu) ---
+        {
+            Matcher notDiscardM = FOLLOWUP_IF_OPP_NOT_DISCARD_ACTION.matcher(followup.trim());
+            if (notDiscardM.matches()) {
+                int notDiscardCount = Integer.parseInt(notDiscardM.group("count"));
+                String notDiscardEffText = notDiscardM.group("effect").trim();
+                BiConsumer<GameContext, List<ForwardTarget>> notDiscardAction =
+                        parseTargetAction(notDiscardEffText, xValue);
+                if (notDiscardAction != null) {
+                    String sourceName = source != null ? source.name() : "Ability";
+                    return ctx -> {
+                        ctx.logChooseHeader(choosePrefix + " — unless opponent discards " + notDiscardCount
+                                + " card(s): " + notDiscardEffText);
+                        List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
+                                opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
+                                costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters,
+                                jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
+                        if (ts.isEmpty()) return;
+                        ctx.opponentMayDiscardToPreventAction(notDiscardCount, sourceName, ts,
+                                () -> notDiscardAction.accept(ctx, ts));
+                    };
+                }
+            }
+        }
+
         // --- "[action]. Then, if you don't pay 《1》 per CP of the chosen card's cost, break it." ---
         // Checked against the full followup before the primary/secondary split, since the split
         // would drop the trailing clause and leave the primary action unconditional.
@@ -5026,6 +5051,7 @@ final class ActionResolverChoose {
             String  srcBzName     = forEachM.group("bzname")   != null ? forEachM.group("bzname").trim()   : null;
             String  srcBzType     = forEachM.group("bztype")   != null ? forEachM.group("bztype").trim()   : null;
             boolean srcOppHand    = forEachM.group("opphand")   != null;
+            boolean srcOwnHand    = forEachM.group("ownhand")   != null;
             boolean srcCrystal    = forEachM.group("crystal")   != null;
             boolean srcCpDiffElem = forEachM.group("cpDiffElem") != null;
             String  srcDiffElemType = forEachM.group("diffelemtype");
@@ -5070,6 +5096,7 @@ final class ActionResolverChoose {
             else if (srcBzName     != null) sourceLabel = "Card Name " + srcBzName + " in BZ";
             else if (srcBzType     != null) sourceLabel = srcBzType + " in BZ";
             else if (srcOppHand)           sourceLabel = "opponent hand";
+            else if (srcOwnHand)           sourceLabel = "your hand";
             else if (srcCrystal)           sourceLabel = "《C》 you have";
             else if (srcCpDiffElem)        sourceLabel = "CP of a different Element paid to cast";
             else if (srcDiffElemType != null) sourceLabel = "different Element among " + srcDiffElemType + " you control";
@@ -5128,6 +5155,7 @@ final class ActionResolverChoose {
                 else if (srcBzType     != null) n = bzAll ? ctx.countSelfBreakZoneCards(null, null)
                                                           : ctx.countSelfBreakZoneCardsByType(bzFwd, bzBkp, bzMon, bzSmn);
                 else if (srcOppHand)           n = ctx.opponentHandSize();
+                else if (srcOwnHand)           n = ctx.yourHandSize();
                 else if (srcCrystal)           n = ctx.crystalCount();
                 else if (srcCpDiffElem)        n = ctx.castPaymentDistinctElements();
                 else if (srcDiffElemType != null) n = ctx.selfDistinctElementCount(diffFwd, diffBkp, diffMon);
@@ -8766,10 +8794,11 @@ final class ActionResolverChoose {
                     List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
                             opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                             costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
-                    for (ForwardTarget t : ts) {
-                        CardData card = ctx.targetCard(t);
+                    // By card, not slot: a counter that takes a Forward's last power empties its slot.
+                    List<CardData> cards = new ArrayList<>();
+                    for (ForwardTarget t : ts) cards.add(ctx.targetCard(t));
+                    for (CardData card : cards)
                         if (card != null) ctx.placeCounters(card, counter, count);
-                    }
                     if (self != null) ctx.placeCounters(self, counter, count);
                     if (secondary != null) secondary.accept(ctx);
                 };

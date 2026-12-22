@@ -111,6 +111,30 @@ class DamageResolver {
 		return false;
 	}
 
+	/**
+	 * Whether the damage now being dealt is dealt "by a Forward". All battle damage is, and so is a
+	 * Forward's own ability's: 5-042C Trickster's FAQ, "This doesn't apply just for attack or block".
+	 * A Summon's is not, nor a Backup's or Monster's ability's unless it is acting as a Forward. A
+	 * printed Forward that left the field to pay for the ability still dealt it.
+	 */
+	private boolean dealtByForward(boolean fromAbility) {
+		return !fromAbility || abilityDealingForward() != null;
+	}
+
+	/** The Forward whose ability is dealing the damage, or {@code null} when it is anything else. */
+	private CardData abilityDealingForward() {
+		CardData dealer = mw.currentResolutionIsSummon ? null : mw.currentAbilitySource;
+		return dealer != null && (dealer.isForward() || mw.sourceIsActingForward(dealer)) ? dealer : null;
+	}
+
+	/**
+	 * Whether a Backup's ability is dealing the damage, for "is dealt damage by a Backup" (2-037R Jihl
+	 * Nabaat). One put into the Break Zone to pay for the ability still dealt it.
+	 */
+	private boolean abilityDealtByBackup() {
+		return !mw.currentResolutionIsSummon && mw.currentAbilitySource != null && mw.currentAbilitySource.isBackup();
+	}
+
 	private boolean abilityDamageUnreducibleByField(boolean targetIsP1, boolean fromAbility) {
 		if (!fromAbility || mw.currentResolutionIsSummon) return false;
 		if (mw.currentAbilitySource == null || mw.currentAbilitySourceIsP1 == targetIsP1) return false;
@@ -363,6 +387,22 @@ class DamageResolver {
 				Matcher pm = AutoAbilityTriggers.FA_DAMAGE_MODIFIER.matcher(passive);
 				if (pm.find() && pm.group("card").trim().equalsIgnoreCase(card.name()))
 					amount = applyDamageModifierMatch(pm, amount, isP1, zone, idx, fromAbility, card);
+			}
+		}
+
+		// "If [self] is dealt damage by a Forward of cost N or more, reduce the damage by X instead."
+		// (5-056H Cid Pollendina), for that Forward's abilities. Its battle damage is reduced on the
+		// way out, by MainWindow.costBasedCombatFlatAdjustments.
+		CardData abilityForward = fromAbility ? abilityDealingForward() : null;
+		if (abilityForward != null && !mw.lostAbilitiesCards.contains(card)) {
+			for (FieldAbility fa : card.fieldAbilities()) {
+				Matcher m = AutoAbilityTriggers.FA_INCOMING_REDUCTION_VS_COST.matcher(fa.effectText());
+				if (!m.find() || !m.group("card").trim().equalsIgnoreCase(card.name())) continue;
+				if (abilityForward.cost() < Integer.parseInt(m.group("cost"))) continue;
+				int before = amount;
+				amount = Math.max(0, amount - Integer.parseInt(m.group("amount")));
+				mw.logEntry(card.name() + " — damage reduced by " + m.group("amount")
+						+ " (" + before + " → " + amount + ")");
 			}
 		}
 
@@ -830,13 +870,13 @@ class DamageResolver {
 				applies = amount < power;
 			} else if (srcN.startsWith("by a forward's abilit") || srcN.startsWith("by a forwards abilit")) {
 				// Gawain 7-107R. Narrower than either neighbour, and checked ahead of the bare
-				// "by a Forward" branch below, which would otherwise claim it and return the
-				// opposite answer: that one is battle damage, this one is only ability damage.
+				// "by a Forward" branch below, which would otherwise claim it and let battle
+				// damage in as well: this one is only ability damage.
 				// A Summon's damage is not an ability's, and neither is a Backup's.
 				applies = fromAbility && !mw.currentResolutionIsSummon
 						&& mw.sourceIsActingForward(mw.currentAbilitySource);
-			} else if (srcN.startsWith("by a forward")) {
-				applies = !fromAbility;
+			} else if (srcN.startsWith("by a forward") || srcN.startsWith("from a forward")) {
+				applies = dealtByForward(fromAbility);
 			} else if (srcN.startsWith("by a character")) {
 				// The source is a Character rather than a Summon, which covers both the battle
 				// damage a Forward deals and the damage a Character's own ability deals. Only a
@@ -973,10 +1013,9 @@ class DamageResolver {
 				if (src != null && !src.isBlank()) {
 					String srcN = src.trim().toLowerCase();
 					if (srcN.contains("less than its power") && amount >= effectivePower) continue;
-					if (srcN.contains("by a backup") && !attackerIsBackup) continue;
-					// "by a Forward" names the source of battle damage, so an ability's damage is
-					// outside it — the same reading this clause gets on FA_DAMAGE_MODIFIER.
-					if (srcN.startsWith("by a forward") && fromAbility) continue;
+					if (srcN.contains("by a backup") && !(fromAbility ? abilityDealtByBackup() : attackerIsBackup)) continue;
+					// The same reading this clause gets on FA_DAMAGE_MODIFIER.
+					if (srcN.startsWith("by a forward") && !dealtByForward(fromAbility)) continue;
 					if (srcN.contains("abilit") || srcN.contains("summon")) {
 						if (!fromAbility) continue;
 						boolean namesSummon  = srcN.contains("summon");
