@@ -65,6 +65,7 @@ final class StackWindow {
 	private static final Color HEADER     = new Color(210, 170, 255);
 	private static final Color EFFECT     = new Color(205, 195, 220);
 	private static final String WAITING    = "Your response...";
+	private static final String PASSING    = "No response available — passing...";
 	private static final String RESPONDING = "Responding — cast a response, or OK to pass...";
 
 	private final JFrame owner;
@@ -123,6 +124,11 @@ final class StackWindow {
 	/** The window itself, for what has to stand it aside (see {@link ModalStepAside}). */
 	JWindow window() {
 		return window;
+	}
+
+	/** Says whether the window is about to pass by itself, for want of anything to respond with. */
+	void setPassingByItself(boolean passing) {
+		if (!responding) statusLabel.setText(passing ? PASSING : WAITING);
 	}
 
 	boolean isCollapsed() {

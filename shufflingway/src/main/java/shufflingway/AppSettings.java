@@ -272,7 +272,8 @@ public final class AppSettings {
 
     /**
      * Whether P1's Main Phases advance by themselves when there is nothing left to do in them, and
-     * the opponent's Main Phase priority windows pass likewise. Defaults to {@code true}.
+     * the opponent's Main Phase priority windows and Stack entries pass likewise. Defaults to
+     * {@code true}.
      */
     public static boolean isAutoAdvanceMainPhases() {
         return Boolean.parseBoolean(props.getProperty("gameplay.auto.advance.main.phases", "true"));

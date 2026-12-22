@@ -96,6 +96,85 @@ class StackRespondGateTest {
 		assertEquals("Wrong timing", mw.borrowedCastBlockReason(knight));
 	}
 
+	// ── Passing by itself ────────────────────────────────────────────────
+
+	@Test
+	void anEntryPassesByItselfOnlyWithNothingToRespondWith() {
+		withAuto(true, () -> {
+			MainWindow mw = inP2Main1();
+			assertFalse(mw.p1PassesStackByItself(), "nothing on the Stack to pass on");
+			mw.gameState.pushStack(opponentsAbility(mw));
+			assertTrue(mw.p1PassesStackByItself(), "an empty hand and board has no response");
+
+			mw.placeCardInForwardZone(forward("Drawer", "《Dull》: Draw 1 card."));
+			mw.p1ForwardPlayedOnTurn.set(0, 0);
+			assertFalse(mw.p1PassesStackByItself(), "Drawer's ability could answer it");
+			assertFalse(mw.stackLetsP1Act(), "and asking has not pressed Respond");
+
+			mw.p1ForwardStates.set(0, CardState.DULL);
+			assertTrue(mw.p1PassesStackByItself(), "dulled, it cannot");
+			mw.respondOnStack();
+			assertFalse(mw.p1PassesStackByItself(), "a player who pressed Respond passes with OK");
+		});
+	}
+
+	@Test
+	void aSummonInHandHoldsTheEntryAndAForwardDoesNot() {
+		withAuto(true, () -> {
+			// On this player's own turn too, where a Forward could be cast with the Stack empty.
+			for (GameState.Player turn : GameState.Player.values()) {
+				MainWindow mw = inMain1(turn);
+				hold(mw, forward("Knight", ""));
+				hold(mw, forward("Filler", ""));
+				mw.gameState.pushStack(opponentsAbility(mw));
+				assertTrue(mw.p1PassesStackByItself(), "a Forward is no response, turn " + turn);
+				hold(mw, summon("Bolt"));
+				assertFalse(mw.p1PassesStackByItself(), "a Summon is, turn " + turn);
+			}
+		});
+	}
+
+	@Test
+	void aSummonThatCannotBePaidForDoesNotHoldTheEntry() {
+		withAuto(true, () -> {
+			MainWindow mw = inP2Main1();
+			hold(mw, summon("Bolt"));   // nothing else to pay with
+			mw.gameState.pushStack(opponentsAbility(mw));
+			assertTrue(mw.p1PassesStackByItself());
+		});
+	}
+
+	@Test
+	void waitNeverPassesByItselfAndNeitherDoesThisPlayersOwnEntry() {
+		withAuto(false, () -> {
+			MainWindow mw = inP2Main1();
+			mw.gameState.pushStack(opponentsAbility(mw));
+			assertFalse(mw.p1PassesStackByItself());
+		});
+		withAuto(true, () -> {
+			MainWindow mw = inP2Main1();
+			CardData mine = forward("Mine", "《Dull》: Draw 1 card.");
+			mw.gameState.getIdentity().put(mine, true);
+			mw.gameState.pushStack(new StackEntry(mine, mine.actionAbilities().get(0), true));
+			assertFalse(mw.p1PassesStackByItself(), "the opponent holds priority on it");
+		});
+	}
+
+	private static void withAuto(boolean auto, Runnable body) {
+		boolean saved = AppSettings.isAutoAdvanceMainPhases();
+		AppSettings.setAutoAdvanceMainPhases(auto);
+		try {
+			body.run();
+		} finally {
+			AppSettings.setAutoAdvanceMainPhases(saved);
+		}
+	}
+
+	private static void hold(MainWindow mw, CardData card) {
+		mw.gameState.getIdentity().put(card, true);
+		mw.gameState.getP1Hand().add(card);
+	}
+
 	// ── Board ────────────────────────────────────────────────────────────
 
 	private static MainWindow inP2Main1() {

@@ -378,6 +378,10 @@ public class MainWindow {
 	// The window P1 answers the opponent's Stack entry in, while it is up
 	private StackWindow           stackWindow;
 	private int                   stackWindowGeneration = 0;
+	/** Runs while the Stack window is up: passes for P1 when Auto is on and they have no response. */
+	private Timer                 stackAutoPassTimer;
+	/** How long the Stack window shows an entry P1 has no response to. A field so tests need not wait. */
+	int                           stackAutoPassMs = 1500;
 
 	// --- Game state ---
 	final GameState gameState   = new GameState();
@@ -2721,8 +2725,8 @@ public class MainWindow {
 		// a glance without either button shouting while it is not the one in force.
 		TintedToggleButton autoBtn = new TintedToggleButton("Auto", new Color(60, 200, 80));
 		TintedToggleButton waitBtn = new TintedToggleButton("Wait", new Color(255, 215, 0));
-		autoBtn.setToolTipText("Phases with no card to play or ability to use move on by themselves");
-		waitBtn.setToolTipText("Phases wait for you to click Next");
+		autoBtn.setToolTipText("Phases, and the opponent's Stack items, move on by themselves when you have nothing to play or use");
+		waitBtn.setToolTipText("Phases wait for you to click Next, and the opponent's Stack items for you to click OK");
 		javax.swing.ButtonGroup autoAdvanceGroup = new javax.swing.ButtonGroup();
 		for (TintedToggleButton b : List.of(autoBtn, waitBtn)) {
 			b.setFont(FontLoader.loadOverlayFont(10));
@@ -14944,6 +14948,7 @@ public class MainWindow {
 	 */
 	private void closeStackWindow() {
 		p1IsRespondingToStack = false;
+		stopStackAutoPass();
 		if (stackWindow == null) return;
 		stackWindow.dispose();
 		stackWindow = null;
@@ -15001,9 +15006,9 @@ public class MainWindow {
 		// what this resolution does.
 		String stackEffectText = resolvingEffectText(entry);
 		String kind = entry.isSummon() ? "Summon" : entry.isAutoAbility() ? "Auto" : "Action";
-		// No time limit, against the CPU or a remote player: the window closes when this player
-		// says so. A countdown that resolved on its own told the opponent nothing — their client
-		// was left waiting on an entry this one had already resolved. (No timeout, by decision.)
+		// No time limit on a player who has a response, against the CPU or a remote player: the
+		// window closes when they say so. With nothing to respond with, and Auto on, it passes for
+		// them after a moment (startStackAutoPass), as OK does — so a remote opponent is told.
 		stackWindow = new StackWindow(frame, kind, entry.source().name(),
 				stackEffectText == null || stackEffectText.isBlank() ? null : capitalizeFirst(stackEffectText),
 				entry.source().imageUrl(), this::stackBoardCentre, new StackWindow.Actions() {
@@ -15018,11 +15023,75 @@ public class MainWindow {
 					@Override public void zoom()   { showZoomAt(entry.source().imageUrl()); }
 					@Override public void unzoom() { hideZoom(); }
 				});
+		stackWindow.setPassingByItself(p1PassesStackByItself());
 		stackWindow.show();
+		startStackAutoPass(myGeneration);
 		// This player holds priority now, even inside a wait of their own for the opponent.
 		refreshOpponentWaitBlock();
 		// The board's action buttons stay dark until Respond (stackLetsP1Act).
 		syncSlotButtons();
+	}
+
+	/**
+	 * Starts the watcher over the Stack window just opened: every {@link #stackAutoPassMs} it asks
+	 * whether P1 passes by themselves ({@link #p1PassesStackByItself}), and passes when they do and
+	 * nothing else is under way on screen. It keeps asking rather than asking once, so an open menu
+	 * or dialog only holds it off, and switching between Auto and Wait takes effect on the entry
+	 * already in the window.
+	 */
+	private void startStackAutoPass(int generation) {
+		stopStackAutoPass();
+		if (AppSettings.isAutoAdvanceMainPhases() && AppSettings.isDebugEnabled()) {
+			String play = p1StackResponse();
+			if (play != null) logEntry("[Priority] You could " + play + " in response.");
+		}
+		stackAutoPassTimer = new Timer(stackAutoPassMs, e -> {
+			if (stackWindowGeneration != generation || stackWindow == null || !frame.isShowing()) {
+				((Timer) e.getSource()).stop();
+				return;
+			}
+			boolean passes = p1PassesStackByItself();
+			stackWindow.setPassingByItself(passes);
+			if (!passes || fieldTargetingActive || fieldEntryAnimator.isBusy() || anyModalDialogShowing()
+					|| MenuSelectionManager.defaultManager().getSelectedPath().length > 0) return;
+			logEntry("[Priority] Nothing you can respond with — passing automatically.");
+			passStackPriority();
+		});
+		stackAutoPassTimer.start();
+	}
+
+	private void stopStackAutoPass() {
+		if (stackAutoPassTimer == null) return;
+		stackAutoPassTimer.stop();
+		stackAutoPassTimer = null;
+	}
+
+	/**
+	 * Whether the opponent's entry on top of the Stack passes without P1 clicking OK: Auto is on —
+	 * Wait means P1 always clicks — they have not pressed Respond, and there is nothing they could
+	 * respond with.
+	 */
+	boolean p1PassesStackByItself() {
+		if (!AppSettings.isAutoAdvanceMainPhases() || gameState.isP1GameOver()) return false;
+		StackEntry top = gameState.peekStack();
+		if (top == null || top.isP1() || p1IsRespondingToStack) return false;
+		return p1StackResponse() == null;
+	}
+
+	/**
+	 * The first play P1 could make in response to the entry on top of the Stack
+	 * ({@link #p1AvailablePlay}), or {@code null} when there is none. Asked as if Respond were
+	 * pressed: until it is, the timing rules hold back every play ({@link #stackLetsP1Act}), and
+	 * the answer would always be none.
+	 */
+	private String p1StackResponse() {
+		boolean responding = p1IsRespondingToStack;
+		p1IsRespondingToStack = true;
+		try {
+			return p1AvailablePlay();
+		} finally {
+			p1IsRespondingToStack = responding;
+		}
 	}
 
 	/**

@@ -306,6 +306,70 @@ class StackResponseWindowTest {
     }
 
     @Test
+    void withNothingToRespondWithTheWindowPassesItselfAndTellsTheOpponent() throws Exception {
+        assumeDisplay();
+        boolean saved = AppSettings.isAutoAdvanceMainPhases();
+        AppSettings.setAutoAdvanceMainPhases(true);
+        try {
+            openBoltWindow(300);
+
+            awaitTrue(() -> onEdtGet(() -> mw.gameState.stackSize() == 0), "the window passed itself");
+            assertStackPassSent();
+            assertTrue(onEdtGet(mw::gameLogText).contains("Nothing you can respond with"));
+        } finally {
+            AppSettings.setAutoAdvanceMainPhases(saved);
+        }
+    }
+
+    @Test
+    void onWaitTheWindowStaysUntilAutoIsChosen() throws Exception {
+        assumeDisplay();
+        boolean saved = AppSettings.isAutoAdvanceMainPhases();
+        AppSettings.setAutoAdvanceMainPhases(false);
+        try {
+            openBoltWindow(50);
+            Thread.sleep(500);
+            assertEquals(1, onEdtGet(() -> mw.gameState.stackSize()), "Wait asks for the click");
+            assertNull(sent.poll());
+
+            AppSettings.setAutoAdvanceMainPhases(true);
+            awaitTrue(() -> onEdtGet(() -> mw.gameState.stackSize() == 0), "Auto takes over the open window");
+            assertStackPassSent();
+        } finally {
+            AppSettings.setAutoAdvanceMainPhases(saved);
+        }
+    }
+
+    @Test
+    void respondPressedInTimeStopsTheWindowPassingItself() throws Exception {
+        assumeDisplay();
+        boolean saved = AppSettings.isAutoAdvanceMainPhases();
+        AppSettings.setAutoAdvanceMainPhases(true);
+        try {
+            openBoltWindow(400);
+            onEdt(mw::respondOnStack);
+            Thread.sleep(1000);
+            assertEquals(1, onEdtGet(() -> mw.gameState.stackSize()), "the player took their priority up");
+            assertNull(sent.poll());
+        } finally {
+            AppSettings.setAutoAdvanceMainPhases(saved);
+        }
+    }
+
+    /** The opponent's Summon in the Stack window, over an empty board and hand. */
+    private void openBoltWindow(int autoPassMs) throws Exception {
+        CardData bolt = vanillaSummon("Bolt");
+        onEdt(() -> {
+            seat();
+            mw.stackAutoPassMs = autoPassMs;
+            mw.gameState.getIdentity().put(bolt, false);
+            mw.gameState.pushStack(new StackEntry(bolt, null, false));
+            mw.frame.setVisible(true);
+            mw.showStackWindow();
+        });
+    }
+
+    @Test
     void theWindowCentresOnTheLineBetweenTheFieldsOpenAndCollapsed() throws Exception {
         // Where the game's other prompts centre. The frame's own middle is off the board's by half
         // the side panel and by the menu bar, which put the open window off to one side.
@@ -553,6 +617,7 @@ class StackResponseWindowTest {
 
     private void seat() {
         mw = new MainWindow();
+        mw.stackAutoPassMs = 60_000;   // the empty hand has no response: the clicks here come first
         remote = new RemoteOpponent(mw, host, new MatchSetup(1, List.of("h1"), "Deck", "Host", 7L, true, true));
         mw.opponent = remote;
     }
