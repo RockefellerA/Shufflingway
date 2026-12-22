@@ -19,9 +19,10 @@ import java.util.regex.Pattern;
  * is a Forward — stay in {@link MainWindow#canActivateAbility}, since they only mean anything for a
  * card on the field.
  *
- * <p>Four wordings have no {@link ActionAbility} field and are read off the text here instead:
+ * <p>Five wordings have no {@link ActionAbility} field and are read off the text here instead:
  * each player's damage (11-130L), cards cast this turn (18-040H), Element cards in your Break Zone
- * (26-057C), and "up to N times per turn" (29-011H).
+ * (26-057C), "up to N times per turn" (29-011H), and a dull Forward on the opposing field
+ * (25-021R).
  */
 final class UseConditions {
 
@@ -40,12 +41,17 @@ final class UseConditions {
 	private static final Pattern USES_PER_TURN = Pattern.compile(
 			"(?i)\\bup\\s+to\\s+(?<n>\\d+)\\s+times\\s+per\\s+turn");
 
+	/** "if your opponent controls any dull Forwards" — 25-021R Chimera Brain. */
+	private static final Pattern OPPONENT_CONTROLS_DULL_FORWARD = Pattern.compile(
+			"(?i)\\bif\\s+your\\s+opponent\\s+controls\\s+any\\s+dull\\s+Forwards?\\b");
+
 	/**
-	 * Whether {@link #met} reads a condition off {@code sentence} — the four text-only wordings. The
+	 * Whether {@link #met} reads a condition off {@code sentence} — the five text-only wordings. The
 	 * partial-parse report asks this, since those sentences are not taken up by any parser.
 	 */
 	static boolean readsText(String sentence) {
-		for (Pattern p : List.of(EACH_PLAYER_DAMAGE, CAST_N_THIS_TURN, ELEMENT_CARDS_IN_BZ, USES_PER_TURN))
+		for (Pattern p : List.of(EACH_PLAYER_DAMAGE, CAST_N_THIS_TURN, ELEMENT_CARDS_IN_BZ, USES_PER_TURN,
+				OPPONENT_CONTROLS_DULL_FORWARD))
 			if (p.matcher(sentence).find()) return true;
 		return false;
 	}
@@ -104,6 +110,8 @@ final class UseConditions {
 			int used = mw.abilityUsesThisTurn.getOrDefault(source, Map.of()).getOrDefault(text, 0);
 			if (used >= Integer.parseInt(m.group("n"))) return false;
 		}
+		if (OPPONENT_CONTROLS_DULL_FORWARD.matcher(text).find() && mw.opposingDullForwardCount(isP1) == 0)
+			return false;
 		return true;
 	}
 }

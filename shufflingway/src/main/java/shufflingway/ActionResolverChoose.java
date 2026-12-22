@@ -2311,6 +2311,19 @@ final class ActionResolverChoose {
         if (gate == null) return null;
         final String payload = m.group("payload").trim();
         BiConsumer<GameContext, List<ForwardTarget>> action = parseTargetAction("it gains " + payload, 0);
+        // The quoted shield, with its own duration — 25-061R Scarmiglione's Golbez. Declined here, the
+        // sentence fell to the standalone parse, which found the quotation and shielded Scarmiglione
+        // whatever had been chosen.
+        Matcher shieldM = FOLLOWUP_GAINS_CANNOT_BE_CHOSEN.matcher("it gains " + payload);
+        if (action == null && shieldM.matches()) {
+            String scope = shieldM.group("scope").toLowerCase(Locale.ROOT);
+            boolean bs = scope.contains("summon"), ba = scope.contains("abilit");
+            boolean nextTurn = shieldM.group("nextTurn") != null;
+            action = (ctx, ts) -> ts.forEach(t -> {
+                if (nextTurn) ctx.shieldCannotBeChosenUntilYourNextTurn(t, bs, ba);
+                else          ctx.shieldCannotBeChosen(t, bs, ba);
+            });
+        }
         // A quoted trigger, turn-scoped by a leading or trailing "until the end of the turn" —
         // 15-004C Edgar, 9-075R Yang. Granted as an auto ability, and only one parseAutoAbilities
         // reads: the chain had run the choose inside the quotation on the spot.
@@ -4925,6 +4938,11 @@ final class ActionResolverChoose {
             boolean diffFwd = srcDiffElemType != null && srcDiffElemType.matches("(?i)Forwards?|Characters?");
             boolean diffBkp = srcDiffElemType != null && srcDiffElemType.matches("(?i)Backups?|Characters?");
             boolean diffMon = srcDiffElemType != null && srcDiffElemType.matches("(?i)Monsters?|Characters?");
+            String  srcEntType    = forEachM.group("enttype");
+            String  srcEntCat     = srcEntType != null && forEachM.group("entcategory") != null ? forEachM.group("entcategory").trim() : null;
+            boolean entFwd = srcEntType != null && srcEntType.matches("(?i)Forwards?|Characters?");
+            boolean entBkp = srcEntType != null && srcEntType.matches("(?i)Backups?|Characters?");
+            boolean entMon = srcEntType != null && srcEntType.matches("(?i)Monsters?|Characters?");
             int     countCap  = forEachM.group("cap") != null ? Integer.parseInt(forEachM.group("cap")) : Integer.MAX_VALUE;
             // if none of the above → xpaid
             boolean charFwd = srcCharType != null && (srcCharType.equalsIgnoreCase("forward")   || srcCharType.equalsIgnoreCase("forwards")   || srcCharType.equalsIgnoreCase("character") || srcCharType.equalsIgnoreCase("characters"));
@@ -4961,6 +4979,7 @@ final class ActionResolverChoose {
             else if (srcCrystal)           sourceLabel = "《C》 you have";
             else if (srcCpDiffElem)        sourceLabel = "CP of a different Element paid to cast";
             else if (srcDiffElemType != null) sourceLabel = "different Element among " + srcDiffElemType + " you control";
+            else if (srcEntType    != null) sourceLabel = (srcEntCat != null ? "Category " + srcEntCat + " " : "") + srcEntType + " entered your field this turn";
             else                            sourceLabel = "X CP paid";
             if (countCap != Integer.MAX_VALUE) sourceLabel += ", up to " + countCap;
             String op = subtract ? " - " : " + ";
@@ -5018,6 +5037,7 @@ final class ActionResolverChoose {
                 else if (srcCrystal)           n = ctx.crystalCount();
                 else if (srcCpDiffElem)        n = ctx.castPaymentDistinctElements();
                 else if (srcDiffElemType != null) n = ctx.selfDistinctElementCount(diffFwd, diffBkp, diffMon);
+                else if (srcEntType    != null) n = ctx.countSelfCharactersEnteredThisTurn(entFwd, entBkp, entMon, srcEntCat);
                 else                            n = xValue;
                 n = Math.min(n, countCap);
                 int units = n / groupSize;
@@ -5031,6 +5051,28 @@ final class ActionResolverChoose {
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
                 sortedByIdxDesc(ts, true) .forEach(t -> ctx.damageTarget(t, damage));
                 sortedByIdxDesc(ts, false).forEach(t -> ctx.damageTarget(t, damage));
+                if (secondary != null) secondary.accept(ctx);
+            };
+        }
+
+        // --- Damage + Dull followup: the damage first, then the dull for whatever it left ---
+        Matcher dmgDullM = FOLLOWUP_DAMAGE_AND_DULL.matcher(primaryFollowup.trim());
+        if (dmgDullM.matches()) {
+            int damage = Integer.parseInt(dmgDullM.group("amount"));
+            return ctx -> {
+                ctx.logChooseHeader(choosePrefix + " — Deal " + damage + " damage & Dull");
+                List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
+                        opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
+                        costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
+                // By card, not slot: a Forward the damage broke leaves its slot to a neighbour.
+                List<CardData> hit = new ArrayList<>();
+                for (ForwardTarget t : ts) hit.add(ctx.targetCard(t));
+                sortedByIdxDesc(ts, true) .forEach(t -> ctx.damageTarget(t, damage));
+                sortedByIdxDesc(ts, false).forEach(t -> ctx.damageTarget(t, damage));
+                for (CardData c : hit) {
+                    ForwardTarget now = c == null ? null : ctx.fieldSlotOf(c);
+                    if (now != null) ctx.dullTarget(now);
+                }
                 if (secondary != null) secondary.accept(ctx);
             };
         }

@@ -8920,8 +8920,10 @@ final class AutoAbilityTriggers {
 					pool.add(bkps[i]);
 		}
 		if ("Character".equalsIgnoreCase(dfc.cardType())) {
-			for (CardData mon : mons)
-				if (dullForwardCostMatches(dfc, mon)) pool.add(mon);
+			List<CardState> monSt = isP1 ? mw.p1MonsterStates : mw.p2MonsterStates;
+			for (int i = 0; i < mons.size(); i++)
+				if (monSt.get(i) == CardState.ACTIVE && dullForwardCostMatches(dfc, mons.get(i)))
+					pool.add(mons.get(i));
 		}
 		return pool;
 	}
@@ -10218,7 +10220,8 @@ final class AutoAbilityTriggers {
 					+ "  [remaining: " + mw.gameState.getCounters(source, cc.counterName()) + "]");
 		}
 
-		// Dull-forward costs: player picks active forward(s) (and backups when anyChar) to dull
+		// Dull-forward costs: player picks active forward(s) (and Backups and Monsters for a
+		// "Character" cost) to dull
 		mw.lastDullForwardCostPower = 0;
 		// Cards dulled to pay this cost still "become dull", so their auto abilities owe a
 		// trigger — 29-051C Stray Chocobo activating itself off 29-056R Lucil's dull cost. They
@@ -10230,6 +10233,8 @@ final class AutoAbilityTriggers {
 			List<CardState> fwdSt = isP1 ? mw.p1ForwardStates : mw.p2ForwardStates;
 			CardData[]      bkps  = isP1 ? mw.p1BackupCards   : mw.p2BackupCards;
 			CardState[]     bkpSt = isP1 ? mw.p1BackupStates  : mw.p2BackupStates;
+			List<CardData>  mons  = isP1 ? mw.p1MonsterCards  : mw.p2MonsterCards;
+			List<CardState> monSt = isP1 ? mw.p1MonsterStates : mw.p2MonsterStates;
 			List<ForwardTarget> targets = new ArrayList<>();
 			Map<ForwardTarget, CardData> cardOf = new LinkedHashMap<>();
 			if (dullCostWantsForwards(dfc)) {
@@ -10250,6 +10255,17 @@ final class AutoAbilityTriggers {
 					cardOf.put(t, bkps[i]);
 				}
 			}
+			// The same Monsters dullCostPayerPool counts toward a "Character" cost, so a cost the
+			// pool calls payable is one this payment can pay.
+			if ("Character".equalsIgnoreCase(dfc.cardType())) {
+				for (int i = 0; i < mons.size(); i++) {
+					if (monSt.get(i) != CardState.ACTIVE) continue;
+					if (!dullForwardCostMatches(dfc, mons.get(i))) continue;
+					ForwardTarget t = new ForwardTarget(isP1, i, ForwardTarget.CardZone.MONSTER);
+					targets.add(t);
+					cardOf.put(t, mons.get(i));
+				}
+			}
 			if (targets.isEmpty() && !dfc.sourceReplacesOne()) {
 				mw.logEntry("No eligible active card for Dull cost."); continue;
 			}
@@ -10262,6 +10278,12 @@ final class AutoAbilityTriggers {
 					dulledPayingCost.add(bkps[bi]);
 					mw.playerDullBackupSlot(isP1, bi);
 					mw.logEntry("Dull cost: \"" + bkps[bi].name() + "\" (backup) dulled");
+				} else if (pick.zone() == ForwardTarget.CardZone.MONSTER) {
+					int mi = pick.idx();
+					monSt.set(mi, CardState.DULL);
+					dulledPayingCost.add(mons.get(mi));
+					if (isP1) mw.animateDullMonster(mi); else mw.animateDullP2Monster(mi);
+					mw.logEntry("Dull cost: \"" + mons.get(mi).name() + "\" (monster) dulled");
 				} else {
 					int fi = pick.idx();
 					int pow = fwds.get(fi).power();

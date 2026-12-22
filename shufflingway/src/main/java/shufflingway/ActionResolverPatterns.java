@@ -1394,6 +1394,8 @@ final class ActionResolverPatterns {
      *       from the game", counted across both zones. A backreference ties the two halves to
      *       the same job, since the count they feed takes a single job filter.</li>
      *   <li>{@code jobwname}   — written job: "Job Name you control"</li>
+     *   <li>{@code enttype}/{@code entcategory} — "[Category X] Forward(s) that has entered your
+     *       field this turn": every arrival this turn, whether or not it is still there</li>
      *   <li>{@code chartype}   — type filter: "Forwards/Characters/etc. you control"</li>
      *   <li>{@code costfilter} — optional exact cost: "of cost N" appended to chartype</li>
      *   <li>{@code bzname}     — card name in P1's Break Zone</li>
@@ -1429,6 +1431,10 @@ final class ActionResolverPatterns {
             // Malboro. Every Element of a Multi-Element card counts (Shantotto's FAQ). Unread, the
             // whole followup fell to the flat-damage branch and dealt 3000 however many there were.
             "|different\\s+Element\\s+among\\s+(?<diffelemtype>Forwards?|Characters?|Backups?|Monsters?)\\s+you\\s+control" +
+            // "Category VII Forward that has entered your field this turn" — 25-065R Tifa. A count of
+            // arrivals, not of what is on the field now. Unread, the followup fell to the flat
+            // damage branch and dealt 3000 however many had entered.
+            "|(?:Category\\s+(?<entcategory>\\S+)\\s+)?(?<enttype>Forwards?|Characters?|Backups?|Monsters?)\\s+that\\s+(?:has|have)\\s+entered\\s+your\\s+field\\s+this\\s+turn" +
             "|(?:Category\\s+(?<category>\\S+)\\s+)?(?:(?<element>Fire|Ice|Wind|Earth|Lightning|Water|Light|Dark)\\s+)?(?<chartype>Forwards?|Characters?|Backups?|Monsters?)(?:\\s+of\\s+cost\\s+(?<costfilter>\\d+))?\\s+you\\s+control" +
             "|Card\\s+Name\\s+(?<bzname>\\S+(?:\\s+\\([^)]+\\))?)\\s+in\\s+your\\s+Break\\s+Zone" +
             // Must follow the Card Name branch: a bare type noun would not match "Card Name X",
@@ -1658,6 +1664,14 @@ final class ActionResolverPatterns {
     /** Matches "Dull it/them and deal it/them N damage". Group {@code amount} is the damage value. */
     static final Pattern FOLLOWUP_DULL_AND_DAMAGE = Pattern.compile(
         "(?i)dull\\s+(?:it|them)\\s+and\\s+deal\\s+(?:it|them)\\s+(?<amount>\\d+)\\s+damage"
+    );
+    /**
+     * "Deal it/them N damage and dull it/them." — the same pair in the other order: 25-069C
+     * Varghidpolis, 13-124C Noel, 23-084C G'raha Tia, 29-023C Goblin. Anchored end to end, because
+     * {@link #FOLLOWUP_DAMAGE} finds the damage half alone and was dropping the dull.
+     */
+    static final Pattern FOLLOWUP_DAMAGE_AND_DULL = Pattern.compile(
+        "(?i)^deal\\s+(?:it|them)\\s+(?<amount>\\d+)\\s+damage\\s+and\\s+dull\\s+(?:it|them)[.!]?\\s*$"
     );
     /**
      * Matches split-target effects of the form:
@@ -6417,12 +6431,29 @@ final class ActionResolverPatterns {
         "(?<scope>Summons?(?:\\s+or\\s+abilities)?|abilities)\\s*(?:this\\s+turn)?\\s*\\.?"
     );
     /**
-     * "This Forward/Character cannot be chosen by your opponent's Summons/abilities."
-     * Self-referential: applies protection to the {@code source} card itself.
+     * "This Forward/Character cannot be chosen by your opponent's Summons/abilities." — the whole
+     * text, protecting the {@code source} card itself. Anchored end to end: inside a longer text the
+     * sentence is a quotation handed to other cards (16-044L Wol's "The Forwards of cost 5 or more …
+     * gain "This Forward …""), and reading it there shielded the source instead.
      */
     static final Pattern STANDALONE_SELF_CANNOT_BE_CHOSEN = Pattern.compile(
-        "(?i)This\\s+(?:Forward|Character)\\s+cannot\\s+be\\s+chosen\\s+by\\s+your\\s+opponent's\\s+" +
-        "(?<scope>Summons?(?:\\s+or\\s+abilities)?|abilities)\\s*\\.?"
+        "(?i)^This\\s+(?:Forward|Character)\\s+cannot\\s+be\\s+chosen\\s+by\\s+your\\s+opponent's\\s+" +
+        "(?<scope>Summons?(?:\\s+or\\s+abilities)?|abilities)\\s*[.!]?$"
+    );
+    /**
+     * "Until the end of the turn, [Self] and the Card Name X [and Card Name Y] you control gain "This
+     * Character cannot be chosen by your opponent's …."" — 25-102C Rosa's Shell — or "… and the
+     * Forwards of cost 3 you control gain …" (21-121L Warrior of Light's Ultimate Shield). Anchored
+     * end to end, so a longer grant is left unread rather than read in part.
+     * Groups: {@code self}; {@code names} (from the first name on, "Card Name" stripped) or
+     * {@code type} and {@code cost}; {@code scope}.
+     */
+    static final Pattern UNTIL_EOT_SELF_AND_OTHERS_GAIN_CANNOT_BE_CHOSEN = Pattern.compile(
+        "(?i)^Until\\s+the\\s+end\\s+of\\s+the\\s+turn,\\s+(?<self>(?:(?!\\s+and\\s+).)+?)\\s+and\\s+the\\s+" +
+        "(?:Card\\s+Name\\s+(?<names>.+?)|(?<type>Forwards|Characters)\\s+of\\s+cost\\s+(?<cost>\\d+))" +
+        "\\s+you\\s+control\\s+gain\\s+" +
+        "\"This\\s+(?:Forward|Character)\\s+cannot\\s+be\\s+chosen\\s+by\\s+your\\s+opponent's\\s+" +
+        "(?<scope>Summons?\\s+or\\s+abilities|Summons?|abilities)\\.?\"[.!]?\\s*$"
     );
     /**
      * "[Draw N card(s), ]all the Forwards/Characters you control [also] gain "This Forward/Character
@@ -6435,13 +6466,6 @@ final class ActionResolverPatterns {
             + "control\\s+(?:also\\s+)?gain\\s+[\"']This\\s+(?:Forward|Character)\\s+cannot\\s+be\\s+chosen\\s+by\\s+"
             + "your\\s+opponent's\\s+(?<scope>Summons\\s+or\\s+abilities|Summons|abilities)\\.?[\"']\\s+until\\s+"
             + "the\\s+end\\s+of\\s+the\\s+turn[.!]?$"
-    );
-    /**
-     * The opening of that grant anywhere in a text — where {@link #STANDALONE_SELF_CANNOT_BE_CHOSEN}
-     * finds the quoted "This Forward cannot be chosen" and must not read it as the source's own.
-     */
-    static final Pattern ALL_OWN_GAIN_QUOTED_OPENING = Pattern.compile(
-        "(?i)\\ball\\s+the\\s+(?:Forwards|Characters)\\s+you\\s+control\\s+(?:also\\s+)?gain\\s+[\"']This\\b"
     );
     /**
      * "[CardName] cannot be chosen by your opponent's Summons/abilities."
@@ -6535,6 +6559,17 @@ final class ActionResolverPatterns {
         "(?i)^(?<name>[^\"]+?)\\s+gains\\s+\"(?<inner>[^\"]+?)\\s+cannot\\s+be\\s+chosen\\s+by\\s+" +
         "your\\s+opponent's\\s+(?<scope>Summons?\\s+or\\s+abilities|Summons?|abilities)\\s*[.!]?\"\\s+" +
         "until\\s+the\\s+end\\s+of\\s+your\\s+opponent's\\s+turn\\s*[.!]?$"
+    );
+    /**
+     * The same shield with the duration in front and power beside it: "Until the end of your
+     * opponent's turn, Yuffie gains +1000 power and "Yuffie cannot be chosen by your opponent's
+     * Summons or abilities."" (18-050L). Groups as {@link #SELF_GAINS_CANNOT_BE_CHOSEN_UNTIL_OPP_TURN_END},
+     * and {@code power}.
+     */
+    static final Pattern UNTIL_OPP_TURN_END_SELF_GAINS_POWER_AND_CANNOT_BE_CHOSEN = Pattern.compile(
+        "(?i)^Until\\s+the\\s+end\\s+of\\s+your\\s+opponent's\\s+turn,\\s+(?<name>[^\"]+?)\\s+gains\\s+" +
+        "\\+(?<power>\\d+)\\s+power\\s+and\\s+\"(?<inner>[^\"]+?)\\s+cannot\\s+be\\s+chosen\\s+by\\s+" +
+        "your\\s+opponent's\\s+(?<scope>Summons?\\s+or\\s+abilities|Summons?|abilities)\\s*[.!]?\"\\s*[.!]?$"
     );
     /**
      * "[Self] cannot be chosen by Summons or abilities." — the same standing shield with no player
@@ -9339,11 +9374,11 @@ final class ActionResolverPatterns {
      * chosen card itself, so it is answered per target: choose two, and only the ones matching the
      * filter get the extra.
      *
-     * <p>Five printings, and the payload is what separates the one that resolves from the four that
-     * do not. 6-004C Kiros grants keywords ("Haste, First Strike and Brave"), which the target
-     * action vocabulary reads. 15-004C Edgar, 25-061R Scarmiglione and 9-075R Yang grant a quoted
-     * ability, and 9-017C Belias gates on damage received rather than on the card — all four are
-     * matched here and then declined for want of a payload this engine enforces, which is the rule
+     * <p>Five printings, and the payload is what the reader has to understand. 6-004C Kiros grants
+     * keywords ("Haste, First Strike and Brave"), which the target action vocabulary reads; 15-004C
+     * Edgar and 9-075R Yang grant a quoted trigger, and 25-061R Scarmiglione a quoted "cannot be
+     * chosen" shield, each read by its own branch. 9-017C Belias gates on damage received rather
+     * than on the card. A payload none of them reads is matched here and declined, which is the rule
      * the choose chain's quoted-grant branches already follow: better visibly unhandled than
      * resolved as a no-op.
      *

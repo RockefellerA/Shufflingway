@@ -78,6 +78,21 @@ public record FieldPowerGrant(
     }
 
     /**
+     * This grant narrowed to recipients of cost {@code cost} — exactly, or "or more" / "or less"
+     * as {@code cmp} says ({@code null} for exactly). "The Forwards of cost 5 or more other than
+     * Wol" (16-044L).
+     */
+    FieldPowerGrant withCostFilter(int cost, String cmp) {
+        return new FieldPowerGrant(jobFilter, categoryFilter, inclForwards, inclBackups, inclMonsters,
+                exceptCardName, powerBonus, grantedTraits, affectsOpponent, cost,
+                cmp != null ? cmp.toLowerCase(java.util.Locale.ROOT) : null,
+                elementFilter, inclCardName, minBzSize, minBzFilterCount, bzFilterJob,
+                bzFilterCardName, bzFilterFwds, yourTurnOnly, minDistinctElements, exBurstDmgPerGroup,
+                exBurstDmgGroupSize, minDamageThreshold, maxDamageThreshold, traitFilter, attackingOnly,
+                basePowerSet, excludeElement, partyWithCardName, oppTurnOnly);
+    }
+
+    /**
      * This grant restricted to one player's turns — Rydia 28-072L, "During your opponent's turn,
      * all the Forwards you control gain +2000 power."
      *
@@ -480,6 +495,11 @@ public record FieldPowerGrant(
      * not excluded; any other name in the exclusion is still read by name. {@code null} reads every
      * exclusion by name.
      *
+     * <p>A grant to its own name reaches that card alone, for the same reason: "SOLDIER Candidate
+     * gains +2000 power" (25-063C) boosts the copy that prints it, so two copies boost themselves
+     * and not each other as well, and a 25-026C copy beside them gets nothing. Every such grant in
+     * the corpus spells the name bare; a "Card Name X" grant to other cards names someone else.
+     *
      * <p>{@code actsAsForward} is whether {@code card} counts as a Forward right now without being
      * printed as one — a Backup or Monster an effect has made into one, which a grant to "the
      * Forwards you control" reaches as it reaches any Forward.
@@ -487,6 +507,7 @@ public record FieldPowerGrant(
     public boolean appliesToCard(CardData card, CardData source, boolean actsAsForward,
             Set<CardData.Trait> currentTraits, boolean jobsStripped) {
         if (excludes(card, source)) return false;
+        if (CardFilters.namesSource(inclCardName, source) && card != source) return false;
         if (!traitFilter.isEmpty() && Collections.disjoint(traitFilter, currentTraits)) return false;
         boolean typeOk = (inclForwards && (card.isForward() || actsAsForward))
                       || (inclBackups  && card.isBackup())

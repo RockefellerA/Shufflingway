@@ -1278,6 +1278,19 @@ final class GameContextImpl implements GameContext {
 						+ " until the beginning of your next turn");
 			}
 
+			@Override public void boostUntilYourNextTurn(ForwardTarget t, int amount) {
+				if (t == null || t.zone() != ForwardTarget.CardZone.FORWARD) return;
+				CardData card = mw.autoAbilityTriggers.fieldCardData(t);
+				if (card == null || amount <= 0) return;
+				if (mw.oppForwardPowerBoostSuppressedFor(t.isP1()) || mw.oppForwardSelfBoostSuppressedFor(t.isP1())) {
+					logEntry(card.name() + " — power boost suppressed (opponent's field ability)");
+					return;
+				}
+				mw.powerBoostUntilNextTurn.merge(card, amount, Integer::sum);
+				logEntry(card.name() + " gains +" + amount + " power until the end of the opponent's turn");
+				if (t.isP1()) mw.refreshP1ForwardSlot(t.idx()); else mw.refreshP2ForwardSlot(t.idx());
+			}
+
 			@Override public void shieldNamedCardCannotBeChosen(String name, boolean bySummons, boolean byAbilities) {
 				List<CardData> fwds = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
 				for (CardData c : fwds) {
@@ -3906,6 +3919,27 @@ final class GameContextImpl implements GameContext {
 				if (isMovedOwnCard(card)) return null;
 				ForwardTarget slot = mw.findFieldSlot(card, true);
 				return slot != null ? slot : mw.findFieldSlot(card, false);
+			}
+
+			@Override public List<ForwardTarget> ownFieldSlots() {
+				List<ForwardTarget> out = new ArrayList<>();
+				int nf = (isP1 ? mw.p1ForwardCards : mw.p2ForwardCards).size();
+				for (int i = 0; i < nf; i++) out.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.FORWARD));
+				CardData[] bkps = isP1 ? mw.p1BackupCards : mw.p2BackupCards;
+				for (int i = 0; i < bkps.length; i++)
+					if (bkps[i] != null) out.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.BACKUP));
+				int nm = (isP1 ? mw.p1MonsterCards : mw.p2MonsterCards).size();
+				for (int i = 0; i < nm; i++) out.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.MONSTER));
+				return out;
+			}
+
+			@Override public int countSelfCharactersEnteredThisTurn(boolean inclForwards, boolean inclBackups,
+					boolean inclMonsters, String categoryFilter) {
+				int n = 0;
+				for (CardData c : mw.turn(isP1).charactersEnteredThisTurn)
+					if (((inclForwards && c.isForward()) || (inclBackups && c.isBackup()) || (inclMonsters && c.isMonster()))
+							&& CardFilters.meetsCategoryFilter(c, categoryFilter)) n++;
+				return n;
 			}
 
 			@Override public List<CardRef> holdForLater(List<ForwardTarget> targets) {

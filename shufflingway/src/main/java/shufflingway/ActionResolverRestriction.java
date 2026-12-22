@@ -1,6 +1,9 @@
 package shufflingway;
 
+import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
 
@@ -174,6 +177,49 @@ final class ActionResolverRestriction {
     }
 
     /**
+     * "Until the end of the turn, [Self] and the Card Name X and Card Name Y you control gain "This
+     * Character cannot be chosen by your opponent's Summons or abilities."" — 25-102C Rosa's Shell —
+     * or "… and the Forwards of cost 3 you control …" (21-121L Warrior of Light). The source by
+     * identity, and every Character its controller has of each name, or of the type and printed
+     * cost; the turn's shield, as the plain quoted grant gives. {@code null} unless the first
+     * recipient is the source.
+     */
+    static Consumer<GameContext> tryParseSelfAndOthersGainCannotBeChosenUntilEot(String text, CardData source) {
+        if (source == null) return null;
+        Matcher m = UNTIL_EOT_SELF_AND_OTHERS_GAIN_CANNOT_BE_CHOSEN.matcher(text.trim());
+        if (!m.matches() || !m.group("self").trim().equalsIgnoreCase(source.name())) return null;
+        List<String> names = new ArrayList<>();
+        if (m.group("names") != null)
+            for (String n : m.group("names").split("(?i)\\s+and\\s+Card\\s+Name\\s+")) {
+                // A bare "and" inside the list would be a second subject the split did not take.
+                if (n.isBlank() || n.matches("(?i).*\\s+and\\s+.*")) return null;
+                names.add(n.trim());
+            }
+        boolean forwardsOnly = m.group("type") != null && m.group("type").toLowerCase(Locale.ROOT).startsWith("forward");
+        int cost = m.group("cost") != null ? Integer.parseInt(m.group("cost")) : -1;
+        String others = names.isEmpty()
+                ? "the " + m.group("type") + " of cost " + cost
+                : "the Card Name " + String.join(" and Card Name ", names);
+        String scope = m.group("scope").toLowerCase(Locale.ROOT);
+        boolean bs = scope.contains("summon"), ba = scope.contains("abilit");
+        return ctx -> {
+            ctx.logEntry("Effect: " + source.name() + " and " + others
+                    + " you control cannot be chosen by opponent's"
+                    + (bs && ba ? " Summons or abilities" : bs ? " Summons" : " abilities") + " this turn");
+            ForwardTarget self = ctx.fieldSlotOf(source);
+            if (self != null) ctx.shieldCannotBeChosen(self, bs, ba);
+            for (ForwardTarget t : ctx.ownFieldSlots()) {
+                CardData c = ctx.targetCard(t);
+                if (c == null) continue;
+                boolean named = names.isEmpty()
+                        ? (!forwardsOnly || t.zone() == ForwardTarget.CardZone.FORWARD) && c.cost() == cost
+                        : names.stream().anyMatch(n -> CardFilters.meetsCardNameFilter(c, n));
+                if (named) ctx.shieldCannotBeChosen(t, bs, ba);
+            }
+        };
+    }
+
+    /**
      * Parses standalone "cannot be chosen" protection effects:
      * <ul>
      *   <li>"Activate all the Forwards you control. They cannot be chosen by your opponent's Summons."</li>
@@ -209,10 +255,10 @@ final class ActionResolverRestriction {
             };
         }
 
-        // 3. Self-referential: "This Forward/Character cannot be chosen" — but not quoted in a grant
-        //    to all your Forwards or Characters, which is theirs rather than the source's.
-        Matcher selfM = STANDALONE_SELF_CANNOT_BE_CHOSEN.matcher(text);
-        if (selfM.find() && source != null && !ALL_OWN_GAIN_QUOTED_OPENING.matcher(text).find()) {
+        // 3. Self-referential: "This Forward/Character cannot be chosen", as the whole text. Quoted
+        //    inside a longer one it is handed to other cards, which this arm does not reach.
+        Matcher selfM = STANDALONE_SELF_CANNOT_BE_CHOSEN.matcher(text.trim());
+        if (selfM.matches() && source != null) {
             boolean bs = selfM.group("scope").toLowerCase(java.util.Locale.ROOT).contains("summon");
             boolean ba = selfM.group("scope").toLowerCase(java.util.Locale.ROOT).contains("abilit");
             String  nm = source.name();
@@ -329,11 +375,30 @@ final class ActionResolverRestriction {
     static Consumer<GameContext> tryParseSelfGainsCannotBeChosenUntilOppTurnEnd(String text, CardData source) {
         if (source == null) return null;
         Matcher m = SELF_GAINS_CANNOT_BE_CHOSEN_UNTIL_OPP_TURN_END.matcher(text.trim());
-        if (!m.matches()) return null;
+        return m.matches() ? selfShieldUntilOppTurnEnd(m, source, 0) : null;
+    }
+
+    /**
+     * Parses "Until the end of your opponent's turn, Yuffie gains +1000 power and "Yuffie cannot be
+     * chosen by your opponent's Summons or abilities."" — 18-050L Yuffie. Both halves last as the
+     * shield of {@link #tryParseSelfGainsCannotBeChosenUntilOppTurnEnd} does.
+     */
+    static Consumer<GameContext> tryParseSelfGainsPowerAndCannotBeChosenUntilOppTurnEnd(String text, CardData source) {
+        if (source == null) return null;
+        Matcher m = UNTIL_OPP_TURN_END_SELF_GAINS_POWER_AND_CANNOT_BE_CHOSEN.matcher(text.trim());
+        return m.matches() ? selfShieldUntilOppTurnEnd(m, source, Integer.parseInt(m.group("power"))) : null;
+    }
+
+    /**
+     * The shield, and the power when {@code power} is positive, that {@code m} gives {@code source}
+     * until the beginning of its controller's next turn. {@code null} unless the card gaining it and
+     * the card its quotation names are both the source.
+     */
+    private static Consumer<GameContext> selfShieldUntilOppTurnEnd(Matcher m, CardData source, int power) {
         if (!m.group("name").trim().equalsIgnoreCase(source.name())) return null;
         String inner = m.group("inner").trim();
         if (!inner.equalsIgnoreCase(source.name()) && !inner.matches("(?i)This\\s+(?:Forward|Character)")) return null;
-        String scope = m.group("scope").toLowerCase(java.util.Locale.ROOT);
+        String scope = m.group("scope").toLowerCase(Locale.ROOT);
         boolean bs = scope.contains("summon"), ba = scope.contains("abilit");
         return ctx -> {
             ForwardTarget own = ctx.fieldSlotOf(source);
@@ -341,6 +406,7 @@ final class ActionResolverRestriction {
                 ctx.logEntry("Effect: " + source.name() + " is no longer on the field — no shield");
                 return;
             }
+            if (power > 0) ctx.boostUntilYourNextTurn(own, power);
             ctx.shieldCannotBeChosenUntilYourNextTurn(own, bs, ba);
         };
     }

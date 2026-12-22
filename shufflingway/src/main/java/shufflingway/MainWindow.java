@@ -1581,20 +1581,29 @@ public class MainWindow {
 	final Set<CardData> cannotBeChosenBySummonsUntilNextTurn   = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
 	/** The abilities half of {@link #cannotBeChosenBySummonsUntilNextTurn}. */
 	final Set<CardData> cannotBeChosenByAbilitiesUntilNextTurn = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
+	/**
+	 * Power a Forward holds through the opponent's turn -- 18-050L Yuffie's "Until the end of your
+	 * opponent's turn, Yuffie gains +1000 power". Kept apart from {@link #permanentPowerBoost} so
+	 * that it lapses with the shields above, by removal rather than by subtraction.
+	 */
+	final Map<CardData, Integer> powerBoostUntilNextTurn = stayScoped(new IdentityHashMap<>());
 
 	/**
-	 * Lifts the until-next-turn choice shields held by {@code isP1}'s field cards, called as that
-	 * side's turn begins -- "until the beginning of your next turn", read literally.
+	 * Lifts the until-next-turn choice shields and power held by {@code isP1}'s field cards, called
+	 * as that side's turn begins -- "until the beginning of your next turn", read literally, and
+	 * "until the end of your opponent's turn", which ends at the same point.
 	 *
-	 * <p>Only that side's cards: the duration is the granting player's, and both printings grant it
+	 * <p>Only that side's cards: the duration is the granting player's, and every printing grants it
 	 * to a Forward they control.
 	 */
 	void clearNextTurnChoiceShields(boolean isP1) {
 		if (cannotBeChosenBySummonsUntilNextTurn.isEmpty()
-				&& cannotBeChosenByAbilitiesUntilNextTurn.isEmpty()) return;
+				&& cannotBeChosenByAbilitiesUntilNextTurn.isEmpty()
+				&& powerBoostUntilNextTurn.isEmpty()) return;
 		for (CardData c : fieldCards(isP1)) {
 			cannotBeChosenBySummonsUntilNextTurn.remove(c);
 			cannotBeChosenByAbilitiesUntilNextTurn.remove(c);
+			powerBoostUntilNextTurn.remove(c);
 		}
 	}
 
@@ -3120,6 +3129,7 @@ public class MainWindow {
 		cannotBeChosenByAbilities.clear();
 		cannotBeChosenBySummonsUntilNextTurn.clear();
 		cannotBeChosenByAbilitiesUntilNextTurn.clear();
+		powerBoostUntilNextTurn.clear();
 		cannotBeChosenBySummonsAnyone.clear();
 		cannotBeChosenByAbilitiesAnyone.clear();
 		forwardsCannotBeChosenByExBurstThisTurn = false;
@@ -7323,7 +7333,16 @@ public class MainWindow {
 					} else {
 						if (card.isBackup())       placeP2CardInFirstBackupSlot(card);
 						else if (card.isMonster()) placeP2CardInMonsterZone(card);
-						else                       placeP2CardInForwardZone(card);
+						else {
+							placeP2CardInForwardZone(card);
+							// 25-105L Vegnagun's "search for 1 Card Name Vegnagun and play it onto
+							// the field dull", on the second seat as on the first.
+							if (entersDull) {
+								int newIdx = p2ForwardCards.size() - 1;
+								p2ForwardStates.set(newIdx, CardState.DULL);
+								refreshP2ForwardSlot(newIdx);
+							}
+						}
 					}
 				}
 				// A searched card is revealed, so it lies face down in the deck as a known card.
@@ -7820,6 +7839,7 @@ public class MainWindow {
 		int base = basePowerOverrides.getOrDefault(card, fieldGrantBasePower(card, true, printed));
 		return base + p1ForwardPowerBoost.get(idx) - p1ForwardPowerReduction.get(idx)
 				+ permanentPowerBoost.getOrDefault(card, 0)
+				+ powerBoostUntilNextTurn.getOrDefault(card, 0)
 				+ computeConditionalBoostForTarget(card, true);
 	}
 
@@ -7830,6 +7850,7 @@ public class MainWindow {
 		return basePowerOverrides.getOrDefault(card, fieldGrantBasePower(card, false, printed))
 				+ p2ForwardPowerBoost.get(idx) - p2ForwardPowerReduction.get(idx)
 				+ permanentPowerBoost.getOrDefault(card, 0)
+				+ powerBoostUntilNextTurn.getOrDefault(card, 0)
 				+ computeConditionalBoostForTarget(card, false);
 	}
 
@@ -15931,7 +15952,7 @@ public class MainWindow {
 				() -> refreshP1MonsterSlot(idx), null);
 	}
 
-	private void animateDullMonster(int idx) {
+	void animateDullMonster(int idx) {
 		animateCardRotation(p1MonsterUrls.get(idx), p1MonsterLabels.get(idx), true, null,
 				() -> refreshP1MonsterSlot(idx), null);
 	}

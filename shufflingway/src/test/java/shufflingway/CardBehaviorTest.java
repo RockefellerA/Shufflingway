@@ -9627,7 +9627,7 @@ public class CardBehaviorTest {
 
         fn.accept(ctx);
 
-        verify(ctx, never()).setAiPrefersOwnTargets(anyBoolean());
+        verify(ctx, never()).setAiPrefersOwnTargets(true);
     }
 
     /** Places a Forward on P2's field carrying {@code damage} already accumulated on it. */
@@ -75706,13 +75706,14 @@ public class CardBehaviorTest {
 
 	@Test
 	void aGrantToASubjectNeitherReaderTakesIsLeftUnread() {
-		// A cost filter (Wol 16-044L) and a union of two subjects (Bikke 21-113R): neither canonical
-		// sentence has a place for them, so they stay unread rather than reaching too many Forwards.
-		String wol = "The Forwards of cost 5 or more other than Wol you control gain \"This Forward cannot be "
-				+ "chosen by your opponent's Summons or abilities.\"";
+		// A counter filter (Porom 23-110R, which the counter-threshold reader takes) and a union of two
+		// subjects (Bikke 21-113R): neither canonical sentence has a place for them, so they stay
+		// unread here rather than reaching too many Forwards.
+		String porom = "The Forwards with 2 or more EXP Counters on them you control gain \"If this Forward is "
+				+ "dealt damage, reduce the damage by 2000 instead.\"";
 		String bikke = "The Job Pirate  Forwards and Card Name Viking  Forwards other than Bikke you control gain "
 				+ "\"If this Forward is dealt damage by your opponent's abilities, the damage becomes 0 instead.\"";
-		assertTrue(CardData.quotedGrantsToOthers(wol).isEmpty());
+		assertTrue(CardData.quotedGrantsToOthers(porom).isEmpty());
 		assertTrue(CardData.quotedGrantsToOthers(bikke).isEmpty());
 		assertEquals(bikke, CardData.fieldDamageRiderText(bikke), "the damage scan reads it as printed");
 	}
@@ -82747,6 +82748,529 @@ public class CardBehaviorTest {
 		assertNull(ActionResolverRestriction.tryParseSelfGainsCannotBeChosenUntilOppTurnEnd(
 				"Vrtra gains \"Vrtra cannot be chosen by your opponent's abilities.\" until the end of your opponent's "
 						+ "turn.", makeForward("Azdaja", "Water", 5, 9000)), "someone else's shield");
+	}
+
+	// =========================================================================================
+	// Opus 25 sweep. "Deal it N damage and dull it" (25-069C Varghidpolis; 13-124C Noel, 23-084C
+	// G'raha Tia, 29-023C Goblin) dropped the dull. 25-102C Rosa's Shell shielded Rosa and not the
+	// Cecil and Ceodore it names. 25-061R Scarmiglione's Golbez-gated shield fell to a reader that
+	// found the quotation alone and shielded Scarmiglione whatever was chosen. 25-100R Matt's grant
+	// to the other Job SOLDIER, printed with no type noun, was not read. 25-065R Tifa's "for each
+	// Category VII Forward that has entered your field this turn" dealt a flat 3000. 25-021R Chimera
+	// Brain ignored "if your opponent controls any dull Forwards". A second-seat search's "play it
+	// onto the field dull" (25-105L Vegnagun) played it active. A grant to the printing card's own
+	// name behind a Break Zone condition (25-063C SOLDIER Candidate and eight more printings) reached
+	// every copy of the name, so two copies boosted each other. A Job dull cost with no type noun
+	// (25-078H Seven, 25-050R Lucia, Matt and thirteen more printings) took Forwards only, and a
+	// Monster in a Character cost's pool was counted whether or not it was active and never dulled.
+	// =========================================================================================
+
+	private static final String VARGHIDPOLIS_25_069C = "《Dull》, discard 1 Lightning card: Choose 1 Forward. Deal it "
+			+ "1000 damage and dull it.[[br]]《Lightning》, put Varghidpolis into the Break Zone: Choose 1 Forward. Deal "
+			+ "it 1000 damage and dull it.";
+
+	@Test
+	void varghidpolisDamagesAndDullsItsTarget() {
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, makeForward("Target", "Fire", 3, 8000));
+		CardData varghidpolis = makeTextCard("Varghidpolis", "Lightning", "Monster", 1, 0, "Artificial Life",
+				VARGHIDPOLIS_25_069C);
+		GameContext ctx = mw.buildGameContext(false);
+		ctx.preloadTargets(List.of(fwd(true, 0)));
+		ActionResolver.parse(varghidpolis.actionAbilities().get(0).effectText(), varghidpolis).accept(ctx);
+		assertEquals(CardState.DULL, mw.p1ForwardStates.get(0));
+		assertEquals(1000, mw.p1ForwardDamage.get(0));
+	}
+
+	@Test
+	void goblinDamagesDullsAndThenDraws() {
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, makeForward("Target", "Fire", 3, 8000));
+		CardData drawn = makeForward("Drawn", "Ice", 1, 1000);
+		mw.gameState.getIdentity().put(drawn, false);
+		mw.gameState.getP2MainDeck().add(drawn);
+		CardData goblin = makeForward("Goblin", "Ice", 1, 3000);
+		GameContext ctx = mw.buildGameContext(false);
+		ctx.preloadTargets(List.of(fwd(true, 0)));
+		ActionResolver.parse("Choose 1 Forward. Deal it 3000 damage and dull it. Draw 1 card.", goblin).accept(ctx);
+		assertEquals(CardState.DULL, mw.p1ForwardStates.get(0));
+		assertEquals(3000, mw.p1ForwardDamage.get(0));
+		assertEquals(List.of(drawn), mw.gameState.getP2Hand());
+	}
+
+	/** Noel's two targets: the one the damage breaks frees its slot, and the survivor is still the one dulled. */
+	@Test
+	void noelDullsTheSurvivorAfterItsPartnerBreaks() {
+		MainWindow mw = new MainWindow();
+		CardData weak = makeForward("Weak", "Fire", 1, 2000);
+		CardData strong = makeForward("Strong", "Fire", 3, 8000);
+		CardData bystander = makeForward("Bystander", "Fire", 3, 8000);
+		placeP1Forward(mw, weak);
+		placeP1Forward(mw, strong);
+		placeP1Forward(mw, bystander);
+		GameContext ctx = mw.buildGameContext(false);
+		ctx.preloadTargets(List.of(fwd(true, 0), fwd(true, 1)));
+		ActionResolver.parse("Choose up to 2 Forwards. Deal them 2000 damage and dull them.",
+				makeForward("Noel", "Lightning", 3, 7000)).accept(ctx);
+		assertTrue(mw.gameState.getP1BreakZone().contains(weak));
+		assertEquals(List.of(strong, bystander), mw.p1ForwardCards);
+		assertEquals(List.of(CardState.DULL, CardState.ACTIVE), mw.p1ForwardStates);
+	}
+
+	@Test
+	void aDamageAndDullFollowedByMoreIsNotReadAsTheBareShape() {
+		assertFalse(ActionResolverPatterns.FOLLOWUP_DAMAGE_AND_DULL
+				.matcher("Deal it 1000 damage and dull it if it is a Job Warrior.").matches());
+	}
+
+	private static final String ROSA_25_102C_SHELL = "Until the end of the turn, Rosa and the Card Name Cecil and Card "
+			+ "Name Ceodore you control gain \"This Character cannot be chosen by your opponent's Summons or "
+			+ "abilities.\"";
+
+	@Test
+	void rosasShellCoversHerCecilAndCeodore() {
+		MainWindow mw = new MainWindow();
+		CardData rosa = makeForward("Rosa", "Water", 4, 5000);
+		CardData cecil = makeForward("Cecil", "Water", 4, 7000);
+		CardData ceodore = makeJobCard("Ceodore", "Wind", "Backup", "Knight");
+		CardData other = makeForward("Other", "Water", 4, 7000);
+		CardData theirCecil = makeForward("Cecil", "Dark", 4, 7000);
+		placeP2Forward(mw, rosa);
+		placeP2Forward(mw, cecil);
+		placeBackup(mw, ceodore, false);
+		placeP2Forward(mw, other);
+		placeP1Forward(mw, theirCecil);
+		ActionResolver.parse(ROSA_25_102C_SHELL, rosa).accept(mw.buildGameContext(false));
+
+		CardData caster = makeForward("Caster", "Fire", 3, 5000);
+		for (CardData c : List.of(rosa, cecil, ceodore)) {
+			assertTrue(mw.isProtectedFromChoice(c, false, true, false, caster), c.name() + " by an ability");
+			assertTrue(mw.isProtectedFromChoice(c, false, true, true, null), c.name() + " by a Summon");
+		}
+		assertFalse(mw.isProtectedFromChoice(other, false, true, false, caster), "a Forward the Shell does not name");
+		assertFalse(mw.isProtectedFromChoice(theirCecil, true, false, false, makeForward("Caster", "Fire", 3, 5000)),
+				"a Cecil the opponent controls");
+	}
+
+	@Test
+	void aShellNamingSomeoneElseFirstIsLeftUnread() {
+		assertNull(ActionResolverRestriction.tryParseSelfAndOthersGainCannotBeChosenUntilEot(ROSA_25_102C_SHELL,
+				makeForward("Cecil", "Water", 4, 7000)));
+	}
+
+	private static final String SCARMIGLIONE_25_061R_ETF = "choose 1 Forward. During this turn, the next damage dealt "
+			+ "to it is reduced by 2000 instead. If it is a Card Name Golbez, it also gains \"This Forward cannot be "
+			+ "chosen by your opponent's Summons or abilities.\" until the end of the turn.";
+
+	@Test
+	void scarmiglioneShieldsTheChosenGolbezAndNobodyElse() {
+		for (String chosen : new String[] { "Golbez", "Other" }) {
+			MainWindow mw = new MainWindow();
+			CardData scarmiglione = makeForward("Scarmiglione", "Earth", 1, 3000);
+			CardData target = makeForward(chosen, "Earth", 3, 7000);
+			placeP2Forward(mw, scarmiglione);
+			placeP2Forward(mw, target);
+			GameContext ctx = mw.buildGameContext(false);
+			ctx.preloadTargets(List.of(fwd(false, 1)));
+			ActionResolver.parse(SCARMIGLIONE_25_061R_ETF, scarmiglione).accept(ctx);
+
+			CardData caster = makeForward("Caster", "Fire", 3, 5000);
+			assertEquals(chosen.equals("Golbez"), mw.isProtectedFromChoice(target, false, true, false, caster), chosen);
+			assertFalse(mw.isProtectedFromChoice(scarmiglione, false, true, false, caster),
+					"Scarmiglione himself, " + chosen + " chosen");
+		}
+	}
+
+	private static final String MATT_25_100R = "First Strike[[br]]The Job SOLDIER other than Matt you control gain "
+			+ "\"This Character cannot be chosen by your opponent's abilities.\"[[br]]Dull 1 active Job SOLDIER: Choose "
+			+ "1 Forward. It loses 2000 power until the end of the turn.";
+
+	@Test
+	void mattShieldsTheOtherSoldiersOfEveryTypeFromAbilities() {
+		MainWindow mw = new MainWindow();
+		CardData matt = dealt("Matt", "Water", "Forward", 2, 5000, "SOLDIER", "VII", MATT_25_100R);
+		CardData zack = makeJobCard("Zack", "Water", "Forward", "SOLDIER");
+		CardData kunsel = makeJobCard("Kunsel", "Water", "Backup", "SOLDIER");
+		CardData cadet = makeJobCard("Cadet", "Water", "Forward", "Standard Unit");
+		placeP2Forward(mw, matt);
+		placeP2Forward(mw, zack);
+		placeBackup(mw, kunsel, false);
+		placeP2Forward(mw, cadet);
+
+		CardData caster = makeForward("Caster", "Fire", 3, 5000);
+		assertTrue(mw.isProtectedFromChoice(zack, false, true, false, caster), "a SOLDIER Forward");
+		assertTrue(mw.isProtectedFromChoice(kunsel, false, true, false, caster), "a SOLDIER Backup");
+		assertFalse(mw.isProtectedFromChoice(matt, false, true, false, caster), "other than Matt");
+		assertFalse(mw.isProtectedFromChoice(cadet, false, true, false, caster), "not a SOLDIER");
+		assertFalse(mw.isProtectedFromChoice(zack, false, true, true, null), "Summons are not named");
+	}
+
+	@Test
+	void aTypelessJobGrantCarryingADealtDamageTriggerIsLeftUnread() {
+		assertEquals(List.of(), CardData.parseIfControlBoosts("The Job SOLDIER other than Matt you control gain "
+				+ "\"When this Character is dealt damage, draw 1 card.\"", "Forward"));
+	}
+
+	private static final String TIFA_25_065R_ATTACK_PHASE = "choose 1 Forward opponent controls. Deal it 3000 damage "
+			+ "for each Category VII Forward that has entered your field this turn.";
+
+	@Test
+	void tifaCountsEveryCategoryVIIForwardThatArrivedThisTurn() {
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, makeForward("Target", "Fire", 5, 10000));
+		placeP2Forward(mw, categoryCard("Cloud", "Wind", "Forward", 3, "VII"));
+		placeP2Forward(mw, categoryCard("Barret", "Earth", "Forward", 3, "VII"));
+		placeP2Forward(mw, categoryCard("Tidus", "Water", "Forward", 3, "X"));
+		placeBackup(mw, categoryCard("Marlene", "Earth", "Backup", 1, "VII"), false);
+		mw.buildGameContext(false).breakTarget(fwd(false, 1));
+		assertTrue(mw.gameState.getP2BreakZone().stream().anyMatch(c -> c.name().equals("Barret")));
+
+		GameContext ctx = mw.buildGameContext(false);
+		ctx.preloadTargets(List.of(fwd(true, 0)));
+		ActionResolver.parse(TIFA_25_065R_ATTACK_PHASE, categoryCard("Tifa", "Earth", "Forward", 4, "VII")).accept(ctx);
+		assertEquals(6000, mw.p1ForwardDamage.get(0),
+				"Cloud, and Barret who has since left; not the Category X Forward or the Backup");
+	}
+
+	@Test
+	void tifaDealsNothingOnATurnNoCategoryVIIForwardArrived() {
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, makeForward("Target", "Fire", 5, 10000));
+		GameContext ctx = mw.buildGameContext(false);
+		ctx.preloadTargets(List.of(fwd(true, 0)));
+		ActionResolver.parse(TIFA_25_065R_ATTACK_PHASE, categoryCard("Tifa", "Earth", "Forward", 4, "VII")).accept(ctx);
+		assertEquals(0, mw.p1ForwardDamage.get(0));
+	}
+
+	private static final String CHIMERA_BRAIN_25_021R = "《0》: Until the end of the turn, Chimera Brain also becomes a "
+			+ "Forward with 9000 power and \"When Chimera Brain attacks, choose 1 Forward opponent controls. Freeze "
+			+ "it.\" You can only use this ability if your opponent controls any dull Forwards and only once per turn.";
+
+	@Test
+	void chimeraBrainWakesOnlyWhileTheOpponentHasADullForward() {
+		MainWindow mw = new MainWindow();
+		CardData brain = makeTextCard("Chimera Brain", "Ice", "Monster", 3, 0, "Chimera", CHIMERA_BRAIN_25_021R);
+		mw.gameState.getIdentity().put(brain, true);
+		mw.placeCardInMonsterZone(brain);
+		placeP2Forward(mw, makeForward("Opposing", "Fire", 3, 7000));
+		ActionAbility wake = brain.actionAbilities().get(0);
+
+		assertFalse(mw.canActivateAbility(wake, false, CardState.ACTIVE, 0, brain, true), "every opposing Forward active");
+		mw.p2ForwardStates.set(0, CardState.DULL);
+		assertTrue(mw.canActivateAbility(wake, false, CardState.ACTIVE, 0, brain, true), "one dull");
+	}
+
+	/** The second seat, where the dull was lost; P1's search asks its player through a picker. */
+	@Test
+	void vegnagunsSearchPlaysTheCopyDullForTheSecondSeat() {
+		MainWindow mw = new MainWindow();
+		CardData copy = makeForward("Vegnagun", "Dark", 4, 10000);
+		mw.gameState.getIdentity().put(copy, false);
+		mw.gameState.getP2MainDeck().add(copy);
+		ActionResolver.parse("search for 1 Card Name Vegnagun and play it onto the field dull.",
+				makeForward("Vegnagun", "Dark", 4, 10000)).accept(mw.buildGameContext(false));
+		assertEquals(List.of(copy), mw.p2ForwardCards);
+		assertEquals(List.of(CardState.DULL), mw.p2ForwardStates);
+	}
+
+	private static final String SOLDIER_CANDIDATE_25_063C = "Brave[[br]]If you have a Card Name SOLDIER Candidate in "
+			+ "your Break Zone, SOLDIER Candidate gains +2000 power.[[br]]When SOLDIER Candidate attacks, all the Card "
+			+ "Name SOLDIER Candidate Forwards you control gain +1000 power until the end of the turn.";
+
+	/** {@link #dealt} for a Multi printing, which the same-name rule lets a player control twice. */
+	private static CardData dealtMulti(String name, String element, int cost, int power, String job,
+			String category, String text) {
+		return MainWindow.buildCardData(new DeckCardDetail(null, name, element, cost, power, "Forward",
+				false, 0, false, text, true, job, category, null));
+	}
+
+	@Test
+	void eachSoldierCandidateBoostsOnlyItself() {
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, dealtMulti("SOLDIER Candidate", "Earth", 2, 5000, "Standard Unit", "VII",
+				SOLDIER_CANDIDATE_25_063C));
+		placeP1Forward(mw, dealtMulti("SOLDIER Candidate", "Earth", 2, 5000, "Standard Unit", "VII",
+				SOLDIER_CANDIDATE_25_063C));
+		// 25-026C, a printing without the grant.
+		placeP1Forward(mw, dealtMulti("SOLDIER Candidate", "Ice", 2, 5000, "Standard Unit", "VII", ""));
+		assertEquals(List.of(5000, 5000, 5000), List.of(mw.effectiveP1ForwardPower(0), mw.effectiveP1ForwardPower(1),
+				mw.effectiveP1ForwardPower(2)), "no SOLDIER Candidate in the Break Zone");
+
+		CardData fallen = makeForward("SOLDIER Candidate", "Earth", 2, 5000);
+		mw.gameState.getIdentity().put(fallen, true);
+		mw.gameState.getP1BreakZone().add(fallen);
+		assertEquals(List.of(7000, 7000, 5000), List.of(mw.effectiveP1ForwardPower(0), mw.effectiveP1ForwardPower(1),
+				mw.effectiveP1ForwardPower(2)));
+	}
+
+	@Test
+	void eachStandardUnitSoldierCandidateBoostsOnlyItself() {
+		MainWindow mw = new MainWindow();
+		String text = "First Strike[[br]]   If you have 2 or more Job Standard Unit Forwards in your Break Zone, "
+				+ "SOLDIER Candidate gains +3000 power.";
+		placeP1Forward(mw, dealtMulti("SOLDIER Candidate", "Fire", 2, 5000, "Standard Unit", "VII", text));
+		placeP1Forward(mw, dealtMulti("SOLDIER Candidate", "Fire", 2, 5000, "Standard Unit", "VII", text));
+		for (int i = 0; i < 2; i++) {
+			CardData fallen = makeJobCard("Fallen " + i, "Fire", "Forward", "Standard Unit");
+			mw.gameState.getIdentity().put(fallen, true);
+			mw.gameState.getP1BreakZone().add(fallen);
+		}
+		assertEquals(8000, mw.effectiveP1ForwardPower(0));
+		assertEquals(8000, mw.effectiveP1ForwardPower(1));
+	}
+
+	@Test
+	void sononStillGainsPowerAndBraveFromMelphieInTheBreakZone() {
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, dealt("Sonon", "Wind", "Forward", 3, 7000, "Warrior", "MOBIUS",
+				"If you have a Card Name Melphie in your Break Zone, Sonon gains +1000 power and Brave."));
+		CardData melphie = makeForward("Melphie", "Wind", 2, 5000);
+		mw.gameState.getIdentity().put(melphie, true);
+		mw.gameState.getP1BreakZone().add(melphie);
+		assertEquals(8000, mw.effectiveP1ForwardPower(0));
+		assertTrue(mw.effectiveHasTrait(true, 0, CardData.Trait.BRAVE));
+	}
+
+	private static final String SEVEN_25_078H = "Dull 2 active Job Class Zero Cadet: Choose 1 Job Class Zero Cadet "
+			+ "Forward. It gains Haste until the end of the turn.";
+	private static final String LUCIA_25_050R = "At the end of each of your turns, activate all the Job SOLDIER you "
+			+ "control.[[br]]Dull 3 active Job SOLDIER: Draw 1 card. You can only use this ability during your turn.";
+
+	@Test
+	void aJobDullCostWithNoTypeTakesAnyCharacterAndATypedOneItsType() {
+		assertEquals("Character", CardData.parseActionAbilities(SEVEN_25_078H).get(0).dullForwardCosts().get(0)
+				.cardType());
+		assertEquals("Character", CardData.parseActionAbilities("Dull 1 active Job Dancer or Card Name Dancer other "
+				+ "than Penelo: Draw 1 card.").get(0).dullForwardCosts().get(0).cardType());
+		assertEquals("Forward", CardData.parseActionAbilities("Dull 8 active Job Sky Pirate Category XII Forwards: "
+				+ "Draw 1 card.").get(0).dullForwardCosts().get(0).cardType());
+		assertEquals("Forward", CardData.parseActionAbilities("Dull 1 active Job Scion of the Seventh Dawn Forward: "
+				+ "Draw 1 card.").get(0).dullForwardCosts().get(0).cardType());
+	}
+
+	@Test
+	void sevenIsPaidByClassZeroCadetBackups() {
+		MainWindow mw = new MainWindow();
+		CardData seven = makeTextCard("Seven", "Lightning", "Backup", 2, 0, "Class Zero Cadet", SEVEN_25_078H);
+		placeBackup(mw, seven, false);
+		mw.p2BackupStates[0] = CardState.DULL;
+		placeBackup(mw, makeJobCard("Cater", "Fire", "Backup", "Class Zero Cadet"), false);
+		placeBackup(mw, makeJobCard("Cinque", "Earth", "Backup", "Class Zero Cadet"), false);
+		DullForwardCost dfc = seven.actionAbilities().get(0).dullForwardCosts().get(0);
+		assertTrue(mw.autoAbilityTriggers.dullForwardCostSatisfied(dfc, false, seven));
+	}
+
+	@Test
+	void luciasCostDullsAForwardABackupAndAMonster() {
+		MainWindow mw = new MainWindow();
+		CardData lucia = dealt("Lucia", "Wind", "Forward", 2, 5000, "SOLDIER", "VII", LUCIA_25_050R);
+		placeP2Forward(mw, lucia);
+		mw.p2ForwardStates.set(0, CardState.DULL);
+		CardData zack = makeJobCard("Zack", "Wind", "Forward", "SOLDIER");
+		CardData kunsel = makeJobCard("Kunsel", "Wind", "Backup", "SOLDIER");
+		CardData beast = makeJobCard("Beast", "Wind", "Monster", "SOLDIER");
+		placeP2Forward(mw, zack);
+		placeBackup(mw, kunsel, false);
+		mw.gameState.getIdentity().put(beast, false);
+		mw.placeP2CardInMonsterZone(beast);
+		CardData drawn = makeForward("Drawn", "Wind", 1, 1000);
+		mw.gameState.getIdentity().put(drawn, false);
+		mw.gameState.getP2MainDeck().add(drawn);
+
+		assertTrue(mw.autoAbilityTriggers.executeP2AbilityActivation(lucia.actionAbilities().get(0), lucia,
+				() -> {}, new ArrayList<>(), new ArrayList<>(), 0));
+		resolveStack(mw);
+		assertEquals(CardState.DULL, mw.p2ForwardStates.get(1), "Zack");
+		assertEquals(CardState.DULL, mw.p2BackupStates[0], "Kunsel");
+		assertEquals(CardState.DULL, mw.p2MonsterStates.get(0), "the Monster");
+		assertEquals(List.of(drawn), mw.gameState.getP2Hand());
+	}
+
+	@Test
+	void aDullMonsterDoesNotPayACharacterCost() {
+		MainWindow mw = new MainWindow();
+		CardData lucia = dealt("Lucia", "Wind", "Forward", 2, 5000, "SOLDIER", "VII", LUCIA_25_050R);
+		placeP2Forward(mw, lucia);
+		mw.p2ForwardStates.set(0, CardState.DULL);
+		placeP2Forward(mw, makeJobCard("Zack", "Wind", "Forward", "SOLDIER"));
+		placeBackup(mw, makeJobCard("Kunsel", "Wind", "Backup", "SOLDIER"), false);
+		CardData beast = makeJobCard("Beast", "Wind", "Monster", "SOLDIER");
+		mw.gameState.getIdentity().put(beast, false);
+		mw.placeP2CardInMonsterZone(beast);
+		mw.p2MonsterStates.set(0, CardState.DULL);
+		DullForwardCost dfc = lucia.actionAbilities().get(0).dullForwardCosts().get(0);
+		assertFalse(mw.autoAbilityTriggers.dullForwardCostSatisfied(dfc, false, lucia));
+	}
+
+	// =========================================================================================
+	// Quoted shields handed to others, and what read them as the source's own. A reader that found
+	// "This Forward cannot be chosen …" anywhere in a text shielded the source alone: 16-044L Wol's
+	// grant to the Forwards of cost 5 or more, 18-133S Ignis's to Noctis, Gladiolus and Prompto,
+	// 24-048L Tidus's to the Forwards with Warp (whose Haste went unread beside it), and 21-121L
+	// Warrior of Light's Ultimate Shield for the Forwards of cost 3. 18-050L Yuffie's "+1000 power
+	// and "Yuffie cannot be chosen …"" lasted the turn, without the power, where it should last
+	// until the end of the opponent's. And 25-085L Reno's AI, having aimed his Haste mode at
+	// himself, aimed his damage mode at himself too.
+	// =========================================================================================
+
+	private static final String WOL_16_044L = "The cost required to cast Wol is reduced by 1 for each Character of "
+			+ "cost 5 or more you control (it cannot become 0).[[br]]   The Forwards of cost 5 or more other than Wol "
+			+ "you control gain \"This Forward cannot be chosen by your opponent's Summons or abilities.\" [[br]]   "
+			+ "When you cast a Character of cost 5 or more, draw 1 card. This effect will trigger only once per turn.";
+
+	@Test
+	void wolShieldsTheOtherForwardsOfCostFiveOrMore() {
+		MainWindow mw = new MainWindow();
+		CardData wol = dealt("Wol", "Ice", "Forward", 5, 9000, "Warrior of Light", "MOBIUS", WOL_16_044L);
+		CardData six = makeForward("Six", "Ice", 6, 9000);
+		CardData five = makeForward("Five", "Ice", 5, 8000);
+		CardData three = makeForward("Three", "Ice", 3, 7000);
+		for (CardData c : List.of(wol, six, five, three)) placeP2Forward(mw, c);
+
+		CardData caster = makeForward("Caster", "Fire", 3, 5000);
+		for (CardData c : List.of(six, five)) {
+			assertTrue(mw.isProtectedFromChoice(c, false, true, false, caster), c.name() + " by an ability");
+			assertTrue(mw.isProtectedFromChoice(c, false, true, true, null), c.name() + " by a Summon");
+		}
+		assertFalse(mw.isProtectedFromChoice(three, false, true, true, null), "a Forward of cost 3");
+		assertFalse(mw.isProtectedFromChoice(wol, false, true, true, null), "\"other than Wol\"");
+	}
+
+	private static final String IGNIS_18_133S = "The Card Name Noctis, Card Name Gladiolus and Card Name Prompto you "
+			+ "control gain \"This Character cannot be chosen by your opponent's abilities.\"[[br]]   When Ignis or a "
+			+ "Card Name Noctis you control attacks, activate all the Characters you control.";
+
+	@Test
+	void ignisShieldsNoctisGladiolusAndPromptoFromAbilities() {
+		MainWindow mw = new MainWindow();
+		placeP2Forward(mw, dealt("Ignis", "Water", "Forward", 4, 8000, "Advisor", "XV", IGNIS_18_133S));
+		List<CardData> named = List.of(makeForward("Noctis", "Fire", 3, 7000), makeForward("Gladiolus", "Earth", 3, 7000),
+				makeForward("Prompto", "Lightning", 3, 7000));
+		named.forEach(c -> placeP2Forward(mw, c));
+		CardData other = makeForward("Other", "Water", 3, 7000);
+		placeP2Forward(mw, other);
+
+		CardData caster = makeForward("Caster", "Fire", 3, 5000);
+		for (CardData c : named) {
+			assertTrue(mw.isProtectedFromChoice(c, false, true, false, caster), c.name() + " by an ability");
+			assertFalse(mw.isProtectedFromChoice(c, false, true, true, null), c.name() + " is open to a Summon");
+		}
+		assertFalse(mw.isProtectedFromChoice(other, false, true, false, caster), "a name the grant does not list");
+	}
+
+	@Test
+	void aNameListWithAnExclusionIsLeftUnread() {
+		assertEquals(List.of(), CardData.quotedGrantsToOthers("The Card Name Noctis and Card Name Prompto other than "
+				+ "Ignis you control gain \"This Character cannot be chosen by your opponent's abilities.\""));
+	}
+
+	private static final String TIDUS_24_048L = "Warp 5 -- 《0》[[br]]When a Warp Counter is removed from any player's "
+			+ "card other than Card Name Tidus, remove 1 Warp Counter from Tidus. This effect will trigger only if "
+			+ "Tidus is removed from the game and if a Warp Counter is placed on Tidus.[[br]]The Forwards with Warp "
+			+ "you control gain Haste and \"This Forward cannot be chosen by your opponent's Summons.\"";
+
+	@Test
+	void tidusGivesHisWarpForwardsHasteAndASummonShield() {
+		MainWindow mw = new MainWindow();
+		placeP2Forward(mw, dealt("Tidus", "Water", "Forward", 5, 9000, "Blitzball Player", "X", TIDUS_24_048L));
+		CardData warper = dealt("Warper", "Water", "Forward", 3, 7000, "Guardian", "X", "Warp 2 -- 《Water》");
+		CardData plain = makeForward("Plain", "Water", 3, 7000);
+		placeP2Forward(mw, warper);
+		placeP2Forward(mw, plain);
+
+		assertTrue(mw.effectiveHasTrait(false, 1, CardData.Trait.HASTE), "the Forward with Warp has Haste");
+		assertTrue(mw.isProtectedFromChoice(warper, false, true, true, null), "and cannot be chosen by a Summon");
+		assertFalse(mw.isProtectedFromChoice(warper, false, true, false, makeForward("Caster", "Fire", 3, 5000)),
+				"but can by an ability");
+		assertFalse(mw.effectiveHasTrait(false, 2, CardData.Trait.HASTE), "a Forward without Warp");
+		assertFalse(mw.isProtectedFromChoice(plain, false, true, true, null), "a Forward without Warp");
+	}
+
+	@Test
+	void keywordsBesideAnUnreadQuotationAreLeftUnreadToo() {
+		assertNull(CardData.quotedGrantKeywordLead("The Forwards with Warp you control gain Haste and \"This Forward "
+				+ "gains +1000 power for each Warp Counter.\""));
+	}
+
+	private static final String WOL_21_121L_SHIELD = "Until the end of the turn, Warrior of Light and the Forwards of "
+			+ "cost 3 you control gain \"This Forward cannot be chosen by your opponent's Summons or abilities.\"";
+
+	@Test
+	void ultimateShieldCoversWarriorOfLightAndHisCostThreeForwards() {
+		MainWindow mw = new MainWindow();
+		CardData wol = makeForward("Warrior of Light", "Light", 7, 9000);
+		CardData three = makeForward("Three", "Earth", 3, 7000);
+		CardData four = makeForward("Four", "Earth", 4, 7000);
+		CardData backup = makeJobCard("Backup Three", "Earth", "Backup", "Knight");
+		CardData theirs = makeForward("Theirs", "Fire", 3, 7000);
+		placeP2Forward(mw, wol);
+		placeP2Forward(mw, three);
+		placeP2Forward(mw, four);
+		placeBackup(mw, backup, false);
+		placeP1Forward(mw, theirs);
+		ActionResolver.parse(WOL_21_121L_SHIELD, wol).accept(mw.buildGameContext(false));
+
+		CardData caster = makeForward("Caster", "Fire", 3, 5000);
+		for (CardData c : List.of(wol, three)) {
+			assertTrue(mw.isProtectedFromChoice(c, false, true, false, caster), c.name() + " by an ability");
+			assertTrue(mw.isProtectedFromChoice(c, false, true, true, null), c.name() + " by a Summon");
+		}
+		assertFalse(mw.isProtectedFromChoice(four, false, true, true, null), "a Forward of cost 4");
+		assertFalse(mw.isProtectedFromChoice(backup, false, true, true, null), "a cost-3 Backup is no Forward");
+		assertFalse(mw.isProtectedFromChoice(theirs, true, false, true, null), "the opponent's cost-3 Forward");
+	}
+
+	@Test
+	void theSelfShieldReaderDeclinesAQuotationHandedToOthers() {
+		CardData wol = makeForward("Wol", "Ice", 5, 9000);
+		assertNull(ActionResolverRestriction.tryParseCannotBeChosenStandalone("The Forwards of cost 5 or more other "
+				+ "than Wol you control gain \"This Forward cannot be chosen by your opponent's Summons or abilities.\"",
+				wol));
+		assertNotNull(ActionResolverRestriction.tryParseCannotBeChosenStandalone(
+				"This Forward cannot be chosen by your opponent's Summons.", wol), "the bare sentence is still its own");
+	}
+
+	private static final String YUFFIE_18_050L = "Haste[[br]]   When Yuffie attacks, activate all the Forwards you "
+			+ "control. Until the end of your opponent's turn, Yuffie gains +1000 power and \"Yuffie cannot be chosen "
+			+ "by your opponent's Summons or abilities.\"";
+
+	@Test
+	void yuffiesPowerAndShieldLastThroughTheOpponentsTurn() {
+		MainWindow mw = new MainWindow();
+		CardData yuffie = dealt("Yuffie", "Wind", "Forward", 5, 9000, "Ninja", "VII", YUFFIE_18_050L);
+		placeP2Forward(mw, yuffie);
+		ActionResolver.parse(yuffie.autoAbilities().get(0).effectText(), yuffie).accept(mw.buildGameContext(false));
+		CardData caster = makeForward("Caster", "Fire", 3, 5000);
+		assertEquals(10000, mw.effectiveP2ForwardPower(0));
+		assertTrue(mw.isProtectedFromChoice(yuffie, false, true, false, caster));
+
+		mw.clearNextTurnChoiceShields(true);   // the opponent's turn begins
+		assertEquals(10000, mw.effectiveP2ForwardPower(0), "through the opponent's turn");
+		assertTrue(mw.isProtectedFromChoice(yuffie, false, true, true, null));
+
+		mw.clearNextTurnChoiceShields(false);  // and Yuffie's controller's next one
+		assertEquals(9000, mw.effectiveP2ForwardPower(0), "gone by her controller's next turn");
+		assertFalse(mw.isProtectedFromChoice(yuffie, false, true, true, null));
+	}
+
+	private static final String RENO_25_085L = "When an active Forward opponent controls becomes dull due to your "
+			+ "Summon or ability, select up to 2 of the 2 following actions.[[br]]\"Choose 1 Job Member of the Turks. "
+			+ "It gains Haste until the end of the turn.\"[[br]]\"Choose 1 Forward. Deal it 4000 damage.\"";
+
+	@Test
+	void renosDamageModeGoesToTheOpponentAfterHisHasteModeWentToHim() {
+		MainWindow mw = new MainWindow();
+		placeP2Forward(mw, dealt("Reno", "Lightning", "Forward", 2, 5000, "Member of the Turks", "VII", RENO_25_085L));
+		placeP1Forward(mw, makeForward("Target", "Fire", 3, 7000));
+		placeP1Forward(mw, makeForward("Other", "Fire", 3, 9000));
+
+		mw.buildGameContext(false).dullP1Forward(0);
+		resolveStack(mw);
+
+		assertTrue(mw.effectiveHasTrait(false, 0, CardData.Trait.HASTE), "the Haste mode found Reno");
+		assertEquals(0, mw.p2ForwardDamage.get(0), "and the damage mode did not");
+		assertEquals(4000, mw.p1ForwardDamage.stream().mapToInt(Integer::intValue).sum(),
+				"it found one of the opponent's Forwards");
 	}
 
 }

@@ -426,6 +426,23 @@ public interface GameContext {
     ForwardTarget fieldSlotOf(CardData card);
 
     /**
+     * The slot of every Character this context's player controls, Forwards, Backups and Monsters,
+     * for a parser to narrow through {@link #targetCard}: 25-102C Rosa's "the Card Name Cecil and
+     * Card Name Ceodore you control", where a Backup qualifies as surely as a Forward.
+     */
+    List<ForwardTarget> ownFieldSlots();
+
+    /**
+     * How many times a Character of the given printed types (and Category, when not {@code null})
+     * has entered this context's player's field this turn — 25-065R Tifa's "for each Category VII
+     * Forward that has entered your field this turn". A card that left and came back entered
+     * twice, as two cards (rule 7.4), so it counts twice; one still on the field counts no less
+     * than one that has since left.
+     */
+    int countSelfCharactersEnteredThisTurn(boolean inclForwards, boolean inclBackups, boolean inclMonsters,
+            String categoryFilter);
+
+    /**
      * The cards at {@code targets} as they are now, held for an effect that acts on them later —
      * 9-020R Rhitahtyn's damage at the end of the turn, 28-043R Gi Nattak's break at the end of the
      * opponent's. A slot is no way to hold a card that long: the row closes up as cards leave it.
@@ -2011,6 +2028,14 @@ public interface GameContext {
      * exactly the window the opponent could act in.
      */
     void shieldCannotBeChosenUntilYourNextTurn(ForwardTarget t, boolean bySummons, boolean byAbilities);
+
+    /**
+     * +{@code amount} power for the Forward at {@code t} over the same lifetime as
+     * {@link #shieldCannotBeChosenUntilYourNextTurn}: 18-050L Yuffie's "Until the end of your
+     * opponent's turn, Yuffie gains +1000 power". A boost an opposing field ability suppresses is
+     * not applied.
+     */
+    void boostUntilYourNextTurn(ForwardTarget t, int amount);
 
     /**
      * Applies "cannot be chosen" protection to every Forward the active player controls.

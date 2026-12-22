@@ -6191,6 +6191,13 @@ public record CardData(
     private static final String TRAIT_KEYWORD = "(?:Haste|Brave|First\\s+Strike|Back\\s+Attack)";
 
     /**
+     * The keywords a grant may filter its recipients by ("the Forwards with Warp you control",
+     * 24-048L Tidus): {@link #TRAIT_KEYWORD} and Warp, which a card prints but no grant hands out.
+     * Read with {@link #filterTraitsNamedIn}.
+     */
+    private static final String WITH_TRAIT_KEYWORD = "(?:Haste|Brave|First\\s+Strike|Back\\s+Attack|Warp)";
+
+    /**
      * The element names a grant filter may name, as a bare alternation (no group of its own, so
      * callers can name it). Includes the "Multi-Element" pseudo-element, which
      * {@link CardFilters#meetsElementFilter} resolves to "has more than one element".
@@ -6449,7 +6456,10 @@ public record CardData(
         // Optional, because a Job or Category is subject enough on its own — "The Job Guardian
         // … you control" names no type and so reaches every row.
         "(?:(?<targets>Forwards?(?:\\s+and\\s+Monsters?)?|Backups?|Monsters?|Characters?)\\s+)?" +
-        "(?:with\\s+(?<withtrait>" + TRAIT_KEYWORD + ")\\s+)?" +
+        // The recipients' own cost — "The Forwards of cost 5 or more other than Wol" (16-044L, by
+        // way of its quoted grant). A bare number is that cost exactly.
+        "(?:of\\s+cost\\s+(?<cost>\\d+)(?:\\s+or\\s+(?<costcmp>more|less))?\\s+)?" +
+        "(?:with\\s+(?<withtrait>" + WITH_TRAIT_KEYWORD + ")\\s+)?" +
         "(?:other\\s+than\\s+(?<except>[A-Z][A-Za-z''\\-]+(?:\\s+[A-Za-z''\\-]+)*)\\s+)?" +
         "you\\s+control\\s+cannot\\s+be\\s+chosen\\s+by\\s+your\\s+opponent's\\s+" +
         // The card type whose abilities the immunity covers, when the printing names one —
@@ -6596,6 +6606,13 @@ public record CardData(
         if (ICB_EFFECT_BRAVE.matcher(text).find())        traits.add(Trait.BRAVE);
         if (ICB_EFFECT_FIRST_STRIKE.matcher(text).find()) traits.add(Trait.FIRST_STRIKE);
         if (ICB_EFFECT_BACK_ATTACK.matcher(text).find())  traits.add(Trait.BACK_ATTACK);
+        return traits;
+    }
+
+    /** {@link #traitsNamedIn} for a {@link #WITH_TRAIT_KEYWORD} filter, which may also name Warp. */
+    private static EnumSet<Trait> filterTraitsNamedIn(String text) {
+        EnumSet<Trait> traits = traitsNamedIn(text);
+        if (text != null && text.matches("(?i).*\\bWarp\\b.*")) traits.add(Trait.WARP);
         return traits;
     }
 
@@ -7471,7 +7488,9 @@ public record CardData(
                     incl[0] != 0, incl[1] != 0, incl[2] != 0,
                     except != null ? except.trim() : null,
                     0, EnumSet.noneOf(Trait.class), null,
-                    traitsNamedIn(m.group("withtrait")));
+                    filterTraitsNamedIn(m.group("withtrait")));
+            if (m.group("cost") != null)
+                filter = filter.withCostFilter(Integer.parseInt(m.group("cost")), m.group("costcmp"));
             String scope = m.group("scope").toLowerCase(Locale.ROOT);
             IfControlBoost shield = new IfControlBoost(List.of(), "", "", filter, 0,
                     EnumSet.noneOf(Trait.class), "",
@@ -7620,20 +7639,30 @@ public record CardData(
      * A grant of quoted passives to a side's Forwards: "The Category II Forwards other than Minwu
      * you control gain "This Forward cannot be chosen by your opponent's abilities."" (24-053H),
      * with "+N power and" in front (Gippal 25-020R) or a second passive after it (Warrior of Light
-     * 24-120R). Only the subjects both canonical readers take — plain, Category or Job Forwards,
-     * with an optional "other than" — so a grant to some other subject is left unread.
+     * 24-120R), or keywords in front of it (24-048L Tidus's "gain Haste and", read by
+     * {@link #quotedGrantKeywordLead}). Only the subjects the canonical readers take — plain,
+     * Category or Job Forwards, narrowed by cost or a printed keyword (16-044L Wol's "of cost 5 or
+     * more", Tidus's "with Warp"); a Job with no type noun (25-100R Matt's "The Job SOLDIER other
+     * than Matt"); or a list of Card Names (18-133S Ignis), with an optional "other than" — so a
+     * grant to some other subject is left unread.
      */
     private static final Pattern QUOTED_GRANT_TO_OTHERS = Pattern.compile(
         // A Job's words stop short of "Forwards", so a union of two subjects ("Job Pirate Forwards
         // and Card Name Viking Forwards", Bikke 21-113R) cannot pass for one long Job name.
-        "(?i)^The\\s+(?<subject>(?:Category\\s+\\S+\\s+|Job\\s+(?:(?!Forwards?\\b)[A-Za-z''\\-]+\\s+)+?)?Forwards" +
+        "(?i)^The\\s+(?<subject>(?:(?:Category\\s+\\S+\\s+|Job\\s+(?:(?!Forwards?\\b)[A-Za-z''\\-]+\\s+)+?)?Forwards" +
+        "(?<narrow>\\s+of\\s+cost\\s+\\d+(?:\\s+or\\s+(?:more|less))?|\\s+with\\s+" + WITH_TRAIT_KEYWORD + ")?" +
+        // The typeless Job is every Character of that Job. Its words stop at any type noun, so a
+        // Job naming Backups or Monsters is not taken for one here.
+        "|(?<typeless>Job(?:\\s+(?!(?:Forwards?|Backups?|Monsters?|Characters?|other|you)\\b)[A-Za-z''\\-]+)+)" +
+        "|(?<names>Card\\s+Name\\s+[^,\"]+?(?:,\\s+Card\\s+Name\\s+[^,\"]+?)*(?:,?\\s+and\\s+Card\\s+Name\\s+[^,\"]+?)?))" +
         "(?:\\s+other\\s+than\\s+[A-Z][A-Za-z''\\-]+(?:\\s+[A-Za-z''\\-()]+)*)?)" +
-        "\\s+you\\s+control\\s+gains?\\s+(?:\\+\\d+\\s+power\\s+and\\s+)?" +
+        "\\s+you\\s+control\\s+gains?\\s+" +
+        "(?:\\+\\d+\\s+power\\s+and\\s+|(?<lead>" + TRAIT_KEYWORD + "(?:,?\\s+(?:and\\s+)?" + TRAIT_KEYWORD + ")*)\\s+and\\s+)?" +
         "(?<quotes>\"[^\"]+\"(?:\\s+and\\s+\"[^\"]+\")?)[.!]?$"
     );
     private static final Pattern QUOTED_PASSIVE = Pattern.compile("\"(?<text>[^\"]+)\"");
     private static final Pattern THIS_FORWARD_CANNOT_BE_CHOSEN =
-        Pattern.compile("(?i)^This\\s+Forward\\s+(?<rest>cannot\\s+be\\s+chosen\\s+by\\s+.+?)[.!]?$");
+        Pattern.compile("(?i)^This\\s+(?:Forward|Character)\\s+(?<rest>cannot\\s+be\\s+chosen\\s+by\\s+.+?)[.!]?$");
     private static final Pattern IF_THIS_FORWARD_IS_DEALT_DAMAGE =
         Pattern.compile("(?i)^If\\s+this\\s+Forward\\s+is\\s+(?<rest>dealt\\s+damage\\b.+?)[.!]?$");
 
@@ -7650,17 +7679,52 @@ public record CardData(
         if (!m.matches()) return List.of();
         String subject = m.group("subject").trim();
         String singular = subject.replaceFirst("(?i)\\bForwards\\b", "Forward");
+        String names = m.group("names");
+        // The keywords in front are read off the plain grant they make alone, which only a set of
+        // Forwards can be (quotedGrantKeywordLead); in front of any other subject they would go
+        // unread beside a quotation that was read.
+        if (m.group("lead") != null && (names != null || m.group("typeless") != null)) return List.of();
+        // One canonical sentence per name, each read as the single-name grant it amounts to.
+        List<String> subjects = new ArrayList<>();
+        if (names != null) {
+            if (!subject.equals(names.trim())) return List.of();
+            for (String name : names.trim().replaceFirst("(?i)^Card\\s+Name\\s+", "")
+                    .split("(?i),?\\s+and\\s+Card\\s+Name\\s+|,\\s+Card\\s+Name\\s+")) {
+                if (name.isBlank() || name.matches("(?i).*\\s(?:and|other)\\s.*")) return List.of();
+                subjects.add("Card Name " + name.trim());
+            }
+        } else {
+            subjects.add(subject);
+        }
+        // The damage scan's sentence needs a plain set of Forwards to be singular: a typeless Job
+        // has no type, and no printing gives a narrowed set or a name list that passive.
+        boolean plain = m.group("typeless") == null && m.group("narrow") == null && names == null;
         List<String> out = new ArrayList<>();
         Matcher q = QUOTED_PASSIVE.matcher(m.group("quotes"));
         while (q.find()) {
             String passive = q.group("text").trim();
             Matcher chosen = THIS_FORWARD_CANNOT_BE_CHOSEN.matcher(passive);
             Matcher dealt  = IF_THIS_FORWARD_IS_DEALT_DAMAGE.matcher(passive);
-            if (chosen.matches())     out.add("The " + subject + " you control " + chosen.group("rest") + ".");
-            else if (dealt.matches()) out.add("If a " + singular + " you control is " + dealt.group("rest") + ".");
+            if (chosen.matches())
+                for (String s : subjects) out.add("The " + s + " you control " + chosen.group("rest") + ".");
+            else if (dealt.matches() && plain)
+                out.add("If a " + singular + " you control is " + dealt.group("rest") + ".");
             else return List.of();
         }
         return out;
+    }
+
+    /**
+     * The keywords in front of a {@link #QUOTED_GRANT_TO_OTHERS} grant, as the plain grant they
+     * make alone: 24-048L Tidus's "The Forwards with Warp you control gain Haste and "This Forward
+     * cannot be chosen by …."" gives "The Forwards with Warp you control gain Haste." {@code null}
+     * when there are none, and when the quoted half is not read — a grant read in part is a grant
+     * read wrong.
+     */
+    static String quotedGrantKeywordLead(String seg) {
+        Matcher m = QUOTED_GRANT_TO_OTHERS.matcher(seg.trim());
+        if (!m.matches() || m.group("lead") == null || quotedGrantsToOthers(seg).isEmpty()) return null;
+        return "The " + m.group("subject").trim() + " you control gain " + m.group("lead").trim() + ".";
     }
 
     /**
@@ -7752,7 +7816,7 @@ public record CardData(
         "(?i)^The\\s+" +
         "(?<element>" + ELEMENT_KEYWORD + ")?\\s*" +
         "(?<targets>Forwards?(?:\\s+and\\s+Monsters?)?|Backups?|Monsters?|Characters?)\\s+" +
-        "(?:with\\s+(?<withtrait>" + TRAIT_KEYWORD + ")\\s+)?" +
+        "(?:with\\s+(?<withtrait>" + WITH_TRAIT_KEYWORD + ")\\s+)?" +
         "(?:other\\s+than\\s+(?<except>[A-Z][A-Za-z''\\-]+(?:\\s+[A-Za-z''\\-]+)*)\\s+)?" +
         "you\\s+control\\s+gains?\\s+" +
         "(?<traitstext>" + TRAIT_KEYWORD + "(?:\\s*,?\\s*(?:and\\s+)?" + TRAIT_KEYWORD + ")*)" +
@@ -8371,6 +8435,10 @@ public record CardData(
             // is this parser's, and the rider is read separately off the same text.
             String[] rider = splitGrantWithDamageRider(seg);
             if (rider != null) seg = rider[0];
+            // Keywords handed out beside a quoted grant to others: the quotation is the boost
+            // reader's (quotedGrantsToOthers), the keywords this one's.
+            String keywordLead = quotedGrantKeywordLead(seg);
+            if (keywordLead != null) seg = keywordLead;
 
             // "Damage N -- [Self] gains "<field ability>"" — the quoted half is an ordinary passive
             // grant, so it is re-entered on its own and the wrapper contributes only its gate.
@@ -8643,7 +8711,7 @@ public record CardData(
                     result.add(FieldPowerGrant.sameSideFiltered(incl[0] != 0, incl[1] != 0, incl[2] != 0,
                             bareExcept != null ? bareExcept.trim() : null, 0, traits,
                             bareElem != null ? bareElem.trim() : null,
-                            traitsNamedIn(bareTraitM.group("withtrait"))));
+                            filterTraitsNamedIn(bareTraitM.group("withtrait"))));
                     continue;
                 }
             }
@@ -10881,6 +10949,7 @@ public record CardData(
                                 job      != null ? job.trim()                      : null,
                                 category != null ? category.trim()                 : null,
                                 cardName != null ? namedDullCostType(contM, "cardname")
+                                        : job != null ? namedDullCostType(contM, contM.group("jobcat") != null ? "jobcat" : "job")
                                         : isChar ? "Character" : bkpsOnly ? "Backup" : null,
                                 jobOrName != null ? stripTrailingType(jobOrName)   : null,
                                 except   != null ? except.trim()                   : null));
@@ -10918,6 +10987,9 @@ public record CardData(
             // Whichever branch carried the exclusion — the Job branch has its own group, for
             // the reason that pattern documents.
             String except      = m.group("except") != null ? m.group("except") : m.group("jobexcept");
+            // A Job, like a Card Name, with no type printed after it is any Character of that Job:
+            // 25-078H Seven, a Backup, is paid by "2 active Job Class Zero Cadet" Backups as readily
+            // as Forwards.
             costs.add(new DullForwardCost(count,
                     cond      != null ? cond.toLowerCase()          : null,
                     elem      != null ? elem.trim()                 : null,
@@ -10925,6 +10997,7 @@ public record CardData(
                     job       != null ? job.trim()                  : null,
                     category  != null ? category.trim()             : null,
                     cardName  != null ? namedDullCostType(m, "cardname")
+                            : job != null ? namedDullCostType(m, m.group("jobcat") != null ? "jobcat" : "job")
                             : isChar ? "Character" : backupsOnly ? "Backup" : null,
                     jobOrName != null ? stripTrailingType(jobOrName) : null,
                     except    != null ? except.trim()               : null,

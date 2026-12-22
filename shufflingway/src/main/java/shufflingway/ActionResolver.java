@@ -1045,6 +1045,16 @@ public class ActionResolver {
         result = tryParseSelfGainsCannotBeChosenUntilOppTurnEnd(effectText, source);
         if (result != null) return claim("SelfGainsCannotBeChosenUntilOppTurnEnd", result);
 
+        // Must precede tryParseCannotBeChosenStandalone: its named arm finds 18-050L Yuffie's
+        // quotation alone, a this-turn shield, and drops the +1000 power with the duration.
+        result = tryParseSelfGainsPowerAndCannotBeChosenUntilOppTurnEnd(effectText, source);
+        if (result != null) return claim("SelfGainsPowerAndCannotBeChosenUntilOppTurnEnd", result);
+
+        // 25-102C Rosa and 21-121L Warrior of Light: the source and the Card Names, or the Forwards
+        // of a cost, gain the quoted shield together. Beside its kin ahead of the standalone shields.
+        result = tryParseSelfAndOthersGainCannotBeChosenUntilEot(effectText, source);
+        if (result != null) return claim("SelfAndOthersGainCannotBeChosenUntilEot", result);
+
         result = tryParseCannotBeChosenStandalone(effectText, source);
         if (result != null) return claim("CannotBeChosenStandalone", result);
 
@@ -2881,6 +2891,7 @@ public class ActionResolver {
         if (FOLLOWUP_DAMAGE_FOR_EACH_COUNTER.matcher(followupText).find())             return "DamageForEachCounter";
         if (FOLLOWUP_DAMAGE_FOR_EACH.matcher(followupText).find())                    return "DamageForEach";
         if (FOLLOWUP_DULL_AND_DAMAGE.matcher(followupText).find())                   return "DullAndDamage";
+        if (FOLLOWUP_DAMAGE_AND_DULL.matcher(followupText.trim()).matches())        return "DamageAndDull";
         if (FOLLOWUP_FIRST_AND_OTHER.matcher(followupText).find())                    return "FirstAndOther";
         if (FOLLOWUP_DAMAGE_AND_CONTROLLER_DAMAGE.matcher(followupText).find())       return "DamageAndControllerDamage";
         // Mirrors the choose chain: ahead of the plain damage name, which the first clause of this
@@ -5963,17 +5974,20 @@ public class ActionResolver {
      * AI's own picks for that ({@link #aiOwnPickOf}). Advisory, and read only by the AI's
      * auto-selection branch; a human player still picks freely. {@link #preSelectTargets} gives
      * the same reading to a selection made as an ability is used.
+     *
+     * <p>Every reading is set, the negative ones too: the context outlives one choose. 25-085L
+     * Reno's two modes resolve in one context, and his Haste mode's "aim at my own" left standing
+     * pointed his "Choose 1 Forward. Deal it 4000 damage." at Reno himself.
      */
     private static Consumer<GameContext> withAiTargetPreference(String effectText, CardData source,
             Consumer<GameContext> fn) {
         boolean benefits = chooseEffectBenefitsTarget(effectText);
         GameContext.AiOwnPick ownPick = aiOwnPickOf(effectText);
         CardState wantedState = aiTargetStateOf(effectText);
-        if (!benefits && ownPick == GameContext.AiOwnPick.NONE && wantedState == null) return fn;
         return ctx -> {
-            if (benefits) ctx.setAiPrefersOwnTargets(true);
-            if (ownPick != GameContext.AiOwnPick.NONE) ctx.setAiOwnPick(ownPick, source);
-            if (wantedState != null) ctx.setAiTargetStateHint(wantedState);
+            ctx.setAiPrefersOwnTargets(benefits);
+            ctx.setAiOwnPick(ownPick, source);
+            ctx.setAiTargetStateHint(wantedState);
             fn.accept(ctx);
         };
     }

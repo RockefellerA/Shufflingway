@@ -121,6 +121,7 @@ public class FieldAbilityParsingTest {
         if (ActionResolver.parse(fa.effectText(), source) != null) return true;
         if (!CardData.parseFieldPowerGrants(fa.effectText(), typeEn).isEmpty()) return true;
         if (!CardData.parseIfControlBoosts(fa.effectText(), typeEn).isEmpty()) return true;
+        if (!damageGatedBoosts(fa, typeEn).isEmpty()) return true;
         // Clive 26-005H. Read by MainWindow.rfgJobSpecialAbilities against the removed-from-game
         // zone; name-checked against the carrier there, so it is name-checked here too.
         if (CardData.parseRfgJobSpecialAbilityGrant(fa.effectText(), source.name()) != null) return true;
@@ -650,6 +651,18 @@ public class FieldAbilityParsingTest {
                 && m.group("partner").trim().equalsIgnoreCase(source.name());
     }
 
+    /**
+     * The boosts a damage-gated field ability gives when read as the card prints it, "Damage N --"
+     * in front: the field ability's text has the gate taken off, and a reader that takes the gate
+     * as part of the sentence (18-079R Fujin's "Damage 3 -- Fujin and the Card Name Seifer Forward
+     * you control gain +2000 power and "This Forward …"") reads nothing without it. Empty for an
+     * ungated ability.
+     */
+    private static List<IfControlBoost> damageGatedBoosts(FieldAbility fa, String typeEn) {
+        if (fa.damageThreshold() <= 0) return List.of();
+        return CardData.parseIfControlBoosts("Damage " + fa.damageThreshold() + " -- " + fa.effectText(), typeEn);
+    }
+
     /** {@link #selfNamedCompulsion} for the patterns that call their card-name group {@code name}. */
     private static boolean namesItself(java.util.regex.Pattern p, FieldAbility fa, CardData source) {
         Matcher m = p.matcher(fa.effectText());
@@ -687,6 +700,8 @@ public class FieldAbilityParsingTest {
         List<FieldPowerGrant> grants = CardData.parseFieldPowerGrants(fa.effectText(), typeEn);
         if (!grants.isEmpty()) return "FieldPowerGrant " + grants;
         List<IfControlBoost> boosts = CardData.parseIfControlBoosts(fa.effectText(), typeEn);
+        if (!boosts.isEmpty()) return "IfControlBoost " + boosts;
+        boosts = damageGatedBoosts(fa, typeEn);
         if (!boosts.isEmpty()) return "IfControlBoost " + boosts;
         // The bare self grant, power and traits alike — Kain 28-081L behind its "Damage 3 --" gate.
         // Ahead of ActionResolver for the reason the two above are: the static grant is what the
