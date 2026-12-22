@@ -3656,16 +3656,14 @@ public class CardBehaviorTest {
     }
 
     @Test
-    void chooseAndMayRemoveWarpCounterAiDeclinesAndLeavesCounterUntouched() {
-        // promptYouMay() always declines for the non-P1 (AI/opponent) context, so P2's own
-        // "you may" decision here must leave the Warp entry completely untouched.
+    void chooseAndMayRemoveWarpCounterAiDeclinesForItsOpponentsCard() {
         MainWindow mw = new MainWindow();
         CardData warped = makeForward("Warped One", "Fire", 3, 5000);
-        mw.gameState.addToP2WarpZone(warped, 2);
+        mw.gameState.addToP1WarpZone(warped, 2);
 
         mw.buildGameContext(false).chooseAndMayRemoveWarpCounter();
 
-        List<GameState.WarpEntry> zone = mw.gameState.getP2WarpZone();
+        List<GameState.WarpEntry> zone = mw.gameState.getP1WarpZone();
         assertEquals(1, zone.size());
         assertEquals(2, zone.get(0).counters, "AI must decline, leaving the counter count unchanged");
     }
@@ -75378,6 +75376,7 @@ public class CardBehaviorTest {
 		Set<String> elements = Set.of(paid);
 		new CastPaymentRecord(payer, elements.size(), elements, elements, 0, 0, List.of(), false, List.of())
 				.restore(mw);
+		mw.lastCardWasCast = true;
 		return new FusoyaBoard(mw, fusoya, summon, cecil, kain);
 	}
 
@@ -85235,6 +85234,7 @@ public class CardBehaviorTest {
 				+ "Monster. Dull them and Freeze them.");
 		Set<String> paid = Set.copyOf(List.of("Ice", "Fire", "Wind", "Earth").subList(0, elements));
 		new CastPaymentRecord(kefka, elements, paid, paid, 0, 0, List.of(), false, List.of()).restore(mw);
+		mw.lastCardWasCast = true;
 		placeP2Forward(mw, kefka);
 		return mw;
 	}
@@ -86006,5 +86006,449 @@ public class CardBehaviorTest {
 			resolveStack(mw);
 			assertEquals(dull ? List.of(cheap) : List.of(cheap, dear), mw.p2ForwardCards);
 		}
+	}
+
+	// =========================================================================================
+	// Opus 19 sweep. (Board behaviour.) Leaving the field: a card that goes elsewhere instead (19-106H
+	// Sin, 25-017R Red XIII, 5-147L Eald'narche, 4-109H Hildibrand) and abilities a card held only while
+	// it stood there (19-009C Bomb, 19-097C Tonberry). How a Character was paid for, kept with the card
+	// (19-013C Lilty). Warp: either player's counters (19-036L Vayne), and an arrival due to an ability
+	// (19-110H The Emperor, 21-018R Rain). Counter-granted attack triggers and power (19-115H Veriaulde),
+	// a card put back into the deck (19-089H Gau), a discard cost paid from the Break Zone (19-020H
+	// Umaro), a "you may" at a phase (19-086R Ashe, 16-079H Hades), and the CPU's order for one card's
+	// abilities (19-067C Monk, 19-120C Garnet).
+	// =========================================================================================
+
+	private static final String SIN_LEAVES_19_106H = "If Sin leaves the field, remove Sin from the game instead.";
+	private static final String EALDNARCHE_5_147L = "If Eald'narche leaves the field, return Eald'narche to your hand instead.";
+	private static final String HILDIBRAND_4_109H = "If Hildibrand leaves the field due to your opponent's Summons or "
+			+ "abilities, return him to your hand instead. (Hildibrand does not return to your hand if he receives damage "
+			+ "equal or higher than his power or if his power is reduced to 0.)";
+
+	/** Every way P1's effects or a rule can take P2's Forward 0 off the field, bar removal from the game. */
+	private static List<Consumer<MainWindow>> waysOffTheField() {
+		return List.of(
+				mw -> mw.breakP2Forward(0),
+				mw -> mw.putP2ForwardIntoBreakZone(0),
+				mw -> mw.buildGameContext(true).returnP2ForwardToHand(0),
+				mw -> mw.buildGameContext(true).returnP2ForwardToDeckTop(0),
+				mw -> mw.buildGameContext(true).returnP2ForwardToDeckBottom(0));
+	}
+
+	@Test
+	void sinIsRemovedFromTheGameHoweverSheLeaves() {
+		for (Consumer<MainWindow> way : waysOffTheField()) {
+			MainWindow mw = new MainWindow();
+			mw.gameState.getP2MainDeck().clear();
+			CardData watcher = dealt("Watcher", "Fire", "Forward", 2, 5000, null, null,
+					"When a Forward you control is put from the field into the Break Zone, draw 1 card.");
+			CardData sin = dealt("Sin", "Dark", "Forward", 9, 10000, null, "X", SIN_LEAVES_19_106H);
+			placeP2Forward(mw, sin);
+			placeP2Forward(mw, watcher);
+			way.accept(mw);
+			assertEquals(List.of(watcher), mw.p2ForwardCards);
+			assertEquals(List.of(sin), mw.gameState.getP2PermanentRfp());
+			assertTrue(mw.gameState.getP2BreakZone().isEmpty());
+			assertTrue(mw.gameState.getP2Hand().isEmpty());
+			assertTrue(mw.gameState.getP2MainDeck().isEmpty());
+			assertEquals(0, mw.gameState.stackSize(), "she was never put into the Break Zone");
+		}
+	}
+
+	@Test
+	void sinLeavesAsAnyForwardOnceHerAbilitiesAreLost() {
+		MainWindow mw = new MainWindow();
+		CardData sin = dealt("Sin", "Dark", "Forward", 9, 10000, null, "X", SIN_LEAVES_19_106H);
+		placeP2Forward(mw, sin);
+		mw.lostAbilitiesCards.add(sin);
+		mw.breakP2Forward(0);
+		assertEquals(List.of(sin), mw.gameState.getP2BreakZone());
+	}
+
+	@Test
+	void ealdnarcheReturnsToHandHoweverHeLeaves() {
+		List<Consumer<MainWindow>> ways = new ArrayList<>(waysOffTheField());
+		ways.add(mw -> mw.removeP2ForwardToRfg(0));
+		for (Consumer<MainWindow> way : ways) {
+			MainWindow mw = new MainWindow();
+			mw.gameState.getP2MainDeck().clear();
+			CardData eald = dealt("Eald'narche", "Dark", "Forward", 7, 9000, null, "XI", EALDNARCHE_5_147L);
+			placeP2Forward(mw, eald);
+			way.accept(mw);
+			assertTrue(mw.p2ForwardCards.isEmpty());
+			assertEquals(List.of(eald), mw.gameState.getP2Hand());
+			assertTrue(mw.gameState.getP2BreakZone().isEmpty());
+			assertTrue(mw.gameState.getP2PermanentRfp().isEmpty());
+			assertTrue(mw.gameState.getP2MainDeck().isEmpty());
+		}
+	}
+
+	@Test
+	void hildibrandReturnsOnlyFromTheOpponentsEffects() {
+		for (String how : List.of("effect", "own", "battle", "damage")) {
+			MainWindow mw = new MainWindow();
+			CardData hildi = dealt("Hildibrand", "Lightning", "Forward", 3, 7000, null, "XIV", HILDIBRAND_4_109H);
+			placeP2Forward(mw, hildi);
+			CardData cause = makeForward("Cause", "Fire", 3, 7000);
+			if (how.equals("own")) placeP2Forward(mw, cause); else placeP1Forward(mw, cause);
+			if (!how.equals("battle")) {
+				mw.currentAbilitySource     = cause;
+				mw.currentAbilitySourceIsP1 = !how.equals("own");
+			}
+			if (how.equals("damage")) mw.buildGameContext(true).damageTarget(
+					new ForwardTarget(false, 0, ForwardTarget.CardZone.FORWARD), 9000);
+			else mw.breakP2Forward(0);
+			mw.currentAbilitySource = null;
+			assertEquals(how.equals("effect") ? List.of(hildi) : List.of(), mw.gameState.getP2Hand(), how);
+			assertEquals(how.equals("effect") ? List.of() : List.of(hildi), mw.gameState.getP2BreakZone(), how);
+		}
+	}
+
+	@Test
+	void bombsGrantedTriggerAnswersItsOwnDeparture() {
+		for (int fire : new int[] {2, 3}) {
+			MainWindow mw = new MainWindow();
+			placeP1Forward(mw, makeForward("Foe", "Fire", 1, 2000));
+			for (int i = 0; i < fire; i++) placeBackup(mw, makePlainBackup("B" + i, "Fire", 1), false);
+			CardData bomb = dealt("Bomb", "Fire", "Monster", 2, 0, "Bomb", "IX", "If you control 3 or more Fire Backups, Bomb "
+					+ "also becomes a Forward with 5000 power and \"When Bomb is put from the field into the Break Zone, choose 1 "
+					+ "Forward. Deal it 2000 damage.\"");
+			placeP2Monster(mw, bomb);
+			assertEquals(fire == 3, mw.actsAsForward(bomb, false));
+			mw.breakP2MonsterSlot(0);
+			resolveStack(mw);
+			assertEquals(fire == 3 ? 0 : 1, mw.p1ForwardCards.size());
+		}
+	}
+
+	@Test
+	void aDyingCombatantsGrantedBreaktouchStillBreaks() {
+		for (boolean granted : new boolean[] {false, true}) {
+			MainWindow mw = new MainWindow();
+			CardData foe = makeForward("Foe", "Fire", 6, 9000);
+			placeP1Forward(mw, foe);
+			CardData tonberry = makeForward("Tonberry", "Lightning", 2, 2000);
+			placeP2Forward(mw, tonberry);
+			if (granted) mw.grantedAutoAbilities.put(tonberry, new ArrayList<>(CardData.parseAutoAbilities(
+					"When Tonberry deals damage to a Forward, break it.")));
+			mw.resolveActingCombat(foe, true, tonberry, false);
+			resolveStack(mw);
+			assertTrue(mw.p2ForwardCards.isEmpty());
+			assertEquals(granted ? 0 : 1, mw.p1ForwardCards.size());
+		}
+	}
+
+	private static final String LILTY_19_013C = "When Lilty enters the field, choose 1 Forward. If the cost to cast Lilty was paid "
+			+ "with CP of 3 or more different Elements, deal it 8000 damage.";
+
+	/** Records {@code card} as cast with three Elements. */
+	private static void paidWithThreeElements(MainWindow mw, CardData card) {
+		Set<String> paid = Set.of("Fire", "Ice", "Wind");
+		new CastPaymentRecord(card, 3, paid, paid, 0, 0, List.of(), false, List.of()).restore(mw);
+	}
+
+	@Test
+	void aCharacterPutOntoTheFieldPaidNothing() {
+		for (boolean cast : new boolean[] {false, true}) {
+			MainWindow mw = new MainWindow();
+			placeP1Forward(mw, makeForward("Foe", "Fire", 3, 7000));
+			CardData lilty = dealt("Lilty", "Fire", "Forward", 4, 8000, null, "FFCC", LILTY_19_013C);
+			// Cast, her own payment is on record; played by an effect, the last card cast's is.
+			paidWithThreeElements(mw, cast ? lilty : makeForward("Earlier", "Fire", 3, 7000));
+			mw.lastCardWasCast = cast;
+			placeP2Forward(mw, lilty);
+			mw.lastCardWasCast = false;
+			// A cast in response replaces the payment on record.
+			CastPaymentRecord response = CastPaymentRecord.unpaid(makeForward("Response", "Fire", 1, 1000));
+			response.restore(mw);
+			resolveStack(mw);
+			assertEquals(cast ? 0 : 1, mw.p1ForwardCards.size());
+			assertEquals(response, CastPaymentRecord.capture(mw), "the last cast is still the response");
+		}
+	}
+
+	@Test
+	void aCardThatComesBackByAnEffectNoLongerCountsAsPaid() {
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, makeForward("Foe", "Fire", 3, 7000));
+		CardData lilty = dealt("Lilty", "Fire", "Forward", 4, 8000, null, "FFCC", LILTY_19_013C);
+		paidWithThreeElements(mw, lilty);
+		placeP2Forward(mw, lilty);
+		resolveStack(mw);
+		assertEquals(1, mw.p1ForwardCards.size());
+	}
+
+	private static final String VAYNE_19_036L = "When Vayne enters the field or at the beginning of your Main Phase 1 during each of "
+			+ "your turns, choose 1 card removed from the game with a Warp Counter on it. You may remove 1 Warp Counter from it."
+			+ "[[br]]When a Warp Counter is removed from any player's card, draw 1 card. This effect will trigger only once per turn.";
+
+	@Test
+	void theCpusVayneHurriesItsOwnWarpCardAndSparesTheOpponents() {
+		MainWindow mw = new MainWindow();
+		stackP2Deck(mw, makeForward("Drawn", "Fire", 1, 1000));
+		CardData theirs = makeForward("Theirs", "Fire", 3, 5000);
+		CardData later  = makeForward("Later", "Fire", 3, 5000);
+		CardData sooner = makeForward("Sooner", "Fire", 3, 5000);
+		mw.gameState.addToP1WarpZone(theirs, 1);
+		mw.gameState.addToP2WarpZone(later, 4);
+		mw.gameState.addToP2WarpZone(sooner, 3);
+		placeP2Forward(mw, dealt("Vayne", "Wind", "Forward", 4, 8000, "Consul", "XII", VAYNE_19_036L));
+		resolveStack(mw);
+		assertEquals(1, mw.gameState.getP1WarpZone().get(0).counters);
+		assertEquals(List.of(4, 2), mw.gameState.getP2WarpZone().stream().map(e -> e.counters).toList());
+		assertEquals(Set.of("Drawn"), namesOf(mw.gameState.getP2Hand()));
+	}
+
+	@Test
+	void aWarpCounterCanComeOffTheOpponentsCard() {
+		// 21-046C Cid (II) and 26-055H Fina: "choose 1 card removed from the game", with no "you may".
+		MainWindow mw = new MainWindow();
+		mw.gameState.addToP1WarpZone(makeForward("Theirs", "Fire", 3, 5000), 3);
+		Consumer<GameContext> fn = ActionResolver.parse("Choose 1 card removed from the game. Remove 1 Warp Counter from it.", null);
+		fn.accept(mw.buildGameContext(false));
+		assertEquals(2, mw.gameState.getP1WarpZone().get(0).counters);
+	}
+
+	@Test
+	void vayneDrawsAsTheOpponentsCountersComeOff() {
+		MainWindow mw = new MainWindow();
+		stackP2Deck(mw, makeForward("Drawn", "Fire", 1, 1000), makeForward("Second", "Fire", 1, 1000));
+		mw.suppressAutoAbilityForNextCards = 1;
+		placeP2Forward(mw, dealt("Vayne", "Wind", "Forward", 4, 8000, "Consul", "XII", VAYNE_19_036L));
+		mw.gameState.addToP1WarpZone(makeForward("One", "Fire", 3, 5000), 3);
+		mw.gameState.addToP1WarpZone(makeForward("Two", "Fire", 3, 5000), 3);
+		mw.processWarpCounters(true);
+		resolveStack(mw);
+		assertEquals(1, mw.gameState.getP2Hand().size(), "once per turn");
+	}
+
+	@Test
+	void aWarpArrivalIsDueToAnAbility() {
+		for (String text : List.of("When Rain enters the field due to an ability, draw 1 card.",
+				"When Rain enters the field due to a Summon or an ability, draw 1 card.")) {
+			for (boolean warped : new boolean[] {false, true}) {
+				MainWindow mw = new MainWindow();
+				stackP2Deck(mw, makeForward("Drawn", "Fire", 1, 1000));
+				mw.lastCardWarpedIn = warped;
+				placeP2Forward(mw, dealt("Rain", "Fire", "Forward", 5, 9000, null, "FFBE", text));
+				mw.lastCardWarpedIn = false;
+				resolveStack(mw);
+				assertEquals(warped ? 1 : 0, mw.gameState.getP2Hand().size(), text);
+			}
+		}
+	}
+
+	@Test
+	void veriauldesCounterGivesHerPowerAndAnAttackTrigger() {
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, makeForward("Foe", "Fire", 3, 7000));
+		CardData veri = dealt("Veriaulde", "Wind", "Forward", 2, 7000, "Yuke", "FFCC", "If a Guinea Pig Counter is placed on Veriaulde, "
+				+ "Veriaulde gains \"When Veriaulde attacks, dull all the Forwards opponent controls.\" and Veriaulde's power "
+				+ "becomes 9000.");
+		CardData other = makeForward("Other", "Wind", 2, 7000);
+		placeP2Forward(mw, veri);
+		placeP2Forward(mw, other);
+		mw.gameState.placeCounters(other, "Guinea Pig", 1);
+		assertEquals(7000, mw.effectiveP2ForwardPower(0));
+		assertTrue(mw.effectiveAutoAbilities(veri).isEmpty());
+
+		mw.gameState.placeCounters(veri, "Guinea Pig", 1);
+		assertEquals(9000, mw.effectiveP2ForwardPower(0));
+		assertEquals(7000, mw.effectiveP2ForwardPower(1), "the grant is Veriaulde's alone");
+		assertEquals(List.of("attacks"), mw.effectiveAutoAbilities(veri).stream().map(AutoAbility::trigger).toList());
+		mw.autoAbilityTriggers.triggerAutoAbilitiesForAttack(veri, false);
+		resolveStack(mw);
+		assertEquals(CardState.DULL, mw.p1ForwardStates.get(0));
+	}
+
+	@Test
+	void gauGoesBackIntoTheDeckBeforeTheDraw() {
+		MainWindow mw = p2MainPhase();
+		CardData only = makeForward("Only", "Fire", 1, 1000);
+		stackP2Deck(mw, only);
+		CardData gau = dealt("Gau", "Water", "Forward", 2, 4000, "Wild Child", "VI",
+				"《0》: Put Gau on top of its owner's deck and shuffle your deck. Draw 1 card.");
+		placeP2Forward(mw, gau);
+		assertTrue(p2Uses(mw, gau, 0));
+		assertTrue(mw.p2ForwardCards.isEmpty());
+		List<CardData> both = new ArrayList<>(mw.gameState.getP2MainDeck());
+		both.addAll(mw.gameState.getP2Hand());
+		assertEquals(1, mw.gameState.getP2Hand().size());
+		assertEquals(Set.of("Only", "Gau"), namesOf(both));
+	}
+
+	@Test
+	void umarosDiscardIsAskedForBeforeHeIsOffered() {
+		MainWindow mw = p2MainPhase();
+		CardData umaro = dealt("Umaro", "Ice", "Forward", 4, 8000, "Yeti", "VI", "Discard 2 Category VI Characters: Play Umaro onto "
+				+ "the field dull. You can only use this ability during your Main Phase and if Umaro is in the Break Zone.");
+		buryP2(mw, umaro);
+		giveP2Hand(mw, dealt("Terra", "Fire", "Forward", 1, 1000, null, "VI", ""),
+				dealt("Ifrit", "Fire", "Summon", 1, 0, null, "VI", "Draw 1 card."));
+		assertFalse(p2CanUseFromBreakZone(mw, umaro), "a Summon is not a Character");
+		giveP2Hand(mw, dealt("Locke", "Fire", "Backup", 1, 0, null, "VI", ""));
+		assertTrue(p2CanUseFromBreakZone(mw, umaro));
+	}
+
+	@Test
+	void aPhaseTriggersYouMayIsAsked() {
+		AutoAbility ashe = CardData.parseAutoAbilities("At the beginning of the Attack Phase during each of your turns, you may "
+				+ "return Ashe to its owner's hand.").get(0);
+		assertTrue(ashe.youMay());
+		assertEquals("return Ashe to its owner's hand.", ashe.effectText());
+		AutoAbility hades = CardData.parseAutoAbilities("At the end of each of your turns, you may discard 1 Backup. If you do so, "
+				+ "draw 1 card.").get(0);
+		assertTrue(hades.youMay());
+		assertEquals("discard 1 Backup. If you do so, draw 1 card.", hades.effectText());
+	}
+
+	@Test
+	void theCpuKeepsAsheOnTheField() {
+		MainWindow mw = new MainWindow();
+		placeBackup(mw, dealt("Ashe", "Water", "Backup", 2, 0, "Princess", "XII", "At the beginning of the Attack Phase during each "
+				+ "of your turns, you may return Ashe to its owner's hand."), false);
+		mw.autoAbilityTriggers.triggerAutoAbilitiesForBeginningOfAttackPhase(false);
+		resolveStack(mw);
+		assertTrue(mw.gameState.getP2Hand().isEmpty());
+	}
+
+	@Test
+	void theCpuResolvesOneCardsAbilitiesAsPrinted() {
+		MainWindow mw = new MainWindow();
+		stackP2Deck(mw, makeForward("Top", "Fire", 1, 1000), makeForward("Next", "Fire", 1, 1000));
+		CardData monk = dealt("Monk", "Earth", "Forward", 4, 7000, null, null, "When Monk enters the field, draw 1 card.[[br]]When Monk "
+				+ "enters the field, choose 1 Forward you control. It gains +2000 power until the end of the turn.");
+		placeP2Forward(mw, monk);
+		List<StackEntry> stack = mw.gameState.getStack();
+		assertEquals(2, stack.size());
+		assertEquals("draw 1 card.", mw.gameState.peekStack().effectText());
+	}
+
+	@Test
+	void theCpuChoosesEachSummonOnce() {
+		for (int i = 0; i < 8; i++) {
+			MainWindow mw = new MainWindow();
+			buryP2(mw, makeSummon("Ramuh", "Lightning", 2, "Draw 1 card."), makeSummon("Shiva", "Ice", 2, "Draw 1 card."));
+			mw.lastCardWarpedIn = true;
+			placeP2Forward(mw, dealt("Garnet", "Water", "Forward", 3, 8000, "Summoner", "IX", "When Garnet enters the field, choose 1 "
+					+ "Summon in your Break Zone. Add it to your hand.[[br]]When Garnet enters the field due to Warp, choose 1 "
+					+ "Summon in your Break Zone. Add it to your hand."));
+			mw.lastCardWarpedIn = false;
+			resolveStack(mw);
+			assertEquals(Set.of("Ramuh", "Shiva"), namesOf(mw.gameState.getP2Hand()));
+		}
+	}
+
+	// =========================================================================================
+	// "Deals damage to a Forward" abilities in a party battle: each member that dealt damage acts
+	// on the blocker, and the blocker on each member it dealt damage to.
+	// =========================================================================================
+
+	private static CardData luso() {
+		return dealt("Luso", "Wind", "Forward", 2, 3000, null, null, "When Luso deals damage to a Forward, break it.");
+	}
+
+	private static CardData brute(String name, int power) {
+		return dealt(name, "Wind", "Forward", 3, power, null, null, "");
+	}
+
+	/** {@code party} on {@code partyIsP1}'s side is blocked by {@code blocker}, which answers {@code spread}. */
+	private static MainWindow partyBattle(boolean partyIsP1, List<CardData> party, CardData blocker,
+			Map<Integer, Integer> spread, Consumer<MainWindow> setUp) {
+		MainWindow mw = new MainWindow();
+		for (CardData c : party) if (partyIsP1) placeP1Forward(mw, c); else placeP2Forward(mw, c);
+		if (partyIsP1) placeP2Forward(mw, blocker); else placeP1Forward(mw, blocker);
+		setUp.accept(mw);
+		mw.resolvePartyBlockDamage(partyIsP1, party, blocker, (live, power, onSpread) -> onSpread.accept(spread), s -> {});
+		return mw;
+	}
+
+	@Test
+	void aPartyMembersBreaktouchBreaksABlockerThePartyCouldNot() {
+		for (boolean partyIsP1 : new boolean[] { true, false }) {
+			CardData wall = brute("Wall", 10000);
+			MainWindow mw = partyBattle(partyIsP1, List.of(brute("Ally", 2000), luso()), wall, Map.of(0, 1000), m -> {});
+			assertTrue((partyIsP1 ? mw.gameState.getP2BreakZone() : mw.gameState.getP1BreakZone()).contains(wall));
+		}
+	}
+
+	@Test
+	void aPartyMembersBreaktouchStillAnswersWhenTheBlockerBreaksIt() {
+		CardData wall = brute("Wall", 10000), luso = luso();
+		MainWindow mw = partyBattle(true, List.of(brute("Ally", 2000), luso), wall, Map.of(1, 10000), m -> {});
+		assertTrue(mw.gameState.getP1BreakZone().contains(luso));
+		assertTrue(mw.gameState.getP2BreakZone().contains(wall));
+	}
+
+	@Test
+	void aBlockersBreaktouchBreaksEveryMemberItDamages() {
+		for (boolean partyIsP1 : new boolean[] { true, false }) {
+			CardData a = brute("A", 9000), b = brute("B", 9000), c = brute("C", 9000);
+			MainWindow mw = partyBattle(partyIsP1, List.of(a, b, c), luso(), Map.of(0, 1000, 2, 2000), m -> {});
+			assertEquals(List.of(b), partyIsP1 ? mw.p1ForwardCards : mw.p2ForwardCards, "only the one dealt nothing stays");
+		}
+	}
+
+	@Test
+	void aFirstStrikeBlockersBreaktouchWaitsForThePartyToStrikeBack() {
+		CardData a = brute("A", 6000), b = brute("B", 6000);
+		CardData luso = luso();
+		MainWindow mw = partyBattle(true, List.of(a, b), luso, Map.of(0, 3000),
+				m -> m.p2ForwardTempTraits.get(0).add(CardData.Trait.FIRST_STRIKE));
+		assertTrue(mw.gameLogText().contains("Party deals 12000 damage to Luso"), mw.gameLogText());
+		assertTrue(mw.gameState.getP2BreakZone().contains(luso));
+		assertEquals(List.of(b), mw.p1ForwardCards);
+	}
+
+	@Test
+	void theGrantsThatBreakOnBattleDamageReachAPartyBattle() {
+		CardData ally = brute("Ally", 2000), other = brute("Other", 2000), wall = brute("Wall", 10000);
+		MainWindow touched = partyBattle(true, List.of(ally, other), wall, Map.of(0, 1000),
+				m -> m.breaktouchBattleSet.add(other));
+		assertTrue(touched.gameState.getP2BreakZone().contains(wall), "15-089C Sky Soldier");
+		CardData a2 = brute("Ally", 2000), o2 = brute("Other", 2000), w2 = brute("Wall", 10000);
+		MainWindow brittle = partyBattle(true, List.of(a2, o2), w2, Map.of(0, 1000), m -> {
+			m.breakWhenDealtDamageSet.add(w2);
+			m.breakWhenDealtDamageSet.add(a2);
+			m.breakWhenDealtDamageSet.add(o2);
+		});
+		assertTrue(brittle.gameState.getP2BreakZone().contains(w2), "22-020R Vallaide");
+		assertEquals(List.of(o2), brittle.p1ForwardCards, "dealt nothing, so it stays");
+	}
+
+	@Test
+	void roguesPartyDullsAndFreezesTheBlocker() {
+		CardData rogue = dealt("Rogue", "Wind", "Forward", 2, 3000, null, null,
+				"When Rogue deals damage to a Forward, dull it and Freeze it.");
+		MainWindow mw = partyBattle(true, List.of(brute("Ally", 2000), rogue), brute("Wall", 10000), Map.of(0, 1000), m -> {});
+		assertEquals(CardState.DULL, mw.p2ForwardStates.get(0));
+		assertTrue(mw.p2ForwardFrozen.get(0));
+	}
+
+	@Test
+	void guloolJaJaEchoesHisOwnPartOfThePartysDamage() {
+		CardData gulool = dealt("Gulool Ja Ja", "Wind", "Forward", 5, 4000, null, null, "When Gulool Ja Ja deals damage to a "
+				+ "Forward, choose 1 Forward opponent controls other than that Forward. Deal it the same amount of damage. "
+				+ "This effect will trigger only once per turn.");
+		CardData bystander = brute("Bystander", 9000);
+		MainWindow mw = partyBattle(false, List.of(brute("Ally", 2000), gulool), brute("Wall", 10000), Map.of(0, 1000),
+				m -> placeP1Forward(m, bystander));
+		assertEquals(4000, mw.p1ForwardDamage.get(mw.p1ForwardCards.indexOf(bystander)));
+	}
+
+	@Test
+	void aPartyMemberWhoseDamageBecomesZeroAddsNothingToTheBlow() {
+		CardData luso = luso(), wall = brute("Wall", 10000);
+		MainWindow mw = partyBattle(true, List.of(brute("Ally", 2000), luso), wall, Map.of(0, 1000),
+				m -> m.allOutgoingDmgZeroThisTurnSet.add(luso));
+		assertEquals(List.of(wall), mw.p2ForwardCards, "Luso dealt it nothing");
+		assertEquals(2000, mw.p2ForwardDamage.get(0));
+	}
+
+	@Test
+	void aPartyMembersOwnIncreaseCountsInTheBlow() {
+		CardData gladiolus = dealt("Gladiolus", "Wind", "Forward", 4, 3000, null, null, GLADIOLUS_TEXT);
+		MainWindow mw = partyBattle(true, List.of(brute("Ally", 2000), gladiolus), brute("Wall", 10000), Map.of(0, 1000), m -> {});
+		assertEquals(7000, mw.p2ForwardDamage.get(0));
 	}
 }

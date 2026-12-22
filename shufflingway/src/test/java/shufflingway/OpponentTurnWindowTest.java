@@ -2257,4 +2257,110 @@ class OpponentTurnWindowTest {
 		mw.noteShownInHand(true, List.of(boost));
 		assertTrue(cpu.p2HoldsAbility(shot, cyan, CardState.ACTIVE, -1), "shown, it could undo every shot before it");
 	}
+
+	// ---- A Summon lent on P1's turn, for that turn ---------------------------------------------
+
+	/** P2's Kefka (19-057L), with {@code summons} in its Break Zone, is broken in P1's {@code phase}. */
+	private static MainWindow kefkaFallsAt(GameState.GamePhase phase, CardData... summons) throws Exception {
+		MainWindow mw = p1sTurnAt(phase);
+		for (CardData s : summons) {
+			mw.gameState.getIdentity().put(s, false);
+			mw.gameState.getP2BreakZone().add(s);
+		}
+		placeP2Forward(mw, dealt("Kefka", "Ice", "Forward", 7, 9000, "When Kefka is put from the field into the Break "
+				+ "Zone, choose 1 Summon of cost 4 or less in your Break Zone. You may cast it without paying the cost. "
+				+ "If you cast it, remove that Summon from the game after use instead of putting it in the Break Zone."));
+		return mw;
+	}
+
+	private static void kefkaBreaks(MainWindow mw) throws Exception {
+		onEdt(() -> {
+			mw.breakP2Forward(0);
+			while (!mw.gameState.getStack().isEmpty()) mw.resolveTopOfStack();
+		});
+	}
+
+	@Test
+	void aFreeSummonGivenOnYourTurnIsCastBeforeTheTurnEnds() throws Exception {
+		CardData asura = makeSummon("Asura", "Ice", 2, "Draw 1 card.");
+		MainWindow mw = kefkaFallsAt(GameState.GamePhase.MAIN_2, asura);
+		ScriptedCpu cpu = new ScriptedCpu(mw);
+		mw.opponent = cpu;
+		kefkaBreaks(mw);
+		assertTrue(mw.bzPlayableP2.containsKey(asura));
+
+		onEdt(mw::onNextPhase);
+		playOut(mw, () -> cpu.turnBegan, "P2's turn to begin");
+		onEdt(() -> mw.gameState.setP1GameOver(true));
+
+		assertEquals(1, mw.gameState.getP2Hand().size(), "the Asura drew");
+		assertFalse(mw.gameState.getP2BreakZone().contains(asura));
+		assertTrue(mw.gameState.getP2PermanentRfp().contains(asura), "removed from the game after use");
+	}
+
+	@Test
+	void aFreeSummonGivenOnYourTurnBreaksYourNextAttacker() throws Exception {
+		CardData bolt = bolt();
+		MainWindow mw = kefkaFallsAt(GameState.GamePhase.ATTACK, bolt);
+		mw.attackSubStep = 1;
+		CardData attacker = p1Attacker(mw, 7000);
+		ScriptedCpu cpu = new ScriptedCpu(mw);
+		mw.opponent = cpu;
+		kefkaBreaks(mw);
+
+		onEdt(() -> mw.executeP1Attack(List.of(0)));
+		playOut(mw, mw.p1DeclaredAttackers::isEmpty, "the battle to end");
+
+		assertTrue(mw.gameState.getP1BreakZone().contains(attacker));
+		assertTrue(mw.gameState.getP2DamageZone().isEmpty());
+		assertTrue(mw.gameState.getP2PermanentRfp().contains(bolt));
+	}
+
+	@Test
+	void aFreeSummonWithNothingToHitStaysInTheBreakZone() throws Exception {
+		CardData bolt = bolt();
+		MainWindow mw = kefkaFallsAt(GameState.GamePhase.MAIN_2, bolt);
+		ScriptedCpu cpu = new ScriptedCpu(mw);
+		mw.opponent = cpu;
+		kefkaBreaks(mw);
+
+		onEdt(mw::onNextPhase);
+		playOut(mw, () -> cpu.turnBegan, "P2's turn to begin");
+		onEdt(() -> mw.gameState.setP1GameOver(true));
+
+		assertTrue(mw.gameState.getP2BreakZone().contains(bolt));
+		assertTrue(mw.bzPlayableP2.isEmpty(), "and the permission lapsed with the turn");
+	}
+
+	@Test
+	void theCpuTakesTheSummonItCanUse() throws Exception {
+		CardData bolt = bolt();
+		CardData asura = makeSummon("Asura", "Ice", 2, "Draw 1 card.");
+		CardData big = makeSummon("Big Bolt", "Fire", 4, "Choose 1 Forward opponent controls. Deal it 9000 damage.");
+		MainWindow mw = kefkaFallsAt(GameState.GamePhase.MAIN_2, bolt, asura, big);
+		mw.opponent = new ScriptedCpu(mw);
+		kefkaBreaks(mw);
+		assertEquals(List.of(asura), List.copyOf(mw.bzPlayableP2.keySet()), "no Forward for either Bolt");
+
+		MainWindow facing = kefkaFallsAt(GameState.GamePhase.MAIN_2, bolt, asura, big);
+		facing.opponent = new ScriptedCpu(facing);
+		placeP1Forward(facing, makeForward("Target", "Water", 3, 7000));
+		kefkaBreaks(facing);
+		assertEquals(List.of(big), List.copyOf(facing.bzPlayableP2.keySet()), "the dearest it can use");
+	}
+
+	@Test
+	void onItsOwnTurnTheCpuHoldsAFreeSummonUntilThereIsATarget() {
+		MainWindow mw = new MainWindow();
+		CardData bolt = bolt();
+		mw.gameState.getIdentity().put(bolt, false);
+		mw.gameState.getP2BreakZone().add(bolt);
+		mw.registerBorrowedPlayable(false, bolt,
+				new PlayableEntry(PlayableEntry.SourceZone.BREAK_ZONE, 0, false, true, true, true));
+		ComputerPlayer cpu = new ComputerPlayer(mw);
+		assertFalse(cpu.tryP2BzPlay());
+		assertTrue(mw.bzPlayableP2.containsKey(bolt));
+		placeP1Forward(mw, makeForward("Target", "Water", 3, 7000));
+		assertTrue(cpu.tryP2BzPlay());
+	}
 }

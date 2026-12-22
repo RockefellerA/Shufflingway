@@ -495,6 +495,18 @@ public class MainWindow {
 	 * from the field into the Break Zone" is asked of the card, which looks back to these.
 	 */
 	final Map<CardData, List<AutoAbility>> autoAbilitiesOnLeaving = stayScoped(new IdentityHashMap<>());
+
+	/**
+	 * Files {@code card}'s abilities in {@link #autoAbilitiesOnLeaving}, unless this departure has
+	 * already filed them. A card bound for the Break Zone files them ahead of its slot being cleared
+	 * ({@link #addToBreakZone}): an ability it holds only while its own promotion or another card's
+	 * grant applies (19-009C Bomb) can no longer be read once the card is off the field.
+	 */
+	void noteAutoAbilitiesOnLeaving(CardData card) {
+		if (autoAbilitiesOnLeaving.containsKey(card)) return;
+		autoAbilitiesOnLeaving.put(card, lostAbilitiesCards.contains(card) ? List.of() : effectiveAutoAbilities(card));
+	}
+
 	/**
 	 * Cards whose latest move was out of a hand, until they arrive somewhere — what the
 	 * enters-field dispatch reads to tell an entry from a hand from any other. Dropped when the
@@ -1697,8 +1709,8 @@ public class MainWindow {
 	/**
 	 * Cards that are removed from the game instead, whenever and however they leave the field —
 	 * 14-019R Red XIII's "If it leaves the field for any reason, remove it from the game instead."
-	 * By identity, and spent on the way out. Read by {@link #addToBreakZone} for the Break Zone and by
-	 * GameContextImpl's Forward returns for the hand and the deck.
+	 * By identity, and spent on the way out. Read by {@link #leavesFieldInstead} for every way off the
+	 * field, beside the cards that print the same rule about themselves.
 	 */
 	final Set<CardData> rfgWhenLeavesField = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
 	/**
@@ -1974,6 +1986,33 @@ public class MainWindow {
 	 * which a redirect replaces.
 	 */
 	final Map<CardData, CastPaymentRecord> summonCastPayments = new IdentityHashMap<>();
+	/**
+	 * How each Character that has reached the field was paid for, taken as it arrived — "no CP" for one
+	 * an effect put there. Its own abilities read this rather than the last cast: another card's
+	 * payment is not theirs (19-013C Lilty played by an effect), and a cast made in response has
+	 * replaced the fields above by the time one resolves. Written at every arrival, so a card that
+	 * has left keeps the record its triggers still on the Stack are about.
+	 */
+	final Map<CardData, CastPaymentRecord> characterCastPayments = new IdentityHashMap<>();
+
+	/** Notes how {@code card}, arriving on the field now, was paid for. */
+	void noteCharacterCastPayment(CardData card, boolean wasCast) {
+		characterCastPayments.put(card, wasCast && lastCastPaymentCard == card
+				? CastPaymentRecord.capture(this) : CastPaymentRecord.unpaid(card));
+	}
+
+	/**
+	 * Puts {@code source}'s own payment on the {@code lastCastPayment*} fields for an ability of its
+	 * own, and returns what stood there for the caller to restore; {@code null}, with nothing
+	 * changed, for a card with no arrival on record.
+	 */
+	CastPaymentRecord standInOwnCastPayment(CardData source) {
+		CastPaymentRecord own = characterCastPayments.get(source);
+		if (own == null) return null;
+		CastPaymentRecord last = CastPaymentRecord.capture(this);
+		own.restore(this);
+		return last;
+	}
 
 	/**
 	 * The options each "select N of the M following actions" entry on the Stack declared as it went
@@ -4764,6 +4803,7 @@ public class MainWindow {
 		Arrays.fill(p1BackupFrozen, false);
 		CastPaymentRecord.unpaid(null).restore(this);
 		summonCastPayments.clear();
+		characterCastPayments.clear();
 
 		// Monster zone
 		if (p1MonsterPanel != null) {
@@ -5847,11 +5887,72 @@ public class MainWindow {
 	 */
 	void removeP1ForwardToRfg(int idx) { p1ForwardLeavesField(idx, false, true); }
 
+	/** Where "If [Self] leaves the field, … instead" sends a card. */
+	enum LeavesFieldTo { REMOVED_FROM_GAME, HAND }
+
+	/**
+	 * Where {@code card}, a Forward leaving {@code isP1}'s field, goes instead of where it was headed,
+	 * or {@code null} for the ordinary way: the {@link #rfgWhenLeavesField} mark, or the rule the card
+	 * prints about itself — "remove [Self] from the game instead" (19-106H Sin, 25-017R Red XIII),
+	 * "return [Self] to your hand instead" (5-147L Eald'narche), and 4-109H Hildibrand's, which
+	 * answers only the opponent's Summons and abilities and not damage or 0 power
+	 * ({@code byRuleProcess}).
+	 */
+	private LeavesFieldTo leavesFieldInstead(CardData card, boolean isP1, boolean byRuleProcess) {
+		if (rfgWhenLeavesField.contains(card)) return LeavesFieldTo.REMOVED_FROM_GAME;
+		if (lostAbilitiesCards.contains(card)) return null;
+		if (AutoAbilityTriggers.hasLeavesFieldRfgInstead(card)) return LeavesFieldTo.REMOVED_FROM_GAME;
+		if (AutoAbilityTriggers.hasLeavesFieldToHandInstead(card)) return LeavesFieldTo.HAND;
+		Boolean effectSide = resolvingEffectSide();
+		return !byRuleProcess && effectSide != null && effectSide != isP1
+				&& AutoAbilityTriggers.hasLeavesFieldByOpponentToHandInstead(card) ? LeavesFieldTo.HAND : null;
+	}
+
+	/**
+	 * Sends the Forward at {@code idx} where {@link #leavesFieldInstead} says, when that is not
+	 * {@code headedTo} ({@code null} for a deck). {@code false} leaves the caller to move it.
+	 */
+	private boolean leavesElsewhere(boolean isP1, int idx, LeavesFieldTo headedTo) {
+		CardData card = (isP1 ? p1ForwardCards : p2ForwardCards).get(idx);
+		LeavesFieldTo instead = leavesFieldInstead(card, isP1, takeLeavingByRuleProcess());
+		if (instead == null || instead == headedTo) return false;
+		if (instead == LeavesFieldTo.HAND) {
+			logEntry((isP1 ? "" : "[P2] ") + card.name() + " → returned to hand instead");
+			if (isP1) returnP1ForwardToHand(idx); else returnP2ForwardToHand(idx);
+		} else {
+			logEntry((isP1 ? "" : "[P2] ") + card.name() + " → Removed From Game instead");
+			if (isP1) removeP1ForwardToRfg(idx); else removeP2ForwardToRfg(idx);
+		}
+		return true;
+	}
+
+	/**
+	 * Set as a Forward is about to leave for lethal damage or 0 power rather than by what an effect
+	 * says to do with it, and taken by the departure it announces.
+	 */
+	boolean leavingByRuleProcess = false;
+
+	private boolean takeLeavingByRuleProcess() {
+		boolean was = leavingByRuleProcess;
+		leavingByRuleProcess = false;
+		return was;
+	}
+
 	/** Shared body of the break, the put and the removal from the game. */
 	private void p1ForwardLeavesField(int idx, boolean isBreak, boolean toRfg) {
 		if (idx < 0 || idx >= p1ForwardCards.size()) return;
-		startBreakAnim(p1ForwardLabels.get(idx));
 		CardData card    = p1ForwardCards.get(idx);
+		LeavesFieldTo instead = leavesFieldInstead(card, true, takeLeavingByRuleProcess());
+		if (instead == LeavesFieldTo.HAND) {
+			logEntry(card.name() + " → returned to hand instead");
+			returnP1ForwardToHand(idx);
+			return;
+		}
+		if (instead == LeavesFieldTo.REMOVED_FROM_GAME && !toRfg) {
+			logEntry(card.name() + " → Removed From Game instead");
+			toRfg = true;
+		}
+		startBreakAnim(p1ForwardLabels.get(idx));
 		// Already headed where the mark would send it; spent so a replayed copy starts unmarked.
 		if (toRfg) rfgWhenLeavesField.remove(card);
 		boolean  hadGrants      = !card.fieldPowerGrants().isEmpty();
@@ -5915,8 +6016,18 @@ public class MainWindow {
 	/** Shared body of the break, the put and the removal from the game. */
 	private void p2ForwardLeavesField(int idx, boolean isBreak, boolean toRfg) {
 		if (idx < 0 || idx >= p2ForwardCards.size()) return;
-		startBreakAnim(p2ForwardLabels.get(idx));
 		CardData card    = p2ForwardCards.get(idx);
+		LeavesFieldTo instead = leavesFieldInstead(card, false, takeLeavingByRuleProcess());
+		if (instead == LeavesFieldTo.HAND) {
+			logEntry("[P2] " + card.name() + " → returned to hand instead");
+			returnP2ForwardToHand(idx);
+			return;
+		}
+		if (instead == LeavesFieldTo.REMOVED_FROM_GAME && !toRfg) {
+			logEntry("[P2] " + card.name() + " → Removed From Game instead");
+			toRfg = true;
+		}
+		startBreakAnim(p2ForwardLabels.get(idx));
 		// Already headed where the mark would send it; spent so a replayed copy starts unmarked.
 		if (toRfg) rfgWhenLeavesField.remove(card);
 		boolean hadGrants      = !card.fieldPowerGrants().isEmpty();
@@ -6708,6 +6819,7 @@ public class MainWindow {
 
 	void returnP1ForwardToDeck(int idx, boolean toBottom) {
 		if (idx < 0 || idx >= p1ForwardCards.size()) return;
+		if (leavesElsewhere(true, idx, null)) return;
 		CardData card    = p1ForwardCards.get(idx);
 		CardData topCard = p1ForwardPrimedTop.get(idx);
 		String   pos     = toBottom ? "bottom" : "top";
@@ -6738,6 +6850,7 @@ public class MainWindow {
 
 	void returnP2ForwardToDeck(int idx, boolean toBottom) {
 		if (idx < 0 || idx >= p2ForwardCards.size()) return;
+		if (leavesElsewhere(false, idx, null)) return;
 		CardData card    = p2ForwardCards.get(idx);
 		CardData topCard = p2ForwardPrimedTop.get(idx);
 		String   pos     = toBottom ? "bottom" : "top";
@@ -6793,6 +6906,7 @@ public class MainWindow {
 	 */
 	void returnP1ForwardUnderDeckTop(int idx, int position) {
 		if (idx < 0 || idx >= p1ForwardCards.size()) return;
+		if (leavesElsewhere(true, idx, null)) return;
 		CardData card    = p1ForwardCards.get(idx);
 		CardData topCard = p1ForwardPrimedTop.get(idx);
 
@@ -6816,6 +6930,7 @@ public class MainWindow {
 	/** The P2 counterpart of {@link #returnP1ForwardUnderDeckTop}. */
 	void returnP2ForwardUnderDeckTop(int idx, int position) {
 		if (idx < 0 || idx >= p2ForwardCards.size()) return;
+		if (leavesElsewhere(false, idx, null)) return;
 		CardData card    = p2ForwardCards.get(idx);
 		CardData topCard = p2ForwardPrimedTop.get(idx);
 
@@ -7753,6 +7868,7 @@ public class MainWindow {
 
 	void returnP1ForwardToHand(int idx) {
 		if (idx < 0 || idx >= p1ForwardCards.size()) return;
+		if (leavesElsewhere(true, idx, LeavesFieldTo.HAND)) return;
 		CardData card    = p1ForwardCards.get(idx);
 		boolean hadGrants = !card.fieldPowerGrants().isEmpty();
 		CardData topCard = p1ForwardPrimedTop.get(idx);
@@ -7785,6 +7901,7 @@ public class MainWindow {
 
 	void returnP2ForwardToHand(int idx) {
 		if (idx < 0 || idx >= p2ForwardCards.size()) return;
+		if (leavesElsewhere(false, idx, LeavesFieldTo.HAND)) return;
 		CardData card    = p2ForwardCards.get(idx);
 		boolean hadGrants = !card.fieldPowerGrants().isEmpty();
 		CardData topCard = p2ForwardPrimedTop.get(idx);
@@ -7976,6 +8093,10 @@ public class MainWindow {
 			if (fpg.basePowerSet() > 0 && !fpg.affectsOpponent()
 					&& fpg.appliesToCard(target, src, actsFwd, jobsStripped(target)))
 				return fpg.basePowerSet();
+		if (src == target)
+			for (CounterGrant cg : src.counterGrants())
+				if (cg.basePowerSet() > 0 && gameState.getCounters(src, cg.counterName()) >= cg.minCount())
+					return cg.basePowerSet();
 		return base;
 	}
 
@@ -8344,6 +8465,10 @@ public class MainWindow {
 		// dropped the damage entirely whenever the first strike failed to break its target.
 		if (dmgToAttacker > 0) floatDamage(attacker, attackerIsP1, dmgToAttacker);
 		if (dmgToBlocker  > 0) floatDamage(blocker,  blockerIsP1,  dmgToBlocker);
+		// Read before the breaks: a combatant this blow kills still dealt its own damage, with the
+		// abilities it had then — granted ones are gone with it (19-097C Tonberry).
+		List<AutoAbility> attackerAbilities = abilitiesWhileDamaging(attacker);
+		List<AutoAbility> blockerAbilities  = abilitiesWhileDamaging(blocker);
 		if (attackerBroken) {
 			if (attackerIsP1) breakP1Forward(attackerIdx);
 			else              breakP2Forward(attackerIdx);
@@ -8386,10 +8511,10 @@ public class MainWindow {
 
 		// Permanent "deals damage to forward" auto-abilities (e.g. Mandragora, Tonberry)
 		if (dmgToBlocker > 0 && !blockerBroken) {
-			if (fireBreaktouchForDamage(attacker, attackerIsP1, blockerIsP1, blockerIdx, dmgToBlocker)) blockerBroken = true;
+			if (fireBreaktouchForDamage(attacker, attackerAbilities, attackerIsP1, blockerIsP1, ForwardTarget.CardZone.FORWARD, blockerIdx, dmgToBlocker)) blockerBroken = true;
 		}
 		if (dmgToAttacker > 0 && !attackerBroken) {
-			if (fireBreaktouchForDamage(blocker, blockerIsP1, attackerIsP1, attackerIdx, dmgToAttacker)) attackerBroken = true;
+			if (fireBreaktouchForDamage(blocker, blockerAbilities, blockerIsP1, attackerIsP1, ForwardTarget.CardZone.FORWARD, attackerIdx, dmgToAttacker)) attackerBroken = true;
 		}
 
 		if (!attackerBroken && !blockerBroken) {
@@ -10721,6 +10846,10 @@ public class MainWindow {
 		entryOrigin.remove(card);
 		leftHandAwaitingArrival.remove(card);
 		boolean player1 = gameState.getIdentity().get(card);
+		if (fromField) {
+			autoAbilitiesOnLeaving.remove(card);
+			noteAutoAbilitiesOnLeaving(card);
+		}
 
 		// FA1: "If a card is put into your Break Zone in any situation, remove it from the game instead."
 		if (playerHasBzToRfgAnySituation(player1)) {
@@ -10735,10 +10864,28 @@ public class MainWindow {
 			// Targeted marker: "If it is put from the field into the Break Zone this turn, remove it
 			// from the game instead." (e.g. Jet Bahamut) — set on this specific card instance by an
 			// action ability, independent of any player's field abilities.
-			if (rfgInsteadOfBzThisTurn.remove(card) | rfgWhenLeavesField.remove(card)) {
+			if (rfgInsteadOfBzThisTurn.remove(card)) {
 				gameState.addToPermanentRfp(card);
 				logEntry((player1 ? "" : "[P2] ") + card.name() + " → Removed From Game instead of Break Zone (marked this turn)");
 				if (player1) refreshP1WarpZoneUI(); else refreshP2WarpZoneUI();
+				return false;
+			}
+
+			// "If [Self] leaves the field, … instead", for the routes that do not go through
+			// p1/p2ForwardLeavesField — the uniqueness rule's, which is no player's effect.
+			LeavesFieldTo instead = leavesFieldInstead(card, player1, true);
+			if (instead == LeavesFieldTo.REMOVED_FROM_GAME) {
+				rfgWhenLeavesField.remove(card);
+				gameState.addToPermanentRfp(card);
+				logEntry((player1 ? "" : "[P2] ") + card.name() + " → Removed From Game instead");
+				if (player1) refreshP1WarpZoneUI(); else refreshP2WarpZoneUI();
+				return false;
+			}
+			if (instead == LeavesFieldTo.HAND) {
+				(player1 ? gameState.getP1Hand() : gameState.getP2Hand()).add(card);
+				noteShownInHand(player1, List.of(card));
+				logEntry((player1 ? "" : "[P2] ") + card.name() + " → returned to hand instead");
+				if (player1) refreshP1HandLabel(); else refreshP2HandCountLabel();
 				return false;
 			}
 
@@ -15256,6 +15403,8 @@ public class MainWindow {
 		// Likewise the card whose arrival fired an "enters your field" watcher (14-038H Lugae).
 		CardData previousTriggeringEnteredCard = triggeringEnteredCard;
 		triggeringEnteredCard = entry.enteredCard();
+		// And how the ability's own card was paid for, which a cast in response has since replaced.
+		CastPaymentRecord lastCastPayment = entry.isAutoAbility() ? standInOwnCastPayment(entry.source()) : null;
 		try {
 			// The entry's own EX Burst flag reaches the effect through the context. The direct
 			// damage-zone path (AutoAbilityTriggers.triggerExBurst) has always passed it; the two
@@ -15483,6 +15632,7 @@ public class MainWindow {
 			isResolvingStack = false;
 			triggeringBrokenCard = previousTriggeringBrokenCard;
 			triggeringEnteredCard = previousTriggeringEnteredCard;
+			if (lastCastPayment != null) lastCastPayment.restore(this);
 			resolvingAbilityEntry = previousResolvingAbility;
 		}
 		refreshAbilityGlows();
@@ -19976,8 +20126,10 @@ public class MainWindow {
 		List<AutoAbility> fieldWide = filteredGrantedAutoAbilities(card);
 		List<AutoAbility> icbGrant  = conditionalSelfGrantedAutoAbilities(card);
 		List<AutoAbility> bodyGrant = becomeForwardRiderAutoAbilities(card);
+		List<AutoAbility> byCounter = counterGrantedAutoAbilities(card);
 		boolean hasGranted = granted != null && !granted.isEmpty();
-		if (!hasGranted && selfGrant.isEmpty() && fieldWide.isEmpty() && icbGrant.isEmpty() && bodyGrant.isEmpty())
+		if (!hasGranted && selfGrant.isEmpty() && fieldWide.isEmpty() && icbGrant.isEmpty() && bodyGrant.isEmpty()
+				&& byCounter.isEmpty())
 			return card.autoAbilities();
 		List<AutoAbility> all = new ArrayList<>(card.autoAbilities());
 		if (hasGranted) all.addAll(granted);
@@ -19985,7 +20137,22 @@ public class MainWindow {
 		all.addAll(fieldWide);
 		all.addAll(icbGrant);
 		all.addAll(bodyGrant);
+		all.addAll(byCounter);
 		return all;
+	}
+
+	/**
+	 * The triggered abilities among {@link #counterGrantedAbilities} — 19-115H Veriaulde's "When
+	 * Veriaulde attacks, …" while a Guinea Pig Counter is on it. The rest of that list are damage
+	 * modifiers, which {@link DamageResolver} reads as text.
+	 */
+	private List<AutoAbility> counterGrantedAutoAbilities(CardData card) {
+		if (!card.isForward() || gameState.getCountersMap(card).isEmpty()) return List.of();
+		Boolean side = fieldSideOf(card);
+		if (side == null) return List.of();
+		List<AutoAbility> out = new ArrayList<>();
+		for (String text : counterGrantedAbilities(card, side)) out.addAll(CardData.parseAutoAbilities(text));
+		return out;
 	}
 
 	/**
@@ -19996,8 +20163,8 @@ public class MainWindow {
 	 *
 	 * <p>Read live, for the reason {@link #damageThresholdGrantedAutoAbilities} is: the promotion is
 	 * a property of the card's own text whose condition comes and goes with the turn. On the field
-	 * only — none of these riders is a leaves-the-field trigger, so there is nothing to look back
-	 * for once the card has gone.
+	 * only: 19-009C Bomb's rider is a "put from the field into the Break Zone" trigger, and that one
+	 * is filed while Bomb is still in its slot ({@link #noteAutoAbilitiesOnLeaving}).
 	 *
 	 * <p>All or nothing, as {@link ActionResolver#becomeForwardRiderGrant} is for the activated
 	 * printings: a rider holding a clause no reader here covers is not applied at all, keyword
@@ -20793,6 +20960,7 @@ public class MainWindow {
 			pendingCostBreakDestLabel = isP1 ? p1BreakLabel : p2BreakLabel;
 			// Lethal damage breaks; 0 power is only a put, so it must not feed the "broken this turn"
 			// trackers.
+			leavingByRuleProcess = true;
 			if (zeroPower) { if (isP1) putP1ForwardIntoBreakZone(idx); else putP2ForwardIntoBreakZone(idx); }
 			else           { if (isP1) breakP1Forward(idx);            else breakP2Forward(idx); }
 			brokeAny = true;
@@ -20810,11 +20978,18 @@ public class MainWindow {
 	 *       "lightning summon deals damage to forward" (e.g. Ramuh, Lord of Levin)</li>
 	 * </ul>
 	 */
-	/** @see DamageResolver#fireBreaktouchForDamage */
-	private boolean fireBreaktouchForDamage(CardData source, boolean sourceIsP1, boolean damagedIsP1, int damagedIdx, int amount) { return damageResolver.fireBreaktouchForDamage(source, sourceIsP1, damagedIsP1, damagedIdx, amount); }
+	/** The auto abilities {@code card} deals its battle damage with; none when an effect took them. */
+	private List<AutoAbility> abilitiesWhileDamaging(CardData card) {
+		return lostAbilitiesCards.contains(card) ? List.of() : effectiveAutoAbilities(card);
+	}
+
+	/** For a source still standing where it dealt the damage. */
+	boolean fireBreaktouchForDamage(CardData source, boolean sourceIsP1, boolean damagedIsP1, ForwardTarget.CardZone damagedZone, int damagedIdx, int amount) {
+		return fireBreaktouchForDamage(source, effectiveAutoAbilities(source), sourceIsP1, damagedIsP1, damagedZone, damagedIdx, amount);
+	}
 
 	/** @see DamageResolver#fireBreaktouchForDamage */
-	boolean fireBreaktouchForDamage(CardData source, boolean sourceIsP1, boolean damagedIsP1, ForwardTarget.CardZone damagedZone, int damagedIdx, int amount) { return damageResolver.fireBreaktouchForDamage(source, sourceIsP1, damagedIsP1, damagedZone, damagedIdx, amount); }
+	boolean fireBreaktouchForDamage(CardData source, List<AutoAbility> abilities, boolean sourceIsP1, boolean damagedIsP1, ForwardTarget.CardZone damagedZone, int damagedIdx, int amount) { return damageResolver.fireBreaktouchForDamage(source, abilities, sourceIsP1, damagedIsP1, damagedZone, damagedIdx, amount); }
 
 	/**
 	 * Returns true when a forward at {@code (cardIsP1, cardIdx)} is the current blocker
@@ -24448,6 +24623,9 @@ public class MainWindow {
 		// return blow lands in full. So these branches must not re-test atkFirst/blkFirst.
 		if (dmgToAtk > 0) floatDamage(attacker, atkP1, dmgToAtk);
 		if (dmgToBlk > 0) floatDamage(blocker,  blkP1, dmgToBlk);
+		// Ahead of the breaks, as in resolveCombat.
+		List<AutoAbility> atkAbilities = abilitiesWhileDamaging(attacker);
+		List<AutoAbility> blkAbilities = abilitiesWhileDamaging(blocker);
 
 		if (atkBroken) breakFieldCard(atkP1, atkZone, atkIdx);
 		else if (dmgToAtk > 0) addFieldCombatDamage(atkP1, atkZone, atkIdx, dmgToAtk);
@@ -24477,10 +24655,10 @@ public class MainWindow {
 
 		// Permanent "deals damage to forward" auto-abilities (e.g. Mandragora, Tonberry)
 		if (dmgToBlk > 0 && !blkBroken) {
-			if (fireBreaktouchForDamage(attacker, atkP1, blkP1, blkZone, blkIdx, dmgToBlk)) blkBroken = true;
+			if (fireBreaktouchForDamage(attacker, atkAbilities, atkP1, blkP1, blkZone, blkIdx, dmgToBlk)) blkBroken = true;
 		}
 		if (dmgToAtk > 0 && !atkBroken) {
-			if (fireBreaktouchForDamage(blocker, blkP1, atkP1, atkZone, atkIdx, dmgToAtk)) atkBroken = true;
+			if (fireBreaktouchForDamage(blocker, blkAbilities, blkP1, atkP1, atkZone, atkIdx, dmgToAtk)) atkBroken = true;
 		}
 
 		if (!atkBroken && !blkBroken) {
@@ -25015,6 +25193,15 @@ public class MainWindow {
 	private record PartyShare(CardData member, int amount) {}
 
 	/**
+	 * A party's blow on its blocker: the {@code damage} that reaches it, and what each member that
+	 * dealt any put in. Empty {@code strikes} when nothing got through.
+	 */
+	private record PartyBlow(int damage, List<PartyStrike> strikes) {}
+
+	/** One member's part of a {@link PartyBlow}, with the auto abilities it had as it dealt it. */
+	private record PartyStrike(CardData member, List<AutoAbility> abilities, int amount) {}
+
+	/**
 	 * {@code spread}, keyed by slot code as the dialog, the AI and the wire hand it back, turned
 	 * into shares held by card against the board as it stands. Done the moment the spread is
 	 * chosen, ahead of anything landing: the triggers damage fires can move a member.
@@ -25033,10 +25220,11 @@ public class MainWindow {
 	 * {@code blocker}. Battle damage is simultaneous, so both sides are worked out and dealt while
 	 * everyone is still on the field, and only then does anything break:
 	 * <ol>
-	 *   <li>The party's combined power is one blow to the blocker, through the blocker's incoming
-	 *       modifiers, and breaks it when that and the damage it already carries reach its power.
-	 *       The power is read here, as the damage is dealt, so a change to a member during either
-	 *       priority round since the attack was declared counts.</li>
+	 *   <li>Each member's power, through its own outgoing modifiers (15.1.1.9.8), adds up to one
+	 *       blow to the blocker, which goes through the blocker's incoming modifiers and breaks it
+	 *       when that and the damage it already carries reach its power. The power is read here, as
+	 *       the damage is dealt, so a change to a member during either priority round since the
+	 *       attack was declared counts.</li>
 	 *   <li>A party with First Strike throughout that breaks the blocker takes nothing back.</li>
 	 *   <li>The blocker's blow is dealt to the party as one Forward, so a "becomes 0 instead"
 	 *       replacement (Archer 4-070C) answers it whole, before it is spread: there is then
@@ -25045,6 +25233,8 @@ public class MainWindow {
 	 *   <li>Otherwise the blocker's controller spreads its power, and each share is damage dealt
 	 *       to a Forward in its own right: the blocker's increases apply to every share (Gladiolus
 	 *       18-135S's +2000 lands on each), then the member's own reductions (Yuzuki 13-125R).</li>
+	 *   <li>Once the damage has broken what it breaks, the abilities it triggered act on whoever is
+	 *       left ({@link #firePartyDamageAbilities}).</li>
 	 * </ol>
 	 *
 	 * <p>A blocker with First Strike against a party without it (the party has First Strike only
@@ -25079,7 +25269,9 @@ public class MainWindow {
 			resolveBlockerFirstStrikeVsParty(partyIsP1, live, party, blocker, blockerPower, requestSpread, onDone);
 			return;
 		}
-		int toBlocker = partyDamageToBlocker(partyIsP1, party, partyPower(partyIsP1, party), blkSlot);
+		List<AutoAbility> blockerAbilities = abilitiesWhileDamaging(blocker);
+		PartyBlow blow = partyBlowOnBlocker(partyIsP1, party, blocker, blkSlot);
+		int toBlocker = blow.damage();
 		logEntry((partyIsP1 ? "" : "[P2] ") + "Party deals " + toBlocker + " damage to " + blocker.name());
 		boolean blockerBroken = combatBlowBreaks(blkP1, blkSlot.zone(), blkSlot.idx(), toBlocker, blockerPower);
 
@@ -25092,17 +25284,19 @@ public class MainWindow {
 			noReturn = true;
 		}
 		if (noReturn) {
-			dealPartyDamageToBlocker(partyIsP1, live, blocker, toBlocker);
+			dealPartyDamageToBlocker(partyIsP1, live, blocker, blow);
 			landPartyBlockBreaks(partyIsP1, List.of(), blocker, toBlocker, blockerBroken);
+			firePartyDamageAbilities(partyIsP1, blow, List.of(), blocker, blockerAbilities);
 			onDone.accept(Map.of());
 			return;
 		}
 		int blowMult = damageResolver.takeNextOutgoingDoubler(blocker);
 		requestSpread.ask(party, blockerPower, spread -> {
 			List<PartyShare> shares = sharesByCard(partyIsP1, spread);
-			dealPartyDamageToBlocker(partyIsP1, live, blocker, toBlocker);
-			dealBlockerSpread(partyIsP1, shares, live, blocker, blowMult);
-			landPartyBlockBreaks(partyIsP1, shares, blocker, toBlocker, blockerBroken);
+			dealPartyDamageToBlocker(partyIsP1, live, blocker, blow);
+			List<PartyShare> dealt = dealBlockerSpread(partyIsP1, shares, live, blocker, blowMult);
+			landPartyBlockBreaks(partyIsP1, dealt, blocker, toBlocker, blockerBroken);
+			firePartyDamageAbilities(partyIsP1, blow, dealt, blocker, blockerAbilities);
 			onDone.accept(spread);
 		});
 	}
@@ -25112,7 +25306,8 @@ public class MainWindow {
 	 * lands first, and the members it breaks are gone before the party strikes back. The blocker's
 	 * controller picks the spread knowing that, so they can aim it to remove a member. The party
 	 * then deals only its survivors' combined power, read afresh — nothing at all when none
-	 * survive.
+	 * survive. What the first blow triggers waits for the second (15.2.3.3), so a member the
+	 * blocker's "deals damage … break it" is about to take still strikes back.
 	 */
 	private void resolveBlockerFirstStrikeVsParty(boolean partyIsP1, List<CardData> members, List<Integer> party,
 			CardData blocker, int blockerPower, PartySpreadRequest requestSpread,
@@ -25120,50 +25315,72 @@ public class MainWindow {
 		logEntry("First Strike — " + blocker.name() + " deals its damage to the party first");
 		if (damageResolver.outgoingCombatDamageBecomesZero(blocker)) {
 			logEntry(blocker.name() + " — damage to the party becomes 0");
-			survivingPartyStrikesBlocker(partyIsP1, members, blocker);
+			PartyBlow back = survivingPartyStrikesBlocker(partyIsP1, members, blocker);
+			firePartyDamageAbilities(partyIsP1, back, List.of(), blocker, List.of());
 			onDone.accept(Map.of());
 			return;
 		}
+		List<AutoAbility> blockerAbilities = abilitiesWhileDamaging(blocker);
 		int blowMult = damageResolver.takeNextOutgoingDoubler(blocker);
 		requestSpread.ask(party, blockerPower, spread -> {
 			List<PartyShare> shares = sharesByCard(partyIsP1, spread);
-			dealBlockerSpread(partyIsP1, shares, members, blocker, blowMult);
-			landPartyBlockBreaks(partyIsP1, shares, blocker, 0, false);
-			survivingPartyStrikesBlocker(partyIsP1, members, blocker);
+			List<PartyShare> dealt = dealBlockerSpread(partyIsP1, shares, members, blocker, blowMult);
+			landPartyBlockBreaks(partyIsP1, dealt, blocker, 0, false);
+			PartyBlow back = survivingPartyStrikesBlocker(partyIsP1, members, blocker);
+			firePartyDamageAbilities(partyIsP1, back, dealt, blocker, blockerAbilities);
 			onDone.accept(spread);
 		});
 	}
 
 	/** The second strike of {@link #resolveBlockerFirstStrikeVsParty}: whichever {@code members} are still on the field hit the blocker. */
-	private void survivingPartyStrikesBlocker(boolean partyIsP1, List<CardData> members, CardData blocker) {
+	private PartyBlow survivingPartyStrikesBlocker(boolean partyIsP1, List<CardData> members, CardData blocker) {
 		List<CardData> survivors = partyMembersOnField(partyIsP1, members);
 		if (survivors.isEmpty()) {
 			logEntry("No party member survives to deal damage to " + blocker.name());
-			return;
+			return new PartyBlow(0, List.of());
 		}
 		boolean       blkP1   = !partyIsP1;
 		ForwardTarget blkSlot = currentFieldTargetOf(blocker, blkP1, -1);
 		if (blkSlot == null) {
 			logEntry(blocker.name() + " has left the field — the party's strike back has nothing to hit");
-			return;
+			return new PartyBlow(0, List.of());
 		}
 		List<Integer> codes = partyCodesNow(partyIsP1, survivors);
-		int toBlocker = partyDamageToBlocker(partyIsP1, codes, partyPower(partyIsP1, codes), blkSlot);
+		PartyBlow blow = partyBlowOnBlocker(partyIsP1, codes, blocker, blkSlot);
+		int toBlocker = blow.damage();
 		logEntry((partyIsP1 ? "" : "[P2] ") + "Party deals " + toBlocker + " damage to " + blocker.name());
 		boolean blockerBroken = combatBlowBreaks(blkP1, blkSlot.zone(), blkSlot.idx(), toBlocker,
 				fieldForwardPower(blkP1, blkSlot.zone(), blkSlot.idx()));
-		dealPartyDamageToBlocker(partyIsP1, survivors, blocker, toBlocker);
+		dealPartyDamageToBlocker(partyIsP1, survivors, blocker, blow);
 		landPartyBlockBreaks(partyIsP1, List.of(), blocker, toBlocker, blockerBroken);
+		return blow;
 	}
 
 	/**
-	 * The party's combined power as it reaches the blocker: one instance of battle damage through
-	 * {@link #modifyIncomingDamage}. The first member still on the field stands in as the battle
-	 * opponent those readers inspect, the same member {@link #partyDealer} names.
+	 * The party's blow as it reaches the blocker: what each member deals once its own outgoing
+	 * modifiers have had it — nothing, for one whose damage becomes 0 (23-024R Shiva) — added up
+	 * into one instance of battle damage through {@link #modifyIncomingDamage}. The first member
+	 * still on the field stands in as the battle opponent those readers inspect, the same member
+	 * {@link #partyDealer} names.
 	 */
-	private int partyDamageToBlocker(boolean partyIsP1, List<Integer> attackerIndices, int combinedPower,
+	private PartyBlow partyBlowOnBlocker(boolean partyIsP1, List<Integer> attackerIndices, CardData blocker,
 			ForwardTarget blkSlot) {
-		if (combinedPower <= 0) return 0;
+		List<PartyStrike> strikes = new ArrayList<>();
+		int combined = 0;
+		for (int code : attackerIndices) {
+			CardData member = partyMemberBaseCard(partyIsP1, code);
+			int      power  = partyMemberPower(partyIsP1, code);
+			if (member == null || power <= 0) continue;
+			ForwardTarget mt = partyMember(partyIsP1, code);
+			int dealt = damageResolver.modifyOutgoingCombatDamage(partyIsP1, mt.zone(), mt.idx(), power, blocker);
+			if (dealt <= 0) {
+				logEntry((partyIsP1 ? "" : "[P2] ") + member.name() + " — deals no damage in the party");
+				continue;
+			}
+			combined += dealt;
+			strikes.add(new PartyStrike(member, abilitiesWhileDamaging(member), dealt));
+		}
+		if (combined <= 0) return new PartyBlow(0, List.of());
 		for (int code : attackerIndices) {
 			if (partyMemberBaseCard(partyIsP1, code) == null) continue;
 			ForwardTarget mt = partyMember(partyIsP1, code);
@@ -25171,20 +25388,23 @@ public class MainWindow {
 			currentBattleAttackerIdx = mt.idx(); currentBattleAttackerZone = mt.zone();
 			break;
 		}
-		int dmg = modifyIncomingDamage(!partyIsP1, blkSlot.zone(), blkSlot.idx(), combinedPower, false, false);
+		int dmg = modifyIncomingDamage(!partyIsP1, blkSlot.zone(), blkSlot.idx(), combined, false, false);
 		currentBattleAttacker = null;
-		return dmg;
+		return new PartyBlow(dmg, dmg > 0 ? strikes : List.of());
 	}
 
 	/** The triggers and records of the party's blow to the blocker — the damage itself lands in {@link #landPartyBlockBreaks}. */
-	private void dealPartyDamageToBlocker(boolean partyIsP1, List<CardData> members, CardData blocker, int dmg) {
+	private void dealPartyDamageToBlocker(boolean partyIsP1, List<CardData> members, CardData blocker, PartyBlow blow) {
+		int dmg = blow.damage();
 		if (dmg <= 0) return;
 		floatDamage(blocker, !partyIsP1, dmg);
 		autoAbilityTriggers.fireIsDealtDamageTriggers(blocker, !partyIsP1, dmg,
 				partyDealer(members, partyIsP1));
-		// Each member dealt part of the one instance, so each is a damager of the blocker.
+		// Every member is credited with the blocker if it breaks, even one that dealt it nothing
+		// (15.1.1.9.8); only those that dealt damage have "deals damage" abilities to trigger.
 		for (CardData m : members) recordDamagedBy(blocker, m);
-		for (CardData m : members) autoAbilityTriggers.triggerAutoAbilitiesForDealsDamageToForward(m, partyIsP1);
+		for (PartyStrike s : blow.strikes())
+			autoAbilityTriggers.triggerAutoAbilitiesForDealsDamageToForward(s.member(), partyIsP1);
 	}
 
 	/**
@@ -25194,8 +25414,9 @@ public class MainWindow {
 	 * by card as its share lands, since a trigger the one before it fired can move it.
 	 *
 	 * @param party every member still in the battle, for the protections a member lends the rest
+	 * @return the damage each member was dealt, leaving out those dealt none
 	 */
-	private void dealBlockerSpread(boolean partyIsP1, List<PartyShare> shares, List<CardData> party,
+	private List<PartyShare> dealBlockerSpread(boolean partyIsP1, List<PartyShare> shares, List<CardData> party,
 			CardData blocker, int blowMult) {
 		boolean blkP1 = !partyIsP1;
 		// The blow lands even if a trigger of the blocker's own has just taken it off the field —
@@ -25204,6 +25425,7 @@ public class MainWindow {
 		currentBattleAttacker = blocker; currentBattleAttackerIsP1 = blkP1;
 		currentBattleAttackerIdx  = blkSlot != null ? blkSlot.idx()  : -1;
 		currentBattleAttackerZone = blkSlot != null ? blkSlot.zone() : ForwardTarget.CardZone.FORWARD;
+		List<PartyShare> dealt = new ArrayList<>(shares.size());
 		for (PartyShare share : shares) {
 			CardData      member = share.member();
 			ForwardTarget t      = currentFieldTargetOf(member, partyIsP1, -1);
@@ -25216,6 +25438,7 @@ public class MainWindow {
 			int dmg = modifyIncomingDamage(partyIsP1, t.zone(), t.idx(), out, false, false);
 			logEntry((partyIsP1 ? "[P2] " : "") + "Deals " + dmg + " damage to " + member.name());
 			if (dmg <= 0) continue;
+			dealt.add(new PartyShare(member, dmg));
 			floatDamage(member, partyIsP1, dmg);
 			addFieldCombatDamage(partyIsP1, t.zone(), t.idx(), dmg);
 			// One instance of damage per party member the blocker's power was spread across, each
@@ -25226,13 +25449,61 @@ public class MainWindow {
 			autoAbilityTriggers.triggerAutoAbilitiesForDealsDamageToForward(blocker, blkP1);
 		}
 		currentBattleAttacker = null;
+		return dealt;
+	}
+
+	/**
+	 * What the damage of a party's battle does beyond its amount, to whoever it left standing: a
+	 * Forward dealt damage breaks when it carries that grant ({@link #breakOnDealtDamageGrant}),
+	 * when its damager breaks what it damages in battle ({@link #breaktouchBattleSet}), and by its
+	 * damager's own "deals damage to a Forward" ability ({@link #fireBreaktouchForDamage}). Each
+	 * member that dealt damage acts on the blocker, and the blocker on each member it dealt damage
+	 * to — whether or not the one acting survived the battle, as {@link #resolveCombat} has it.
+	 *
+	 * @param dealt            the damage the blocker dealt each member
+	 * @param blockerAbilities the auto abilities the blocker dealt it with
+	 */
+	private void firePartyDamageAbilities(boolean partyIsP1, PartyBlow blow, List<PartyShare> dealt,
+			CardData blocker, List<AutoAbility> blockerAbilities) {
+		boolean broken = breaksOnBeingDealtDamage(blocker, !partyIsP1, blow.damage());
+		for (PartyStrike s : blow.strikes()) {
+			if (broken) break;
+			// A member's "the same amount" is its own part of the blow, and never more than got through.
+			broken = strikeBreaks(s.member(), s.abilities(), partyIsP1, blocker, Math.min(s.amount(), blow.damage()));
+		}
+		for (PartyShare share : dealt)
+			if (!breaksOnBeingDealtDamage(share.member(), partyIsP1, share.amount()))
+				strikeBreaks(blocker, blockerAbilities, !partyIsP1, share.member(), share.amount());
+	}
+
+	/** {@link #breakOnDealtDamageGrant} for a card found where it stands now; {@code false} once it has left. */
+	private boolean breaksOnBeingDealtDamage(CardData card, boolean isP1, int amount) {
+		ForwardTarget t = currentFieldTargetOf(card, isP1, -1);
+		return t != null && breakOnDealtDamageGrant(isP1, t.zone(), t.idx(), card, amount);
+	}
+
+	/**
+	 * Resolves what {@code source}, having dealt {@code damaged} {@code amount} of battle damage
+	 * with {@code abilities}, does to it. Returns whether that broke it.
+	 */
+	private boolean strikeBreaks(CardData source, List<AutoAbility> abilities, boolean sourceIsP1,
+			CardData damaged, int amount) {
+		ForwardTarget t = currentFieldTargetOf(damaged, !sourceIsP1, -1);
+		if (t == null || amount <= 0) return false;
+		if (breaktouchBattleSet.contains(source)) {
+			logEntry((sourceIsP1 ? "" : "[P2] ") + source.name() + " — Breaktouch! "
+					+ (sourceIsP1 ? "[P2] " : "") + damaged.name() + " is broken.");
+			breakFieldCard(!sourceIsP1, t.zone(), t.idx());
+			return true;
+		}
+		return fireBreaktouchForDamage(source, abilities, sourceIsP1, !sourceIsP1, t.zone(), t.idx(), amount);
 	}
 
 	/**
 	 * Lands the party's blow on the blocker — broken, or carrying the damage for the rest of the
-	 * turn — and breaks every member of the {@code shares} its share finished.
+	 * turn — and breaks every member the damage it was {@code dealt} finished.
 	 */
-	private void landPartyBlockBreaks(boolean partyIsP1, List<PartyShare> shares, CardData blocker,
+	private void landPartyBlockBreaks(boolean partyIsP1, List<PartyShare> dealt, CardData blocker,
 			int toBlocker, boolean blockerBroken) {
 		boolean       blkP1   = !partyIsP1;
 		ForwardTarget blkSlot = currentFieldTargetOf(blocker, blkP1, -1);
@@ -25243,7 +25514,7 @@ public class MainWindow {
 		// Who breaks is settled for every member before any of them does, as the damage was dealt
 		// all at once; each is then found again by card, since breaking one renumbers its row.
 		List<CardData> toBreak = new ArrayList<>();
-		for (PartyShare share : shares) {
+		for (PartyShare share : dealt) {
 			ForwardTarget t = currentFieldTargetOf(share.member(), partyIsP1, -1);
 			// The share has already landed, so this is combatBlowBreaks's test with nothing left to add.
 			if (t != null && fieldCombatDamage(partyIsP1, t.zone(), t.idx())

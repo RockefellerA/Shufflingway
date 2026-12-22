@@ -38,7 +38,7 @@ class StayScopedStateTest {
 
     static final Map<String, String> NOT_STAY_SCOPED = new TreeMap<>();
     static {
-        for (String f : List.of("entryOrigin", "enteredViaWarp", "enteredByCast", "enteredFieldByAbilityOf",
+        for (String f : List.of("entryOrigin", "enteredViaWarp", "enteredByCast", "enteredFieldByAbilityOf", "characterCastPayments",
                 "leftHandAwaitingArrival", "enteredOtherThanFromHandThisTurn"))
             NOT_STAY_SCOPED.put("MainWindow." + f, ARRIVAL);
         for (String f : List.of("rfgAfterUseSummons", "rfgAfterUseHandCasts", "recastFreeAfterRfgSummons",

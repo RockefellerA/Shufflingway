@@ -1819,6 +1819,9 @@ public class ActionResolver {
         result = tryParsePutSourceToBottomOfDeck(effectText, source);
         if (result != null) return claim("PutSourceToBottomOfDeck", result);
 
+        result = tryParsePutSourceOnTopOfDeckAndShuffle(effectText, source);
+        if (result != null) return claim("PutSourceOnTopOfDeckAndShuffle", result);
+
         result = tryParsePutSourceOnTopOfDeck(effectText, source);
         if (result != null) return claim("PutSourceOnTopOfDeck", result);
 

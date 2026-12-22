@@ -223,6 +223,23 @@ final class ActionResolverSearch {
             ctx.putSourceOnTopOfDeck(source);
         };
     }
+    /**
+     * "Put [Self] on top of its owner's deck and shuffle your deck. Draw 1 card." — 19-089H Gau.
+     * {@code null} when what follows cannot be read, so no half of it runs alone.
+     */
+    static Consumer<GameContext> tryParsePutSourceOnTopOfDeckAndShuffle(String text, CardData source) {
+        if (source == null) return null;
+        Matcher m = PUT_SOURCE_ON_TOP_OF_DECK_AND_SHUFFLE.matcher(text.trim());
+        if (!m.matches() || !m.group("name").trim().equalsIgnoreCase(source.name())) return null;
+        String rest = m.group("rest");
+        Consumer<GameContext> then = rest == null ? null : ActionResolver.parse(rest.trim(), source);
+        if (rest != null && then == null) return null;
+        return ctx -> {
+            ctx.putSourceOnTopOfDeck(source);
+            ctx.shuffleDeck();
+            if (then != null) then.accept(ctx);
+        };
+    }
     static Consumer<GameContext> tryParseShuffleThenRevealPlayNamedRestBottom(String text, CardData source) {
         Matcher m = SHUFFLE_THEN_REVEAL_PLAY_NAMED_REST_BOTTOM.matcher(text.trim());
         if (!m.matches()) return null;

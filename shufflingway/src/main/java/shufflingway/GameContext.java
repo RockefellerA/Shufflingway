@@ -6163,9 +6163,9 @@ public interface GameContext {
     void boostSelfOutgoingDamageThisTurn(CardData source, int amount);
 
     /**
-     * Shows a selection dialog for the active player to choose 1 card from their Warp zone,
+     * Shows a selection dialog for the active player to choose 1 card from either player's Warp zone,
      * removes 1 Warp Counter from it, and enters it onto the field if the counter reaches 0.
-     * Auto-chooses if only 1 card is present; no-ops if the zone is empty.
+     * Auto-chooses if only 1 card is present; no-ops if both zones are empty.
      */
     void chooseAndRemoveWarpCounter();
 
@@ -6173,7 +6173,7 @@ public interface GameContext {
      * Like {@link #chooseAndRemoveWarpCounter()}, but the removal itself is optional: after the
      * card is chosen, the active player is asked "You may remove 1 Warp Counter from it." and the
      * counter is only decremented (and the "warp counter removed" trigger only fires) if accepted.
-     * No-ops if the Warp zone is empty.
+     * No-ops if both Warp zones are empty.
      */
     void chooseAndMayRemoveWarpCounter();
 

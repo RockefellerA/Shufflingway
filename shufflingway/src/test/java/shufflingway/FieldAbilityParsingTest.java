@@ -686,6 +686,18 @@ public class FieldAbilityParsingTest {
             }
             return sb.append(']').toString();
         }
+        if (selfCounterPlacedGrant(fa, source)) {
+            Matcher cm = CardData.SELF_COUNTER_PLACED_GAINS_PATTERN.matcher(fa.effectText());
+            cm.matches();
+            return "SelfCounterGrant[" + cm.group("counter").trim() + ": ability"
+                + (cm.group("basepower") != null ? ", power becomes " + cm.group("basepower") : "") + "]";
+        }
+        if (source != null && fa.effectText().contains("leaves the field")) {
+            if (AutoAbilityTriggers.hasLeavesFieldRfgInstead(source))    return "LeavesFieldInstead[removed from game]";
+            if (AutoAbilityTriggers.hasLeavesFieldToHandInstead(source)) return "LeavesFieldInstead[hand]";
+            if (AutoAbilityTriggers.hasLeavesFieldByOpponentToHandInstead(source))
+                return "LeavesFieldInstead[hand, by opponent's effect]";
+        }
         CardData.FilteredMaxAttacksGrant filteredAtk =
                 CardData.parseFilteredMaxAttacksGrant(fa.effectText());
         if (filteredAtk != null)
@@ -769,11 +781,6 @@ public class FieldAbilityParsingTest {
         if (tcg != null) {
             return "CounterThresholdGrant[" + tcg.minCount() + "+ " + tcg.counterName() + ": "
                 + (tcg.grantedAbilityText() != null ? "ability" : "+" + tcg.powerBonus() + " power") + "]";
-        }
-        if (selfCounterPlacedGrant(fa, source)) {
-            m = CardData.SELF_COUNTER_PLACED_GAINS_PATTERN.matcher(fa.effectText());
-            m.matches();
-            return "SelfCounterGrant[" + m.group("counter").trim() + ": ability]";
         }
         m = AutoAbilityTriggers.FA_CAST_SELF_FROM_BZ.matcher(fa.effectText().trim());
         if (m.matches()) return "CastFromBreakZone[" + m.group("name").trim()

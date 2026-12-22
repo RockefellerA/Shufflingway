@@ -4540,6 +4540,16 @@ public record CardData(
         "(?i)^you\\s+may\\s+(?<rest>.+)$", Pattern.DOTALL);
 
     /**
+     * What may follow a phase trigger's "you may" that the resolver carries out without asking:
+     * "return Ashe to its owner's hand." (19-086R) and "discard 1 Backup. If you do so, …"
+     * (16-079H Hades).
+     */
+    private static final Pattern FA_MAY_LEFT_UNASKED = Pattern.compile(
+        "(?i)^(?:return\\s+[^.]+?\\s+to\\s+its\\s+owner's\\s+hand[.!]?" +
+        "|discard\\s+1\\s+(?:Forward|Backup|Monster|Summon|Character)[.,]\\s+(?:If|When)\\s+you\\s+do\\s+so,.+)$",
+        Pattern.DOTALL);
+
+    /**
      * Matches a prefix condition requiring the card's cast cost to have been paid with CP from
      * N or more different element types:
      * "if the cost to cast X was paid with CP of N or more different Elements, "
@@ -5872,14 +5882,16 @@ public record CardData(
         // it. The inline layer reads optionality off the ability and matches its cost shapes from the
         // start of the text, so a leading "you may" hid 28-050C Paine's and 28-068R Flowering
         // Cactoid's self-sacrifice and 23-061H Warrior of Light's 《X》 payment from it entirely.
-        // Lifted only for a remainder that layer claims: everything else resolves through parse(),
-        // which reads its own "you may". Counter removal is excluded: 29-086H Shadow's "you may
+        // Lifted for a remainder that layer claims, and for the two whose parse() reading makes no
+        // offer of its own (FA_MAY_LEFT_UNASKED); everything else resolves through parse(), which
+        // reads its own "you may". Counter removal is excluded: 29-086H Shadow's "you may
         // remove 2 Warp Counters from Shadow. If you do so, …" is read whole by a parser of its own
         // that honours the "you may" itself, and the generic counter shape would displace it.
         if (!youMay && !opponentMay) {
             Matcher lead = FA_LEADING_YOU_MAY.matcher(effect);
             String shape = lead.matches() ? AutoAbilityTriggers.inlineShapeOf(lead.group("rest")) : null;
-            if (shape != null && !shape.equals("RemoveCounterWhenDoSo")) {
+            if ((shape != null && !shape.equals("RemoveCounterWhenDoSo"))
+                    || (lead.matches() && FA_MAY_LEFT_UNASKED.matcher(lead.group("rest")).matches())) {
                 effect = lead.group("rest");
                 youMay = true;
             }
@@ -8457,7 +8469,9 @@ public record CardData(
 
     /**
      * The self-named counter grant: "If a [X] Counter is placed on [Name], [Name] gains \"[ability]\"."
-     * — Number 24 20-036H. Groups: {@code counter}, {@code subject} (the gaining card), {@code grant}.
+     * — Number 24 20-036H, and with "and [Name]'s power becomes N" behind it Veriaulde 19-115H.
+     * Groups: {@code counter}, {@code subject} (the gaining card), {@code grant}, and the optional
+     * {@code powered} (the card whose power is set) and {@code basepower}.
      *
      * <p>Worded as a trigger but read as a standing grant, because that is what it does: the counter
      * is what the ability is conditioned on, so removing the last one takes the ability away again —
@@ -8469,7 +8483,8 @@ public record CardData(
      */
     static final Pattern SELF_COUNTER_PLACED_GAINS_PATTERN = Pattern.compile(
         "(?i)^If\\s+an?\\s+(?<counter>.+?)\\s+Counter\\s+is\\s+placed\\s+on\\s+(?<placed>.+?),\\s+" +
-        "(?<subject>.+?)\\s+gains\\s+(?<grant>\".+\")[.!]?$",
+        "(?<subject>.+?)\\s+gains\\s+(?<grant>\".+\")" +
+        "(?:\\s+and\\s+(?<powered>.+?)'s\\s+power\\s+becomes\\s+(?<basepower>\\d+))?[.!]?$",
         Pattern.DOTALL
     );
 
@@ -8492,11 +8507,13 @@ public record CardData(
             Matcher sm = SELF_COUNTER_PLACED_GAINS_PATTERN.matcher(fa.effectText());
             if (sm.matches()
                     && sm.group("placed").trim().equalsIgnoreCase(name())
-                    && sm.group("subject").trim().equalsIgnoreCase(name())) {
+                    && sm.group("subject").trim().equalsIgnoreCase(name())
+                    && (sm.group("powered") == null || sm.group("powered").trim().equalsIgnoreCase(name()))) {
                 String ability = unquoteGrant(sm.group("grant").trim());
                 if (ability != null) {
                     if (out == null) out = new ArrayList<>();
-                    out.add(new CounterGrant(sm.group("counter").trim(), 0, ability, false, false, true));
+                    out.add(new CounterGrant(sm.group("counter").trim(), 0, ability, false, false, true, 1,
+                            sm.group("basepower") == null ? 0 : Integer.parseInt(sm.group("basepower"))));
                 }
                 continue;
             }

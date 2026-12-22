@@ -17,6 +17,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -157,11 +158,14 @@ final class AutoAbilityTriggers {
 		boolean askable = items.size() >= 2
 				&& (controllerIsP1 || mw.opponent instanceof RemoteOpponent)
 				&& !mw.insideCastWhoseChoicesTravelWithThePlay();
-		if (!askable) {
+		// The built-in opponent resolves one card's abilities in the order they are printed, which is
+		// the order they are written to work in: 19-067C Monk gains its power before it fights.
+		boolean cpuOrders = !askable && items.size() >= 2 && !controllerIsP1 && !(mw.opponent instanceof RemoteOpponent);
+		if (!askable && !cpuOrders) {
 			for (StackOrderingDialog.Item it : items) runBatchItem(it);
 			return;
 		}
-		List<StackOrderingDialog.Item> ordered = chosenOrder(items, controllerIsP1, role);
+		List<StackOrderingDialog.Item> ordered = cpuOrders ? cpuOrder(items) : chosenOrder(items, controllerIsP1, role);
 		// Run in the order chosen, each going on the Stack beneath the ones before it. The Stack ends
 		// up the same as pushing bottom-first, but every ability chooses its targets as it goes on,
 		// so the player meets the prompts in the order the dialog numbered them. Pushing bottom-first
@@ -175,6 +179,22 @@ final class AutoAbilityTriggers {
 				batchInsertDepth = -1;
 			}
 		}
+	}
+
+	/**
+	 * The built-in opponent's order for {@code items}, from the one to resolve first: the last card
+	 * collected first, and each card's own abilities as printed.
+	 */
+	private static List<StackOrderingDialog.Item> cpuOrder(List<StackOrderingDialog.Item> items) {
+		Map<CardData, List<StackOrderingDialog.Item>> bySource = new IdentityHashMap<>();
+		for (StackOrderingDialog.Item it : items)
+			bySource.computeIfAbsent(it.source(), k -> new ArrayList<>()).add(it);
+		List<StackOrderingDialog.Item> ordered = new ArrayList<>(items.size());
+		for (int i = items.size() - 1; i >= 0; i--) {
+			List<StackOrderingDialog.Item> own = bySource.remove(items.get(i).source());
+			if (own != null) ordered.addAll(own);
+		}
+		return ordered;
 	}
 
 	/**
@@ -1256,6 +1276,28 @@ final class AutoAbilityTriggers {
 		return false;
 	}
 
+	/** "If [Self] leaves the field, remove [Self] from the game instead." — 19-106H Sin, 25-017R Red XIII. */
+	private static final Pattern FA_LEAVES_FIELD_RFG_INSTEAD = Pattern.compile(
+		"(?i)^If\\s+(?<name>.+?)\\s+leaves\\s+the\\s+field,\\s+remove\\s+(?:it|\\k<name>)\\s+from\\s+the\\s+game\\s+instead[.!]?$"
+	);
+
+	/** "If [Self] leaves the field, return [Self] to your hand instead." — 5-147L Eald'narche. */
+	private static final Pattern FA_LEAVES_FIELD_TO_HAND_INSTEAD = Pattern.compile(
+		"(?i)^If\\s+(?<name>.+?)\\s+leaves\\s+the\\s+field,\\s+return\\s+(?:it|\\k<name>)\\s+to\\s+your\\s+hand\\s+instead[.!]?$"
+	);
+
+	/** 4-109H Hildibrand's form of it, for the opponent's Summons and abilities only. */
+	private static final Pattern FA_LEAVES_FIELD_BY_OPPONENT_TO_HAND_INSTEAD = Pattern.compile(
+		"(?i)^If\\s+(?<name>.+?)\\s+leaves\\s+the\\s+field\\s+due\\s+to\\s+your\\s+opponent's\\s+Summons\\s+or\\s+abilities,\\s+" +
+		"return\\s+(?:it|him|her|\\k<name>)\\s+to\\s+your\\s+hand\\s+instead[.!]?(?:\\s*\\(.*\\))?$"
+	);
+
+	static boolean hasLeavesFieldRfgInstead(CardData card)    { return namesSelf(card, FA_LEAVES_FIELD_RFG_INSTEAD); }
+	static boolean hasLeavesFieldToHandInstead(CardData card) { return namesSelf(card, FA_LEAVES_FIELD_TO_HAND_INSTEAD); }
+	static boolean hasLeavesFieldByOpponentToHandInstead(CardData card) {
+		return namesSelf(card, FA_LEAVES_FIELD_BY_OPPONENT_TO_HAND_INSTEAD);
+	}
+
 	/** "If a card is put into your Break Zone in any situation, remove it from the game instead." */
 	static final Pattern FA_BZ_TO_RFG_ANY_SITUATION = Pattern.compile(
 		"(?i)^If\\s+a\\s+card\\s+is\\s+put\\s+into\\s+your\\s+Break\\s+Zone\\s+in\\s+any\\s+situation,\\s+remove\\s+it\\s+from\\s+the\\s+game\\s+instead[.!]?$"
@@ -2063,9 +2105,15 @@ final class AutoAbilityTriggers {
 	/**
 	 * Whether the card entering {@code isP1}'s field is doing so "due to" what {@code trigger} names
 	 * (see {@code CardData.entersByEffectTrigger}). A Summon resolving — or its EX Burst, which runs
-	 * under the Summon as ability source — is a Summon, not an ability.
+	 * under the Summon as ability source — is a Summon, not an ability. A card arriving by Warp is
+	 * put there by its own auto-ability (rule 15.2.7), whatever happens to be resolving.
 	 */
-	private boolean enteredByEffect(String trigger, boolean isP1) {
+	private boolean enteredByEffect(CardData card, String trigger, boolean isP1) {
+		if (mw.lastCardWarpedIn) {
+			String of = "enters the field by ability of ";
+			return !trigger.startsWith(of)
+					|| CardFilters.meetsCardNameFilter(card, trigger.substring(of.length()));
+		}
 		CardData abil = mw.currentAbilitySource;
 		boolean bySummon  = (mw.currentResolutionIsSummon && mw.currentSummonSource != null)
 				|| (abil != null && abil.isSummon());
@@ -2095,6 +2143,7 @@ final class AutoAbilityTriggers {
 		else mw.enteredFieldByAbilityOf.remove(card);
 		if (mw.lastCardWarpedIn) mw.enteredViaWarp.add(card); else mw.enteredViaWarp.remove(card);
 		if (mw.lastCardWasCast || mw.borrowedCastArriving) mw.enteredByCast.add(card); else mw.enteredByCast.remove(card);
+		mw.noteCharacterCastPayment(card, mw.enteredByCast.contains(card));
 		// Consumed here whether or not anything fires: the next arrival of this card is a new one.
 		MainWindow.EntryOrigin origin = mw.entryOrigin.remove(card);
 		// From a hand only if its last move was out of one and nothing else claims the entry
@@ -2133,7 +2182,7 @@ final class AutoAbilityTriggers {
 					if (fa.trigger().equals("enters the field from hand") && !mw.lastCardWasCast) continue;
 					// "enters the field due to an ability / a Summon or an ability / your Summons or
 					// abilities / an ability of Card Name X" — answered by what is resolving as it arrives.
-					if (fa.trigger().startsWith("enters the field by ") && !enteredByEffect(fa.trigger(), isP1)) continue;
+					if (fa.trigger().startsWith("enters the field by ") && !enteredByEffect(card, fa.trigger(), isP1)) continue;
 					// "enters the field from the Break Zone / from the deck" (20-130L Zenos, 15-109R Ultros).
 					if (fa.trigger().equals("enters the field from break zone") && origin != MainWindow.EntryOrigin.BREAK_ZONE) continue;
 					if (fa.trigger().equals("enters the field from deck") && origin != MainWindow.EntryOrigin.DECK) continue;
@@ -3483,12 +3532,12 @@ final class AutoAbilityTriggers {
 	 * Call this after the card has been removed from all field tracking lists.
 	 */
 	void triggerAutoAbilitiesForLeavesField(CardData departing, boolean isP1) {
-		mw.autoAbilitiesOnLeaving.put(departing, mw.lostAbilitiesCards.contains(departing)
-				? List.of() : mw.effectiveAutoAbilities(departing));
+		// Already noted for a card on its way to the Break Zone, while it was still in its slot.
+		mw.noteAutoAbilitiesOnLeaving(departing);
 		// Fire the departing card's own triggers first — a granted one is still its ability while it
 		// is leaving — then drop everything an outlasts-the-turn effect had handed it.
 		withBatch(() -> {
-			for (AutoAbility fa : mw.effectiveAutoAbilities(departing)) {
+			for (AutoAbility fa : List.copyOf(mw.autoAbilitiesOnLeaving.getOrDefault(departing, List.of()))) {
 				if (!fa.trigger().equals("leaves the field")
 						&& !fa.trigger().equals("enters the field or leaves the field")) continue;
 				if (!fa.triggerCard().equalsIgnoreCase(departing.name())) continue;
@@ -5841,29 +5890,23 @@ final class AutoAbilityTriggers {
 	}
 
 	/**
-	 * Fires "warp counter removed" field abilities on the warping player's field cards (and
-	 * their own warp-zone residents) whose {@code triggerCard} matches the card whose counter
-	 * was just decremented.
+	 * Fires "warp counter removed" field abilities on the field cards and Warp-zone residents whose
+	 * {@code triggerCard} matches the card whose counter was just decremented. The warping player's
+	 * cards answer any matching subject; the other player's only "any player's card" (19-036L Vayne
+	 * on the field, 24-048L Tidus in the Warp zone).
 	 */
 	void triggerAutoAbilitiesForWarpCounterRemoved(CardData target, boolean isP1) {
 		withBatch(() -> {
-			List<CardData> all = new ArrayList<>();
-			all.addAll(isP1 ? mw.p1ForwardCards : mw.p2ForwardCards);
-			for (CardData c : (isP1 ? mw.p1BackupCards : mw.p2BackupCards)) if (c != null) all.add(c);
-			all.addAll(isP1 ? mw.p1MonsterCards : mw.p2MonsterCards);
-			for (CardData card : all)
-				for (AutoAbility fa : mw.effectiveAutoAbilities(card))
-					if (fa.trigger().equals("warp counter removed") && warpCounterSubjectMatches(fa.triggerCard(), target))
-						executeAutoAbility(fa, card, isP1);
-			// Warp-zone residents on both sides, each for its own owner: "any player's card"
-			// (24-048L Tidus) reaches across the table, which the warping side's walk above does not.
-			for (boolean ownerIsP1 : new boolean[] { true, false })
-				for (CardData card : warpZoneResidents(ownerIsP1))
+			for (boolean ownerIsP1 : new boolean[] { isP1, !isP1 }) {
+				List<CardData> holders = new ArrayList<>(fieldCards(ownerIsP1));
+				holders.addAll(warpZoneResidents(ownerIsP1));
+				for (CardData card : holders)
 					for (AutoAbility fa : mw.effectiveAutoAbilities(card))
 						if (fa.trigger().equals("warp counter removed")
 								&& (ownerIsP1 == isP1 || warpCounterSubjectIsAnyPlayers(fa.triggerCard()))
 								&& warpCounterSubjectMatches(fa.triggerCard(), target))
 							executeAutoAbility(fa, card, ownerIsP1);
+			}
 		});
 		mw.showStackWindowIfNeeded();
 	}
@@ -6147,10 +6190,12 @@ final class AutoAbilityTriggers {
 			boolean paidExtraCost, CardData triggerCard) {
 		CardData previous = mw.triggeringBrokenCard;
 		mw.triggeringBrokenCard = triggerCard;
+		CastPaymentRecord lastCast = mw.standInOwnCastPayment(source);
 		try {
 			executeAutoAbilityImpl(fa, source, isP1, paidExtraCost);
 		} finally {
 			mw.triggeringBrokenCard = previous;
+			if (lastCast != null) lastCast.restore(mw);
 		}
 	}
 
@@ -6439,7 +6484,9 @@ final class AutoAbilityTriggers {
 				}
 			}
 			if (!acceptsOptional(fa, isP1, source, source.name() + " — " + optionalPrompt(fa, fa.effectText()),
-					() -> aiAccepts("optional ability"))) {
+					() -> CPUOptional.returnsItselfToHand(resolvedText, source)
+							? aiDeclines("optional ability", source.name() + " is worth more on the field")
+							: aiAccepts("optional ability"))) {
 				mw.logEntry("[AutoAbility] " + source.name() + " — optional effect declined");
 				// "You may search for …. Gain 《C》." (21-134S Bartz): the refusal covers the search, and
 				// the sentence after it happens all the same.
@@ -8762,6 +8809,8 @@ final class AutoAbilityTriggers {
 			if (!rfthCostSatisfied(rth, isP1)) return false;
 		for (CounterCost cc : ability.counterCosts())
 			if (!counterCostSatisfied(cc, source)) return false;
+		for (DiscardCost dc : ability.discardCosts())
+			if (!discardCostSatisfied(dc, isP1)) return false;
 		if (!dullForwardCostsSatisfied(ability.dullForwardCosts(), isP1, source)) return false;
 		// An ability used from the Break Zone is an action ability like any other, so rule 11.6.5
 		// binds it too: Undead Princess 19-052C's "Choose 1 Earth Forward." cannot be used while

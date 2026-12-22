@@ -1455,6 +1455,7 @@ class DamageResolver {
 					if (mw.currentSummonSource != null)
 						fireBreaktouchForDamage(mw.currentSummonSource, mw.currentSummonSourceIsP1, isP1, idx, amount);
 				} else {
+					mw.leavingByRuleProcess = true;
 					if (isP1) mw.breakP1Forward(idx); else mw.breakP2Forward(idx);
 				}
 			} else {
@@ -1539,13 +1540,15 @@ class DamageResolver {
 		effect.accept(mw.buildGameContext(sourceIsP1));
 	}
 
-	/** Forward-zone overload — see {@link #fireBreaktouchForDamage(CardData, boolean, boolean, ForwardTarget.CardZone, int, int)}. */
+	/** Forward-zone overload for a source still standing where it dealt the damage. */
 	boolean fireBreaktouchForDamage(CardData source, boolean sourceIsP1,
 			boolean damagedIsP1, int damagedIdx, int amount) {
-		return fireBreaktouchForDamage(source, sourceIsP1, damagedIsP1, ForwardTarget.CardZone.FORWARD, damagedIdx, amount);
+		return fireBreaktouchForDamage(source, mw.effectiveAutoAbilities(source), sourceIsP1, damagedIsP1,
+				ForwardTarget.CardZone.FORWARD, damagedIdx, amount);
 	}
 
-	boolean fireBreaktouchForDamage(CardData source, boolean sourceIsP1,
+	/** @param abilities the auto abilities {@code source} had as it dealt the damage */
+	boolean fireBreaktouchForDamage(CardData source, List<AutoAbility> abilities, boolean sourceIsP1,
 			boolean damagedIsP1, ForwardTarget.CardZone damagedZone, int damagedIdx, int amount) {
 		CardData damaged = mw.fieldCombatant(damagedIsP1, damagedZone, damagedIdx);
 		if (damaged == null) return false;
@@ -1555,7 +1558,7 @@ class DamageResolver {
 		// themselves this very trigger along with the Forward body that does the damaging, and read
 		// off the printed abilities alone a granted Breaktouch never fired. Mirrors the attack and
 		// block walks in AutoAbilityTriggers, which have read the effective list all along.
-		for (AutoAbility fa : mw.effectiveAutoAbilities(source)) {
+		for (AutoAbility fa : abilities) {
 			if (!fa.trigger().equals("deals damage to forward")) continue;
 			if (!fa.triggerCard().equalsIgnoreCase(source.name())) continue;
 			// Not every trigger of this shape is Breaktouch. 4-039R Rogue dulls and Freezes the

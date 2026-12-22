@@ -1471,14 +1471,34 @@ class ComputerPlayer implements OpponentController {
 	}
 
 	/**
-	 * If P2 has any Break-Zone-playable Summon (registered by an effect like
-	 * "Choose 1 [Element] Summon in your Break Zone") that they can afford at the reduced
+	 * If P2 has any card it may cast from outside its hand (registered by an effect like
+	 * "Choose 1 [Element] Summon in your Break Zone") that it can afford at the reduced
 	 * cost via backup-dulling and/or hand discards, picks the most expensive one (best
-	 * discount value) and executes the cast.  Returns {@code true} if a cast was performed.
+	 * discount value) and executes the cast — passing over a Summon with nothing to hit.
+	 * Returns {@code true} if a cast was performed.
 	 */
-	private boolean tryP2BzPlay() {
-		if (mw.bzPlayableP2.isEmpty()) return false;
-		if (mw.p2CastLimitReached()) return false;
+	boolean tryP2BzPlay() {
+		for (BorrowedCast cast : borrowedCasts()) {
+			// Held rather than thrown at nothing: a target may turn up while it can still be cast.
+			if (cast.card().isSummon() && !summonHasSomethingToHit(cast.card())) continue;
+			execute(cast);
+			return true;
+		}
+		return false;
+	}
+
+	/** A card P2 may cast from outside its hand, and how it would pay: nothing, for a free cast. */
+	private record BorrowedCast(CardData card, PlayableEntry entry, int cost, List<Integer> backups,
+			Map<Integer, String> backupElems, List<Integer> discards, Map<Integer, String> discardElems) {}
+
+	private void execute(BorrowedCast c) {
+		mw.executePlayFromBzP2(c.card(), c.entry(), c.cost(), c.discards(), c.discardElems(), c.backups(), c.backupElems());
+	}
+
+	/** The borrowed casts ({@link MainWindow#bzPlayableP2}) P2 could make and pay for now, timing aside — dearest first. */
+	private List<BorrowedCast> borrowedCasts() {
+		List<BorrowedCast> out = new ArrayList<>();
+		if (mw.bzPlayableP2.isEmpty() || mw.p2CastLimitReached()) return out;
 
 		// Borrowed casts from any source zone (Break Zone or removed-from-game), most expensive first.
 		List<Map.Entry<CardData, PlayableEntry>> entries = new ArrayList<>(mw.bzPlayableP2.entrySet());
@@ -1509,7 +1529,33 @@ class ComputerPlayer implements OpponentController {
 				if (!affordable) continue;
 			}
 
-			mw.executePlayFromBzP2(card, pe, reducedCost, discards, discardElems, backups, backupElems);
+			out.add(new BorrowedCast(card, pe, reducedCost, backups, backupElems, discards, discardElems));
+		}
+		return out;
+	}
+
+	/**
+	 * The Summons among {@link #borrowedCasts}, for the plays P2 makes outside its own Main Phase:
+	 * they are cast at any time a Summon in hand could be, bar one whose printing says otherwise.
+	 */
+	private List<BorrowedCast> borrowedSummons() {
+		List<BorrowedCast> out = borrowedCasts();
+		out.removeIf(c -> !c.card().isSummon() || !mw.castRestrictionMet(c.card(), false));
+		return out;
+	}
+
+	/**
+	 * As P1's turn runs out, casts a borrowed Summon whose permission runs out with it — one P2 was
+	 * given on P1's turn (19-057L Kefka, leaving the field in P1's attack) and found no better moment
+	 * for — and returns whether it did. Only at something it can hit, and never by discarding: left
+	 * alone it stays in the Break Zone, which costs P2 nothing.
+	 */
+	private boolean castExpiringSummon(PriorityWindow window) {
+		if (window != PriorityWindow.MAIN_2_END || mw.gameState.getCurrentPlayer() != GameState.Player.P1) return false;
+		for (BorrowedCast c : borrowedSummons()) {
+			if (!c.entry().expiresThisTurn() || !c.discards().isEmpty() || !summonHasSomethingToHit(c.card())) continue;
+			mw.logEntry("[P2] Casts " + c.card().name() + reasoning(" — it can only be cast this turn"));
+			execute(c);
 			return true;
 		}
 		return false;
@@ -1865,7 +1911,8 @@ class ComputerPlayer implements OpponentController {
 	 * ({@link #respondToStack}), until this answers {@code false}.
 	 *
 	 * <p>On P1's turn: a reactive "the damage becomes 0" shield ({@link #activateReactiveShield}), Back
-	 * Attack, combat tricks, removal. On P2's own turn: combat tricks after P1 blocks its attacker
+	 * Attack, combat tricks, removal, and a borrowed Summon about to lapse ({@link #castExpiringSummon}).
+	 * On P2's own turn: combat tricks after P1 blocks its attacker
 	 * ({@link #playOwnCombatTrick}). On a Stack entry: the self-bounce save
 	 * ({@link #saveFromStackEntry}), the answers of decision 7, and the answer to P1's trick in a
 	 * battle on P2's turn ({@link #answerBattleTrick}). A play that leaves nothing on the Stack — a
@@ -1884,7 +1931,8 @@ class ComputerPlayer implements OpponentController {
 			}
 		}
 		if (mw.gameState.getCurrentPlayer() == GameState.Player.P2) return playOwnCombatTrick(window);
-		return activateReactiveShield() || playBackAttack(window) || playCombatTrick(window) || playRemoval(window);
+		return activateReactiveShield() || playBackAttack(window) || playCombatTrick(window) || playRemoval(window)
+				|| castExpiringSummon(window);
 	}
 
 	// ── Combat tricks (HANDOFF-cpu-opponents-turn.md decision 5) ─────────
@@ -2062,6 +2110,12 @@ class ComputerPlayer implements OpponentController {
 				out.add(new TrickPlay(c.name(), trick, plan.discardIndices().size(), c.cost(), () -> executeP2HandPlay(plan)));
 			}
 		}
+		for (BorrowedCast b : borrowedSummons()) {
+			String text = b.card().summonEffect();
+			CombatTrick trick = CombatTrick.of(text);
+			if (trick == null || (beforeBlock && trick.dulls()) || !trickReaches(text, trick, b.card(), aimedAt, false)) continue;
+			out.add(new TrickPlay(b.card().name(), trick, b.discards().size(), b.cost(), () -> execute(b)));
+		}
 		addFieldAbilityTricks(out, aimedAt, beforeBlock);
 		out.sort(Comparator.comparingInt(TrickPlay::discards).thenComparingInt(TrickPlay::cost));
 		return out;
@@ -2162,8 +2216,8 @@ class ComputerPlayer implements OpponentController {
 	 * (decision 6): the declared attacker, after P1 declares it, when P2 has no block that survives it —
 	 * so its damage never lands; and as P1's Main Phase 2 ends, the dearest Forward it can break, so
 	 * it cannot block on P2's turn. Only a Forward the removal breaks outright, as the board stands.
-	 * A removal is a Summon from hand or an action ability on P2's field ({@link Removal}), cheapest
-	 * first; it may discard to pay. (A Back Attack Character whose arrival removes is
+	 * A removal is a Summon from hand or borrowed ({@link #borrowedSummons}), or an action ability on
+	 * P2's field ({@link Removal}), cheapest first; it may discard to pay. (A Back Attack Character whose arrival removes is
 	 * {@link #playBackAttack}'s.)
 	 */
 	private boolean playRemoval(PriorityWindow window) {
@@ -2222,6 +2276,11 @@ class ComputerPlayer implements OpponentController {
 				if (plan == null) continue;
 				out.add(new RemovalPlay(c.name(), r, plan.discardIndices().size(), c.cost(), () -> executeP2HandPlay(plan)));
 			}
+		}
+		for (BorrowedCast b : borrowedSummons()) {
+			Removal r = Removal.of(b.card().summonEffect());
+			if (r == null || !worth.test(r) || !choiceReaches(b.card().summonEffect(), b.card(), target, false)) continue;
+			out.add(new RemovalPlay(b.card().name(), r, b.discards().size(), b.cost(), () -> execute(b)));
 		}
 		for (int i = 0; i < mw.p2ForwardCards.size(); i++)
 			addFieldRemoval(out, target, worth, new ForwardTarget(false, i, ForwardTarget.CardZone.FORWARD), mw.p2ForwardCards.get(i),

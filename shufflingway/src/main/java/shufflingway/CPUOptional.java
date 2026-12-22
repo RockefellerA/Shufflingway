@@ -364,7 +364,8 @@ final class CPUOptional {
 	/**
 	 * What the offer in {@code effectText} costs — the X of "X. When/If you do so, Y", read after a
 	 * leading "if …," and "you may". A text with no "do so" is a cost only when it leads with one of
-	 * {@link #BARE_PRICE}'s prices; anything else is an effect taken for nothing.
+	 * {@link #BARE_PRICE}'s prices, or takes the source itself off the field
+	 * ({@link #returnsItselfToHand}); anything else is an effect taken for nothing.
 	 *
 	 * @param source the card making the offer, whose own name marks a self-sacrifice or self-removal
 	 */
@@ -372,7 +373,14 @@ final class CPUOptional {
 		if (effectText == null) return Cost.OTHER;
 		Matcher m = DO_SO.matcher(effectText.trim());
 		if (m.matches()) return priceOf(m.group("price"), source);
+		if (returnsItselfToHand(effectText, source)) return Cost.RETURN_TO_HAND;
 		return BARE_PRICE.matcher(stripLead(effectText)).matches() ? priceOf(effectText, source) : Cost.NONE;
+	}
+
+	/** Whether {@code effectText} does nothing but return {@code source} to its owner's hand (19-086R Ashe). */
+	static boolean returnsItselfToHand(String effectText, CardData source) {
+		return source != null && effectText.trim().replaceFirst("[.!]$", "")
+				.equalsIgnoreCase("return " + source.name() + " to its owner's hand");
 	}
 
 	/**

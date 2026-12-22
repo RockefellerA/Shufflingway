@@ -774,67 +774,78 @@ final class GameContextImpl implements GameContext {
 	// Warp Counters
 	// =========================================================================================
 			@Override public void chooseAndRemoveWarpCounter() {
-				String p = isP1 ? "" : "[P2] ";
-				List<GameState.WarpEntry> zone = isP1
-						? mw.gameState.getP1WarpZone() : mw.gameState.getP2WarpZone();
-				if (zone.isEmpty()) { logEntry(p + "Warp zone is empty — no target."); return; }
-				GameState.WarpEntry chosen = pickWarpEntry("chooseAndRemoveWarpCounter", zone);
-				if (chosen == null) return;
-				logEntry(p + "Remove Warp Counter from \"" + chosen.card.name()
-						+ "\" (" + chosen.counters + " → " + (chosen.counters - 1) + ")");
-				// Push warp-resolve first (sits below the trigger on the stack) so the
-				// counter-removed auto-ability resolves before the card enters the field.
-				boolean willResolve = chosen.counters - 1 <= 0;
-				if (willResolve) {
-					mw.gameState.pushStack(StackEntry.forWarpResolve(chosen.card, isP1));
-				}
-				mw.autoAbilityTriggers.triggerAutoAbilitiesForWarpCounterRemoved(chosen.card, isP1);
-				mw.gameState.removeOneWarpCounterFrom(chosen.card, isP1);
-				if (willResolve) {
-					if (isP1) mw.refreshP1BreakLabel(); else mw.refreshP2BreakLabel();
-				}
-				if (isP1) mw.refreshP1WarpZoneUI(); else mw.refreshP2WarpZoneUI();
+				ChosenWarpEntry chosen = pickWarpEntry("chooseAndRemoveWarpCounter");
+				if (chosen != null) removeOneWarpCounter(chosen.entry(), chosen.ownerIsP1());
 			}
 
 			@Override public void chooseAndMayRemoveWarpCounter() {
-				String p = isP1 ? "" : "[P2] ";
-				List<GameState.WarpEntry> zone = isP1
-						? mw.gameState.getP1WarpZone() : mw.gameState.getP2WarpZone();
-				if (zone.isEmpty()) { logEntry(p + "Warp zone is empty — no target."); return; }
-				GameState.WarpEntry chosen = pickWarpEntry("chooseAndMayRemoveWarpCounter", zone);
+				ChosenWarpEntry chosen = pickWarpEntry("chooseAndMayRemoveWarpCounter");
 				if (chosen == null) return;
-				if (!promptYouMay("Remove 1 Warp Counter from \"" + chosen.card.name() + "\" ("
-						+ chosen.counters + " → " + (chosen.counters - 1) + ")?")) {
-					logEntry(p + "Declined to remove Warp Counter from \"" + chosen.card.name() + "\"");
+				GameState.WarpEntry e = chosen.entry();
+				String prompt = "Remove 1 Warp Counter from \"" + e.card.name() + "\" ("
+						+ e.counters + " → " + (e.counters - 1) + ")?";
+				// The AI hurries its own cards in and leaves its opponent's to wait.
+				if (!askYesNo(isP1, ChoiceKind.MAY, prompt, "You May", "Waiting for your opponent: " + prompt,
+						CPUOptional.ask(CPUOptional.Cost.ON_CHOSEN, prompt, () -> chosen.ownerIsP1() == isP1, this::logEntry))) {
+					logEntry((isP1 ? "" : "[P2] ") + "Declined to remove Warp Counter from \"" + e.card.name() + "\"");
 					return;
 				}
-				logEntry(p + "Remove Warp Counter from \"" + chosen.card.name()
-						+ "\" (" + chosen.counters + " → " + (chosen.counters - 1) + ")");
-				boolean willResolve = chosen.counters - 1 <= 0;
-				if (willResolve) {
-					mw.gameState.pushStack(StackEntry.forWarpResolve(chosen.card, isP1));
-				}
-				mw.autoAbilityTriggers.triggerAutoAbilitiesForWarpCounterRemoved(chosen.card, isP1);
-				mw.gameState.removeOneWarpCounterFrom(chosen.card, isP1);
-				if (willResolve) {
-					if (isP1) mw.refreshP1BreakLabel(); else mw.refreshP2BreakLabel();
-				}
-				if (isP1) mw.refreshP1WarpZoneUI(); else mw.refreshP2WarpZoneUI();
+				removeOneWarpCounter(e, chosen.ownerIsP1());
 			}
 
+			/** Takes 1 Warp Counter off {@code entry}, in {@code ownerIsP1}'s Warp zone. */
+			private void removeOneWarpCounter(GameState.WarpEntry entry, boolean ownerIsP1) {
+				logEntry((isP1 ? "" : "[P2] ") + "Remove Warp Counter from \"" + entry.card.name()
+						+ "\" (" + entry.counters + " → " + (entry.counters - 1) + ")");
+				// Push warp-resolve first (sits below the trigger on the stack) so the
+				// counter-removed auto-ability resolves before the card enters the field.
+				boolean willResolve = entry.counters - 1 <= 0;
+				if (willResolve) mw.gameState.pushStack(StackEntry.forWarpResolve(entry.card, ownerIsP1));
+				mw.autoAbilityTriggers.triggerAutoAbilitiesForWarpCounterRemoved(entry.card, ownerIsP1);
+				mw.gameState.removeOneWarpCounterFrom(entry.card, ownerIsP1);
+				if (willResolve) {
+					if (ownerIsP1) mw.refreshP1BreakLabel(); else mw.refreshP2BreakLabel();
+				}
+				if (ownerIsP1) mw.refreshP1WarpZoneUI(); else mw.refreshP2WarpZoneUI();
+			}
+
+			/** A card picked out of a Warp zone, and whose zone it is. */
+			private record ChosenWarpEntry(GameState.WarpEntry entry, boolean ownerIsP1) {}
+
 			/**
-			 * This context's player picks 1 card in their Warp zone, or {@code null} when they
-			 * picked none. A lone card is taken without asking. Both clients hold the zone in the
-			 * order the cards were Warped, so the position is the answer; the AI takes the first.
+			 * This context's player picks 1 card in either player's Warp zone — "choose 1 card removed
+			 * from the game" names no owner — or {@code null} when they picked none. A lone card is
+			 * taken without asking. The chooser's own cards come first, each zone in the order the
+			 * cards were Warped, so both clients number them alike and the position is the answer. The
+			 * AI takes its own card nearest to arriving, or the opponent's furthest from it.
 			 */
-			private GameState.WarpEntry pickWarpEntry(String primitive, List<GameState.WarpEntry> zone) {
+			private ChosenWarpEntry pickWarpEntry(String primitive) {
+				List<ChosenWarpEntry> all = new ArrayList<>();
+				for (boolean owner : new boolean[] { isP1, !isP1 })
+					for (GameState.WarpEntry e : owner ? mw.gameState.getP1WarpZone() : mw.gameState.getP2WarpZone())
+						all.add(new ChosenWarpEntry(e, owner));
+				if (all.isEmpty()) {
+					logEntry((isP1 ? "" : "[P2] ") + "No card with a Warp Counter on it — no target.");
+					return null;
+				}
 				List<CardData> cards = new ArrayList<>();
-				for (GameState.WarpEntry e : zone) cards.add(e.card);
-				int idx = chosenCardIndex(primitive, cards, () -> zone.size() == 1 ? 0 : mw.decideOption(isP1, zone.size(),
-						"Waiting for your opponent to choose a card in their Warp zone...",
+				for (ChosenWarpEntry e : all) cards.add(e.entry().card);
+				int idx = chosenCardIndex(primitive, cards, () -> all.size() == 1 ? 0 : mw.decideOption(isP1, all.size(),
+						"Waiting for your opponent to choose a card with a Warp Counter...",
 						() -> mw.showCardImageChooser(cards, "Choose 1 card — Remove Warp Counter", false),
-						() -> 0));
-				return idx < 0 ? null : zone.get(idx);
+						() -> cpuWarpPick(all)));
+				return idx < 0 ? null : all.get(idx);
+			}
+
+			private int cpuWarpPick(List<ChosenWarpEntry> all) {
+				int best = 0;
+				for (int i = 1; i < all.size(); i++) {
+					ChosenWarpEntry a = all.get(i), b = all.get(best);
+					if (a.ownerIsP1() != b.ownerIsP1()) continue;
+					int fewer = Integer.compare(b.entry().counters, a.entry().counters);
+					if ((a.ownerIsP1() == isP1 ? fewer : -fewer) > 0) best = i;
+				}
+				return best;
 			}
 
 			@Override public int warpCountersOnNamed(String cardName) {
@@ -860,7 +871,7 @@ final class GameContextImpl implements GameContext {
 					}
 					logEntry(p + "Remove Warp Counter from \"" + cardName
 							+ "\" (" + entry.counters + " → " + (entry.counters - 1) + ")");
-					// Same ordering as chooseAndRemoveWarpCounter: the warp-resolve is pushed
+					// Same ordering as removeOneWarpCounter: the warp-resolve is pushed
 					// first so it sits below the counter-removed trigger and the card enters the
 					// field after that trigger has resolved.
 					boolean willResolve = entry.counters - 1 <= 0;
@@ -3118,7 +3129,6 @@ final class GameContextImpl implements GameContext {
 						return;
 					}
 				}
-				if (divertedToRfg(true, idx)) return;
 				mw.returnP1ForwardToHand(idx);
 			}
 			@Override public void returnP2ForwardToHand(int idx) {
@@ -3132,7 +3142,6 @@ final class GameContextImpl implements GameContext {
 						return;
 					}
 				}
-				if (divertedToRfg(false, idx)) return;
 				mw.returnP2ForwardToHand(idx);
 			}
 			@Override public boolean askTopOrBottom(String cardName) {
@@ -3277,28 +3286,15 @@ final class GameContextImpl implements GameContext {
 				out.set(last, out.get(last) + left);
 				return out;
 			}
-			@Override public void returnP1ForwardToDeckBottom(int idx)   { if (!divertedToRfg(true, idx))  mw.returnP1ForwardToDeck(idx, true);  }
-			@Override public void returnP2ForwardToDeckBottom(int idx)   { if (!divertedToRfg(false, idx)) mw.returnP2ForwardToDeck(idx, true);  }
-			@Override public void returnP1ForwardToDeckTop(int idx)      { if (!divertedToRfg(true, idx))  mw.returnP1ForwardToDeck(idx, false); }
-			@Override public void returnP2ForwardToDeckTop(int idx)      { if (!divertedToRfg(false, idx)) mw.returnP2ForwardToDeck(idx, false); }
+			@Override public void returnP1ForwardToDeckBottom(int idx)   { mw.returnP1ForwardToDeck(idx, true);  }
+			@Override public void returnP2ForwardToDeckBottom(int idx)   { mw.returnP2ForwardToDeck(idx, true);  }
+			@Override public void returnP1ForwardToDeckTop(int idx)      { mw.returnP1ForwardToDeck(idx, false); }
+			@Override public void returnP2ForwardToDeckTop(int idx)      { mw.returnP2ForwardToDeck(idx, false); }
 			@Override public void putBackupTargetOnDeck(ForwardTarget t, boolean toBottom) {
 				mw.returnBackupToDeck(t.isP1(), t.idx(), toBottom);
 			}
-			@Override public void returnP1ForwardUnderDeckTop(int idx, int position) { if (!divertedToRfg(true, idx))  mw.returnP1ForwardUnderDeckTop(idx, position); }
-			@Override public void returnP2ForwardUnderDeckTop(int idx, int position) { if (!divertedToRfg(false, idx)) mw.returnP2ForwardUnderDeckTop(idx, position); }
-
-			/**
-			 * A Forward marked "If it leaves the field for any reason, remove it from the game instead"
-			 * (14-019R Red XIII) goes to the removed-from-game zone in place of the hand or deck it was
-			 * headed for. The Break Zone route is diverted by {@link MainWindow#addToBreakZone}.
-			 */
-			private boolean divertedToRfg(boolean side, int idx) {
-				List<CardData> fwds = side ? mw.p1ForwardCards : mw.p2ForwardCards;
-				if (idx < 0 || idx >= fwds.size() || !mw.rfgWhenLeavesField.remove(fwds.get(idx))) return false;
-				logEntry(fwds.get(idx).name() + " → Removed From Game instead");
-				if (side) mw.removeP1ForwardToRfg(idx); else mw.removeP2ForwardToRfg(idx);
-				return true;
-			}
+			@Override public void returnP1ForwardUnderDeckTop(int idx, int position) { mw.returnP1ForwardUnderDeckTop(idx, position); }
+			@Override public void returnP2ForwardUnderDeckTop(int idx, int position) { mw.returnP2ForwardUnderDeckTop(idx, position); }
 
 	// =========================================================================================
 	// Deck search
@@ -3854,7 +3850,13 @@ final class GameContextImpl implements GameContext {
 			 * is passed over for one that could. A payoff that reaches one exact cost
 			 * ({@link GameContext#setAiCostExactly}) is aimed at a card of that cost.
 			 */
-			private List<ForwardTarget> aiBreakZonePicks(List<ForwardTarget> eligible, int maxCount) {
+			private List<ForwardTarget> aiBreakZonePicks(List<ForwardTarget> all, int maxCount) {
+				// Not a card another of its abilities on the Stack has already chosen, while there are
+				// others to take: 19-120C Garnet warping in chooses twice, one Summon each time.
+				List<ForwardTarget> unclaimed = all.stream().filter(t -> mw.gameState.getStack().stream()
+						.noneMatch(e -> e.isP1() == isP1 && e.preSelectedTargets() != null
+								&& mw.liveTargets(e, false).contains(t))).toList();
+				List<ForwardTarget> eligible = unclaimed.size() >= maxCount ? unclaimed : all;
 				if (!aiCostIsGated()) return randomPicks(eligible, maxCount);
 				List<ForwardTarget> within = new ArrayList<>(eligible.stream()
 						.filter(t -> cardAtTarget(t) != null && aiCostGateAdmits(cardAtTarget(t)))
@@ -12210,14 +12212,38 @@ final class GameContextImpl implements GameContext {
 			 * first": the seats are swapped on the other client.
 			 */
 			private CardData pickCard(List<CardData> candidates, String what, Supplier<CardData> localPick) {
+				return pickCard(candidates, what, localPick, () -> 0);
+			}
+
+			/** {@link #pickCard} with the AI's own pick, {@code cpuPick}, as a position in {@code candidates}. */
+			private CardData pickCard(List<CardData> candidates, String what, Supplier<CardData> localPick,
+					IntSupplier cpuPick) {
 				int idx = mw.decideOption(isP1, candidates.size(),
 						"Waiting for your opponent to choose " + what + "...",
 						() -> {
 							CardData c = localPick.get();
 							return c == null ? -1 : MainWindow.identityIndexOf(candidates, c);
 						},
-						() -> 0);
+						cpuPick);
 				return idx < 0 ? null : candidates.get(idx);
+			}
+
+			/**
+			 * The AI's pick of a Summon it is about to be allowed to cast: the dearest that has
+			 * something to hit as the board stands, or the dearest of all when none has.
+			 */
+			private int cpuSummonToCast(List<CardData> candidates) {
+				int best = 0;
+				for (int i = 1; i < candidates.size(); i++) {
+					boolean useful = cpuCouldUse(candidates.get(i)), bestUseful = cpuCouldUse(candidates.get(best));
+					if (useful != bestUseful ? useful : candidates.get(i).cost() > candidates.get(best).cost()) best = i;
+				}
+				return best;
+			}
+
+			private boolean cpuCouldUse(CardData summon) {
+				return !mw.summonCastBlocked(summon, isP1)
+						&& !(mw.opponent instanceof ComputerPlayer cpu && !cpu.summonHasSomethingToHit(summon));
 			}
 
 			/**
@@ -12228,11 +12254,17 @@ final class GameContextImpl implements GameContext {
 			 */
 			private CardData pickChosenCard(String primitive, List<CardData> candidates, String what,
 					Supplier<CardData> localPick) {
+				return pickChosenCard(primitive, candidates, what, localPick, () -> 0);
+			}
+
+			/** {@link #pickChosenCard} with the AI's own pick, {@code cpuPick}, as a position in {@code candidates}. */
+			private CardData pickChosenCard(String primitive, List<CardData> candidates, String what,
+					Supplier<CardData> localPick, IntSupplier cpuPick) {
 				List<CardData> settled = settledCards(primitive);
 				if (settled != null)
 					return settled.isEmpty() || MainWindow.identityIndexOf(candidates, settled.get(0)) < 0
 							? null : settled.get(0);
-				CardData picked = pickCard(candidates, what, localPick);
+				CardData picked = pickCard(candidates, what, localPick, cpuPick);
 				if (!choosingOnly) return picked;
 				if (picked != null) recordChosenOnly(List.of(picked));
 				return null;
@@ -12342,7 +12374,7 @@ final class GameContextImpl implements GameContext {
 					return;
 				}
 				CardData picked = pickChosenCard("chooseSummonInBzMakeCastable", candidates, "a Summon in their Break Zone",
-						() -> mw.chooseSummonFromBzDialog(candidates, element));
+						() -> mw.chooseSummonFromBzDialog(candidates, element), () -> cpuSummonToCast(candidates));
 				if (picked == null) return;
 				mw.registerBorrowedPlayable(isP1, picked, PlayableEntry.bzThisTurn(costReduction));
 				logEntry((isP1 ? "" : "[P2] ") + picked.name()
@@ -12415,7 +12447,8 @@ final class GameContextImpl implements GameContext {
 					// The controller's Break Zone first, then their opponent's — the same order on
 					// both clients, since it is the same player's.
 					CardData picked = pickCard(candidates, "a Summon from a Break Zone",
-							() -> mw.chooseCardFromBzDialog(candidates, "Choose a Summon from the Break Zone"));
+							() -> mw.chooseCardFromBzDialog(candidates, "Choose a Summon from the Break Zone"),
+							() -> cpuSummonToCast(candidates));
 					if (picked == null) break;
 					chosen.add(picked);
 				}
@@ -12492,7 +12525,8 @@ final class GameContextImpl implements GameContext {
 				}
 				CardData picked = pickChosenCard("chooseSummonInBzByMaxCostFreeCastRfgAfterUse", candidates, "a Summon in a Break Zone",
 						() -> mw.chooseCardFromBzDialog(candidates,
-								"Choose a " + elemLabel + "Summon of cost ≤ " + maxCost + " in " + zoneLabel));
+								"Choose a " + elemLabel + "Summon of cost ≤ " + maxCost + " in " + zoneLabel),
+						() -> cpuSummonToCast(candidates));
 				if (picked == null) return;
 				PlayableEntry entry = new PlayableEntry(PlayableEntry.SourceZone.BREAK_ZONE, 0, false, true, true, true);
 				mw.registerBorrowedPlayable(isP1, picked, entry);

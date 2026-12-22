@@ -4059,6 +4059,15 @@ final class ActionResolverPatterns {
     static final Pattern PUT_SOURCE_ON_TOP_OF_DECK = Pattern.compile(
         "(?i)Put\\s+(?<name>.+?)\\s+on\\s+top\\s+of\\s+its\\s+owner's\\s+deck[.!]?"
     );
+    /**
+     * "Put [Self] on top of its owner's deck and shuffle your deck. [rest]" — 19-089H Gau, whose rest
+     * is "Draw 1 card." Anchored; {@code rest} is absent when nothing follows.
+     */
+    static final Pattern PUT_SOURCE_ON_TOP_OF_DECK_AND_SHUFFLE = Pattern.compile(
+        "(?i)^Put\\s+(?<name>.+?)\\s+on\\s+top\\s+of\\s+its\\s+owner's\\s+deck\\s+and\\s+shuffle\\s+your\\s+deck[.!]?" +
+        "(?:\\s+(?<rest>\\S.*))?$",
+        Pattern.DOTALL
+    );
 
     // =========================================================================================
     // Reveal and play from the top of the deck
