@@ -9555,10 +9555,13 @@ final class ActionResolverPatterns {
      *   <li>Group 1 — optional numeric power amount</li>
      *   <li>Group 2 — optional traits string</li>
      * </ul>
+     * A loss "for each" anything is a multiplied one, so the sentence is refused rather than read
+     * as its flat N: the counts this engine reads are {@link #FOLLOWUP_POWER_REDUCE_UNTIL_FOR_EACH}
+     * and its siblings, all checked first.
      */
     static final Pattern FOLLOWUP_POWER_REDUCE_UNTIL = Pattern.compile(
         "(?i)Until\\s+(?:the\\s+)?end\\s+of\\s+(?:the\\s+)?turn\\s*,\\s+" +
-        "(?:it|they)\\s+loses?\\s+" +
+        "(?:it|they)\\s+loses?\\s+(?![^.]*\\bfor\\s+each\\b)" +
         "(?:(\\d+)\\s+[Pp]ower)?" +
         "((?:\\s*,?\\s*(?:and\\s+)?(?:Haste|First\\s+Strike|Brave))*)"
     );
@@ -9657,6 +9660,37 @@ final class ActionResolverPatterns {
             "(?:you\\s+control|(?<opp2>(?:your\\s+)?opponent)\\s+controls)" +
             "\\s+until\\s+(?:the\\s+)?end\\s+of\\s+(?:the\\s+)?turn" +
         ")[.!]?"
+    );
+    /**
+     * "Until the end of the turn, it loses N power for each &lt;count&gt;." for the counts
+     * {@link #FOLLOWUP_POWER_REDUCE_UNTIL_FOR_EACH} has no controller for:
+     * <ul>
+     *   <li>{@code eitherType} — a type either player controls (23-103C Quina)</li>
+     *   <li>{@code diffType} — the different Elements among a type you control (23-107L Frimelda)</li>
+     *   <li>{@code selfDmg} — the points of damage you have received (19-093H Strago)</li>
+     *   <li>{@code counter} / {@code holder} — Counters of a name on a card, which only the card
+     *       itself may be (14-083C Fachan, read after its cost has put it into the Break Zone)</li>
+     *   <li>{@code crystal} — the 《C》 you have (24-114H)</li>
+     *   <li>{@code jobOr} / {@code nameOr} — "Job X or Card Name Y you control" (14-092C)</li>
+     *   <li>{@code job} [{@code jobType}] — "Job X [type] you control" (13-123L, 16-100L)</li>
+     *   <li>{@code category} {@code catType} — "Category X type you control" (19-137S, 30-118H)</li>
+     * </ul>
+     * Anchored end to end. {@link #FOLLOWUP_POWER_REDUCE_UNTIL} refuses any "for each" it reaches.
+     */
+    static final Pattern FOLLOWUP_POWER_REDUCE_UNTIL_FOR_EACH_COUNT = Pattern.compile(
+        "(?i)^Until\\s+(?:the\\s+)?end\\s+of\\s+(?:the\\s+)?turn\\s*,\\s+(?:it|they)\\s+loses?\\s+" +
+        "(?<amount>\\d+)\\s+power\\s+for\\s+each\\s+(?:" +
+            "(?<eitherType>Forwards?|Backups?|Monsters?|Characters?)\\s+either\\s+player\\s+controls" +
+            "|different\\s+Elements?\\s+among\\s+(?<diffType>Forwards?|Backups?|Monsters?|Characters?)\\s+you\\s+control" +
+            "|(?<selfDmg>point\\s+of\\s+damage\\s+you\\s+have\\s+received)" +
+            "|(?<crystal>《C》\\s+you\\s+have)" +
+            // The union ahead of the plain Job, whose reluctant name would otherwise take
+            // "Dragoon or Card Name Dragoon" whole as one Job nobody has.
+            "|Job\\s+(?<jobOr>[^.]+?)\\s+or\\s+Card\\s+Name\\s+(?<nameOr>[^.]+?)\\s+you\\s+control" +
+            "|Job\\s+(?<job>[^.]+?)(?:\\s+(?<jobType>Forwards?|Backups?|Monsters?|Characters?))?\\s+you\\s+control" +
+            "|Category\\s+(?<category>\\S+)\\s+(?<catType>Forwards?|Backups?|Monsters?|Characters?)\\s+you\\s+control" +
+            "|(?<counter>[A-Za-z][\\w'-]*(?:\\s+[A-Za-z][\\w'-]*)*?)\\s+Counters?\\s+placed\\s+on\\s+(?<holder>[^.]+?)" +
+        ")[.!]?$"
     );
     /** Matches "it/they loses N power" with no timing qualifier — implied EOT in former/latter context. */
     static final Pattern FOLLOWUP_POWER_REDUCE_BARE = Pattern.compile(
@@ -13645,7 +13679,6 @@ final class ActionResolverPatterns {
         "(?<type>Forwards?|Monsters?|Backups?|Characters?),\\s+" +
         "(?<effect>.+)$"
     );
-    /** Matches "if each player has no cards in their hand(s), [effect]." — both hands must be empty. */
     /**
      * Matches "if you have no cards in your hand, [effect]" — 30-018C Blue Mage.
      * <ul>
@@ -13657,9 +13690,14 @@ final class ActionResolverPatterns {
         Pattern.DOTALL
     );
 
+    /**
+     * "if each player has no cards in their hands, [effect]" (15-041L Lightning) and its other
+     * spelling, "if both you and your opponent have no cards in hand, [effect]" (23-023H Anima,
+     * Eikon of Eikons). Both hands must be empty.
+     */
     static final Pattern IF_EACH_PLAYER_EMPTY_HAND_GATE = Pattern.compile(
-        "(?i)^[Ii]f\\s+each\\s+player\\s+has\\s+no\\s+cards?\\s+in\\s+" +
-        "(?:their|his/her|his\\s+or\\s+her)\\s+hands?,\\s*(?<effect>.+)$",
+        "(?i)^[Ii]f\\s+(?:each\\s+player\\s+has|both\\s+you\\s+and\\s+your\\s+opponent\\s+have)\\s+" +
+        "no\\s+cards?\\s+in\\s+(?:(?:their|his/her|his\\s+or\\s+her)\\s+)?hands?,\\s*(?<effect>.+)$",
         Pattern.DOTALL
     );
     /**

@@ -3180,6 +3180,9 @@ public class ActionResolver {
             return "PowerReduceForEachCastSummonCp";
         if (FOLLOWUP_POWER_REDUCE_UNTIL_FOR_EACH_ATTACKER.matcher(followupText.trim()).matches())
             return "PowerReduceForEachAttacker";
+        Matcher reduceCountM = FOLLOWUP_POWER_REDUCE_UNTIL_FOR_EACH_COUNT.matcher(followupText.trim());
+        if (reduceCountM.matches() && reduceForEachCount(reduceCountM, source) != null)
+            return "PowerReduceUntilForEachCount";
         // Mirrors the two handlers: a self-side state count is declined there, so naming it here
         // would report a branch that never ran.
         Matcher pruferM = FOLLOWUP_POWER_REDUCE_UNTIL_FOR_EACH.matcher(followupText);
@@ -5338,6 +5341,20 @@ public class ActionResolver {
                 sortedByIdxDesc(ts, false).forEach(ft -> ctx.reduceTarget(ft, reduction, traits));
             };
         }
+        // Power reduce for each of a count with no controller of its own (no source here, so
+        // Counters on a card are left unread).
+        Matcher reduceCountM = FOLLOWUP_POWER_REDUCE_UNTIL_FOR_EACH_COUNT.matcher(t);
+        java.util.function.ToIntFunction<GameContext> reduceCount =
+                reduceCountM.matches() ? reduceForEachCount(reduceCountM, null) : null;
+        if (reduceCount != null) {
+            int perUnit = Integer.parseInt(reduceCountM.group("amount"));
+            return (ctx, ts) -> {
+                int reduction = perUnit * reduceCount.applyAsInt(ctx);
+                EnumSet<CardData.Trait> noTraits = EnumSet.noneOf(CardData.Trait.class);
+                sortedByIdxDesc(ts, true) .forEach(ft -> ctx.reduceTarget(ft, reduction, noTraits));
+                sortedByIdxDesc(ts, false).forEach(ft -> ctx.reduceTarget(ft, reduction, noTraits));
+            };
+        }
         // Power reduce for each [state] [element] [type] you control / opponent controls
         // (must precede plain reduce-until). Self-side state adjectives fall through — see
         // reduceForEachSelfState.
@@ -6130,6 +6147,50 @@ public class ActionResolver {
         return state != null
                 ? ctx.countOppFieldCardsWithCondition(inclFwd, inclBkp, inclMon, state.toLowerCase(Locale.ROOT))
                 : ctx.countOppFieldCards(inclFwd, inclBkp, inclMon, null, null, null, element);
+    }
+
+    /**
+     * What a {@link ActionResolverPatterns#FOLLOWUP_POWER_REDUCE_UNTIL_FOR_EACH_COUNT} match counts,
+     * read as it resolves; {@code null} for Counters on a card other than {@code source}, or with no
+     * source to compare against, which this does not read. Counters are read as last known: the
+     * holder may have paid for the ability by leaving the field (14-083C Fachan).
+     */
+    static java.util.function.ToIntFunction<GameContext> reduceForEachCount(Matcher m, CardData source) {
+        String either = m.group("eitherType"), diff = m.group("diffType");
+        if (either != null || diff != null) {
+            String type = (either != null ? either : diff).toLowerCase(Locale.ROOT);
+            boolean fwd = type.startsWith("forward") || type.startsWith("character");
+            boolean bkp = type.startsWith("backup")  || type.startsWith("character");
+            boolean mon = type.startsWith("monster") || type.startsWith("character");
+            if (diff != null) return ctx -> ctx.selfDistinctElementCount(fwd, bkp, mon);
+            return ctx -> ctx.countP1FieldCards(fwd, bkp, mon, null, null, null, null)
+                    + ctx.countP2FieldCards(fwd, bkp, mon, null, null, null, null);
+        }
+        if (m.group("selfDmg") != null) return GameContext::selfDamageCount;
+        if (m.group("crystal") != null) return GameContext::crystalCount;
+        if (m.group("jobOr") != null) {
+            String job = m.group("jobOr").trim(), name = m.group("nameOr").trim();
+            // The field count ANDs Job and name, so the union is job + name - both.
+            return ctx -> ctx.countSelfFieldCards(true, true, true, job, null)
+                    + ctx.countSelfFieldCards(true, true, true, null, name)
+                    - ctx.countSelfFieldCards(true, true, true, job, name);
+        }
+        if (m.group("job") != null || m.group("category") != null) {
+            String job = m.group("job") != null ? m.group("job").trim() : null;
+            // "Job X or Job Y" leaves the lazy Job holding "X or Job Y", a Job nobody has.
+            if (job != null && job.matches("(?i).*\\b(?:or|Job|Card\\s+Name)\\b.*")) return null;
+            String category = m.group("category");
+            String typeGroup = job != null ? m.group("jobType") : m.group("catType");
+            // No type noun leaves the Job carrying the filter alone, over every card type.
+            String type = typeGroup != null ? typeGroup.toLowerCase(Locale.ROOT) : "character";
+            boolean fwd = type.startsWith("forward") || type.startsWith("character");
+            boolean bkp = type.startsWith("backup")  || type.startsWith("character");
+            boolean mon = type.startsWith("monster") || type.startsWith("character");
+            return ctx -> ctx.countSelfFieldCards(fwd, bkp, mon, job, null, category, null);
+        }
+        if (source == null || !m.group("holder").trim().equalsIgnoreCase(source.name())) return null;
+        String counter = m.group("counter").trim();
+        return ctx -> ctx.lastKnownCounters(source, counter);
     }
 
     static String escapePeriodInName(String text, CardData source) {

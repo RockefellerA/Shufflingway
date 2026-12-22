@@ -5342,6 +5342,10 @@ public record CardData(
                     && card.matches("(?i)^an?\\s+.+\\s+you\\s+control$"))                                       trigger = "watched character deals damage to forward";
             else if (triggerRaw.contains("deals damage") && triggerRaw.contains("opponent")
                     && !triggerRaw.endsWith("forward opponent controls"))                                     trigger = "deals damage to opponent";
+            // The plural subject's verb — 23-054C Yuffie's "1 or more Job Ninja or Card Name Ninja you
+            // control deal damage to your opponent", which the default below would read as an
+            // entering watcher.
+            else if (triggerRaw.equals("deal damage to your opponent"))                                     trigger = "deals damage to opponent";
             else if (triggerRaw.contains("deals damage"))                                                   trigger = "deals damage to forward";
             else if (triggerRaw.contains("receive") && triggerRaw.contains("fifth point of damage"))        trigger = "you receive fifth damage";
             else if (triggerRaw.contains("receive")
@@ -6820,6 +6824,21 @@ public record CardData(
             if (!quoted.isEmpty()) {
                 for (String canon : quoted)
                     if (canon.startsWith("The ")) result.addAll(parseIfControlBoosts(canon, cardType));
+                continue;
+            }
+
+            // 23-088L Serah's "… lose N power. If you control …, … lose K power instead.": the
+            // further K - N the upgrade takes, on top of the base loss parseFieldPowerGrants reads.
+            Matcher oppInstead = oppDebuffControlInstead(seg);
+            if (oppInstead != null) {
+                ControlCondition cond = parseControlCondition(oppInstead.group("cond").trim());
+                List<FieldPowerGrant> base = parseFieldPowerGrants(oppInstead.group("base") + ".", cardType);
+                if (cond != null && base.size() == 1 && base.get(0).affectsOpponent()) {
+                    int further = Integer.parseInt(oppInstead.group("n")) - Integer.parseInt(oppInstead.group("k"));
+                    result.add(new IfControlBoost(List.of(cond), "",
+                            oppInstead.group("subject").trim() + " opponent controls", base.get(0), further,
+                            EnumSet.noneOf(Trait.class), "", false, false, false, null));
+                }
                 continue;
             }
 
@@ -8417,6 +8436,24 @@ public record CardData(
     }
 
     /**
+     * "The Forwards opponent controls lose N power. If you control [condition], the Forwards
+     * opponent controls lose K power instead." — 23-088L Serah. The first sentence is an ordinary
+     * opposing grant, which {@link #parseFieldPowerGrants} reads alone; the upgrade is an
+     * {@link IfControlBoost} of the difference aimed at the same Forwards, which
+     * {@link #parseIfControlBoosts} builds. Both sentences must name the same subject.
+     */
+    private static final Pattern OPP_DEBUFF_CONTROL_INSTEAD = Pattern.compile(
+        "(?i)^(?<base>The\\s+(?<subject>[^.]+?)\\s+opponent\\s+controls\\s+lose\\s+(?<n>\\d+)\\s+power)\\.\\s+" +
+        "If\\s+you\\s+control\\s+(?<cond>[^,.]+),\\s+the\\s+(?<subject2>[^.]+?)\\s+opponent\\s+controls\\s+" +
+        "lose\\s+(?<k>\\d+)\\s+power\\s+instead\\.?$");
+
+    /** {@code seg} read by {@link #OPP_DEBUFF_CONTROL_INSTEAD}, or {@code null} when it is not that sentence pair. */
+    private static Matcher oppDebuffControlInstead(String seg) {
+        Matcher m = OPP_DEBUFF_CONTROL_INSTEAD.matcher(seg);
+        return m.matches() && m.group("subject").trim().equalsIgnoreCase(m.group("subject2").trim()) ? m : null;
+    }
+
+    /**
      * As {@link #parseFieldPowerGrants(String, String)}, but able to verify that a card handing
      * itself a quoted field ability ("Damage 6 -- Aranea gains "…"") really is naming itself.
      *
@@ -8441,6 +8478,10 @@ public record CardData(
             // Cecil 2-129L). Normalised once here rather than in each of the dozen patterns below,
             // every one of which is anchored on "^The ".
             seg = ALL_THE_GRANT_PREFIX.matcher(seg).replaceFirst("The ");
+            // An opposing loss with a larger one "instead" behind a control condition: the first
+            // sentence is this parser's, the upgrade parseIfControlBoosts'.
+            Matcher oppInstead = oppDebuffControlInstead(seg);
+            if (oppInstead != null) seg = oppInstead.group("base") + ".";
             // A grant that carries a damage rider is two effects in one sentence; the power half
             // is this parser's, and the rider is read separately off the same text.
             String[] rider = splitGrantWithDamageRider(seg);

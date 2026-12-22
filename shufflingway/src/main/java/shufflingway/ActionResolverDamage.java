@@ -853,9 +853,14 @@ final class ActionResolverDamage {
         if (subject != null && !namesTheDealer(subject.trim(), source)) return null;
         // Whichever word order the printing used put the number in a different group.
         int amount = Integer.parseInt(m.group("amount") != null ? m.group("amount") : m.group("amountTo"));
+        // The card the printing names deals the damage, and what watches it deal damage answers
+        // (rule 15.1.1.9.10). A bare "Deal your opponent …" names no dealer, nor does a stand-in
+        // subject that is not the source's own name.
+        CardData dealer = subject != null && source != null && subject.trim().equalsIgnoreCase(source.name())
+                ? source : null;
         return ctx -> {
             ctx.logEntry("Effect: Deal " + amount + " damage to opponent");
-            ctx.dealDamageToOpponent(amount);
+            if (ctx.dealDamageToOpponent(amount) > 0 && dealer != null) ctx.fireDealtDamageToOpponent(dealer);
         };
     }
     /** The lowercase words a card name carries: "Warrior of Light", "Adrammelech, the Wroth", "Man in Black", "Semblance of a Lion". */

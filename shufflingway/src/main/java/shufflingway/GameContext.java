@@ -4183,8 +4183,20 @@ public interface GameContext {
      * Flips {@code amount} cards from the opponent's deck into their damage zone,
      * using the same mechanic as attack-phase damage (EX Burst triggers included).
      * When P1 is the ability user the opponent is P2, and vice versa.
+     *
+     * @return the points dealt once the ability source's doublers and "becomes N" replacements
+     *         have been applied: 0 when its damage is 0 this turn
      */
-    void dealDamageToOpponent(int amount);
+    int dealDamageToOpponent(int amount);
+
+    /**
+     * Fires what answers {@code dealer} having just dealt the opponent damage through an ability
+     * that names it as the dealer ("Lyse deals your opponent 1 point of damage"): its own "When
+     * [it] deals damage to your opponent" abilities and the watchers on its side, a party's among
+     * them while it forms one (rule 15.1.1.9.10). Nothing fires for a dealer that is no longer on
+     * the ability user's field.
+     */
+    void fireDealtDamageToOpponent(CardData dealer);
 
     /**
      * Flips {@code amount} cards from the ability user's own deck into their damage zone,

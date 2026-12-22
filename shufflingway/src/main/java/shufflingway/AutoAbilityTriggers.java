@@ -2822,6 +2822,48 @@ final class AutoAbilityTriggers {
 		mw.showStackWindowIfNeeded();
 	}
 
+	/** "When a party you control deals damage to your opponent" — 5-121R Andoria, 12-053C Boko, 17-081H Lyse. */
+	private static final Pattern DAMAGE_TO_OPPONENT_PARTY_WATCHER =
+			Pattern.compile("(?i)^a\\s+party\\s+you\\s+control$");
+
+	/**
+	 * A filter over the controller's own cards watching them deal damage to the opponent: "a Forward
+	 * you control" (7-006R Varuna), "1 or more Job Ninja or Card Name Ninja you control" (23-054C
+	 * Yuffie). Group {@code filter} is the subject without its count or article.
+	 */
+	private static final Pattern DAMAGE_TO_OPPONENT_FILTER_WATCHER =
+			Pattern.compile("(?i)^(?:1\\s+or\\s+more|an?)\\s+(?<filter>.+?)\\s+you\\s+control$");
+
+	/**
+	 * Fires the "deals damage to your opponent" watchers on {@code dealersAreP1}'s field for one hit
+	 * {@code dealers} have just landed: an unblocked attacker, or every member of an unblocked party,
+	 * which deals its point of damage together. A watcher fires once for the hit, however many of
+	 * the dealers its subject covers. The dealers' own "When [Self] deals damage" abilities are
+	 * {@link #triggerAutoAbilitiesForDealsDamageToOpponent}'s.
+	 */
+	void triggerWatchersForDamageToOpponent(List<CardData> dealers, boolean dealersAreP1, boolean byParty) {
+		withBatch(() -> {
+			for (CardData watcher : fieldCards(dealersAreP1))
+				for (AutoAbility fa : mw.effectiveAutoAbilities(watcher)) {
+					if (!fa.trigger().equals("deals damage to opponent")) continue;
+					String subject = fa.triggerCard().trim();
+					if (DAMAGE_TO_OPPONENT_PARTY_WATCHER.matcher(subject).matches()) {
+						if (byParty) executeAutoAbility(fa, watcher, dealersAreP1);
+						continue;
+					}
+					Matcher fm = DAMAGE_TO_OPPONENT_FILTER_WATCHER.matcher(subject);
+					if (!fm.matches()) continue;
+					String filter = "a " + fm.group("filter").trim();
+					for (CardData dealer : dealers)
+						if (matchesEntersFieldSubject(filter, dealer, watcher)) {
+							executeAutoAbility(fa, watcher, dealersAreP1);
+							break;
+						}
+				}
+		});
+		mw.showStackWindowIfNeeded();
+	}
+
 	/**
 	 * Fires "When [Self] deals damage to your opponent or to a Forward" (10-001H Ignacio, 7-013R
 	 * Berserker, 7-018L Lann) for battle damage {@code dealer} has just dealt to a Forward — once

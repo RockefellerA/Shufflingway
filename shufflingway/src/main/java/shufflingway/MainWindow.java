@@ -8356,7 +8356,10 @@ public class MainWindow {
 			return;
 		}
 		dealCombatDamageToOpponent(attacker, attackerIsP1, dealt -> {
-			if (dealt) autoAbilityTriggers.triggerAutoAbilitiesForDealsDamageToOpponent(attacker, attackerIsP1);
+			if (dealt) {
+				autoAbilityTriggers.triggerAutoAbilitiesForDealsDamageToOpponent(attacker, attackerIsP1);
+				autoAbilityTriggers.triggerWatchersForDamageToOpponent(List.of(attacker), attackerIsP1, false);
+			}
 			then.run();
 		});
 	}
@@ -8380,6 +8383,7 @@ public class MainWindow {
 		Runnable afterDamage = () -> {
 			for (CardData member : live)
 				autoAbilityTriggers.triggerAutoAbilitiesForDealsDamageToOpponent(member, partyIsP1);
+			autoAbilityTriggers.triggerWatchersForDamageToOpponent(live, partyIsP1, true);
 			then.run();
 		};
 		if (partyIsP1) p2TakeDamage(afterDamage); else p1TakeDamage(afterDamage);
@@ -18954,6 +18958,13 @@ public class MainWindow {
 					&& fpgBzConditionMet(fpg, isP1)
 					&& (!fpg.attackingOnly() || isDeclaredAttacker(target, !isP1)))
 				sum += fpg.powerBonus();
+		// A conditional loss aimed across the field (23-088L Serah's upgrade), its condition read
+		// on the source's side.
+		for (IfControlBoost icb : src.ifControlBoosts())
+			if (icb.powerBonus() != 0 && icb.aimsAtOpponent()
+					&& icb.appliesToCard(target, src, actsFwd, jobsStripped(target))
+					&& icbConditionsMetFor(icb, isP1, src))
+				sum += icb.powerBonus();
 		if (target.isForward() || actsFwd)
 			for (CounterGrant cg : src.counterGrants())
 				if (cg.affectsOpponent()) sum += counterGrantPower(cg, target);
@@ -19017,7 +19028,8 @@ public class MainWindow {
 		List<IfControlBoost> boosts = src.ifControlBoosts();
 		for (int i = 0; i < boosts.size(); i++) {
 			IfControlBoost icb = boosts.get(i);
-			if (icb.powerBonus() == 0 || !icb.appliesToCard(target, src, actsFwd, jobsStripped(target))) continue;
+			if (icb.powerBonus() == 0 || icb.aimsAtOpponent()
+					|| !icb.appliesToCard(target, src, actsFwd, jobsStripped(target))) continue;
 			// A power-gated boost is never read off its own condition here: that condition asks for
 			// powers this very calculation is producing (settledPowerGates).
 			boolean on = icb.readsPower() ? powerGateOn(new PowerGate(src, isP1, i)) : icbConditionsMetFor(icb, isP1, src);

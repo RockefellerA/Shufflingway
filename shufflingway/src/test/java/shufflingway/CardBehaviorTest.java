@@ -83433,4 +83433,310 @@ public class CardBehaviorTest {
 		assertEquals(0, mw.buildGameContext(false).selfCrystalsPaidThisTurn());
 	}
 
+	// =========================================================================================
+	// Opus 23 sweep. 23-023H Anima's "if both you and your opponent have no cards in hand" was not
+	// read as the gate it is, so she dulled and froze the opponent's Characters whatever the hands
+	// held. 23-074C Wrieg drew 2 with no Monster to put into the Break Zone. Power losses "for each"
+	// of something were read as one flat loss: Monsters either player controls (23-103C Quina), the
+	// Elements among your Characters (23-107L Frimelda), your damage (19-093H Strago), Counters on
+	// the card (14-083C Fachan), and a Job, a Job or Card Name, a Category or your 《C》 (13-123L
+	// Nine, 14-092C Dragoon, 24-114H Raph, 30-118H Freya and five more). 23-088L Serah's standing
+	// loss on the opponent's Forwards was never applied, at either size. 23-054C Yuffie's "When 1
+	// or more Job Ninja … you control deal damage to your opponent" was read as entering the field,
+	// and nothing fired a watcher of the damage a player's own Characters deal: neither her nor the
+	// party watchers (5-121R Andoria, 12-053C Boko, 17-081H Lyse) nor 7-006R Varuna. Damage a card
+	// deals through an ability that names it fired nothing at all, though it is that card's damage,
+	// and its party's while it forms one (rule 15.1.1.9.10): Lyse's own point never reached Andoria,
+	// and 29-046L Garuda (XVI)'s Aerial Blast never reached its own "When Garuda (XVI) deals damage".
+	// =========================================================================================
+
+	private static final String ANIMA_23_023H = "When Anima, Eikon of Eikons enters the field, if both you and your "
+			+ "opponent have no cards in hand, dull and Freeze all the Characters opponent controls.";
+
+	@Test
+	void animaDullsTheOpponentsCharactersOnlyWhenBothHandsAreEmpty() {
+		for (boolean theyHoldACard : new boolean[] { true, false }) {
+			MainWindow mw = new MainWindow();
+			placeP1Forward(mw, makeForward("Theirs", "Fire", 3, 7000));
+			if (theyHoldACard) mw.gameState.getP1Hand().add(makeForward("In Hand", "Fire", 1, 1000));
+			placeP2Forward(mw, dealt("Anima, Eikon of Eikons", "Ice", "Forward", 5, 9000, "Primal", "XIV", ANIMA_23_023H));
+			resolveStack(mw);
+			assertEquals(theyHoldACard ? CardState.ACTIVE : CardState.DULL, mw.p1ForwardStates.get(0),
+					theyHoldACard ? "the opponent holds a card" : "both hands are empty");
+		}
+	}
+
+	private static final String WRIEG_23_074C = "When Wrieg enters the field, select 1 Monster you control. Put it into "
+			+ "the Break Zone. If you do so, draw 2 cards.";
+
+	@Test
+	void wriegDrawsOnlyIfAMonsterIsPutIntoTheBreakZone() {
+		for (boolean monster : new boolean[] { false, true }) {
+			MainWindow mw = new MainWindow();
+			for (int i = 0; i < 2; i++) {
+				CardData d = makeForward("Deck" + i, "Earth", 1, 1000);
+				mw.gameState.getIdentity().put(d, false);
+				mw.gameState.getP2MainDeck().add(d);
+			}
+			if (monster) placeP2Monster(mw, "Monster", false);
+			placeP2Forward(mw, dealt("Wrieg", "Earth", "Forward", 4, 8000, "Adventurer", "PICTLOGICA", WRIEG_23_074C));
+			resolveStack(mw);
+			assertEquals(monster ? 2 : 0, mw.gameState.getP2Hand().size(), monster ? "a Monster went" : "none to put there");
+		}
+	}
+
+	@Test
+	void quinasFrogDropCountsTheMonstersEitherPlayerControls() {
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, makeForward("Theirs", "Fire", 3, 9000));
+		CardData theirs = dealt("Their Monster", "Fire", "Monster", 1, 0, null, null, "");
+		mw.gameState.getIdentity().put(theirs, true);
+		mw.placeCardInMonsterZone(theirs);
+		placeP2Monster(mw, "Own Monster", false);
+		ActionResolver.parse("Choose 1 Forward. Until the end of the turn, it loses 3000 power for each Monster either "
+				+ "player controls.", dealt("Quina", "Water", "Forward", 4, 8000, "Blue Mage", "DFF", ""))
+				.accept(mw.buildGameContext(false));
+		assertEquals(3000, mw.effectiveP1ForwardPower(0), "2 Monsters, one on each side");
+	}
+
+	@Test
+	void frimeldaCountsTheElementsAmongHerCharacters() {
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, makeForward("Theirs", "Fire", 3, 9000));
+		placeBackup(mw, makePlainBackup("Fire Backup", "Fire", 2), false);
+		placeBackup(mw, makePlainBackup("Ice Backup", "Ice", 2), false);
+		placeBackup(mw, makePlainBackup("Ice Backup 2", "Ice", 2), false);
+		ActionResolver.parse("Choose 1 Forward. Until the end of the turn, it loses 2000 power for each different Element "
+				+ "among Characters you control.", dealt("Frimelda", "Water", "Forward", 4, 8000, "Sword Saint", "FFTA2", ""))
+				.accept(mw.buildGameContext(false));
+		assertEquals(5000, mw.effectiveP1ForwardPower(0), "Fire and Ice are 2 Elements, however many cards");
+	}
+
+	@Test
+	void stragosRevengeBlastCountsHisDamage() {
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, makeForward("Theirs", "Fire", 3, 9000));
+		for (int i = 0; i < 3; i++) mw.gameState.getP2DamageZone().add(makeForward("Damage" + i, "Fire", 1, 1000));
+		ActionResolver.parse("Choose 1 Forward. Until the end of the turn, it loses 2000 power for each point of damage "
+				+ "you have received.", dealt("Strago", "Water", "Forward", 3, 7000, "Blue Mage", "VI", ""))
+				.accept(mw.buildGameContext(false));
+		assertEquals(3000, mw.effectiveP1ForwardPower(0), "3 damage");
+	}
+
+	@Test
+	void fachanCountsTheCountersItCarriedIntoTheBreakZone() {
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, makeForward("Theirs", "Fire", 3, 9000));
+		CardData fachan = placeP2Monster(mw, "Fachan", false);
+		mw.buildGameContext(false).placeCounters(fachan, "Monster", 2);
+		mw.breakP2MonsterSlot(0);   // its cost, paid before the effect resolves
+		ActionResolver.parse("Choose 1 active Forward. Until the end of the turn, it loses 2000 power for each Monster "
+				+ "Counter placed on Fachan.", fachan).accept(mw.buildGameContext(false));
+		assertEquals(5000, mw.effectiveP1ForwardPower(0), "the 2 Counters it left the field with");
+	}
+
+	@Test
+	void perCountLossesCountAJobACardNameACategoryAndCrystals() {
+		record Case(String what, String sentence, List<CardData> own, int crystals, int expected) {}
+		// Multi-playable, or the second Card Name Dragoon would put the first into the Break Zone.
+		CardData dragoon = MainWindow.buildCardData(new DeckCardDetail(null, "Dragoon", "Lightning", 5, 8000, "Forward",
+				false, 0, false, "", true, "Standard Unit", "FFEX", null));
+		CardData kain = dealt("Kain", "Lightning", "Forward", 3, 7000, "Dragoon", "IV", "");
+		CardData both = MainWindow.buildCardData(new DeckCardDetail(null, "Dragoon", "Lightning", 2, 5000, "Forward",
+				false, 0, false, "", true, "Dragoon", "FFEX", null));
+		for (Case c : List.of(
+				new Case("Job, every card type", "Choose 1 Forward. Until the end of the turn, it loses 2000 power for each "
+						+ "Job Class Zero Cadet you control.",
+						List.of(dealt("Cadet Forward", "Lightning", "Forward", 2, 5000, "Class Zero Cadet", "TYPE-0", ""),
+								dealt("Cadet Backup", "Lightning", "Backup", 2, 0, "Class Zero Cadet", "TYPE-0", "")), 0, 6000),
+				new Case("Job or Card Name, each card once", "Choose 1 Forward. Until the end of the turn, it loses 3000 "
+						+ "power for each Job Dragoon or Card Name Dragoon you control.", List.of(dragoon, kain, both), 0, 1000),
+				new Case("Category, Forwards only", "Choose 1 Forward opponent controls. Until the end of the turn, it loses "
+						+ "2000 power for each Category IX Forward you control.",
+						List.of(dealt("Freya", "Water", "Forward", 3, 7000, "Dragoon", "IX", ""),
+								dealt("Vivi", "Fire", "Backup", 2, 0, "Black Mage", "IX", "")), 0, 8000),
+				new Case("Crystals", "Choose 1 Forward opponent controls. Until the end of the turn, it loses 4000 power "
+						+ "for each 《C》 you have.", List.of(), 2, 2000))) {
+			MainWindow mw = new MainWindow();
+			placeP1Forward(mw, makeForward("Theirs", "Fire", 3, 10000));
+			for (CardData card : c.own()) {
+				if (card.type().equals("Backup")) placeBackup(mw, card, false);
+				else placeP2Forward(mw, card);
+			}
+			if (c.crystals() > 0) mw.buildGameContext(false).gainCrystal(c.crystals());
+			ActionResolver.parse(c.sentence(), makeForward("Source", "Lightning", 3, 5000))
+					.accept(mw.buildGameContext(false));
+			assertEquals(c.expected(), mw.effectiveP1ForwardPower(0), c.what());
+		}
+	}
+
+	@Test
+	void aPerCountLossWithNothingToCountIsLeftUnread() {
+		CardData source = makeForward("Ifrit", "Fire", 3, 5000);
+		String twoJobs = "Choose 1 Forward. Until the end of the turn, it loses 2000 power for each Job Warrior or Job "
+				+ "Knight you control.";
+		assertEquals("ChooseCharacter / ?", ActionResolver.fullDescription(twoJobs, source),
+				"two Jobs, which the Job reader would take as one nobody has");
+		assertEquals("ChooseCharacter / ?", ActionResolver.fullDescription("Choose 1 Forward. Until the end of the turn, "
+				+ "it loses 2000 power for each Monster Counter placed on Fachan.", source),
+				"Counters on a card other than its own");
+
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, makeForward("Theirs", "Fire", 3, 9000));
+		placeP2Forward(mw, dealt("Warrior", "Fire", "Forward", 2, 5000, "Warrior", null, ""));
+		placeP2Forward(mw, dealt("Knight", "Fire", "Forward", 2, 5000, "Knight", null, ""));
+		ActionResolver.parse(twoJobs, source).accept(mw.buildGameContext(false));
+		assertEquals(9000, mw.effectiveP1ForwardPower(0), "and no flat loss stands in for it");
+	}
+
+	private static final String SERAH_23_088L = "The Forwards opponent controls lose 2000 power. If you control 3 or more "
+			+ "Category XIII Forwards, the Forwards opponent controls lose 5000 power instead.";
+
+	@Test
+	void serahWeakensTheOpponentsForwardsMoreWithThreeCategoryXiii() {
+		for (int others : new int[] { 0, 2 }) {
+			MainWindow mw = new MainWindow();
+			placeP1Forward(mw, makeForward("Theirs", "Fire", 3, 9000));
+			placeP2Forward(mw, dealt("Serah", "Lightning", "Forward", 4, 8000, "Saboteur", "XIII", SERAH_23_088L));
+			for (int i = 0; i < others; i++) placeP2Forward(mw, dealt("XIII " + i, "Ice", "Forward", 2, 5000, null, "XIII", ""));
+			resolveStack(mw);
+			assertEquals(others == 0 ? 7000 : 4000, mw.effectiveP1ForwardPower(0), others + " other Category XIII");
+			assertEquals(8000, mw.effectiveP2ForwardPower(0), "her own side is untouched");
+			if (others > 0) assertEquals(5000, mw.effectiveP2ForwardPower(1), "her own side is untouched");
+		}
+	}
+
+	/** A board whose players both have decks, for damage to be dealt from. */
+	private static MainWindow decksForBothPlayers() {
+		MainWindow mw = new MainWindow();
+		List<CardData> p1 = new ArrayList<>(), p2 = new ArrayList<>();
+		for (int i = 0; i < 4; i++) {
+			p1.add(makeForward("P1 Deck " + i, "Fire", 2, 5000));
+			p2.add(makeForward("P2 Deck " + i, "Ice", 2, 5000));
+		}
+		mw.gameState.initializeDeck(p1, List.of());
+		mw.gameState.initializeP2MainDeck(p2, new Random());
+		return mw;
+	}
+
+	/**
+	 * Runs an unblocked hit and waits out the damage card's reveal, which plays on a Swing timer
+	 * before the "deals damage" abilities fire, then resolves what they put on the Stack.
+	 */
+	private static void landHit(MainWindow mw, Consumer<Runnable> hit) throws Exception {
+		CountDownLatch done = new CountDownLatch(1);
+		SwingUtilities.invokeAndWait(() -> hit.accept(done::countDown));
+		assertTrue(done.await(10, TimeUnit.SECONDS), "the damage resolves and combat carries on");
+		SwingUtilities.invokeAndWait(() -> resolveStack(mw));
+	}
+
+	private static final String YUFFIE_23_054C = "When 1 or more Job Ninja or Card Name Ninja you control deal damage to "
+			+ "your opponent, draw 1 card.[[br]]   《Wind》《Wind》: Yuffie gains \"Yuffie cannot be blocked.\" until the end "
+			+ "of the turn.";
+
+	@Test
+	void yuffieDrawsWhenANinjaDealsDamageNotWhenSheEnters() throws Exception {
+		for (String hitter : new String[] { "a Ninja", "Yuffie herself", "a Samurai" }) {
+			MainWindow mw = decksForBothPlayers();
+			CardData yuffie = dealt("Yuffie", "Wind", "Forward", 2, 5000, "Ninja", "VII", YUFFIE_23_054C);
+			placeP2Forward(mw, yuffie);
+			resolveStack(mw);
+			assertEquals(0, mw.gameState.getP2Hand().size(), "entering the field is not her trigger");
+			CardData attacker = hitter.equals("Yuffie herself") ? yuffie
+					: dealt("Hitter", "Wind", "Forward", 2, 5000, hitter.equals("a Ninja") ? "Ninja" : "Samurai", null, "");
+			if (attacker != yuffie) placeP2Forward(mw, attacker);
+			landHit(mw, k -> mw.unblockedAttackerHits(attacker, false, k));
+			assertEquals(1, mw.gameState.getP1DamageZone().size(), hitter);
+			assertEquals(hitter.equals("a Samurai") ? 0 : 1, mw.gameState.getP2Hand().size(), hitter);
+		}
+	}
+
+	@Test
+	void aPartyWatcherDrawsWhenAPartyDealsDamageNotASingleAttacker() throws Exception {
+		for (boolean party : new boolean[] { true, false }) {
+			MainWindow mw = decksForBothPlayers();
+			placeBackup(mw, dealt("Andoria", "Water", "Backup", 2, 0, "Queen", "TYPE-0",
+					"When a party you control deals damage to your opponent, draw 1 card."), false);
+			CardData a = makeForward("A", "Water", 2, 5000);
+			placeP2Forward(mw, a);
+			placeP2Forward(mw, makeForward("B", "Water", 2, 5000));
+			if (party) landHit(mw, k -> mw.unblockedPartyHits(false, mw.partyMemberBaseCards(false, List.of(0, 1)), k));
+			else landHit(mw, k -> mw.unblockedAttackerHits(a, false, k));
+			assertEquals(1, mw.gameState.getP1DamageZone().size(), party ? "the party's point" : "the attacker's point");
+			assertEquals(party ? 1 : 0, mw.gameState.getP2Hand().size(), party ? "a party hit" : "one attacker is no party");
+		}
+	}
+
+	@Test
+	void varunaBecomesAForwardWhenAForwardYouControlDealsDamage() throws Exception {
+		MainWindow mw = decksForBothPlayers();
+		CardData varuna = dealt("Varuna", "Fire", "Monster", 2, 8000, "Varuna", "X", "When a Forward you control deals "
+				+ "damage to your opponent, if Varuna is not a Forward, Varuna also becomes a Forward with 8000 power and "
+				+ "Brave. (This effect does not end at the end of the turn. This ability will not trigger if Varuna is a "
+				+ "Forward.)");
+		mw.gameState.getIdentity().put(varuna, false);
+		mw.placeP2CardInMonsterZone(varuna);
+		CardData attacker = makeForward("Attacker", "Fire", 2, 5000);
+		placeP2Forward(mw, attacker);
+		assertFalse(mw.isP2MonsterTemporarilyForward(0));
+		landHit(mw, k -> mw.unblockedAttackerHits(attacker, false, k));
+		assertTrue(mw.isP2MonsterTemporarilyForward(0));
+	}
+
+	private static final String LYSE_17_081H = "You cannot play Lyse or Card Name Yda while already in control of either "
+			+ "Character.[[br]]   If a Forward forming a party you control is dealt damage, the damage becomes 0 "
+			+ "instead.[[br]]   When a party you control deals damage to your opponent, draw 1 card. Lyse deals your "
+			+ "opponent 1 point of damage. This effect will trigger only once per turn.";
+
+	@Test
+	void lysesOwnPointIsHerPartysDamageOnlyWhileSheFormsIt() throws Exception {
+		for (boolean lyseAttacks : new boolean[] { true, false }) {
+			MainWindow mw = decksForBothPlayers();
+			placeBackup(mw, dealt("Andoria", "Water", "Backup", 2, 0, "Queen", "TYPE-0",
+					"When a party you control deals damage to your opponent, draw 1 card."), false);
+			mw.suppressAutoAbilityForNextCards = 1;
+			CardData lyse = dealt("Lyse", "Earth", "Forward", 4, 8000, "Fighter", "XIV", LYSE_17_081H);
+			placeP2Forward(mw, lyse);
+			CardData a = makeForward("A", "Earth", 2, 5000), b = makeForward("B", "Earth", 2, 5000);
+			placeP2Forward(mw, a);
+			placeP2Forward(mw, b);
+			List<CardData> party = lyseAttacks ? List.of(lyse, a) : List.of(a, b);
+			mw.p2DeclaredAttackers.addAll(party);
+			landHit(mw, k -> mw.unblockedPartyHits(false, party, k));
+			assertEquals(2, mw.gameState.getP1DamageZone().size(), "the party's point and Lyse's");
+			// Andoria and Lyse draw for the party's point; Andoria again for Lyse's while she is in it.
+			assertEquals(lyseAttacks ? 3 : 2, mw.gameState.getP2Hand().size(),
+					lyseAttacks ? "Lyse's point is the party's" : "Lyse at home deals hers alone");
+		}
+	}
+
+	private static final String GARUDA_29_046L_FULL = "When Garuda (XVI) deals damage to your opponent or when Benedikta "
+			+ "primes into Garuda (XVI), reveal the top 2 cards of your deck. Add 1 Wind Character among them to your hand "
+			+ "or play 1 Wind Character among them onto the field, and put the rest of the cards into the Break Zone."
+			+ "[[br]][[s]]Aerial Blast[[/]] 《S》《5》《Dull》: Garuda (XVI) deals your opponent 1 point of damage. You can "
+			+ "only use this ability during your turn and only once per turn.";
+
+	@Test
+	void garudasAerialBlastIsDamageItDealsWhileItIsOnTheField() {
+		for (boolean onField : new boolean[] { true, false }) {
+			MainWindow mw = decksForBothPlayers();
+			mw.gameState.getP2MainDeck().clear();
+			CardData wind = makeForward("Wind Forward", "Wind", 2, 5000), fire = makePlainBackup("Fire Backup", "Fire", 2);
+			for (CardData c : List.of(wind, fire)) {
+				mw.gameState.getIdentity().put(c, false);
+				mw.gameState.getP2MainDeck().add(c);
+			}
+			CardData garuda = dealt("Garuda (XVI)", "Wind", "Forward", 4, 9000, "Eikon", "XVI", GARUDA_29_046L_FULL);
+			placeP2Forward(mw, garuda);
+			if (!onField) mw.breakP2Forward(0);
+			ActionResolver.parse("Garuda (XVI) deals your opponent 1 point of damage.", garuda)
+					.accept(mw.buildGameContext(false));
+			resolveStack(mw);
+			assertEquals(1, mw.gameState.getP1DamageZone().size());
+			assertEquals(onField ? 0 : 2, mw.gameState.getP2MainDeck().size(),
+					onField ? "it dealt the damage, and revealed the top 2" : "a card off the field triggers nothing");
+			assertEquals(onField, mw.gameState.getP2BreakZone().contains(fire), "the rest go to the Break Zone");
+		}
+	}
+
 }

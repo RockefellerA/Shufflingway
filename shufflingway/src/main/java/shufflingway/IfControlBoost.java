@@ -437,6 +437,15 @@ public record IfControlBoost(
         return targetCardName != null && targetCardName.equalsIgnoreCase(card.name());
     }
 
+    /**
+     * Whether this lands on the opponent's cards rather than its controller's — the upgrade of
+     * 23-088L Serah's "the Forwards opponent controls lose 5000 power instead". Its condition is
+     * still read on the controller's side.
+     */
+    public boolean aimsAtOpponent() {
+        return targetFilter != null && targetFilter.affectsOpponent();
+    }
+
     /** {@link #appliesToCard(CardData, CardData, boolean, java.util.Set, boolean)} against printed traits. */
     public boolean appliesToCard(CardData card, CardData source, boolean actsAsForward, boolean jobsStripped) {
         return appliesToCard(card, source, actsAsForward, card.traits(), jobsStripped);

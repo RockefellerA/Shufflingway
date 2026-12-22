@@ -8123,6 +8123,29 @@ final class ActionResolverChoose {
             };
         }
 
+        // --- Power reduction scaled by a count the reduction itself does not filter: a type either
+        // player controls, the Elements among your Characters, your damage, your 《C》, a Job or
+        // Category you control, Counters on the card itself ---
+        Matcher reduceForEachCountM = FOLLOWUP_POWER_REDUCE_UNTIL_FOR_EACH_COUNT.matcher(primaryFollowup.trim());
+        java.util.function.ToIntFunction<GameContext> reduceCount =
+                reduceForEachCountM.matches() ? reduceForEachCount(reduceForEachCountM, source) : null;
+        if (reduceCount != null) {
+            int perUnit = Integer.parseInt(reduceForEachCountM.group("amount"));
+            return ctx -> {
+                int n = reduceCount.applyAsInt(ctx);
+                int reduction = perUnit * n;
+                ctx.logChooseHeader(choosePrefix + " -" + perUnit + " per count until EOT (n=" + n
+                        + ", reduction=" + reduction + ")");
+                List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
+                        opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
+                        costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
+                EnumSet<CardData.Trait> noTraits = EnumSet.noneOf(CardData.Trait.class);
+                sortedByIdxDesc(ts, true) .forEach(t -> ctx.reduceTarget(t, reduction, noTraits));
+                sortedByIdxDesc(ts, false).forEach(t -> ctx.reduceTarget(t, reduction, noTraits));
+                if (secondary != null) secondary.accept(ctx);
+            };
+        }
+
         Matcher reduceForEachM = FOLLOWUP_POWER_REDUCE_UNTIL_FOR_EACH.matcher(primaryFollowup);
         // A state adjective is only countable on the opponent's side: the counting surface has an
         // opponent call taking one but no self-side equivalent, so a self-side "for each dull …"

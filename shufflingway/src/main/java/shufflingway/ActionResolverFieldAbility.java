@@ -691,7 +691,7 @@ final class ActionResolverFieldAbility {
             }
             ctx.logEntry("Effect: " + broken + " Forward(s) broken — " + source.name()
                     + " deals your opponent " + amount + " point(s) of damage");
-            ctx.dealDamageToOpponent(amount);
+            if (ctx.dealDamageToOpponent(amount) > 0) ctx.fireDealtDamageToOpponent(source);
         };
     }
 

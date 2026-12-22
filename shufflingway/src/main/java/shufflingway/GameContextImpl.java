@@ -6359,14 +6359,18 @@ final class GameContextImpl implements GameContext {
 			@Override public void selectControlledTypeAndBreak(boolean inclForwards, boolean inclBackups, boolean inclMonsters) {
 				ForwardTarget pick = pickOwnCharacterToLose(inclForwards, inclBackups, inclMonsters,
 						"Select 1 Character you control to put into the Break Zone");
-				if (pick != null) forceTargetToBreakZone(pick);
+				// Nothing to select is nothing done, so an "If you do so" behind it (23-074C Wrieg's
+				// draw) does not follow.
+				if (pick == null) { markEffectFizzled(); return; }
+				forceTargetToBreakZone(pick);
 			}
 
 			@Override public void selectControlledTypeAndBreakRespectingProtection(
 					boolean inclForwards, boolean inclBackups, boolean inclMonsters) {
 				ForwardTarget pick = pickOwnCharacterToLose(inclForwards, inclBackups, inclMonsters,
 						"Select 1 Character you control to break");
-				if (pick != null) breakTarget(pick);
+				if (pick == null) { markEffectFizzled(); return; }
+				breakTarget(pick);
 			}
 
 			/**
@@ -10882,13 +10886,13 @@ final class GameContextImpl implements GameContext {
 	// =========================================================================================
 	// Player damage
 	// =========================================================================================
-			@Override public void dealDamageToOpponent(int amount) {
+			@Override public int dealDamageToOpponent(int amount) {
 				// Neon's Runic and Shiva both cover "a Forward or a player", so the player half is
 				// blanked here exactly as DamageResolver blanks the Forward half — before any
 				// doubling below.
 				if (mw.sourceDamageIsZeroedThisTurn(mw.currentAbilitySource)) {
 					logEntry(mw.currentAbilitySource.name() + " — its damage becomes 0 this turn");
-					return;
+					return 0;
 				}
 				if (mw.currentAbilitySource != null
 						&& !mw.lostAbilitiesCards.contains(mw.currentAbilitySource)) {
@@ -10931,6 +10935,14 @@ final class GameContextImpl implements GameContext {
 					mw.setPlayerDamageSource(mw.currentAbilitySource);
 					if (isP1) mw.p2TakeDamage(); else mw.p1TakeDamage();
 				}
+				return Math.max(amount, 0);
+			}
+
+			@Override public void fireDealtDamageToOpponent(CardData dealer) {
+				if (dealer == null || !Boolean.valueOf(isP1).equals(mw.fieldSideOf(dealer))) return;
+				mw.autoAbilityTriggers.triggerAutoAbilitiesForDealsDamageToOpponent(dealer, isP1);
+				mw.autoAbilityTriggers.triggerWatchersForDamageToOpponent(List.of(dealer), isP1,
+						mw.isFormingParty(dealer, isP1));
 			}
 
 			@Override public void dealDamageToSelf(int amount) {
