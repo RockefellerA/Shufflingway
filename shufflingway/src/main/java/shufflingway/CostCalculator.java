@@ -581,7 +581,7 @@ class CostCalculator {
 		// Ahead of the printed restriction, and of the null check that skips it: this ban comes
 		// from the board (19-101R Leviathan bounced a copy and barred the name), so a card with no
 		// restriction of its own is just as subject to it.
-		if (mw.castNameBanned(card.name(), isP1)) return false;
+		if (mw.castNameBanned(card.name(), isP1) || mw.playNameBanned(card.name(), isP1)) return false;
 		// A cast is a play, so a play restriction binds it too.
 		if (aliasPlayBlocked(card, isP1)) return false;
 		return castRestrictionConditionsMet(card, isP1);
@@ -596,6 +596,8 @@ class CostCalculator {
 	 * ("You can only cast X during your turn") binds the cast alone and is not read here.
 	 */
 	boolean playRestrictionMet(CardData card, boolean isP1) {
+		// 16-026L Cloud of Darkness bars playing the name, where 19-101R Leviathan bars casting it.
+		if (mw.playNameBanned(card.name(), isP1)) return false;
 		if (aliasPlayBlocked(card, isP1)) return false;
 		return !card.hasOnlyPlayIfRestriction() || castRestrictionConditionsMet(card, isP1);
 	}

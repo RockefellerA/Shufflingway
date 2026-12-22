@@ -1900,11 +1900,29 @@ public interface GameContext {
     void barOpponentFromCastingName(String cardName);
 
     /**
+     * Bars the opponent from playing any card named {@code cardName}, by casting it or through an
+     * effect, for as long as {@code source} stays on the field — 16-026L Cloud of Darkness.
+     */
+    void barOpponentFromPlayingNameWhileOnField(String cardName, CardData source);
+
+    /**
      * The same shield, scoped to damage from the opposing player's Summons and abilities — Auron
      * 22-001R. Combat damage passes it untouched and does not consume it, which is the whole of the
      * difference from {@link #shieldNextIncomingDamage}.
      */
     void shieldNextOpponentEffectDamage(ForwardTarget t);
+
+    /**
+     * The next damage a Summon or an ability deals the target, either player's, becomes 0 — Mont
+     * Leonis 16-082H. Battle damage passes it untouched and does not consume it.
+     */
+    void shieldNextEffectDamage(ForwardTarget t);
+
+    /**
+     * The next damage a Forward deals the target, in battle or by its ability, becomes 0 — Ark
+     * Angel EV 8-089R. Any other damage passes it untouched and does not consume it.
+     */
+    void shieldNextDamageFromForward(ForwardTarget t);
 
     /** The next damage dealt to the effect controller (as a player) becomes 0 (consumed on first hit). */
     void shieldPlayerNextDamage();
@@ -6030,6 +6048,12 @@ public interface GameContext {
      * Monster currently on the field.
      */
     void makeMonsterTemporaryForward(CardData source, int power);
+
+    /**
+     * {@link #makeMonsterTemporaryForward}, the Forward also having {@code traits} for as long —
+     * 16-010H Djinn's "also becomes a Forward with 7000 power and First Strike".
+     */
+    void makeMonsterTemporaryForwardWithTraits(CardData source, int power, EnumSet<CardData.Trait> traits);
 
     /**
      * Makes the Monster at {@code t} also a Forward with {@code power} until end of turn.

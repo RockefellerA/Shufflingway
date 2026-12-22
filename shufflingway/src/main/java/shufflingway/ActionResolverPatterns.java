@@ -3416,6 +3416,9 @@ final class ActionResolverPatterns {
      * because a single {@code countSelfFieldCards} call carries one element filter and answering
      * with either half would be a wrong number rather than a missing one.
      *
+     * <p>Group {@code damage} is the other budget the family prints: "equal to or less than the
+     * damage you have received" (12-084C Vivi, 5-086L Cecil, 16-081R Mira).
+     *
      * <p>The payoff is left open and validated by handing it to {@code parseTargetAction}, the same
      * way {@link #SECONDARY_CONDITION_GATED_ACTION_ALSO} does — the vocabulary of what a followup
      * can do to an already-chosen card lives there, and listing it twice would date. A payoff that
@@ -3433,7 +3436,8 @@ final class ActionResolverPatterns {
         // "the number of Job Class Zero Cadet you control" — silently failed while the same phrase
         // with a type ("Job Scion of the Seventh Dawn Forwards") matched. It also lets "\\s+" absorb
         // the stray double space 21-090R Cloud prints after its Category.
-        "(?i)^If\\s+its\\s+cost\\s+is\\s+equal\\s+to\\s+or\\s+less\\s+than\\s+the\\s+number\\s+of" +
+        "(?i)^If\\s+its\\s+cost\\s+is\\s+equal\\s+to\\s+or\\s+less\\s+than\\s+the\\s+" +
+        "(?:(?<damage>damage\\s+you\\s+have\\s+received)|number\\s+of" +
         "(?:\\s+(?<element>Fire|Ice|Wind|Earth|Lightning|Water|Light|Dark))?" +
         "(?:\\s+Category\\s+(?<category>\\S+))?" +
         "(?:\\s+Job\\s+(?<job>.+?)(?:\\s+or\\s+Card\\s+Name\\s+(?<jobname>.+?))?)?" +
@@ -3442,7 +3446,7 @@ final class ActionResolverPatterns {
             "(?:\\s+(?<element2>Fire|Ice|Wind|Earth|Lightning|Water|Light|Dark))?" +
             "\\s+(?<type2>Forwards?|Backups?|Monsters?|Characters?)" +
         ")?" +
-        "\\s+you\\s+control,\\s+(?<payoff>.+?)[.!]?$"
+        "\\s+you\\s+control),\\s+(?<payoff>.+?)[.!]?$"
     );
     /**
      * Matches "If its cost is X, play it onto the field." — Leo 13-067L, where X is the number of
@@ -4641,6 +4645,15 @@ final class ActionResolverPatterns {
         "(?i)^Return\\s+(?:it|them)\\s+to\\s+(?:its|their)\\s+owner'?s?'?\\s+hands?[.!]\\s+" +
         "Until\\s+the\\s+end\\s+of\\s+the\\s+next\\s+turn,\\s+your\\s+opponent\\s+cannot\\s+cast\\s+" +
         "any\\s+copies\\s+of\\s+(?:it|them)[.!]?\\s*$"
+    );
+    /**
+     * Matches "Remove it from the game. As long as [card] is on the field, your opponent cannot play
+     * any copies of the removed card." — 16-026L Cloud of Darkness. One clause for the reason its
+     * neighbour above is: the ban names the card the first sentence has already taken away.
+     */
+    static final Pattern FOLLOWUP_RFG_THEN_BAN_COPIES_WHILE_ON_FIELD = Pattern.compile(
+        "(?i)^Remove\\s+it\\s+from\\s+the\\s+game[.!]\\s+As\\s+long\\s+as\\s+(?<card>[^,]+?)\\s+is\\s+on\\s+the\\s+field,\\s+" +
+        "your\\s+opponent\\s+cannot\\s+play\\s+any\\s+copies\\s+of\\s+the\\s+removed\\s+card[.!]?\\s*$"
     );
     /**
      * Matches "Return it to its owner's hand. [If you do so,|Then,] you may play 1 &lt;type&gt;
@@ -6902,9 +6915,13 @@ final class ActionResolverPatterns {
     /**
      * "During this turn, the next damage dealt to [name] becomes 0 instead."
      * "The next damage dealt to Card Name [name] becomes 0 this turn."
+     * Group {@code source}, when printed, is the only kind of damage the shield answers: "by a
+     * Summon or an ability" (Mont Leonis 16-082H) or "by a Forward" (Ark Angel EV 8-089R).
      */
     static final Pattern STANDALONE_SHIELD_NEXT_DMG_ZERO_NAMED = Pattern.compile(
-        "(?i)(?:During\\s+this\\s+turn,\\s+)?the\\s+next\\s+damage\\s+dealt\\s+to\\s+(?!(?:it|him|them)\\b)(?:Card\\s+Name\\s+)?(?<name>[A-Za-z][^.]+?)\\s+becomes\\s+0\\s+(?:instead|this\\s+turn)[.!]?"
+        "(?i)(?:During\\s+this\\s+turn,\\s+)?the\\s+next\\s+damage\\s+dealt\\s+to\\s+(?!(?:it|him|them)\\b)(?:Card\\s+Name\\s+)?(?<name>[A-Za-z][^.]+?)" +
+        "(?:\\s+by\\s+(?<source>a\\s+Summon\\s+or\\s+an\\s+ability|a\\s+Forward),?)?" +
+        "\\s+becomes\\s+0\\s+(?:instead|this\\s+turn)[.!]?"
     );
     /** "During this turn, the next damage dealt to [name] is reduced by N instead." — named card, not pronoun. */
     static final Pattern STANDALONE_SHIELD_NEXT_DMG_REDUCTION_NAMED = Pattern.compile(
@@ -12556,11 +12573,13 @@ final class ActionResolverPatterns {
         "all\\s+(?:the\\s+)?Monsters?\\s+you\\s+control\\s+also\\s+become\\s+Forwards?\\s+with\\s+(?<power>\\d+)\\s+power[.!]?"
     );
     /**
-     * Matches "Until the end of the turn, [CardName] also becomes a Forward with N power."
-     * Used for action abilities on Monsters.  Group {@code power} captures the power value.
+     * Matches "Until the end of the turn, [CardName] also becomes a Forward with N power[ and
+     * &lt;keywords&gt;]." Used for action abilities on Monsters. Group {@code power} captures the power
+     * value and {@code traits} the keywords it comes with (16-010H Djinn, 4-088C Bangaa Thief).
      */
     static final Pattern BECOME_FORWARD_UNTIL_EOT_PATTERN = Pattern.compile(
-        "(?i)^Until\\s+the\\s+end\\s+of\\s+the\\s+turn,\\s+.+?\\s+also\\s+becomes?\\s+a\\s+Forward\\s+with\\s+(?<power>\\d+)\\s+power"
+        "(?i)^Until\\s+the\\s+end\\s+of\\s+the\\s+turn,\\s+.+?\\s+also\\s+becomes?\\s+a\\s+Forward\\s+with\\s+(?<power>\\d+)\\s+power" +
+        "(?:\\s+and\\s+(?<traits>(?:Haste|First\\s+Strike|Brave)(?:(?:,|,?\\s+and)\\s+(?:Haste|First\\s+Strike|Brave))*))?"
     );
     /**
      * The rider a Monster is handed along with its Forward body: "…also becomes a Forward with N

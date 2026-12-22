@@ -10117,6 +10117,14 @@ final class AutoAbilityTriggers {
 	 */
 	boolean executeP2AbilityActivation(ActionAbility ability, CardData source,
 			Runnable applyDull, List<Integer> backupDullIndices, List<Integer> discardIndices, int xValue) {
+		// Wakka 16-138S: counters on hand always buy the ability, as ComputerPlayer.p2PlanAbilityPayment plans.
+		CardData.SpecialCostCounterWaiver waiver = ability.isSpecial()
+				? mw.specialCostCounterWaiver(source, false) : null;
+		if (waiver != null) {
+			spendCounterWaiver(source, waiver);
+			return executeAbilityPayment(ability.withCostsWaived(), source, () -> {},
+					AbilityPayment.none().waivedByCounters(), false, settled -> {});
+		}
 		List<ForwardTarget> bzTargets = autoResolveBzTargets(source, ability.breakZoneCosts(), false);
 		return executeAbilityPayment(ability, source, applyDull,
 				new AbilityPayment(discardIndices, backupDullIndices, bzTargets, xValue, -1, Map.of()),

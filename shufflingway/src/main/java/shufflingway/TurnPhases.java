@@ -304,7 +304,7 @@ class TurnPhases {
 		mw.cannotUseActionAbilitiesThisTurn.clear();
 		mw.attacksMadeThisTurn.clear();            mw.extraAttacksThisTurn.clear();
 		mw.p1TempBreakZoneTriggers.clear();        mw.p2TempBreakZoneTriggers.clear();
-		mw.nextIncomingDmgZeroSet.clear();   mw.allIncomingDmgZeroThisTurnSet.clear();   mw.nextOppEffectDmgZeroSet.clear();   mw.nextIncomingDmgReduceMap.clear();   mw.nextAbilityDmgReduceMap.clear();
+		mw.nextIncomingDmgZeroSet.clear();   mw.allIncomingDmgZeroThisTurnSet.clear();   mw.nextOppEffectDmgZeroSet.clear();   mw.nextEffectDmgZeroSet.clear();   mw.nextForwardDmgZeroSet.clear();   mw.nextIncomingDmgReduceMap.clear();   mw.nextAbilityDmgReduceMap.clear();
 		mw.nextIncomingDmgReduceKickbackMap.clear();  mw.pendingShieldKickbacks.clear();
 		mw.incomingDmgIncreaseMap.clear();   mw.globalForwardIncomingDmgIncrease = 0;   mw.nullifyAbilityDmgSet.clear();
 		mw.p1Turn.nullifyAbilityDmgFilters.clear(); mw.p2Turn.nullifyAbilityDmgFilters.clear();

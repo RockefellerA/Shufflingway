@@ -3011,7 +3011,7 @@ public class ActionResolver {
             // first half of that, so quoting the text would advertise a second break that does not
             // happen — the description overstating the behaviour, which is its own hazard.
             String payoffName = matchedFollowupName(costLeActM.group("payoff").trim(), source);
-            return "CostLeFieldCount(" + (payoffName != null ? payoffName : "?") + ")";
+            return (costLeActM.group("damage") != null ? "CostLeDamage(" : "CostLeFieldCount(") + (payoffName != null ? payoffName : "?") + ")";
         }
         if (FOLLOWUP_ACTIVATE_AND_NEGATE_DAMAGE.matcher(followupText).find())          return "ActivateAndNegateDamage";
         if (FOLLOWUP_NEGATE_DAMAGE.matcher(followupText).find())                      return "NegateDamage";
@@ -3750,7 +3750,9 @@ public class ActionResolver {
         // their rider is the reason they exist and is already covered by the parser name.
         if (site.equals("BecomeForwardUntilEot")) {
             Consumer<GameContext> rider = becomeForwardRiderGrant(effectText, source);
-            return "BecomeForwardUntilEot"
+            Matcher becomesM = BECOME_FORWARD_UNTIL_EOT_PATTERN.matcher(effectText);
+            String keywords = becomesM.find() ? becomesM.group("traits") : null;
+            return "BecomeForwardUntilEot" + (keywords != null ? "(" + keywords + ")" : "")
                     + (rider != null ? " + " + becomeForwardRiderName(effectText, source) : "");
         }
         if (site.equals("ThenBreakSelfAtEndOfTurn")) {
@@ -3849,6 +3851,9 @@ public class ActionResolver {
             }
             if (FOLLOWUP_RETURN_TO_HAND_THEN_BAN_COPIES.matcher(followup.trim()).matches())
                 return "ChooseCharacter / ReturnToOwnersHandAndBanCopies";
+            Matcher rfgBanM = FOLLOWUP_RFG_THEN_BAN_COPIES_WHILE_ON_FIELD.matcher(followup.trim());
+            if (rfgBanM.matches() && CardFilters.namesSource(rfgBanM.group("card"), source))
+                return "ChooseCharacter / RemoveFromGameAndBanCopiesWhileOnField";
             // Its sibling, read off the whole followup for the same reason: the play's cost is the
             // bounced card's, so the two sentences are one clause.
             if (FOLLOWUP_RETURN_TO_HAND_THEN_PLAY_RELATIVE_COST.matcher(followup.trim()).matches())
@@ -8873,6 +8878,7 @@ public class ActionResolver {
         Matcher m = BECOME_FORWARD_UNTIL_EOT_PATTERN.matcher(text);
         if (!m.find()) return null;
         int power = Integer.parseInt(m.group("power"));
+        EnumSet<CardData.Trait> traits = parseTraits(m.group("traits"));
         boolean breakAtEot = AT_END_OF_TURN_BREAK_SOURCE.matcher(text).find();
         // The quoted clause several of these hand over along with the body. Read last, so the two
         // trigger-bearing branches above keep the riders they already own; null when the printing
@@ -8880,7 +8886,8 @@ public class ActionResolver {
         Consumer<GameContext> rider = becomeForwardRiderGrant(text, source);
         return ctx -> {
             ctx.logEntry(source.name() + " becomes a Forward with " + power + " power until end of turn");
-            ctx.makeMonsterTemporaryForward(source, power);
+            if (traits.isEmpty()) ctx.makeMonsterTemporaryForward(source, power);
+            else                  ctx.makeMonsterTemporaryForwardWithTraits(source, power, traits);
             if (rider != null) rider.accept(ctx);
             if (breakAtEot) ctx.breakSourceAtEndOfTurn(source);
         };

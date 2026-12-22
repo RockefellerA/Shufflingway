@@ -999,6 +999,9 @@ final class GameContextImpl implements GameContext {
 			@Override public void barOpponentFromCastingName(String cardName) {
 				mw.barCastName(cardName, !isP1);
 			}
+			@Override public void barOpponentFromPlayingNameWhileOnField(String cardName, CardData source) {
+				mw.barPlayNameWhileOnField(cardName, !isP1, source);
+			}
 			@Override public void zeroOutgoingAbilityDamageToForwardsThisTurn(ForwardTarget t) {
 				CardData c = mw.autoAbilityTriggers.fieldCardData(t);
 				if (c == null) return;
@@ -1010,6 +1013,12 @@ final class GameContextImpl implements GameContext {
 				if (c == null) return;
 				mw.nextOppEffectDmgZeroSet.add(c);
 				logEntry(c.name() + " — next damage from your opponent's Summons or abilities becomes 0");
+			}
+			@Override public void shieldNextEffectDamage(ForwardTarget t) {
+				CardData c = mw.autoAbilityTriggers.fieldCardData(t); if (c != null) mw.nextEffectDmgZeroSet.add(c);
+			}
+			@Override public void shieldNextDamageFromForward(ForwardTarget t) {
+				CardData c = mw.autoAbilityTriggers.fieldCardData(t); if (c != null) mw.nextForwardDmgZeroSet.add(c);
 			}
 			@Override public void redirectNextIncomingDamage(ForwardTarget from, ForwardTarget to) {
 				CardData cFrom = mw.autoAbilityTriggers.fieldCardData(from);
@@ -3927,13 +3936,13 @@ final class GameContextImpl implements GameContext {
 			}
 
 			/**
-			 * The AI's Break Zone picks: {@link #randomPicks}, unless the payoff is gated on a cost
-			 * ceiling ({@link GameContext#setAiCostCeiling}). Every such payoff in the corpus plays
-			 * the card onto the field (24-053H Minwu, 7-087R and B-026 Exdeath), so the picks are
-			 * then the dearest the ceiling admits — the most board the play puts down — and a card
-			 * over it is taken only when nothing is under it. One that could not stay on the field
-			 * is passed over for one that could. A payoff that reaches one exact cost
-			 * ({@link GameContext#setAiCostExactly}) is aimed at a card of that cost.
+			 * The AI's Break Zone picks: the dearest cards, or the cheapest of its own when the
+			 * effect spends them ({@link AiOwnPick#SPEND}). One that could not stay on the field is
+			 * passed over for one that could, whether it comes back to the field or to the hand.
+			 *
+			 * <p>When the payoff is gated on a cost ceiling ({@link GameContext#setAiCostCeiling}) a
+			 * card over it is taken only when nothing is under it, and a payoff that reaches one exact
+			 * cost ({@link GameContext#setAiCostExactly}) is aimed at a card of that cost.
 			 */
 			private List<ForwardTarget> aiBreakZonePicks(List<ForwardTarget> all, int maxCount) {
 				// Not a card another of its abilities on the Stack has already chosen, while there are
@@ -3942,16 +3951,17 @@ final class GameContextImpl implements GameContext {
 						.noneMatch(e -> e.isP1() == isP1 && e.preSelectedTargets() != null
 								&& mw.liveTargets(e, false).contains(t))).toList();
 				List<ForwardTarget> eligible = unclaimed.size() >= maxCount ? unclaimed : all;
-				if (!aiCostIsGated()) return randomPicks(eligible, maxCount);
 				List<ForwardTarget> within = new ArrayList<>(eligible.stream()
 						.filter(t -> cardAtTarget(t) != null && aiCostGateAdmits(cardAtTarget(t)))
 						.toList());
-				List<ForwardTarget> staying = within.stream()
-						.filter(t -> mw.autoAbilityTriggers.couldEnterField(cardAtTarget(t), isP1)).toList();
-				if (staying.size() >= maxCount) within = new ArrayList<>(staying);
+				boolean spendsOwn = aiOwnPick == AiOwnPick.SPEND && within.stream().allMatch(t -> t.isP1() == isP1);
+				List<ForwardTarget> staying = within.stream().filter(t -> cardAtTarget(t).isSummon()
+						|| mw.autoAbilityTriggers.couldEnterField(cardAtTarget(t), isP1)).toList();
+				if (!spendsOwn && staying.size() >= maxCount) within = new ArrayList<>(staying);
 				if (within.isEmpty()) return randomPicks(eligible, maxCount);
 				java.util.Collections.shuffle(within);
-				within.sort(Comparator.comparingInt((ForwardTarget t) -> cardAtTarget(t).cost()).reversed());
+				Comparator<ForwardTarget> byCost = Comparator.comparingInt((ForwardTarget t) -> cardAtTarget(t).cost());
+				within.sort(spendsOwn ? byCost : byCost.reversed());
 				return List.copyOf(within.subList(0, Math.min(maxCount, within.size())));
 			}
 
@@ -8794,6 +8804,8 @@ final class GameContextImpl implements GameContext {
 						// Light/Fire Summon is a Light one.
 						.filter(c -> excludeElement == null
 								|| !CardFilters.meetsElementFilter(c, excludeElement))
+						// Free of its cost, not of what else a cast needs (Leo 16-126R casts any card).
+						.filter(c -> mw.castRestrictionMet(c, isP1) && mw.fieldHasRoomFor(c, isP1))
 						.collect(Collectors.toList());
 
 				CardData picked = null;
@@ -8818,13 +8830,22 @@ final class GameContextImpl implements GameContext {
 				for (int i = 0; i < n; i++) deck.pollFirst();
 
 				if (picked != null) {
-					mw.turn(isP1).summonCastThisTurn = true;
+					if (picked.isSummon()) mw.turn(isP1).summonCastThisTurn = true;
 					mw.noteCardCast(picked, isP1);
-					mw.noteDoublecastSummonCast(isP1, picked);
-					mw.lastCardWasCast = true;
 					logEntry((isP1 ? "" : "[P2] ") + "Cast \"" + picked.name() + "\" from top of deck for free");
-					mw.showSummonOnStack(picked, isP1);
-					mw.lastCardWasCast = false;
+					if (picked.isSummon()) {
+						mw.noteDoublecastSummonCast(isP1, picked);
+						mw.lastCardWasCast = true;
+						mw.showSummonOnStack(picked, isP1);
+						mw.lastCardWasCast = false;
+					} else {
+						mw.borrowedCastArriving = true;
+						try {
+							revealPlacement().accept(picked);
+						} finally {
+							mw.borrowedCastArriving = false;
+						}
+					}
 				}
 
 				List<CardData> rest = new ArrayList<>(peeked);
@@ -8838,7 +8859,9 @@ final class GameContextImpl implements GameContext {
 				} else if (orderRest && !rest.isEmpty()) {
 					// "in any order" is the player's choice, not a shuffle. The reveal dialog
 					// already does exactly this arrangement with nothing to take, so it is reused
-					// with a take allowance of 0 rather than given a dialog of its own.
+					// with a take allowance of 0 rather than given a dialog of its own. It takes the
+					// cards it arranges off the top of the deck, so they go back there first.
+					for (int i = rest.size() - 1; i >= 0; i--) deck.addFirst(rest.get(i));
 					mw.lookDialogs().revealAddUpToMatchingRestBottom(rest, deck, isP1, 0,
 							null, null, null, null, -1, null, null);
 				} else {
@@ -13373,6 +13396,14 @@ final class GameContextImpl implements GameContext {
 					});
 					mw.refreshP2MonsterSlot(idx);
 				}
+			}
+
+			@Override public void makeMonsterTemporaryForwardWithTraits(CardData source, int power,
+					EnumSet<CardData.Trait> traits) {
+				makeMonsterTemporaryForward(source, power);
+				// After the promotion: a Monster takes a granted keyword only while it is a Forward.
+				ForwardTarget at = mw.currentFieldTargetOf(source, isP1, -1);
+				if (at != null) boostTarget(at, 0, traits);
 			}
 
 			@Override public void makeTargetTemporaryForward(ForwardTarget t, int power) {

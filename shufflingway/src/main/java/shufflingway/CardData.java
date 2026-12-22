@@ -4109,8 +4109,10 @@ public record CardData(
     /**
      * "When [event A], or when [event B], [effect]" — two whole triggers sharing one effect, as
      * distinct from {@link #MULTI_SUBJECT_TRIGGER}'s several subjects sharing one trigger verb.
-     * Palom 2-016R is the only printing: "When Palom deals damage to your opponent, or when the
+     * Palom 2-016R: "When Palom deals damage to your opponent, or when the
      * Forward damaged by Palom is put from the field into the Break Zone during the same turn, …".
+     * Twintania 16-130H prints it without the second "when": "When Twintania enters the field, or
+     * active Twintania becomes dull, …".
      *
      * <p>Groups: {@code first} and {@code second} (each an unpunctuated subject-plus-trigger
      * clause) and {@code effect}, which runs to the end of the segment.
@@ -4121,7 +4123,7 @@ public record CardData(
      * the pair.
      */
     private static final Pattern ALTERNATIVE_TRIGGERS = Pattern.compile(
-        "(?i)When\\s+(?<first>[^,]+?),\\s*or\\s+when\\s+(?<second>[^,]+?),\\s+" +
+        "(?i)When\\s+(?<first>[^,]+?),\\s*or\\s+(?:when\\s+|(?=active\\s))(?<second>[^,]+?),\\s+" +
         "(?<effect>.+?)(?=\\s*\\[\\[br\\]\\]|\\s*$)",
         Pattern.DOTALL
     );
@@ -7874,16 +7876,20 @@ public record CardData(
     private static final Pattern QUOTED_PASSIVE = Pattern.compile("\"(?<text>[^\"]+)\"");
     private static final Pattern THIS_FORWARD_CANNOT_BE_CHOSEN =
         Pattern.compile("(?i)^This\\s+(?:Forward|Character)\\s+(?<rest>cannot\\s+be\\s+chosen\\s+by\\s+.+?)[.!]?$");
+    private static final Pattern THIS_FORWARD_HAS_NON_DMG_BREAK_SHIELD =
+        Pattern.compile("(?i)^This\\s+(?:Forward|Character)\\s+" + NON_DMG_BREAK_TAIL + "[.!]?$");
     private static final Pattern IF_THIS_FORWARD_IS_DEALT_DAMAGE =
-        Pattern.compile("(?i)^If\\s+this\\s+Forward\\s+is\\s+(?<rest>dealt\\s+damage\\b.+?)[.!]?$");
+        Pattern.compile("(?i)^If\\s+this\\s+(?:Forward|Character)\\s+is\\s+(?<rest>dealt\\s+damage\\b.+?)[.!]?$");
 
     /**
      * The quoted passives of a {@link #QUOTED_GRANT_TO_OTHERS} grant, each rewritten into the
      * sentence its own reader already takes, with the grant's subject standing for "this Forward":
      * "The Forwards other than X you control cannot be chosen by …." for the boost parser, and "If a
-     * Forward other than X you control is dealt damage …." for the field-damage scan. Empty when
-     * {@code seg} is not such a grant, and when any one of its passives is neither — a grant read
-     * in part is a grant read wrong.
+     * Forward other than X you control is dealt damage …." for the field-damage scan. The break
+     * shield beside it on Madam Edel 16-080H is {@link #parseFieldNonDmgBreakShieldGrant}'s, which
+     * takes the whole sentence, so it is passed over here. Empty when {@code seg} is not such a
+     * grant, and when any one of its passives is none of these — a grant read in part is a grant
+     * read wrong.
      */
     static List<String> quotedGrantsToOthers(String seg) {
         Matcher m = QUOTED_GRANT_TO_OTHERS.matcher(seg.trim());
@@ -7907,9 +7913,9 @@ public record CardData(
         } else {
             subjects.add(subject);
         }
-        // The damage scan's sentence needs a plain set of Forwards to be singular: a typeless Job
-        // has no type, and no printing gives a narrowed set or a name list that passive.
-        boolean plain = m.group("typeless") == null && m.group("narrow") == null && names == null;
+        // The damage scan takes a plain set of Forwards or a typeless Job, as "a Job X you control";
+        // no printing gives a narrowed set or a name list that passive.
+        boolean plain = m.group("narrow") == null && names == null;
         List<String> out = new ArrayList<>();
         Matcher q = QUOTED_PASSIVE.matcher(m.group("quotes"));
         while (q.find()) {
@@ -7920,7 +7926,7 @@ public record CardData(
                 for (String s : subjects) out.add("The " + s + " you control " + chosen.group("rest") + ".");
             else if (dealt.matches() && plain)
                 out.add("If a " + singular + " you control is " + dealt.group("rest") + ".");
-            else return List.of();
+            else if (!THIS_FORWARD_HAS_NON_DMG_BREAK_SHIELD.matcher(passive).matches()) return List.of();
         }
         return out;
     }
@@ -9979,14 +9985,14 @@ public record CardData(
 
     /**
      * Matches "The [Job X / Category X / all] Forwards you control can form a party with
-     * [anything] Forwards of any Element." — a field-ability grant to other cards.
-     * Groups: {@code job}, {@code category}, {@code cardname} (all optional).
+     * [Job Y] Forwards of any Element." — a field-ability grant to other cards.
+     * Groups: {@code job}, {@code category}, {@code cardname}, {@code partnerjob} (all optional).
      */
     private static final Pattern FIELD_PARTY_ANY_ELEMENT_PATTERN = Pattern.compile(
         "(?i)The\\s+" +
         "(?:Job\\s+(?<job>.+?)\\s+|Category\\s+(?<category>\\S+)\\s+|Card\\s+Name\\s+(?<cardname>\\S+)\\s+)?" +
         "Forwards?\\s+you\\s+control\\s+can\\s+form\\s+a\\s+party\\s+with\\s+" +
-        "(?:.+?\\s+)?Forwards?\\s+of\\s+any\\s+Element\\s*\\.?"
+        "(?:Job\\s+(?<partnerjob>.+?)\\s+)?Forwards?\\s+of\\s+any\\s+Element\\s*\\.?"
     );
 
     /**
@@ -10286,7 +10292,8 @@ public record CardData(
             String job      = m.group("job")      != null ? m.group("job").trim()      : null;
             String category = m.group("category") != null ? m.group("category").trim() : null;
             String cardname = m.group("cardname") != null ? m.group("cardname").trim() : null;
-            result.add(new FieldPartyAnyElement(job, category, cardname));
+            String partner  = m.group("partnerjob") != null ? m.group("partnerjob").trim() : null;
+            result.add(new FieldPartyAnyElement(job, category, cardname, partner));
         }
         return List.copyOf(result);
     }

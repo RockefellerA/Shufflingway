@@ -2,7 +2,8 @@ package shufflingway;
 
 /**
  * A passive always-on grant: while this card is on the field, Forwards matching the
- * filter that are controlled by the same player may form a party with Forwards of any Element.
+ * filter that are controlled by the same player may form a party with Forwards of any Element,
+ * or with those of one Job when the grant names it.
  *
  * <p>Examples:
  * <ul>
@@ -17,7 +18,8 @@ package shufflingway;
 public record FieldPartyAnyElement(
         String jobFilter,       // null = any job
         String categoryFilter,  // null = any category
-        String cardNameFilter   // null = any name
+        String cardNameFilter,  // null = any name
+        String partnerJob       // null = any Forward; else the Job every partner of another Element must have
 ) {
     /**
      * Returns {@code true} if this grant applies to {@code card}.

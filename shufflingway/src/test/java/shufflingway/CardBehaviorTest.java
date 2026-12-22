@@ -87276,4 +87276,329 @@ public class CardBehaviorTest {
 		resolveStack(mw);
 		assertEquals(Set.of(sabin), mw.specialSCostWaivedThisTurn);
 	}
+
+	// =========================================================================================
+	// Opus 16 sweep. (Board behaviour.) What a cost may be paid with and who may form a party (16-012R
+	// Suzaku and the other Shijin, 21-090R Cloud, 16-075R Shinju, 12-001R Aigis), shields read wider or
+	// narrower than printed (16-082H Mont Leonis, 8-089R Ark Angel EV, 16-080H Madam Edel), conditions
+	// and bans the resolver dropped (16-081R Mira, 12-084C Vivi, 5-086L Cecil, 16-026L Cloud of
+	// Darkness, 16-135S Lulu), keywords of a Monster turned Forward (16-010H Djinn, 4-088C Bangaa
+	// Thief), a second trigger of one ability (16-130H Twintania), a Character cast for free (16-126R
+	// Leo), and what the CPU pays with and aims (16-138S Wakka, 16-078C Demonolith, 6-075R Titan).
+	// =========================================================================================
+
+	private static CardData p2ForwardOf(MainWindow mw, String name, String element, String job) {
+		CardData c = jobCard(name, element, "Forward", 1, job);
+		placeP2Forward(mw, c);
+		return c;
+	}
+
+	/** Damage an opposing {@code source}'s ability deals to P2's first Forward, on top of what it has. */
+	private static int p2TakesFromAbilityOf(MainWindow mw, CardData source, int amount) {
+		int before = mw.p2ForwardDamage.get(0);
+		mw.currentAbilitySource     = source;
+		mw.currentAbilitySourceIsP1 = true;
+		try { mw.buildGameContext(true).damageTarget(p2At(ForwardTarget.CardZone.FORWARD), amount); }
+		finally { mw.currentAbilitySource = null; }
+		return mw.p2ForwardDamage.get(0) - before;
+	}
+
+	@Test
+	void aShijinIsPaidForWithAnyElementOnceAnotherIsInTheBreakZone() {
+		for (String name : List.of("Suzaku", "Seiryu", "Byakko", "Genbu")) {
+			MainWindow mw = p2MainPhase();
+			CardData shijin = dealt(name, "Fire", "Forward", 4, 7000, "Shijin", "XI", "If you have a Job Shijin in your Break "
+					+ "Zone, the cost required to cast " + name + " can be paid with CP of any Element.");
+			assertFalse(mw.isAnyElementCast(shijin, false), name + " with an empty Break Zone");
+			buryP2(mw, makeForward("Other", "Fire", 1, 1000));
+			assertFalse(mw.isAnyElementCast(shijin, false), name + " with another Job there");
+			buryP2(mw, jobCard("Kirin", "Light", "Forward", 1, "Shijin"));
+			assertTrue(mw.isAnyElementCast(shijin, false), name);
+			assertFalse(mw.isAnyElementCast(makeForward("Bystander", "Ice", 1, 1000), false), "itself only");
+		}
+	}
+
+	@Test
+	void cloudIsPaidForWithAnyElementBesideLannOrReynn() {
+		CardData cloud = dealt("Cloud", "Lightning", "Forward", 2, 5000, "Warrior", "WOFF", "If you control a Card Name Lann  or "
+				+ "a Card Name Reynn , the cost required to cast Cloud can be paid with CP of any Element.");
+		for (String partner : List.of("Lann", "Reynn", "Tama")) {
+			MainWindow mw = p2MainPhase();
+			assertFalse(mw.isAnyElementCast(cloud, false));
+			placeP2Forward(mw, makeForward(partner, "Fire", 1, 1000));
+			assertEquals(!partner.equals("Tama"), mw.isAnyElementCast(cloud, false), "beside " + partner);
+		}
+	}
+
+	@Test
+	void aPartyOfAnyElementIsWithTheNamedJobOnly() {
+		record Grant(String name, String type, String job) {}
+		for (Grant g : List.of(new Grant("Shinju", "Backup", "Morze's Soiree Member"),
+				new Grant("Aigis", "Forward", "Warrior of Light"))) {
+			MainWindow mw = p2MainPhase();
+			CardData granter = dealt(g.name(), "Earth", g.type(), 2, g.type().equals("Backup") ? 0 : 9000, g.job(), null,
+					"The Job " + g.job() + " Forwards you control can form a party with Job " + g.job()
+							+ " Forwards of any Element.");
+			p2ForwardOf(mw, "Fire Member", "Fire", g.job());
+			p2ForwardOf(mw, "Ice Member", "Ice", g.job());
+			p2ForwardOf(mw, "Ice Outsider", "Ice", "Dancer");
+			p2ForwardOf(mw, "Fire Outsider", "Fire", "Dancer");
+			assertFalse(mw.canFormValidParty(false, List.of(0, 1)), "without " + g.name());
+			if (granter.isBackup()) placeBackup(mw, granter, false);
+			else                    placeP2Forward(mw, granter);
+			assertTrue(mw.canFormValidParty(false, List.of(0, 1)), g.name() + ": two of the Job");
+			assertFalse(mw.canFormValidParty(false, List.of(0, 2)), g.name() + ": one of another Element without it");
+			assertFalse(mw.canFormValidParty(false, List.of(0, 1, 2)), g.name() + ": nor as a third");
+			assertTrue(mw.canFormValidParty(false, List.of(0, 3)), g.name() + ": one Element needs no leave");
+		}
+	}
+
+	@Test
+	void montLeonisShieldWaitsForASummonOrAnAbility() {
+		MainWindow mw = p2MainPhase();
+		CardData leonis = dealt("Mont Leonis", "Earth", "Forward", 4, 9000, "Prince/Lord", "FFBE", "《0》: During this turn, the next "
+				+ "damage dealt to Mont Leonis by a Summon or an ability, becomes 0 instead. You can only use this ability once "
+				+ "per turn.");
+		CardData foe = makeForward("Foe", "Fire", 1, 1000);
+		placeP2Forward(mw, leonis);
+		placeP1Forward(mw, foe);
+		assertTrue(p2Uses(mw, leonis, 0));
+		mw.resolveCombat(foe, true, 0, leonis, false, 0);
+		assertEquals(1000, mw.p2ForwardDamage.get(0), "battle damage passes it");
+		CardData backup = makePlainBackup("Backup", "Fire", 1);
+		assertEquals(0, p2TakesFromAbilityOf(mw, backup, 3000), "and leaves it for the first ability");
+		assertEquals(3000, p2TakesFromAbilityOf(mw, backup, 3000), "but not the second");
+	}
+
+	@Test
+	void arkAngelEvShieldWaitsForAForward() {
+		CardData ev = dealt("Ark Angel EV", "Lightning", "Forward", 4, 8000, "Ark Angel", "XI",
+				"《5》: During this turn, the next damage dealt to Ark Angel EV by a Forward becomes 0 instead.");
+		CardData foe = makeForward("Foe", "Fire", 1, 1000), backup = makePlainBackup("Backup", "Fire", 1);
+		for (boolean battle : new boolean[] {true, false}) {
+			MainWindow mw = p2MainPhase();
+			placeP2Forward(mw, ev);
+			placeP1Forward(mw, foe);
+			assertTrue(p2Uses(mw, ev, 0));
+			assertEquals(2000, p2TakesFromAbilityOf(mw, backup, 2000), "a Backup's ability passes it");
+			if (battle) mw.resolveCombat(foe, true, 0, ev, false, 0);
+			else        assertEquals(0, p2TakesFromAbilityOf(mw, foe, 1000), "a Forward's ability");
+			assertEquals(2000, mw.p2ForwardDamage.get(0), "the first damage by a Forward");
+			assertEquals(1000, p2TakesFromAbilityOf(mw, foe, 1000), "is all it stops");
+		}
+	}
+
+	@Test
+	void madamEdelShieldsEveryCharacterOfTheJob() {
+		MainWindow mw = p2MainPhase();
+		String job = "Morze's Soiree Member";
+		p2ForwardOf(mw, "Member", "Fire", job);
+		CardData memberBackup = jobCard("Member Backup", "Fire", "Backup", 1, job);
+		placeBackup(mw, memberBackup, false);
+		placeBackup(mw, makePlainBackup("Outsider", "Fire", 1), false);
+		CardData edel = dealt("Madam Edel", "Earth", "Forward", 4, 8000, "Adventurer", "FFBE", "The Job " + job + " you control gain "
+				+ "\"If this Character is dealt damage by your opponent's Summons or abilities, the damage becomes 0 instead.\" and "
+				+ "\"This Character cannot be broken by opposing Summons or abilities that don't deal damage.\"");
+		placeP2Forward(mw, edel);
+		assertEquals(0, p2TakesFromAbilityOf(mw, makePlainBackup("Source", "Fire", 1), 3000));
+		effectOf(mw, true, ctx -> {
+			ctx.breakTarget(p2At(ForwardTarget.CardZone.BACKUP));
+			ctx.breakTarget(new ForwardTarget(false, 1, ForwardTarget.CardZone.BACKUP));
+			ctx.breakTarget(p2At(ForwardTarget.CardZone.FORWARD));
+		});
+		assertSame(memberBackup, mw.p2BackupCards[0]);
+		assertNull(mw.p2BackupCards[1], "a Backup of another Job is not covered");
+		assertEquals(2, mw.p2ForwardCards.size());
+		effectOf(mw, true, ctx -> ctx.breakTarget(new ForwardTarget(false, 1, ForwardTarget.CardZone.FORWARD)));
+		assertFalse(mw.p2ForwardCards.contains(edel), "nor is she herself");
+	}
+
+	@Test
+	void miraPlaysAMonsterItsDamageAllows() {
+		for (int damage : new int[] {1, 2, 3}) {
+			MainWindow mw = p2MainPhase();
+			p2Damage(mw, damage);
+			buryP2(mw, dealt("Two", "Fire", "Monster", 2, 0, null, null, ""), dealt("Three", "Fire", "Monster", 3, 0, null, null, ""),
+					dealt("Nine", "Fire", "Monster", 9, 0, null, null, ""));
+			p2Enters(mw, dealt("Mira", "Earth", "Forward", 2, 5000, null, null, "When Mira enters the field, choose 1 Monster in "
+					+ "your Break Zone. If its cost is equal to or less than the damage you have received, play it onto the field."));
+			assertEquals(damage == 1 ? Set.of() : Set.of(damage == 2 ? "Two" : "Three"), namesOf(mw.p2MonsterCards),
+					"at " + damage + " damage");
+		}
+	}
+
+	@Test
+	void viviAndCecilBreakNothingDearerThanTheDamageTheyHaveReceived() {
+		for (String choice : List.of("1 active Forward", "1 dull Forward opponent controls")) {
+			for (int damage : new int[] {2, 3}) {
+				MainWindow mw = p2MainPhase();
+				p2Damage(mw, damage);
+				placeP1Forward(mw, makeForward("Foe", "Fire", 3, 7000));
+				if (choice.contains("dull")) mw.p1ForwardStates.set(0, CardState.DULL);
+				CardData breaker = dealt("Breaker", "Earth", "Forward", 9, 9000, null, null, "When Breaker enters the field, choose "
+						+ choice + ". If its cost is equal to or less than the damage you have received, break it.");
+				p2Enters(mw, breaker);
+				assertEquals(damage == 3, mw.p1ForwardCards.isEmpty(), choice + " at " + damage + " damage");
+			}
+		}
+	}
+
+	@Test
+	void cloudOfDarknessBarsCopiesWhileSheStays() {
+		MainWindow mw = p2MainPhase();
+		placeP1Forward(mw, makeForward("Foe", "Fire", 5, 9000));
+		mw.gameState.addP2Crystals(2);
+		CardData cloud = dealt("Cloud of Darkness", "Ice", "Forward", 3, 7000, "Wraith", "III", "When Cloud of Darkness enters the "
+				+ "field, you may pay 《C》《C》. When you do so, choose 1 Forward opponent controls. Remove it from the game. As long as "
+				+ "Cloud of Darkness is on the field, your opponent cannot play any copies of the removed card.");
+		p2Enters(mw, cloud);
+		assertTrue(mw.p1ForwardCards.isEmpty());
+		assertEquals(Set.of("Foe"), namesOf(mw.gameState.getP1PermanentRfp()));
+		CardData copy = makeForward("Foe", "Fire", 5, 9000), other = makeForward("Other", "Fire", 5, 9000);
+		assertFalse(mw.castRestrictionMet(copy, true), "cast");
+		assertFalse(mw.costs.playRestrictionMet(copy, true), "nor played by an effect");
+		assertTrue(mw.castRestrictionMet(other, true), "another name");
+		assertTrue(mw.castRestrictionMet(copy, false), "the opponent only");
+		effectOf(mw, true, ctx -> ctx.breakTarget(p2At(ForwardTarget.CardZone.FORWARD)));
+		assertTrue(mw.p2ForwardCards.isEmpty());
+		assertTrue(mw.castRestrictionMet(copy, true), "it lifts when she leaves");
+		assertTrue(mw.costs.playRestrictionMet(copy, true));
+	}
+
+	@Test
+	void luluTakesBackYunaOrASummon() {
+		for (CardData wanted : List.of(makeForward("Yuna", "Water", 1, 1000), makeSummon("Valefor", "Wind", 1, ""))) {
+			MainWindow mw = p2MainPhase();
+			mw.gameState.getP2Hand().clear();
+			buryP2(mw, makeForward("Rikku", "Water", 9, 9000), wanted);
+			p2Enters(mw, dealt("Lulu", "Wind", "Forward", 3, 5000, "Guardian", "X", "When Lulu enters the field, choose 1 Card Name "
+					+ "Yuna or Summon in your Break Zone. You may add it to your hand."));
+			assertEquals(List.of(wanted), mw.gameState.getP2Hand());
+		}
+	}
+
+	@Test
+	void aMonsterTurnedForwardHasThePrintedKeyword() {
+		record Turned(String name, String keyword, CardData.Trait trait) {}
+		for (Turned t : List.of(new Turned("Djinn", "First Strike", CardData.Trait.FIRST_STRIKE),
+				new Turned("Bangaa Thief", "Brave", CardData.Trait.BRAVE))) {
+			MainWindow mw = p2MainPhase();
+			CardData monster = placeP2Monster(mw, dealt(t.name(), "Fire", "Monster", 2, 0, null, null, "《0》: Until the end of the "
+					+ "turn, " + t.name() + " also becomes a Forward with 7000 power and " + t.keyword() + "."));
+			assertFalse(mw.effectiveMonsterHasTrait(false, 0, t.trait()));
+			assertTrue(p2Uses(mw, monster, 0));
+			assertTrue(mw.actsAsForward(monster, false));
+			assertEquals(7000, mw.p2MonsterForwardPower(0));
+			assertTrue(mw.effectiveMonsterHasTrait(false, 0, t.trait()), t.name());
+		}
+	}
+
+	@Test
+	void twintaniaCountsEachTimeItBecomesDull() {
+		MainWindow mw = p2MainPhase();
+		CardData twintania = dealt("Twintania", "Dark", "Forward", 2, 8000, "Beast", "V", "Twintania enters the field dull.[[br]]   "
+				+ "When Twintania enters the field, or active Twintania becomes dull, place 1 Gigaflare Counter on Twintania.");
+		p2Enters(mw, twintania);
+		assertEquals(CardState.DULL, mw.p2ForwardStates.get(0));
+		assertEquals(1, mw.gameState.getCounters(twintania, "Gigaflare"), "entering dull is not becoming dull");
+		for (int counters : new int[] {1, 2}) {
+			effectOf(mw, true, ctx -> ctx.dullTarget(p2At(ForwardTarget.CardZone.FORWARD)));
+			resolveStack(mw);
+			assertEquals(counters, mw.gameState.getCounters(twintania, "Gigaflare"),
+					counters == 1 ? "already dull" : "dulled while active");
+			mw.p2ForwardStates.set(0, CardState.ACTIVE);
+		}
+	}
+
+	private static final String LEO_16_126R = "When Leo enters the field, look at the top 5 cards of your deck. Cast 1 card among "
+			+ "them without paying the cost and return the other cards to the bottom of your deck in any order.";
+
+	@Test
+	void leoCastsACharacterOntoTheField() {
+		for (String type : List.of("Forward", "Backup", "Monster")) {
+			MainWindow mw = p2MainPhase();
+			CardData dear = dealt("Dear", "Fire", type, 9, type.equals("Forward") ? 9000 : 0, null, null, "");
+			CardData barred = dealt("Barred", "Fire", "Forward", 10, 9000, null, null,
+					"You must control 4 or more Forwards to cast Barred.");
+			CardData deep = makeForward("Deep", "Fire", 1, 1000);
+			stackP2Deck(mw, barred, dear, makeForward("A", "Fire", 1, 1000), makeForward("B", "Fire", 1, 1000),
+					makeForward("C", "Fire", 1, 1000), deep);
+			p2Enters(mw, dealt("Leo", "Water", "Forward", 1, 7000, "King", "FFCC", LEO_16_126R));
+			List<CardData> zone = switch (type) {
+				case "Backup"  -> Arrays.asList(mw.p2BackupCards);
+				case "Monster" -> mw.p2MonsterCards;
+				default        -> mw.p2ForwardCards;
+			};
+			assertTrue(zone.contains(dear), type);
+			assertFalse(mw.p2ForwardCards.contains(barred), "its own restriction still holds");
+			assertFalse(mw.turn(false).summonCastThisTurn, "no Summon was cast");
+			assertTrue(mw.gameState.getStack().isEmpty());
+			assertSame(deep, mw.gameState.getP2MainDeck().peekFirst(), "the rest go under");
+			assertEquals(5, mw.gameState.getP2MainDeck().size());
+		}
+	}
+
+	@Test
+	void theCpuBuysWakkasSpecialWithHisCounters() {
+		MainWindow mw = p2MainPhase();
+		mw.gameState.getP2Hand().clear();
+		placeP1Forward(mw, makeForward("Foe", "Fire", 5, 9000));
+		CardData wakka = dealt("Wakka", "Water", "Forward", 2, 5000, "Guardian", "X", "You can remove 3 Reel Counters from Wakka to "
+				+ "use Wakka's special ability without paying the cost.[[br]]   [[s]]Aurochs Spirit[[/]] 《S》《Water》: Choose 1 Forward. "
+				+ "It loses all abilities until the end of the turn. Break it.");
+		placeP2Forward(mw, wakka);
+		mw.gameState.placeCounters(wakka, "Reel", 2);
+		assertFalse(p2CanUse(mw, wakka, 0));
+		mw.gameState.placeCounters(wakka, "Reel", 1);
+		assertTrue(p2CanUse(mw, wakka, 0));
+		assertTrue(p2Uses(mw, wakka, 0));
+		assertEquals(0, mw.gameState.getCounters(wakka, "Reel"));
+		assertTrue(mw.p1ForwardCards.isEmpty());
+	}
+
+	@Test
+	void theCpuStrikesWithItsStrongestForward() {
+		String strike = "The former deals damage equal to its power to the latter.";
+		String titan  = "The former gains +2000 power until the end of the turn. Then, the former deals damage equal to its power "
+				+ "to the latter.";
+		// Several goes each: a pick made at random is right half the time.
+		for (String followup : List.of(strike, titan, strike, titan, strike, titan, strike, titan, strike, titan, strike, titan)) {
+			MainWindow mw = p2MainPhase();
+			placeP1Forward(mw, makeForward("Foe", "Fire", 5, 20000));
+			placeP2Forward(mw, makeForward("Weak", "Fire", 1, 1000));
+			placeP2Forward(mw, makeForward("Strong", "Fire", 1, 9000));
+			placeP2Monster(mw, dealt("Demonolith", "Earth", "Monster", 3, 0, null, null, "When Demonolith enters the field, choose 1 "
+					+ "Forward you control and 1 Forward opponent controls. " + followup));
+			resolveStack(mw);
+			assertEquals(List.of(followup.equals(titan) ? 11000 : 9000), mw.p1ForwardDamage);
+			assertEquals(List.of(0, 0), mw.p2ForwardDamage);
+		}
+	}
+
+	// =========================================================================================
+	// Dull rotations. A card that leaves the row, or moves along it, before its rotation finishes.
+	// =========================================================================================
+
+	@Test
+	void aDullRotationFinishesWhateverHasLeftTheRowMeanwhile() throws Exception {
+		for (boolean isP1 : new boolean[] {true, false}) {
+			for (int leaving : new int[] {0, 1}) {
+				MainWindow mw = new MainWindow();
+				for (String name : List.of("First", "Second")) {
+					// Only a card with a picture is rotated; this address names none, so nothing is fetched.
+					CardData c = MainWindow.buildCardData(new DeckCardDetail("no-such-picture", name, "Fire", 1, 1000, "Forward",
+							false, 0, false, "", false, null, null, null));
+					if (isP1) placeP1Forward(mw, c); else placeP2Forward(mw, c);
+				}
+				CountDownLatch done = new CountDownLatch(1);
+				SwingUtilities.invokeAndWait(() -> {
+					if (isP1) { mw.animateDullForward(1, done::countDown);   mw.breakP1Forward(leaving); }
+					else      { mw.animateDullP2Forward(1, done::countDown); mw.breakP2Forward(leaving); }
+				});
+				assertTrue(done.await(10, TimeUnit.SECONDS),
+						(isP1 ? "P1's " : "P2's ") + (leaving == 1 ? "dulled Forward left" : "dulled Forward moved along"));
+				assertEquals(1, (isP1 ? mw.p1ForwardCards : mw.p2ForwardCards).size());
+			}
+		}
+	}
 }

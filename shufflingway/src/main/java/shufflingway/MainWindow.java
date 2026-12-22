@@ -62,6 +62,7 @@ import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
 import java.util.function.ObjIntConsumer;
 import java.util.function.Predicate;
@@ -485,7 +486,8 @@ public class MainWindow {
 	/** Cards now on the field that were cast there (Edge 20-044L), on the footing of {@link #enteredViaWarp}. */
 	final Set<CardData> enteredByCast = Collections.newSetFromMap(new IdentityHashMap<>());
 	/**
-	 * Set while a borrowed cast — out of a Break Zone or the removed-from-game zone — is placed.
+	 * Set while a borrowed cast — out of a Break Zone, the removed-from-game zone or the top of the
+	 * deck — is placed.
 	 * {@link #lastCardWasCast} answers for casts from hand and stays {@code false} there.
 	 */
 	boolean borrowedCastArriving = false;
@@ -960,6 +962,10 @@ public class MainWindow {
 	 * them, and a shield spent by the wrong kind of damage is a shield that was never there.
 	 */
 	final Set<CardData>          nextOppEffectDmgZeroSet       = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
+	/** {@link #nextOppEffectDmgZeroSet} for a Summon or ability of either player's (Mont Leonis 16-082H). */
+	final Set<CardData>          nextEffectDmgZeroSet          = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
+	/** The mirror of those: spent by the next damage a Forward deals, in battle or by its ability (Ark Angel EV 8-089R). */
+	final Set<CardData>          nextForwardDmgZeroSet         = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
 	final Map<CardData, CardData> nextIncomingDmgRedirectMap   = stayScoped(new IdentityHashMap<>());
 	final Map<CardData, Integer> nextIncomingDmgReduceMap      = stayScoped(new IdentityHashMap<>());
 	/**
@@ -1787,6 +1793,28 @@ public class MainWindow {
 				e.setValue(e.getValue() - 1);
 				return e.getValue() <= 0;
 			});
+	}
+
+	/** A card name {@code barredIsP1}'s player may not play; see {@link #playNameBansWhileOnField}. */
+	record PlayNameBan(String name, boolean barredIsP1) {}
+	/** The names each card on the field keeps from being played while it stands (16-026L Cloud of Darkness). */
+	final Map<CardData, List<PlayNameBan>> playNameBansWhileOnField = stayScoped(new IdentityHashMap<>());
+
+	/** Bars {@code cardName} from {@code isP1}'s plays, cast or by an effect, while {@code source} is on the field. */
+	void barPlayNameWhileOnField(String cardName, boolean isP1, CardData source) {
+		if (cardName == null || cardName.isBlank()) return;
+		playNameBansWhileOnField.computeIfAbsent(source, k -> new ArrayList<>()).add(new PlayNameBan(cardName, isP1));
+		logEntry((isP1 ? "" : "[P2] ") + "cannot play " + cardName + " while " + source.name() + " is on the field");
+	}
+
+	/** Whether a card still on the field keeps {@code isP1} from playing cards named {@code cardName}. */
+	boolean playNameBanned(String cardName, boolean isP1) {
+		if (playNameBansWhileOnField.isEmpty()) return false;
+		for (boolean side : new boolean[] { true, false })
+			for (CardData source : fieldCards(side))
+				for (PlayNameBan ban : playNameBansWhileOnField.getOrDefault(source, List.of()))
+					if (ban.barredIsP1() == isP1 && ban.name().equalsIgnoreCase(cardName)) return true;
+		return false;
 	}
 
 	/** Maps a card to a permanent element override (Kam'lanaut ability); persists across turns. */
@@ -4685,7 +4713,7 @@ public class MainWindow {
                                 attacksMadeThisTurn.clear();            extraAttacksThisTurn.clear();
                                 grantedFieldAbilities.clear();          grantedMaxAttacks.clear();
                                 p1TempBreakZoneTriggers.clear();        p2TempBreakZoneTriggers.clear();
-                                nextIncomingDmgZeroSet.clear();   allIncomingDmgZeroThisTurnSet.clear();   nextOppEffectDmgZeroSet.clear();   nextIncomingDmgRedirectMap.clear();   nextIncomingDmgReduceMap.clear();   nextAbilityDmgReduceMap.clear();
+                                nextIncomingDmgZeroSet.clear();   allIncomingDmgZeroThisTurnSet.clear();   nextOppEffectDmgZeroSet.clear();   nextEffectDmgZeroSet.clear();   nextForwardDmgZeroSet.clear();   nextIncomingDmgRedirectMap.clear();   nextIncomingDmgReduceMap.clear();   nextAbilityDmgReduceMap.clear();
                                 nextIncomingDmgReduceKickbackMap.clear();  pendingShieldKickbacks.clear();
                                 incomingDmgIncreaseMap.clear();   globalForwardIncomingDmgIncrease = 0;   nullifyAbilityDmgSet.clear();
                                 p1Turn.nullifyAbilityDmgFilters.clear(); p2Turn.nullifyAbilityDmgFilters.clear();
@@ -12224,6 +12252,11 @@ public class MainWindow {
 	 * 27-017R Luneth's FAQ, a revealed Arc beside the Arc already there "cannot be played".
 	 */
 	boolean effectMayPlayOntoField(CardData card, boolean isP1, boolean fromHand) {
+		return fieldHasRoomFor(card, isP1) && effectMayPlay(card, isP1, fromHand);
+	}
+
+	/** The board's half of {@link #effectMayPlayOntoField}: name, Light/Dark and Backup slots. */
+	boolean fieldHasRoomFor(CardData card, boolean isP1) {
 		boolean isCharacter = card.isForward() || card.isBackup() || card.isMonster();
 		if (isCharacter) {
 			if (!card.multicard() && hasUniquenessClashOnField(card, isP1)
@@ -12235,7 +12268,7 @@ public class MainWindow {
 				if (!free) return false;
 			}
 		}
-		return effectMayPlay(card, isP1, fromHand);
+		return true;
 	}
 
 	/**
@@ -14097,28 +14130,38 @@ public class MainWindow {
 		return selfGrantsAnyElement(card, true);
 	}
 
-	/** {@link #selfGrantsAnyElement(CardData)}, with the unit count read from {@code casterIsP1}'s side. */
+	/**
+	 * {@link #selfGrantsAnyElement(CardData)}, with the unit count read from {@code casterIsP1}'s side.
+	 *
+	 * <p>A field-style grant counts too when it names the card printing it — "If you have a Job
+	 * Shijin in your Break Zone, the cost required to cast Suzaku can be paid with CP of any
+	 * Element" (16-012R) speaks about casting that very card, so it works from wherever the card is
+	 * cast. One that frees a group of cards (Shinju 16-075R) works from the field alone.
+	 */
 	boolean selfGrantsAnyElement(CardData card, boolean casterIsP1) {
 		for (SelfCostModifier mod : card.selfCostModifiers())
 			if (mod.anyElement() && computeSelfCostUnits(mod, casterIsP1) > 0) return true;
+		for (FieldCostReduction fcr : card.fieldCostReductions())
+			if (card.name().equalsIgnoreCase(fcr.cardNameFilter()) && grantsAnyElement(fcr, card, casterIsP1))
+				return true;
 		return false;
 	}
 
 	private boolean srcGrantsAnyElement(CardData src, CardData card, boolean srcIsP1, boolean casterIsP1) {
 		for (FieldCostReduction fcr : src.fieldCostReductions()) {
-			if (!fcr.anyElement()) continue;
 			// "your Job The Twelve": the grant answers only for its own controller's casts.
 			if (fcr.ownerOnly() && srcIsP1 != casterIsP1) continue;
-			if (!fieldCostModifierLive(fcr, srcIsP1)) continue;
-			if (!fcr.matchesCard(card)) continue;
-			if (fcr.bzConditionJob() != null) {
-				List<CardData> bz = srcIsP1 ? gameState.getP1BreakZone() : gameState.getP2BreakZone();
-				String job = fcr.bzConditionJob();
-				if (bz.stream().noneMatch(c -> c.hasJob(job))) continue;
-			}
-			return true;
+			if (grantsAnyElement(fcr, card, srcIsP1)) return true;
 		}
 		return false;
+	}
+
+	/** Whether {@code fcr}, printed on a card of {@code srcIsP1}'s, lets {@code card} be paid for with any CP now. */
+	private boolean grantsAnyElement(FieldCostReduction fcr, CardData card, boolean srcIsP1) {
+		if (!fcr.anyElement() || !fieldCostModifierLive(fcr, srcIsP1) || !fcr.matchesCard(card)) return false;
+		String job = fcr.bzConditionJob();
+		return job == null || (srcIsP1 ? gameState.getP1BreakZone() : gameState.getP2BreakZone())
+				.stream().anyMatch(c -> c.hasJob(job));
 	}
 
 	// -------------------------------------------------------------------------
@@ -16298,6 +16341,20 @@ public class MainWindow {
 		}.execute();
 	}
 
+	/**
+	 * {@link #animateCardRotation} for a Forward or Monster, whose row closes up when a card leaves
+	 * it. The card may have left or moved along by the time the rotation finishes, so {@code refresh}
+	 * is given the slot it is in then, and is not run when it is gone.
+	 */
+	private void animateRowCardRotation(List<CardData> cards, List<String> urls, List<JLabel> labels, int idx,
+			boolean dulling, IntConsumer refresh, Runnable onComplete) {
+		CardData card = cards.get(idx);
+		animateCardRotation(urls.get(idx), labels.get(idx), dulling, null, () -> {
+			int now = identityIndexOf(cards, card);
+			if (now >= 0) refresh.accept(now);
+		}, onComplete);
+	}
+
 	void animateDullBackup(int idx, boolean dulling) {
 		animateCardRotation(p1BackupUrls[idx], p1BackupLabels[idx], dulling,
 				() -> p1BackupUrls[idx] != null, () -> refreshP1BackupSlot(idx), null);
@@ -16305,38 +16362,38 @@ public class MainWindow {
 
 
 	void animateDullForward(int idx, Runnable onComplete) {
-		animateCardRotation(p1ForwardUrls.get(idx), p1ForwardLabels.get(idx), true, null,
-				() -> { refreshP1ForwardSlot(idx); triggerShieldFadeForForward(true, idx); }, onComplete);
+		animateRowCardRotation(p1ForwardCards, p1ForwardUrls, p1ForwardLabels, idx, true,
+				i -> { refreshP1ForwardSlot(i); triggerShieldFadeForForward(true, i); }, onComplete);
 	}
 
 	void animateDullP2Forward(int idx, Runnable onComplete) {
-		animateCardRotation(p2ForwardUrls.get(idx), p2ForwardLabels.get(idx), true, null,
-				() -> { refreshP2ForwardSlot(idx); triggerShieldFadeForForward(false, idx); }, onComplete);
+		animateRowCardRotation(p2ForwardCards, p2ForwardUrls, p2ForwardLabels, idx, true,
+				i -> { refreshP2ForwardSlot(i); triggerShieldFadeForForward(false, i); }, onComplete);
 	}
 
 	void animateActivateForward(int idx) {
-		animateCardRotation(p1ForwardUrls.get(idx), p1ForwardLabels.get(idx), false, null,
-				() -> refreshP1ForwardSlot(idx), null);
+		animateRowCardRotation(p1ForwardCards, p1ForwardUrls, p1ForwardLabels, idx, false,
+				this::refreshP1ForwardSlot, null);
 	}
 
 	void animateActivateMonster(int idx) {
-		animateCardRotation(p1MonsterUrls.get(idx), p1MonsterLabels.get(idx), false, null,
-				() -> refreshP1MonsterSlot(idx), null);
+		animateRowCardRotation(p1MonsterCards, p1MonsterUrls, p1MonsterLabels, idx, false,
+				this::refreshP1MonsterSlot, null);
 	}
 
 	void animateDullMonster(int idx) {
-		animateCardRotation(p1MonsterUrls.get(idx), p1MonsterLabels.get(idx), true, null,
-				() -> refreshP1MonsterSlot(idx), null);
+		animateRowCardRotation(p1MonsterCards, p1MonsterUrls, p1MonsterLabels, idx, true,
+				this::refreshP1MonsterSlot, null);
 	}
 
 	void animateActivateP2Forward(int idx) {
-		animateCardRotation(p2ForwardUrls.get(idx), p2ForwardLabels.get(idx), false, null,
-				() -> refreshP2ForwardSlot(idx), null);
+		animateRowCardRotation(p2ForwardCards, p2ForwardUrls, p2ForwardLabels, idx, false,
+				this::refreshP2ForwardSlot, null);
 	}
 
 	void animateActivateP2Monster(int idx) {
-		animateCardRotation(p2MonsterUrls.get(idx), p2MonsterLabels.get(idx), false, null,
-				() -> refreshP2MonsterSlot(idx), null);
+		animateRowCardRotation(p2MonsterCards, p2MonsterUrls, p2MonsterLabels, idx, false,
+				this::refreshP2MonsterSlot, null);
 	}
 
 	/**
@@ -16349,14 +16406,14 @@ public class MainWindow {
 			case BACKUP -> {
 				if (isP1) animateDullBackup(idx, dulling); else animateDullP2Backup(idx, dulling);
 			}
-			case FORWARD -> animateCardRotation(
-					(isP1 ? p1ForwardUrls : p2ForwardUrls).get(idx),
-					(isP1 ? p1ForwardLabels : p2ForwardLabels).get(idx), dulling, null,
-					() -> { if (isP1) refreshP1ForwardSlot(idx); else refreshP2ForwardSlot(idx); }, null);
-			case MONSTER -> animateCardRotation(
-					(isP1 ? p1MonsterUrls : p2MonsterUrls).get(idx),
-					(isP1 ? p1MonsterLabels : p2MonsterLabels).get(idx), dulling, null,
-					() -> { if (isP1) refreshP1MonsterSlot(idx); else refreshP2MonsterSlot(idx); }, null);
+			case FORWARD -> {
+				if (isP1) animateRowCardRotation(p1ForwardCards, p1ForwardUrls, p1ForwardLabels, idx, dulling, this::refreshP1ForwardSlot, null);
+				else      animateRowCardRotation(p2ForwardCards, p2ForwardUrls, p2ForwardLabels, idx, dulling, this::refreshP2ForwardSlot, null);
+			}
+			case MONSTER -> {
+				if (isP1) animateRowCardRotation(p1MonsterCards, p1MonsterUrls, p1MonsterLabels, idx, dulling, this::refreshP1MonsterSlot, null);
+				else      animateRowCardRotation(p2MonsterCards, p2MonsterUrls, p2MonsterLabels, idx, dulling, this::refreshP2MonsterSlot, null);
+			}
 			default -> { }
 		}
 	}
@@ -17045,8 +17102,8 @@ public class MainWindow {
 	}
 
 	void animateDullP2Monster(int idx) {
-		animateCardRotation(p2MonsterUrls.get(idx), p2MonsterLabels.get(idx), true, null,
-				() -> refreshP2MonsterSlot(idx), null);
+		animateRowCardRotation(p2MonsterCards, p2MonsterUrls, p2MonsterLabels, idx, true,
+				this::refreshP2MonsterSlot, null);
 	}
 
 	void breakP2BackupSlot(int idx) {
@@ -22730,25 +22787,51 @@ public class MainWindow {
 
 	/**
 	 * Returns {@code true} if the party member at slot code {@code code} on the given player's side
-	 * is a party-element wildcard — either intrinsically, via an active field ability from a card
-	 * on the same player's field, or via a turn-scoped grant.
+	 * is a party-element wildcard with any partner — either intrinsically, via an active field
+	 * ability from a card on the same player's field, or via a turn-scoped grant.
 	 */
-	private boolean effectiveCanFormPartyAnyElement(boolean isP1, int code) {
+	private boolean canFormPartyWithAnyForward(boolean isP1, int code) {
 		CardData fwd = partyMemberBaseCard(isP1, code);
 		if (fwd == null) return false;
 		if (fwd.canFormPartyAnyElement()) return true;
 		if (turn(isP1).partyAnyElementThisTurn) return true;
-		// Check permanent field-ability grants from any card on the same player's field
-		List<CardData> srcFwds = isP1 ? p1ForwardCards : p2ForwardCards;
-		CardData[] srcBkps     = isP1 ? p1BackupCards  : p2BackupCards;
-		List<CardData> srcMons = isP1 ? p1MonsterCards : p2MonsterCards;
-		for (CardData src : srcFwds) for (FieldPartyAnyElement g : src.fieldPartyAnyElements())
-			if (g.appliesToCard(fwd, jobsStripped(fwd))) return true;
-		for (CardData src : srcBkps) if (src != null) for (FieldPartyAnyElement g : src.fieldPartyAnyElements())
-			if (g.appliesToCard(fwd, jobsStripped(fwd))) return true;
-		for (CardData src : srcMons) for (FieldPartyAnyElement g : src.fieldPartyAnyElements())
-			if (g.appliesToCard(fwd, jobsStripped(fwd))) return true;
+		for (FieldPartyAnyElement g : partyAnyElementGrants(isP1))
+			if (g.partnerJob() == null && g.appliesToCard(fwd, jobsStripped(fwd))) return true;
 		return false;
+	}
+
+	/**
+	 * Whether the member at {@code code} is a party-element wildcard in the party {@code indices}:
+	 * with any partner ({@link #canFormPartyWithAnyForward}), or under a grant that names its
+	 * partners — "with Job Morze's Soiree Member Forwards of any Element" (Shinju 16-075R) — when
+	 * every other member is one of them, or needs no shared Element itself.
+	 */
+	private boolean effectiveCanFormPartyAnyElement(boolean isP1, int code, List<Integer> indices) {
+		if (canFormPartyWithAnyForward(isP1, code)) return true;
+		CardData fwd = partyMemberBaseCard(isP1, code);
+		if (fwd == null) return false;
+		for (FieldPartyAnyElement g : partyAnyElementGrants(isP1)) {
+			if (g.partnerJob() == null || !g.appliesToCard(fwd, jobsStripped(fwd))) continue;
+			boolean allPartners = true;
+			for (int other : indices) {
+				if (other == code || canFormPartyWithAnyForward(isP1, other)) continue;
+				CardData partner = partyMemberBaseCard(isP1, other);
+				if (partner != null && !CardFilters.meetsJobFilter(partner, g.partnerJob(), jobsStripped(partner)))
+					allPartners = false;
+			}
+			if (allPartners) return true;
+		}
+		return false;
+	}
+
+	/** The permanent party-Element grants printed on the cards {@code isP1} has on the field. */
+	private List<FieldPartyAnyElement> partyAnyElementGrants(boolean isP1) {
+		List<FieldPartyAnyElement> grants = new ArrayList<>();
+		for (CardData src : isP1 ? p1ForwardCards : p2ForwardCards) grants.addAll(src.fieldPartyAnyElements());
+		for (CardData src : isP1 ? p1BackupCards : p2BackupCards)
+			if (src != null) grants.addAll(src.fieldPartyAnyElements());
+		for (CardData src : isP1 ? p1MonsterCards : p2MonsterCards) grants.addAll(src.fieldPartyAnyElements());
+		return grants;
 	}
 
 	/**
@@ -22762,7 +22845,7 @@ public class MainWindow {
 	private Set<String> partyRequiredElements(boolean isP1, List<Integer> indices) {
 		Set<String> required = null;
 		for (int i : indices) {
-			if (effectiveCanFormPartyAnyElement(isP1, i)) continue;
+			if (effectiveCanFormPartyAnyElement(isP1, i, indices)) continue;
 			CardData m = partyMemberBaseCard(isP1, i);
 			if (m == null) continue;
 			Set<String> elems = new java.util.HashSet<>(Arrays.asList(m.elements()));
@@ -23039,15 +23122,13 @@ public class MainWindow {
 			if (member != null && cannotFormParties(member))
 				return "Cannot add to party — " + member.name() + " cannot form parties";
 		}
-		if (!effectiveCanFormPartyAnyElement(true, code)) {
-			// Compute the common element constraint across non-wildcard existing members
-			Set<String> required = partyRequiredElements(true, p1AttackSelection);
-			// null  → all existing members are wildcards → any element OK
-			// empty → existing members share no common element (shouldn't occur in valid state)
-			if (required != null && !required.isEmpty()
-					&& Arrays.stream(joining.elements()).noneMatch(required::contains))
-				return "Cannot add to party — no shared element with the party";
-		}
+		// Judged as the party it would become: a grant naming its partners (Shinju 16-075R) can stop
+		// covering a member already selected once this one joins.
+		List<Integer> party = new ArrayList<>(p1AttackSelection);
+		party.add(code);
+		Set<String> required = partyRequiredElements(true, party);
+		if (required != null && required.isEmpty())
+			return "Cannot add to party — no shared element with the party";
 		return null;
 	}
 

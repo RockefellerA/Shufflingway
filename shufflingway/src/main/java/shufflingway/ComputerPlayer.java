@@ -5112,6 +5112,8 @@ class ComputerPlayer implements OpponentController {
 	boolean p2PlanAbilityPayment(ActionAbility rawAbility, CardData source,
 			List<Integer> outBackups, Map<Integer, String> outBackupElems,
 			List<Integer> outDiscards, Map<Integer, String> outDiscardElems) {
+		// Wakka 16-138S: counters buy the whole cost, so there is nothing to plan.
+		if (rawAbility.isSpecial() && mw.specialCostCounterWaiver(source, false) != null) return true;
 		// Plan against the cost P2 will actually be charged, tax included (The Emperor 20-092R).
 		// Planning off the printed cost would have P2 commit to abilities it cannot pay for.
 		ActionAbility ability = rawAbility.withIncreasedCp(mw.actionAbilityCostIncreaseFor(false));

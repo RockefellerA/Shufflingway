@@ -9,6 +9,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
@@ -1143,22 +1144,30 @@ final class ActionResolverDamage {
         Matcher namedZeroM = STANDALONE_SHIELD_NEXT_DMG_ZERO_NAMED.matcher(text);
         if (namedZeroM.find()) {
             String cardName = namedZeroM.group("name").trim();
+            String dealtBy = namedZeroM.group("source");
+            boolean fromForwards = dealtBy != null && dealtBy.toLowerCase(Locale.ROOT).endsWith("forward");
+            BiConsumer<GameContext, ForwardTarget> shield =
+                    dealtBy == null ? GameContext::shieldNextIncomingDamage
+                    : fromForwards ? GameContext::shieldNextDamageFromForward
+                                   : GameContext::shieldNextEffectDamage;
             return ctx -> {
-                ctx.logEntry("Effect: " + cardName + " — next damage becomes 0");
+                ctx.logEntry("Effect: " + cardName + " — next damage"
+                        + (dealtBy == null ? "" : fromForwards ? " from a Forward" : " from a Summon or ability")
+                        + " becomes 0");
                 boolean actorIsP1 = ctx.isP1();
                 int ownCount = actorIsP1 ? ctx.p1ForwardCount() : ctx.p2ForwardCount();
                 int oppCount = actorIsP1 ? ctx.p2ForwardCount() : ctx.p1ForwardCount();
                 for (int i = 0; i < ownCount; i++) {
                     CardData c = actorIsP1 ? ctx.p1Forward(i) : ctx.p2Forward(i);
                     if (c.name().equalsIgnoreCase(cardName)) {
-                        ctx.shieldNextIncomingDamage(new ForwardTarget(actorIsP1, i, ForwardTarget.CardZone.FORWARD));
+                        shield.accept(ctx, new ForwardTarget(actorIsP1, i, ForwardTarget.CardZone.FORWARD));
                         return;
                     }
                 }
                 for (int i = 0; i < oppCount; i++) {
                     CardData c = actorIsP1 ? ctx.p2Forward(i) : ctx.p1Forward(i);
                     if (c.name().equalsIgnoreCase(cardName)) {
-                        ctx.shieldNextIncomingDamage(new ForwardTarget(!actorIsP1, i, ForwardTarget.CardZone.FORWARD));
+                        shield.accept(ctx, new ForwardTarget(!actorIsP1, i, ForwardTarget.CardZone.FORWARD));
                         return;
                     }
                 }

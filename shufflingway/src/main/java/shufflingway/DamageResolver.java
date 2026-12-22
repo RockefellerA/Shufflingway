@@ -318,6 +318,8 @@ class DamageResolver {
 			// Persistent shields ("until end of turn") remain in place unchanged.
 			mw.nextIncomingDmgZeroSet.remove(card);
 			if (oppEffectShieldApplies(card, isP1, fromAbility)) mw.nextOppEffectDmgZeroSet.remove(card);
+			if (fromAbility) mw.nextEffectDmgZeroSet.remove(card);
+			if (!fromAbility || abilityDealingForward() != null) mw.nextForwardDmgZeroSet.remove(card);
 			// The shield is spent but reduced nothing, so its bill is dropped with it rather than
 			// charged: Cecil takes damage for a hit he softened, not for one that went through.
 			mw.nextIncomingDmgReduceMap.remove(card);
@@ -341,6 +343,8 @@ class DamageResolver {
 		// damage passes it untouched and, just as importantly, does not spend it.
 		if (oppEffectShieldApplies(card, isP1, fromAbility)
 				&& mw.nextOppEffectDmgZeroSet.remove(card)) return 0;
+		if (fromAbility && mw.nextEffectDmgZeroSet.remove(card)) return 0;
+		if ((!fromAbility || abilityDealingForward() != null) && mw.nextForwardDmgZeroSet.remove(card)) return 0;
 
 		// One-time: next incoming damage reduced by N
 		if (mw.nextIncomingDmgReduceMap.containsKey(card)) {
@@ -537,6 +541,9 @@ class DamageResolver {
 		if (mw.nextIncomingDmgZeroSet.contains(card))        zeroed.add("The next damage dealt to it becomes 0.");
 		if (mw.nextOppEffectDmgZeroSet.contains(card))
 			zeroed.add("The next damage dealt to it by opposing Summons or abilities becomes 0.");
+		if (mw.nextEffectDmgZeroSet.contains(card))
+			zeroed.add("The next damage dealt to it by a Summon or an ability becomes 0.");
+		if (mw.nextForwardDmgZeroSet.contains(card)) zeroed.add("The next damage dealt to it by a Forward becomes 0.");
 		Integer nextReduce = mw.nextIncomingDmgReduceMap.get(card);
 		if (nextReduce != null) reduced.add("The next damage dealt to it is reduced by " + nextReduce + ".");
 		Integer nextAbilityReduce = mw.nextAbilityDmgReduceMap.get(card);

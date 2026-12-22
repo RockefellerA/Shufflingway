@@ -702,9 +702,11 @@ final class ActionResolverChoose {
             EnumSet<CardData.Trait> noTraits = EnumSet.noneOf(CardData.Trait.class);
             return ctx -> {
                 ctx.logEntry(logPrefix + " — boost former +" + boost + ", deal its power to latter");
+                setAiGroupHints(AI_FORMER_STRIKES_HINT, source, ctx);
                 List<ForwardTarget> selfTs = selectTargets(ctx, count1, false,
                         false, true, null, null, null, false, false, -1, null, -1, null,
                         fwd1, bak1, mon1, job1, name1, null, null, false, null, false);
+                setAiGroupHints("Break it.", source, ctx);
                 List<ForwardTarget> oppTs = selectTargets(ctx, count2, false,
                         true, false, null, null, null, false, false, -1, null, -1, null,
                         fwd2, bak2, mon2, null, null, null, null, false, null, false);
@@ -718,6 +720,9 @@ final class ActionResolverChoose {
 
         return null;
     }
+    /** How the AI reads the one of its own that is to deal damage equal to its power: its strongest. */
+    private static final String AI_FORMER_STRIKES_HINT = "It gains +1000 power until the end of the turn.";
+
     static Consumer<GameContext> tryParseChooseFormerLatter(String text, CardData source) {
         Matcher m = CHOOSE_FORMER_LATTER_PATTERN.matcher(text);
         if (!m.find()) return null;
@@ -818,6 +823,7 @@ final class ActionResolverChoose {
             EnumSet<CardData.Trait> noTraits = EnumSet.noneOf(CardData.Trait.class);
             return ctx -> {
                 ctx.logChooseHeader(label);
+                setAiGroupHints(AI_FORMER_STRIKES_HINT, source, ctx);
                 String zone1 = td1.fromBreakZone()
                         ? "in " + (td1.opponentBz() ? "your opponent's" : "your") + " Break Zone" : null;
                 List<ForwardTarget> ts1 = selectTargets(ctx, count1, upTo1,
@@ -827,6 +833,7 @@ final class ActionResolverChoose {
                         td1.fwd(), td1.bkp(), td1.mon(),
                         null, null, null, td1.excludeName(), false, null, false);
 
+                setAiGroupHints("Break it.", source, ctx);
                 String excludeForTs2a = fExcludeFirst && !ts1.isEmpty()
                         ? getTargetCardName(ctx, ts1.get(0)) : fDesc2Static;
                 String zone2 = td2.fromBreakZone()
@@ -1109,6 +1116,7 @@ final class ActionResolverChoose {
                 ctx.logChooseHeader(label);
                 String zone1 = td1.fromBreakZone()
                         ? "in " + (td1.opponentBz() ? "your opponent's" : "your") + " Break Zone" : null;
+                setAiGroupHints(AI_FORMER_STRIKES_HINT, source, ctx);
                 List<ForwardTarget> ts1 = selectTargets(ctx, count1, upTo1,
                         td1.opponentOnly(), td1.selfOnly(),
                         td1.condition(), td1.element(), zone1, td1.opponentBz(), false,
@@ -1116,6 +1124,7 @@ final class ActionResolverChoose {
                         td1.fwd(), td1.bkp(), td1.mon(),
                         null, null, null, td1.excludeName(), false, null, false);
 
+                setAiGroupHints("Break it.", source, ctx);
                 String excl2fp = fExcludeFirst && !ts1.isEmpty()
                         ? getTargetCardName(ctx, ts1.get(0)) : fDesc2Static;
                 String zone2 = td2.fromBreakZone()
@@ -1671,6 +1680,7 @@ final class ActionResolverChoose {
      * </ul>
      */
     static boolean costGateUnreadable(Matcher m) {
+        if (m.group("damage") != null) return false;
         String element  = m.group("element");
         String element2 = m.group("element2");
         String category = m.group("category");
@@ -1691,6 +1701,7 @@ final class ActionResolverChoose {
      * {@link #chosenCostCeiling}, so the AI is steered by the number the payoff will be tested on.
      */
     static ToIntFunction<GameContext> costGateCount(Matcher m) {
+        if (m.group("damage") != null) return GameContext::selfDamageCount;
         String element  = m.group("element");
         String category = m.group("category");
         String job      = m.group("job")     != null ? m.group("job").trim()     : null;
@@ -5324,15 +5335,15 @@ final class ActionResolverChoose {
             }
             if (payoff != null) {
                 ToIntFunction<GameContext> gateCount = costGateCount(costLeActionM);
-                final String countLabel = (gateElement != null ? gateElement + " " : "")
+                final String countLabel = costLeActionM.group("damage") != null ? "damage received"
+                        : (gateElement != null ? gateElement + " " : "")
                         + (gateCategory != null ? "Category " + gateCategory + " " : "")
                         + (gateJob != null ? "Job " + gateJob + " " : "")
                         + (gateName != null ? "or Card Name " + gateName + " " : "")
                         + (gateType != null ? gateType : "Characters")
-                        + (gateType2 != null ? " and/or " + gateType2 : "");
+                        + (gateType2 != null ? " and/or " + gateType2 : "") + " controlled";
                 return ctx -> {
-                    ctx.logChooseHeader(choosePrefix + " — " + payoffText
-                            + " if cost ≤ count of " + countLabel + " you control");
+                    ctx.logChooseHeader(choosePrefix + " — " + payoffText + " if cost ≤ " + countLabel);
                     // Counted ahead of the choice so the AI can be told what the payoff will reach.
                     // Choosing moves nothing, so it is the number the payoff is tested on below.
                     int allowed = gateCount.applyAsInt(ctx);
@@ -5353,7 +5364,7 @@ final class ActionResolverChoose {
                         }
                         if (card.cost() <= allowed) within.add(t);
                         else ctx.logEntry("Effect: " + card.name() + " costs " + card.cost()
-                                + ", only " + allowed + " " + countLabel + " controlled — " + payoffText + " skipped");
+                                + ", only " + allowed + " " + countLabel + " — " + payoffText + " skipped");
                     }
                     if (!within.isEmpty()) payoff.accept(ctx, within);
                     if (secondary != null) secondary.accept(ctx);
@@ -6222,6 +6233,28 @@ final class ActionResolverChoose {
                 for (ForwardTarget t : ts) banned.add(getTargetCardName(ctx, t));
                 returnTargetsToOwnersHand(ctx, ts);
                 banned.forEach(ctx::barOpponentFromCastingName);
+            };
+        }
+
+        // --- Remove from the game, then bar every copy of it while the source stands (16-026L Cloud of Darkness) ---
+        // Read off the whole followup, as the ban above is. Nothing is barred when the removal was
+        // refused: there is then no removed card to have copies.
+        Matcher rfgBanM = FOLLOWUP_RFG_THEN_BAN_COPIES_WHILE_ON_FIELD.matcher(followup.trim());
+        if (rfgBanM.matches() && CardFilters.namesSource(rfgBanM.group("card"), source)) {
+            return ctx -> {
+                ctx.logChooseHeader(choosePrefix + " — Remove From Game; no copies playable while "
+                        + source.name() + " is on the field");
+                List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
+                        opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
+                        costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters,
+                        jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
+                for (ForwardTarget t : ts) {
+                    String name = getTargetCardName(ctx, t);
+                    int before = ctx.cardsRemovedBySourceCount(source);
+                    ctx.removeTargetFromGame(t);
+                    if (ctx.cardsRemovedBySourceCount(source) > before)
+                        ctx.barOpponentFromPlayingNameWhileOnField(name, source);
+                }
             };
         }
 

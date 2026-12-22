@@ -186,13 +186,21 @@ public final class CardFilters {
         return except != null && source != null && except.trim().equalsIgnoreCase(source.name());
     }
 
+    private static final String OR_SUMMON = " or Summon";
+
     /**
      * Returns {@code true} if the card's primary name or any of its "is also Card Name X"
      * aliases match {@code cardNameFilter} (case-insensitive), or if the filter is {@code null}.
-     * Pipe-separated values (e.g. {@code "Ovjang|Mnejing"}) are treated as OR.
+     * Pipe-separated values (e.g. {@code "Ovjang|Mnejing"}) are treated as OR, and a filter ending
+     * "or Summon" — "1 Card Name Yuna or Summon in your Break Zone" (Lulu 16-135S) — takes any
+     * Summon as well.
      */
     public static boolean meetsCardNameFilter(CardData card, String cardNameFilter) {
         if (cardNameFilter == null) return true;
+        if (cardNameFilter.endsWith(OR_SUMMON)) {
+            if (card.isSummon()) return true;
+            cardNameFilter = cardNameFilter.substring(0, cardNameFilter.length() - OR_SUMMON.length());
+        }
         for (String name : cardNameFilter.split("\\|")) {
             name = name.trim();
             if (name.equalsIgnoreCase(card.name())) return true;
