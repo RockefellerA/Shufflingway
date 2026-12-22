@@ -2791,6 +2791,16 @@ public record CardData(
     );
 
     /**
+     * A discard or dull cost phrase with a Break Zone cost printed after it — "discard 1 Fire card,
+     * put Red Mage into the Break Zone" (22-002C). {@link #ACTION_ABILITY_PATTERN} seats its Break
+     * Zone group ahead of both, so in this order the phrase lands inside theirs.
+     * Groups: {@code head} — the cost in front; {@code bz} — the Break Zone cost.
+     */
+    private static final Pattern TRAILING_BREAK_ZONE_COST = Pattern.compile(
+        "(?i)^(?<head>.+?),\\s*(?<bz>put\\s+[^,]+?\\s+into\\s+the\\s+Break\\s+Zone)\\s*$"
+    );
+
+    /**
      * Matches "Dull [cond] CardName [Forward] [and continuation]" — the bare-name cost form where
      * count is implicit (1) and the card is named directly without a "Card Name" prefix.
      * Groups: {@code cond}, {@code barename}, {@code continuation} (text after "and", may be null).
@@ -2981,7 +2991,21 @@ public record CardData(
             String dullCostRaw   = m.group("dullcost");
             String bottomDeckRaw = m.group("bottomdeckcost");
             String revealRaw     = m.group("revealcost");
-            String effectRaw     = DAMAGE_THRESHOLD_REMINDER_PAREN.matcher(m.group("effecttext").trim()).replaceAll("").trim();
+            if (bzRaw == null && discardRaw != null) {
+                Matcher trailing = TRAILING_BREAK_ZONE_COST.matcher(discardRaw);
+                if (trailing.matches()) {
+                    discardRaw = trailing.group("head");
+                    bzRaw      = trailing.group("bz");
+                }
+            }
+            if (bzRaw == null && dullCostRaw != null) {
+                Matcher trailing = TRAILING_BREAK_ZONE_COST.matcher(dullCostRaw);
+                if (trailing.matches()) {
+                    dullCostRaw = trailing.group("head");
+                    bzRaw       = trailing.group("bz");
+                }
+            }
+            String effectRaw     =DAMAGE_THRESHOLD_REMINDER_PAREN.matcher(m.group("effecttext").trim()).replaceAll("").trim();
             if (effectRaw.isEmpty()) continue;
             // Skip if there are no CP tokens or any non-CP cost phrase (spurious match)
             if ((costPart == null || costPart.isBlank()) && bzRaw == null && discardRaw == null
@@ -3627,6 +3651,12 @@ public record CardData(
      */
     private static final Pattern CONTROL_COUNT_JOB_AND_OR_NAME = Pattern.compile(
         "(?i)^\\d+\\s+or\\s+more\\s+Job\\s+.+?\\s+and/or\\s+Card\\s+Name\\s+.+$"
+    );
+
+    /** "a Card Name X or a Job Y" (2-091C Yang). Groups: {@code name}, {@code job}. */
+    private static final Pattern CONTROL_NAME_OR_JOB = Pattern.compile(
+        "(?i)^a\\s+Card\\s+Name\\s+(?<name>(?:(?!\\s+(?:or|and)\\s).)+)\\s+or\\s+a\\s+Job\\s+" +
+        "(?<job>(?:(?!\\s+(?:or|and)\\s).)+)$"
     );
 
     /**
@@ -5899,7 +5929,7 @@ public record CardData(
 
     /** Outer structure: "If you control <raw>, <target> gains <effects>[.]" */
     private static final Pattern IF_CTRL_BOOST_OUTER = Pattern.compile(
-        "(?i)^If\\s+you\\s+control\\s+(?<raw>[^,]+),\\s+(?<target>.+?)\\s+gains?\\s+(?<effects>.+?)\\.?\\s*$"
+        "(?i)^If\\s+you\\s+control\\s+(?<raw>[^,]+),\\s+(?:then\\s+)?(?<target>.+?)\\s+gains?\\s+(?<effects>.+?)\\.?\\s*$"
     );
 
     /**
@@ -6576,10 +6606,25 @@ public record CardData(
     private static final Pattern ICB_TARGET_FILTER_PATTERN = Pattern.compile(
         "(?i)^the\\s+" +
         "(?:Job\\s+(?<job>[A-Za-z][A-Za-z\\s''\\-]*?)(?=\\s+Forwards?|\\s+Backups?|\\s+Monsters?|\\s+Characters?|\\s+other\\s+than|\\s+you)|" +
-        "Category\\s+(?<category>\\S+))?\\s*" +
+        "Category\\s+(?<category>\\S+)|" +
+        "(?<element>Fire|Ice|Wind|Earth|Lightning|Water|Light|Dark))?\\s*" +
         "(?<targets>Forwards?(?:\\s+and\\s+Monsters?)?|Backups?|Monsters?|Characters?)\\s*" +
         "(?:other\\s+than\\s+(?<except>[A-Z][A-Za-z''\\-]+(?:\\s+[A-Za-z''\\-]+)*)\\s+)?" +
         "you\\s+control\\s*$"
+    );
+
+    /** What parts two entries of a printed Card Name list: "Card Name Chelinka and Card Name Yuri". */
+    private static final String CARD_NAME_LIST_BREAK = "(?i)(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+)Card\\s+Name\\s+";
+
+    /**
+     * The Card Name target of an {@link IfControlBoost}: "the Card Name Yuri you control" (22-046R
+     * Chelinka), "the Card Name Chelinka and Card Name Yuri you control" (20-048R Stiltzkin).
+     * Groups: {@code names} — the list, parted by {@link #CARD_NAME_LIST_BREAK}; {@code type} — the
+     * card type they must be, absent for any Character.
+     */
+    private static final Pattern ICB_CARD_NAMES_TARGET = Pattern.compile(
+        "(?i)^the\\s+Card\\s+Name\\s+(?<names>.+?)" +
+        "(?:\\s+(?<type>Forwards?|Backups?|Monsters?|Characters?))?\\s+you\\s+control\\s*$"
     );
 
     /**
@@ -7435,12 +7480,14 @@ public record CardData(
             Matcher m = UNCONDITIONAL_NAMED_CANNOT_BE_CHOSEN.matcher(seg);
             if (!m.matches()) continue;
             String scope = m.group("scope").toLowerCase(Locale.ROOT);
-            result.add(new IfControlBoost(List.of(), "", m.group("name").trim(), null, 0,
-                    EnumSet.noneOf(Trait.class), "",
-                    scope.contains("summon"), scope.contains("abilit"), false, null, 0, 0, false)
-                    // The pattern requires the "your opponent's" qualifier, so every match is
-                    // opponent-scoped: the controller may still choose their own protected card.
-                    .asOpponentScopedChosenImmunity());
+            // 4-071R Raya-O-Senna shields two names, one boost each.
+            for (String name : m.group("name").split(CARD_NAME_LIST_BREAK))
+                result.add(new IfControlBoost(List.of(), "", name.trim(), null, 0,
+                        EnumSet.noneOf(Trait.class), "",
+                        scope.contains("summon"), scope.contains("abilit"), false, null, 0, 0, false)
+                        // The pattern requires the "your opponent's" qualifier, so every match is
+                        // opponent-scoped: the controller may still choose their own protected card.
+                        .asOpponentScopedChosenImmunity());
         }
 
         // Parse the conditional named form — "If you control Card Name Snow, it cannot be chosen by
@@ -7571,20 +7618,35 @@ public record CardData(
         if (!pairM.matches())
             return List.of(new IcbRecipient(targetPhrase, parseIcbTargetFilter(targetPhrase)));
         String partner = pairM.group("name").trim();
-        String type = pairM.group("type") == null ? "" : pairM.group("type").toLowerCase(Locale.ROOT);
+        return List.of(new IcbRecipient(pairM.group("self").trim(), null),
+                new IcbRecipient(partner, icbCardNameFilter(partner, pairM.group("type"))));
+    }
+
+    /** The filter for {@code names} ({@code |}-separated) limited to {@code printedType}, {@code null} for any Character. */
+    private static FieldPowerGrant icbCardNameFilter(String names, String printedType) {
+        String type = printedType == null ? "" : printedType.toLowerCase(Locale.ROOT);
         boolean anyType = type.isEmpty() || type.startsWith("character");
-        FieldPowerGrant partnerFilter = new FieldPowerGrant(null, null,
+        return new FieldPowerGrant(null, null,
                 anyType || type.startsWith("forward"), anyType || type.startsWith("backup"),
                 anyType || type.startsWith("monster"), "", 0, EnumSet.noneOf(Trait.class),
-                false, -1, null, null, partner);
-        return List.of(new IcbRecipient(pairM.group("self").trim(), null), new IcbRecipient(partner, partnerFilter));
+                false, -1, null, null, names);
     }
 
     private static FieldPowerGrant parseIcbTargetFilter(String targetPhrase) {
         if (targetPhrase == null) return null;
+        Matcher namesM = ICB_CARD_NAMES_TARGET.matcher(targetPhrase.trim());
+        if (namesM.matches())
+            return icbCardNameFilter(namesM.group("names").trim().replaceAll(CARD_NAME_LIST_BREAK, "|"),
+                    namesM.group("type"));
         Matcher m = ICB_TARGET_FILTER_PATTERN.matcher(targetPhrase.trim());
         if (!m.matches()) return null;
-        String job      = m.group("job");
+        if (m.group("element") != null) {
+            int[] flags = parseFieldGrantTargetFlags(m.group("targets"));
+            return FieldPowerGrant.sameSideFiltered(flags[0] != 0, flags[1] != 0, flags[2] != 0,
+                    m.group("except") != null ? m.group("except").trim() : null, 0,
+                    EnumSet.noneOf(Trait.class), m.group("element"), EnumSet.noneOf(Trait.class));
+        }
+        String job     = m.group("job");
         String category = m.group("category");
         String except   = m.group("except");
         int[] incl = parseFieldGrantTargetFlags(m.group("targets"));
@@ -11142,6 +11204,12 @@ public record CardData(
         if (CONTROL_COUNT_JOB_AND_OR_NAME.matcher(cond).matches())
             return parseCountControlCondition(cond.replaceFirst("(?i)\\s+and/or\\s+Card\\s+Name\\s+", " or Card Name "));
 
+        // "a Card Name Monk or a Job Monk" (2-091C Yang) is count mode's "a Job Y or Card Name X" with
+        // the halves swapped; named mode would look for a card called "Monk or a Job Monk".
+        Matcher nameOrJob = CONTROL_NAME_OR_JOB.matcher(cond);
+        if (nameOrJob.matches())
+            return parseCountControlCondition("a Job " + nameOrJob.group("job") + " or Card Name " + nameOrJob.group("name"));
+
         // Named-card mode: "(a) Card Name X [and Card Name Y [and Card Name Z]]"
         // Must be checked before count mode to avoid "a Card Name X" being parsed as count=1
         Matcher namedM = CONTROL_NAMED_CARDS_PATTERN.matcher(cond);
@@ -11300,10 +11368,18 @@ public record CardData(
         if (allM.find())
             return new RemoveFromGameCost(zone, -1, null, null, normalizeTypeSuffix(allM.group(1)), null);
 
-        // "N Card Name <name>"
+        // "N Card Name <name>", or either of two names (30-007L: "1 Card Name Jecht or Card Name Sin"),
+        // joined with the "|" that CardFilters.meetsCardNameFilter splits on.
         Matcher cnM = Pattern.compile("(?i)(\\d+)\\s+Card\\s+Name\\s+(.+)").matcher(inner);
         if (cnM.find())
-            return new RemoveFromGameCost(zone, Integer.parseInt(cnM.group(1)), cnM.group(2).trim(), null, null, null);
+            return new RemoveFromGameCost(zone, Integer.parseInt(cnM.group(1)),
+                    cnM.group(2).trim().replaceAll("(?i)\\s+or\\s+Card\\s+Name\\s+", "|"), null, null, null);
+
+        // "N Job <name>" (22-049H Bartz: "3 Job Warrior of Light"). Carried whole as the card type,
+        // which CardFilters.matchesDiscardType reads as a Job gate.
+        Matcher jobM = Pattern.compile("(?i)^(\\d+)\\s+(Job\\s+(?:(?!\\s+(?:or|and|other)\\s).)+)$").matcher(inner.trim());
+        if (jobM.matches())
+            return new RemoveFromGameCost(zone, Integer.parseInt(jobM.group(1)), null, null, jobM.group(2), null);
 
         // "N <type> other than <name>"
         Matcher otherM = Pattern.compile(

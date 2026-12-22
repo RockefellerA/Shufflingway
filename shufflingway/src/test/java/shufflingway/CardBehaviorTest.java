@@ -83739,4 +83739,255 @@ public class CardBehaviorTest {
 		}
 	}
 
+	// =========================================================================================
+	// Opus 22 sweep. A Break Zone cost printed after a discard or a dull — the six Standard Units
+	// (22-002C Red Mage and friends), 13-026C Tellah, 15-069C Cu Sith, 16-106R Andrea Rhodea,
+	// 20-098R Chadley — was swallowed by the cost in front of it, so the card stayed on the field.
+	// "Remove N Job X" (22-049H Bartz, 15-094L Nyx) and "1 Card Name Jecht or Card Name Sin"
+	// (30-007L) looked for a card of that whole name and could never be paid. 22-039C Epiornis's
+	// second blocking limit, behind Damage 3, was not read, and a printed limit outlived the loss of
+	// its card's abilities. Boosts for "the Card Name Yuri you control" (22-046R Chelinka, 20-048R
+	// Stiltzkin), "the Earth Forwards you control" (2-081L Gabranth, 28-112C Lion) and "then Yang"
+	// (2-091C) went to a card of that literal name, as did 4-071R Raya-O-Senna's second shield. The
+	// CPU paid "Put the top N cards of your deck into the Break Zone" (22-075H Edea) from its
+	// opponent's deck, and answered every "select 1 number" (22-077H Garuda (III)) with 11.
+	// =========================================================================================
+
+	/** Uses {@code src}'s {@code index}th action ability for P2 and resolves it. */
+	private static boolean p2Uses(MainWindow mw, CardData src, int index) {
+		boolean used = mw.autoAbilityTriggers.executeP2AbilityActivation(src.actionAbilities().get(index), src,
+				() -> {}, new ArrayList<>(), new ArrayList<>(), 0);
+		resolveStack(mw);
+		return used;
+	}
+
+	@Test
+	void aBreakZoneCostPrintedAfterADiscardIsPaid() {
+		MainWindow mw = new MainWindow();
+		CardData redMage = dealt("Red Mage", "Fire", "Backup", 2, 0, "Standard Unit", "V",
+				"《Dull》, discard 1 Fire card, put Red Mage into the Break Zone: Choose 1 Forward. Deal it 8000 damage.");
+		placeBackup(mw, redMage, false);
+		placeP1Forward(mw, makeForward("Theirs", "Fire", 3, 9000));
+		CardData fodder = makeForward("Fodder", "Fire", 1, 1000);
+		mw.gameState.getIdentity().put(fodder, false);
+		mw.gameState.getP2Hand().add(fodder);
+		assertTrue(p2Uses(mw, redMage, 0));
+		assertEquals(Set.of(fodder, redMage), Set.copyOf(mw.gameState.getP2BreakZone()), "the discard and Red Mage");
+		assertNull(mw.p2BackupCards[0]);
+		assertEquals(8000, mw.p1ForwardDamage.get(0));
+	}
+
+	@Test
+	void theBreakZoneCostLeavesTheCostInFrontOfItAsPrinted() {
+		ActionAbility cuSith = CardData.parseActionAbilities("《Dull》, discard 3 cards, each of a different card type, "
+				+ "put Cu Sith into the Break Zone: Draw 4 cards.").get(0);
+		assertEquals(List.of(new BreakZoneCost("Cu Sith", 1, "")), cuSith.breakZoneCosts());
+		assertEquals(CardData.parseActionAbilities("《Dull》, discard 3 cards, each of a different card type: Draw 4 cards.")
+				.get(0).discardCosts(), cuSith.discardCosts());
+
+		ActionAbility andrea = CardData.parseActionAbilities("《Dull》, dull 1 active Card Name Cloud, put Andrea Rhodea "
+				+ "into the Break Zone: Choose 1 Forward. Put it at the bottom of its owner's deck.").get(0);
+		assertEquals(List.of(new BreakZoneCost("Andrea Rhodea", 1, "")), andrea.breakZoneCosts());
+		assertEquals(CardData.parseActionAbilities("《Dull》, dull 1 active Card Name Cloud: Draw 1 card.")
+				.get(0).dullForwardCosts(), andrea.dullForwardCosts());
+	}
+
+	@Test
+	void bartzRemovesThreeWarriorsOfLightFromTheBreakZone() {
+		CardData bartz = dealt("Bartz", "Wind", "Forward", 4, 8000, "Warrior of Light", "V",
+				"Remove 3 Job Warrior of Light in the Break Zone from the game: Draw 1 card.");
+		RemoveFromGameCost cost = bartz.actionAbilities().get(0).removeFromGameCosts().get(0);
+		assertEquals(3, cost.count());
+		MainWindow mw = new MainWindow();
+		placeP2Forward(mw, bartz);
+		mw.gameState.getP2BreakZone().add(makeForward("Not One", "Wind", 1, 1000));
+		for (int i = 1; i <= 3; i++) {
+			assertFalse(mw.autoAbilityTriggers.rfgCostSatisfied(cost, false), "only " + (i - 1));
+			CardData warrior = dealt("Warrior" + i, "Wind", "Forward", 1, 1000, "Warrior of Light", null, "");
+			mw.gameState.getIdentity().put(warrior, false);
+			mw.gameState.getP2BreakZone().add(warrior);
+		}
+		assertTrue(mw.autoAbilityTriggers.rfgCostSatisfied(cost, false));
+		p2Uses(mw, bartz, 0);
+		assertEquals(List.of("Not One"), mw.gameState.getP2BreakZone().stream().map(CardData::name).toList());
+	}
+
+	@Test
+	void jechtRemovesAJechtOrASin() {
+		RemoveFromGameCost cost = CardData.parseActionAbilities("Remove 1 Card Name Jecht or Card Name Sin in your Break "
+				+ "Zone from the game: Choose 1 Forward. Deal it 10000 damage.").get(0).removeFromGameCosts().get(0);
+		for (String name : List.of("Jecht", "Sin", "Tidus")) {
+			MainWindow mw = new MainWindow();
+			mw.gameState.getP2BreakZone().add(makeForward(name, "Fire", 1, 1000));
+			assertEquals(!name.equals("Tidus"), mw.autoAbilityTriggers.rfgCostSatisfied(cost, false), name);
+		}
+	}
+
+	@Test
+	void epiornisSecondBlockingLimitNeedsThreeDamage() {
+		for (int damage : new int[] { 2, 3 }) {
+			MainWindow mw = new MainWindow();
+			for (int i = 0; i < damage; i++) mw.gameState.getP1DamageZone().add(makeForward("D" + i, "Fire", 1, 1000));
+			CardData epiornis = dealt("Epiornis", "Wind", "Monster", 2, 0, null, "IX",
+					"During your turn, Epiornis also becomes a Forward with 5000 power.[[br]]Epiornis cannot be blocked by a "
+					+ "Forward of cost 4 or more.[[br]]Damage 3 -- Epiornis cannot be blocked by a Forward of cost 3 or less.");
+			mw.gameState.getIdentity().put(epiornis, true);
+			mw.placeCardInMonsterZone(epiornis);
+			assertTrue(mw.p1AttackerCostFiltersExclude(epiornis, 4));
+			assertEquals(damage == 3, mw.p1AttackerCostFiltersExclude(epiornis, 3), damage + " damage");
+		}
+	}
+
+	@Test
+	void aPrintedBlockingLimitGoesWithTheCardsAbilities() {
+		MainWindow mw = new MainWindow();
+		CardData thief = dealt("Thief", "Wind", "Forward", 2, 5000, null, null,
+				"Thief cannot be blocked by a Forward of cost 4 or more.");
+		placeP1Forward(mw, thief);
+		assertTrue(mw.p1AttackerCostFiltersExclude(thief, 4));
+		mw.lostAbilitiesCards.add(thief);
+		assertFalse(mw.p1AttackerCostFiltersExclude(thief, 4));
+	}
+
+	@Test
+	void chelinkaGivesYuriHasteWithThreeFfccCharacters() {
+		MainWindow mw = new MainWindow();
+		placeP2Forward(mw, dealt("Chelinka", "Wind", "Forward", 3, 7000, null, "FFCC",
+				"If you control 3 or more Category FFCC Characters, the Card Name Yuri you control gains Haste."));
+		placeP2Forward(mw, dealt("Yuri", "Water", "Forward", 3, 7000, null, "FFCC", ""));
+		assertFalse(mw.effectiveP2HasTrait(1, CardData.Trait.HASTE), "2 of them");
+		placeP2Forward(mw, dealt("Third", "Wind", "Forward", 3, 7000, null, "FFCC", ""));
+		assertTrue(mw.effectiveP2HasTrait(1, CardData.Trait.HASTE));
+		assertFalse(mw.effectiveP2HasTrait(2, CardData.Trait.HASTE), "Yuri alone");
+	}
+
+	@Test
+	void stiltzkinBoostsBothTheNamesHeLists() {
+		MainWindow mw = new MainWindow();
+		placeBackup(mw, dealt("Stiltzkin", "Wind", "Backup", 2, 0, null, "FFCC", "If you control a Card Name Chelinka and "
+				+ "Card Name Yuri, the Card Name Chelinka and Card Name Yuri you control gain +2000 power."), false);
+		placeP2Forward(mw, makeForward("Chelinka", "Wind", 3, 7000));
+		assertEquals(7000, mw.effectiveP2ForwardPower(0), "no Yuri");
+		placeP2Forward(mw, makeForward("Yuri", "Water", 3, 7000));
+		placeP2Forward(mw, makeForward("Other", "Water", 3, 7000));
+		assertEquals(List.of(9000, 9000, 7000), List.of(mw.effectiveP2ForwardPower(0), mw.effectiveP2ForwardPower(1),
+				mw.effectiveP2ForwardPower(2)));
+	}
+
+	@Test
+	void aConditionalBoostReachesTheForwardsOfTheElementItNames() {
+		MainWindow mw = new MainWindow();
+		placeP2Forward(mw, dealt("Gabranth", "Earth", "Forward", 5, 8000, "Judge", "XII",
+				"If you have received 6 points of damage or more, the Earth Forwards you control gain Brave."));
+		placeP2Forward(mw, makeForward("Earth One", "Earth", 3, 7000));
+		placeP2Forward(mw, makeForward("Fire One", "Fire", 3, 7000));
+		for (int i = 0; i < 6; i++) {
+			assertFalse(mw.effectiveP2HasTrait(1, CardData.Trait.BRAVE), i + " damage");
+			mw.gameState.getP2DamageZone().add(makeForward("D" + i, "Fire", 1, 1000));
+		}
+		assertTrue(mw.effectiveP2HasTrait(0, CardData.Trait.BRAVE));
+		assertTrue(mw.effectiveP2HasTrait(1, CardData.Trait.BRAVE));
+		assertFalse(mw.effectiveP2HasTrait(2, CardData.Trait.BRAVE));
+
+		MainWindow lions = new MainWindow();
+		placeP2Forward(lions, dealt("Lion", "Water", "Forward", 5, 8000, null, "XI",
+				"If you control 5 or more Water Forwards, the Water Forwards you control gain +1000 power."));
+		for (int i = 0; i < 3; i++) placeP2Forward(lions, makeForward("Water" + i, "Water", 2, 5000));
+		assertEquals(5000, lions.effectiveP2ForwardPower(1), "4 of them");
+		placeP2Forward(lions, makeForward("Water3", "Water", 2, 5000));
+		placeP2Forward(lions, makeForward("Fire", "Fire", 2, 5000));
+		assertEquals(6000, lions.effectiveP2ForwardPower(1));
+		assertEquals(5000, lions.effectiveP2ForwardPower(5));
+	}
+
+	@Test
+	void yangWantsAMonkByNameOrByJob() {
+		for (String partner : List.of("name", "job", "neither")) {
+			MainWindow mw = new MainWindow();
+			placeP2Forward(mw, dealt("Yang", "Earth", "Forward", 3, 6000, "Monk", "IV",
+					"If you control a Card Name Monk or a Job Monk other than Yang, then Yang gains +2000 power and Brave."));
+			placeP2Forward(mw, dealt(partner.equals("name") ? "Monk" : "Partner", "Earth", "Forward", 2, 5000,
+					partner.equals("job") ? "Monk" : "Standard Unit", null, ""));
+			boolean boosted = !partner.equals("neither");
+			assertEquals(boosted ? 8000 : 6000, mw.effectiveP2ForwardPower(0), partner);
+			assertEquals(boosted, mw.effectiveP2HasTrait(0, CardData.Trait.BRAVE), partner);
+		}
+	}
+
+	@Test
+	void rayaShieldsBothTheNamesSheLists() {
+		MainWindow mw = new MainWindow();
+		placeBackup(mw, dealt("Raya-O-Senna", "Wind", "Backup", 2, 0, null, "XIV", "The Card Name A-Ruhn-Senna and Card "
+				+ "Name Kan-E-Senna you control cannot be chosen by your opponent's abilities."), false);
+		assertTrue(mw.icbGrantsImmunity("A-Ruhn-Senna", false, false));
+		assertTrue(mw.icbGrantsImmunity("Kan-E-Senna", false, false));
+		assertFalse(mw.icbGrantsImmunity("Kan-E-Senna", false, true), "Summons still may");
+		assertFalse(mw.icbGrantsImmunity("Raya-O-Senna", false, false));
+	}
+
+	@Test
+	void theCpuPaysAMillCostFromItsOwnDeck() {
+		MainWindow mw = decksForBothPlayers();
+		placeP1Forward(mw, makeForward("Theirs", "Fire", 3, 9000));
+		CardData edea = dealt("Edea", "Lightning", "Forward", 5, 8000, "Witch", "VIII", "Put the top 2 cards of your deck "
+				+ "into the Break Zone: Choose 1 Forward. It loses 4000 power until the end of the turn. If there are 10 or "
+				+ "more cards in your Break Zone, it loses 8000 power until the end of the turn instead.");
+		placeP2Forward(mw, edea);
+		for (int i = 0; i < 8; i++) mw.gameState.getP2BreakZone().add(makeForward("Z" + i, "Fire", 1, 1000));
+		int own = mw.gameState.getP2MainDeck().size(), theirs = mw.gameState.getP1MainDeck().size();
+		assertTrue(p2Uses(mw, edea, 0));
+		assertEquals(own - 2, mw.gameState.getP2MainDeck().size());
+		assertEquals(theirs, mw.gameState.getP1MainDeck().size());
+		assertEquals(1000, mw.effectiveP1ForwardPower(0), "the 2 paid make 10");
+	}
+
+	@Test
+	void theCpuSelectsTheCostMostOpposingForwardsShare() {
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, makeForward("Cost2", "Fire", 2, 8000));
+		for (int i = 0; i < 2; i++) placeP1Forward(mw, makeForward("Cost3 " + i, "Fire", 3, 8000));
+		placeP2Forward(mw, dealt("Garuda (III)", "Lightning", "Forward", 5, 8000, "Garuda", "III", "When Garuda (III) enters "
+				+ "the field, select 1 number. Deal 8000 damage to all the Forwards of the same cost as the selected number "
+				+ "opponent controls."));
+		resolveStack(mw);
+		assertEquals(List.of("Cost2"), mw.p1ForwardCards.stream().map(CardData::name).toList());
+	}
+
+	@Test
+	void theCpuSparesItsOwnForwardsWhenTheNumberReachesBothSides() {
+		MainWindow mw = new MainWindow();
+		placeP1Forward(mw, makeForward("Cost2", "Fire", 2, 8000));
+		for (int i = 0; i < 2; i++) placeP1Forward(mw, makeForward("Cost3 " + i, "Fire", 3, 8000));
+		for (int i = 0; i < 2; i++) placeP2Forward(mw, makeForward("Own" + i, "Ice", 3, 8000));
+		ActionResolver.parse("Select 1 number. Dull all the Forwards of that cost.",
+				makePlainBackup("Arithmetician", "Ice", 2)).accept(mw.buildGameContext(false));
+		assertEquals(List.of(CardState.DULL, CardState.ACTIVE, CardState.ACTIVE), mw.p1ForwardStates);
+		assertEquals(List.of(CardState.ACTIVE, CardState.ACTIVE), mw.p2ForwardStates);
+	}
+
+	@Test
+	void theCpuNamesTheCommonestCostInItsDeckForVanille() {
+		MainWindow mw = new MainWindow();
+		for (int i = 0; i < 3; i++) mw.gameState.getP2MainDeck().add(makeForward("Deck" + i, "Earth", 4, 7000));
+		GameContext ctx = mw.buildGameContext(false);
+		ctx.adviseNumberUse(GameContext.NumberUse.COST_OF_OWN_DECK_TOP);
+		assertEquals(4, ctx.selectNumber(0, 11, "Select a number:"));
+		assertEquals(11, ctx.selectNumber(0, 11, "Select a number:"), "the hint is spent");
+	}
+
+	@Test
+	void minwusChosenCardIsCastableOnlyWithAnEmptyHand() {
+		MainWindow mw = new MainWindow();
+		CardData chosen = makeForward("Chosen", "Fire", 1, 1000);
+		mw.gameState.getIdentity().put(chosen, false);
+		mw.gameState.getP2BreakZone().add(chosen);
+		ActionResolver.parse("Choose 1 card in your Break Zone. During this turn, you can cast it at any time you could "
+				+ "normally cast it as long as you have no cards in hand.", dealt("Minwu (FFBE)", "Fire", "Forward", 3, 7000,
+				"White Mage", "FFBE", "")).accept(mw.buildGameContext(false));
+		assertTrue(mw.bzPlayableP2.containsKey(chosen));
+		assertTrue(mw.borrowedHandConditionMet(chosen, false));
+		mw.gameState.getP2Hand().add(makeForward("In Hand", "Fire", 1, 1000));
+		assertFalse(mw.borrowedHandConditionMet(chosen, false));
+	}
+
 }

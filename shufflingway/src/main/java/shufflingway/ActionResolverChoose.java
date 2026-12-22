@@ -4637,6 +4637,7 @@ final class ActionResolverChoose {
                         jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
                 if (ts.isEmpty()) return;
                 ForwardTarget target = ts.get(0);
+                ctx.adviseNumberUse(GameContext.NumberUse.COST_OF_OWN_DECK_TOP);
                 int n = ctx.selectNumber(0, 11, "Select a number:");
                 ctx.logEntry("Selected number: " + n);
                 ctx.revealTopDeckCard(java.util.List.of(
@@ -8957,6 +8958,7 @@ final class ActionResolverChoose {
         // Each player picks from their own seat: the resolving player, then their opponent.
         if (dualSelect && SELECT_NUMBER_INNER_EITHER_BREAK.matcher(innerText).find()) {
             return ctx -> {
+                ctx.adviseNumberUse(GameContext.NumberUse.COST_OF_ALL_FORWARDS);
                 int n1 = ctx.selectNumber(0, 11, "Select a number:");
                 ctx.logEntry("Effect: Player selects number " + n1);
                 int n2 = ctx.opponentSelectsNumber(0, 11,
@@ -8975,6 +8977,7 @@ final class ActionResolverChoose {
         // --- "All Forwards of that cost cannot attack this turn." ---
         if (SELECT_NUMBER_INNER_CANNOT_ATTACK.matcher(innerText).find()) {
             return ctx -> {
+                ctx.adviseNumberUse(GameContext.NumberUse.COST_OF_ALL_FORWARDS);
                 int n = ctx.selectNumber(0, 11, "Select a number:");
                 ctx.logEntry("Effect: Select number " + n
                         + " — all Forwards of cost " + n + " cannot attack this turn");
@@ -8994,7 +8997,11 @@ final class ActionResolverChoose {
                 .replaceAll("(?i)the\\s+same\\s+cost\\s+as\\s+the\\s+selected\\s+number", "cost 3");
         if (parse(probeText, source) == null) return null;  // inner effect not yet supported
 
+        GameContext.NumberUse use = innerText.toLowerCase(Locale.ROOT).contains("opponent controls")
+                ? GameContext.NumberUse.COST_OF_OPPONENT_FORWARDS
+                : GameContext.NumberUse.COST_OF_ALL_FORWARDS;
         return ctx -> {
+            ctx.adviseNumberUse(use);
             int n = ctx.selectNumber(0, 11, "Select a number:");
             ctx.logEntry("Effect: Select number " + n);
             String resolved = innerText

@@ -132,6 +132,8 @@ final class GameContextImpl implements GameContext {
 	private SearchUpgrade searchUpgradeAdvice = null;
 	/** The payoff an enclosing "If you do so, …" runs — see {@link GameContext#adviseDoSoPayoff}. */
 	private String doSoPayoffAdvice = null;
+	/** What the next selected number is compared with — see {@link GameContext#adviseNumberUse}. */
+	private GameContext.NumberUse numberUseAdvice = null;
 	/** What the next optional price buys in damage — see {@link GameContext#adviseOptionalDamage}. */
 	private record OptionalDamage(List<ForwardTarget> chosen, String chooseText, int ifDone, int ifNot) {}
 	private OptionalDamage optionalDamageAdvice = null;
@@ -2968,15 +2970,50 @@ final class GameContextImpl implements GameContext {
 				return pick != 1;
 			}
 			@Override public int selectNumber(int min, int max, String prompt) {
+				NumberUse use = numberUseAdvice;
+				numberUseAdvice = null;
 				// Sent as the distance from min, a position in the range the dialog offered.
 				int pick = mw.decideOption(isP1, max - min + 1,
 						"Waiting for your opponent to choose a number...",
 						() -> mw.showNumberSelectDialog(prompt, min, max) - min,
 						() -> {
-							logEntry("[AI] selected " + max + " (" + prompt + ")");
-							return max - min;
+							int n = use == null ? max : aiNumberFor(use, min, max);
+							logEntry("[AI] selected " + n + " (" + prompt + ")");
+							return n - min;
 						});
 				return pick < 0 ? min : min + pick;
+			}
+
+			@Override public void adviseNumberUse(NumberUse use) { numberUseAdvice = use; }
+
+			/**
+			 * The CPU's number for {@code use}: the cost that catches the most opposing Forwards net
+			 * of its own, by power where that ties; or the cost of its known deck top, else the
+			 * commonest cost left in its deck.
+			 */
+			private int aiNumberFor(NumberUse use, int min, int max) {
+				long[] score = new long[max - min + 1];
+				if (use == NumberUse.COST_OF_OWN_DECK_TOP) {
+					CardData top = mw.gameState.knownDeckTop(isP1);
+					if (top != null && top.cost() >= min && top.cost() <= max) return top.cost();
+					for (CardData c : isP1 ? mw.gameState.getP1MainDeck() : mw.gameState.getP2MainDeck())
+						if (c.cost() >= min && c.cost() <= max) score[c.cost() - min]++;
+				} else {
+					for (boolean side : new boolean[] { true, false }) {
+						if (side == isP1 && use == NumberUse.COST_OF_OPPONENT_FORWARDS) continue;
+						List<CardData> fwds = side ? mw.p1ForwardCards : mw.p2ForwardCards;
+						for (int i = 0; i < fwds.size(); i++) {
+							int cost = fwds.get(i).cost();
+							if (cost < min || cost > max) continue;
+							long worth = 1_000_000L
+									+ (side ? mw.effectiveP1ForwardPower(i) : mw.effectiveP2ForwardPower(i));
+							score[cost - min] += side == isP1 ? -worth : worth;
+						}
+					}
+				}
+				int best = score.length - 1;
+				for (int i = score.length - 2; i >= 0; i--) if (score[i] > score[best]) best = i;
+				return min + best;
 			}
 			@Override public int opponentSelectsNumber(int min, int max, String prompt) {
 				int pick = mw.decideOption(!isP1, max - min + 1,

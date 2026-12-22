@@ -4804,6 +4804,23 @@ public interface GameContext {
      */
     int selectNumber(int min, int max, String prompt);
 
+    /** What a number about to be selected is compared with — see {@link #adviseNumberUse}. */
+    enum NumberUse {
+        /** The cost of the Forwards an effect will hit, on both sides of the field. */
+        COST_OF_ALL_FORWARDS,
+        /** The cost of the Forwards an effect will hit, the opponent's only. */
+        COST_OF_OPPONENT_FORWARDS,
+        /** The cost of the top card of the resolving player's own deck. */
+        COST_OF_OWN_DECK_TOP
+    }
+
+    /**
+     * Tells this context what the next {@link #selectNumber} is for, so the CPU can name a number
+     * that does something. Spent by that selection; without it the CPU answers the maximum.
+     * Advisory: no effect on a human's answer.
+     */
+    default void adviseNumberUse(NumberUse use) {}
+
     /**
      * The resolving player's opponent picks a number in {@code [min, max]} — the second half of
      * "Select 1 number. Your opponent selects 1 number." (3-112H Exodus, the Judge-Sal). Asked of

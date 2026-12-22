@@ -8429,6 +8429,25 @@ public class MainWindow {
 	}
 
 	/**
+	 * Whether {@code attacker}'s own "[Self] cannot be blocked by a Forward of cost N or more/less"
+	 * rules out a blocker of {@code blockerCost}. A card can print two, the second behind "Damage N"
+	 * (22-039C Epiornis: cost 4 or more, then cost 3 or less as well), and neither survives losing
+	 * its abilities (22-027R Shiva).
+	 */
+	private boolean ownBlockCostFilterExcludes(CardData attacker, boolean isP1, int blockerCost) {
+		if (lostAbilitiesCards.contains(attacker)) return false;
+		int[] always = attacker.fieldCannotBeBlockedByCost();
+		if (always != null && blockerCostExcluded(blockerCost, always)) return true;
+		int damage = (isP1 ? gameState.getP1DamageZone() : gameState.getP2DamageZone()).size();
+		for (FieldAbility fa : attacker.fieldAbilities()) {
+			if (fa.damageThreshold() <= 0 || damage < fa.damageThreshold()) continue;
+			int[] gated = CardData.parseFieldCannotBeBlockedByCost(fa.effectText(), attacker.name());
+			if (gated != null && blockerCostExcluded(blockerCost, gated)) return true;
+		}
+		return false;
+	}
+
+	/**
 	 * Checks all cost-filter sources (dynamic, intrinsic, conditional ICB) for a P1 attacker.
 	 *
 	 * <p>Takes the attacking card rather than a Forward-row index, so it reads the same for an
@@ -8440,8 +8459,7 @@ public class MainWindow {
 				&& blockerCost > attCard.cost()) return true;
 		int[] dyn = p1CannotBeBlockedByCost.get(attCard);
 		if (dyn != null && blockerCostExcluded(blockerCost, dyn)) return true;
-		int[] intr = attCard.fieldCannotBeBlockedByCost();
-		if (intr != null && blockerCostExcluded(blockerCost, intr)) return true;
+		if (ownBlockCostFilterExcludes(attCard, true, blockerCost)) return true;
 		int[] rider = becomeForwardRiderBlockCost(attCard);
 		if (rider != null && blockerCostExcluded(blockerCost, rider)) return true;
 		boolean attActsFwd = actsAsForward(attCard, true);
@@ -16236,7 +16254,7 @@ public class MainWindow {
 		for (RemoveFromGameCost rfg : ability.removeFromGameCosts()) {
 			if (!firstCost) cost.append(", ");
 			cost.append("RFG ");
-			if (rfg.cardName() != null) cost.append(rfg.cardName());
+			if (rfg.cardName() != null) cost.append(rfg.cardName().replace("|", " or "));
 			else {
 				cost.append(rfg.count() == -1 ? "all" : rfg.count());
 				if (rfg.element()  != null) cost.append(' ').append(rfg.element());
@@ -22865,8 +22883,7 @@ public class MainWindow {
 			if (allForwardsCannotBeBlockedByHigherCostThisTurn && blockerCost > attacker.cost()) return true;
 			int[] dyn = p2CannotBeBlockedByCost.get(attacker);
 			if (dyn != null && blockerCostExcluded(blockerCost, dyn)) return true;
-			int[] intr = attacker.fieldCannotBeBlockedByCost();
-			if (intr != null && blockerCostExcluded(blockerCost, intr)) return true;
+			if (ownBlockCostFilterExcludes(attacker, false, blockerCost)) return true;
 			int[] rider = becomeForwardRiderBlockCost(attacker);
 			if (rider != null && blockerCostExcluded(blockerCost, rider)) return true;
 			for (CardData src : p2FieldCards())

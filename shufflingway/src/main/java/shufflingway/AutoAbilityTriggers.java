@@ -10346,11 +10346,7 @@ final class AutoAbilityTriggers {
 			java.util.Deque<CardData> deck = isP1 ? mw.gameState.getP1MainDeck() : mw.gameState.getP2MainDeck();
 			int available = deck.size();
 			boolean milledOut = available < count;
-			if (isP1) {
-				mw.buildGameContext(true).millCards(count);
-			} else {
-				mw.buildGameContext(false).opponentMillCards(count);
-			}
+			mw.buildGameContext(isP1).millCards(count);
 			if (milledOut) {
 				String msg = isP1 ? "P1 milled out — You Lose!" : "P2 milled out — Opponent Loses!";
 				if (available > 0) {
