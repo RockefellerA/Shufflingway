@@ -16554,7 +16554,8 @@ public class MainWindow {
 	void playerSpendCp(boolean isP1, String e, int n)  { if (isP1) gameState.spendP1Cp(e, n); else gameState.spendP2Cp(e, n); }
 	void playerClearCp(boolean isP1, String e)         { if (isP1) gameState.clearP1Cp(e);    else gameState.clearP2Cp(e); }
 	void playerSpendCrystals(boolean isP1, int n) {
-		if (isP1) gameState.spendP1Crystals(n); else gameState.spendP2Crystals(n);
+		boolean paid = isP1 ? gameState.spendP1Crystals(n) : gameState.spendP2Crystals(n);
+		if (paid) turn(isP1).crystalsPaidThisTurn += n;
 		// Spending the last one can drop a Forward to 0 power — PR-171 Warrior of Light.
 		refreshAllForwardSlots();
 		for (int i = 0; i < p2ForwardCards.size(); i++) refreshP2ForwardSlot(i);

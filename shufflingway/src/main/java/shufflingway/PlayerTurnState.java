@@ -169,6 +169,12 @@ class PlayerTurnState {
 	boolean turnOpponentFwdBroken = false;
 
 	int cardsDrawnThisTurn = 0;
+	/**
+	 * 《C》 this player has paid this turn, counted where every Crystal payment is made
+	 * ({@code MainWindow.playerSpendCrystals}) — 20-129H Spiritus's "if you have paid 2 or more 《C》
+	 * this turn". Cleared at the start of the player's own turn, as {@link #cardsDrawnThisTurn} is.
+	 */
+	int crystalsPaidThisTurn = 0;
 	boolean discardedByEffectThisTurn = false;
 	boolean causedOpponentDiscardThisTurn = false;
 

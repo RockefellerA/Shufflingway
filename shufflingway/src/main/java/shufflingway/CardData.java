@@ -7753,6 +7753,16 @@ public record CardData(
     );
 
     /**
+     * A {@link #FIELD_GRANT_PATTERN} Job capture that ran across two Jobs of one type: "Eikon
+     * Forwards and Job Dominant", of 24-005L Clive's "The Job Eikon Forwards and Job Dominant
+     * Forwards …". Groups: {@code first}, {@code type}, {@code second}.
+     */
+    private static final Pattern TWO_JOBS_ONE_TYPE = Pattern.compile(
+        "(?i)^(?<first>[A-Za-z][A-Za-z\\s''\\-]*?)\\s+(?<type>Forwards?|Backups?|Monsters?|Characters?)\\s+" +
+        "and\\s+Job\\s+(?<second>[A-Za-z][A-Za-z\\s''\\-]*)$"
+    );
+
+    /**
      * Matches the two-tier damage-conditional grant:
      * "The [type] [other than X] you control gain +BASE power.
      *  If you have received THRESHOLD points of damage or more,
@@ -8881,6 +8891,15 @@ public record CardData(
             if (element != null) element = element.trim();
 
             String targets = m.group("targets");
+            // The lazy Job group runs on through a second subject to the last type noun. "The Job
+            // Eikon Forwards and Job Dominant Forwards" (24-005L Clive) is either Job, which the
+            // job filter's "|" says; any other subject it swallowed is left unread.
+            if (job != null && job.matches("(?i).*\\b(?:Forwards?|Backups?|Monsters?|Characters?)\\b.*")) {
+                Matcher two = TWO_JOBS_ONE_TYPE.matcher(job);
+                if (!two.matches() || targets == null
+                        || !two.group("type").equalsIgnoreCase(targets.trim())) continue;
+                job = two.group("first").trim() + "|" + two.group("second").trim();
+            }
             int[] inclFlags = parseFieldGrantTargetFlags(targets);
             boolean inclForwards = inclFlags[0] != 0;
             boolean inclBackups  = inclFlags[1] != 0;

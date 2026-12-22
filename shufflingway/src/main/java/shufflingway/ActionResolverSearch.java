@@ -396,6 +396,34 @@ final class ActionResolverSearch {
     }
 
     /**
+     * Parses 24-092R Gau's "Search for up to 1 Card Name Gau of cost X and up to 1 Monster of cost
+     * X, play that Card Name Gau onto the field and add that Monster to your hand." Two searches of
+     * the one deck in printed order, as {@link #tryParseDualSearchPlayOntoField} runs them, the
+     * named card to the field and the typed one to the hand. "of cost X" is the 《X》 paid.
+     * {@code null} unless the closing clause names back the two halves the search printed.
+     */
+    static Consumer<GameContext> tryParseDualSearchNameToFieldTypeToHand(String text, int xValue) {
+        Matcher m = DUAL_SEARCH_NAME_TO_FIELD_TYPE_TO_HAND.matcher(text.trim());
+        if (!m.matches()) return null;
+        String name = m.group("name").trim();
+        String type = m.group("type").toLowerCase(Locale.ROOT);
+        if (!name.equalsIgnoreCase(m.group("name2").trim()) || !type.equalsIgnoreCase(m.group("type2"))) return null;
+        int nameCost = "X".equalsIgnoreCase(m.group("cost1")) ? xValue : Integer.parseInt(m.group("cost1"));
+        int typeCost = "X".equalsIgnoreCase(m.group("cost2")) ? xValue : Integer.parseInt(m.group("cost2"));
+        boolean chars = type.equals("character");
+        return ctx -> {
+            ctx.logEntry("Effect: Search deck for up to 1 Card Name " + name + " of cost " + nameCost
+                    + " → field, and up to 1 " + type + " of cost " + typeCost + " → hand");
+            // A name search spans every card type, as SearchHalf reads a bare name.
+            ctx.searchDeckForCard(true, true, true, true, nameCost, null, name,
+                    null, null, null, null, null, "field", 1, false, null);
+            ctx.searchDeckForCard(chars || type.equals("forward"), chars || type.equals("backup"),
+                    chars || type.equals("monster"), false, typeCost, null, null,
+                    null, null, null, null, null, "hand", 1, false, null);
+        };
+    }
+
+    /**
      * One half of {@link #tryParseDualSearchPlayOntoField} — a card name, or a type with an exact
      * cost. Exactly one of {@code cardName} and {@code type} is set, which is what the two
      * alternatives in the pattern guarantee.

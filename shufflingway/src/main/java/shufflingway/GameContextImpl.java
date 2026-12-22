@@ -12370,6 +12370,10 @@ final class GameContextImpl implements GameContext {
 				return mw.turn(isP1).cardsDrawnThisTurn;
 			}
 
+			@Override public int selfCrystalsPaidThisTurn() {
+				return mw.turn(isP1).crystalsPaidThisTurn;
+			}
+
 			@Override public int triggeringEnteredCardPower() {
 				CardData entered = mw.triggeringEnteredCard;
 				if (entered == null) return 0;

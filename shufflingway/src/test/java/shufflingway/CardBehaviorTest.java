@@ -83273,4 +83273,164 @@ public class CardBehaviorTest {
 				"it found one of the opponent's Forwards");
 	}
 
+	// =========================================================================================
+	// Opus 24 sweep. 24-005L Clive's grant to "the Job Eikon Forwards and Job Dominant Forwards" read
+	// as a single Job no card has, so neither got the +1000. 24-092R Gau's search was claimed by a
+	// reader that looked for a card called "that Monster" and did nothing. 24-090L Leon's "if you
+	// control 1 or less Job Rebel" fell to the self-damage reader, which hurt him whatever he
+	// controlled. 24-050C Bartz activated his Backups whether or not any card he owns had been
+	// removed from the game. 24-077H The Emperor's "If your opponent has a 《C》, also gain 《C》"
+	// gained the second crystal regardless, and the same reader dropped 20-129H Spiritus's "if you
+	// have paid 2 or more 《C》 this turn", a condition nothing could answer: no count was kept of the
+	// Crystals a player paid.
+	// =========================================================================================
+
+	private static final String CLIVE_24_005L = "Haste[[br]]Priming \"Ifrit (XVI)\" -- 《Fire》《1》[[br]]The Job Eikon "
+			+ "Forwards and Job Dominant Forwards other than Clive you control gain +1000 power.[[br]]When Clive deals "
+			+ "damage to your opponent, discard your hand. Then, draw 2 cards.";
+
+	@Test
+	void cliveBoostsBothTheJobsHeNames() {
+		MainWindow mw = new MainWindow();
+		placeP2Forward(mw, dealt("Clive", "Fire", "Forward", 4, 8000, "Dominant", "XVI", CLIVE_24_005L));
+		placeP2Forward(mw, dealt("Eikon", "Fire", "Forward", 3, 7000, "Eikon", null, ""));
+		placeP2Forward(mw, dealt("Dominant", "Fire", "Forward", 3, 7000, "Dominant", null, ""));
+		placeP2Forward(mw, dealt("Knight", "Fire", "Forward", 3, 7000, "Knight", null, ""));
+		assertEquals(8000, mw.effectiveP2ForwardPower(0), "not Clive himself");
+		assertEquals(8000, mw.effectiveP2ForwardPower(1), "a Job Eikon Forward");
+		assertEquals(8000, mw.effectiveP2ForwardPower(2), "a Job Dominant Forward");
+		assertEquals(7000, mw.effectiveP2ForwardPower(3), "a Forward of neither Job");
+	}
+
+	private static final String GAU_24_092R_SEARCH = "Search for up to 1 Card Name Gau of cost X and up to 1 Monster of "
+			+ "cost X, play that Card Name Gau onto the field and add that Monster to your hand.";
+
+	@Test
+	void gauPlaysAGauAndAddsAMonsterBothOfCostX() {
+		MainWindow mw = new MainWindow();
+		CardData gau2 = makePlainBackup("Gau", "Water", 2), gau3 = makePlainBackup("Gau", "Water", 3);
+		CardData monster2 = dealt("Two", "Water", "Monster", 2, 0, null, null, ""), monster3 = dealt("Three", "Water", "Monster", 3, 0, null, null, "");
+		CardData forward2 = makeForward("Forward", "Water", 2, 5000);
+		for (CardData c : List.of(gau3, monster3, forward2, gau2, monster2)) {
+			mw.gameState.getIdentity().put(c, false);
+			mw.gameState.getP2MainDeck().add(c);
+		}
+		ActionResolver.parse(GAU_24_092R_SEARCH, makePlainBackup("Gau", "Water", 2), 2).accept(mw.buildGameContext(false));
+		List<CardData> backups = Arrays.asList(mw.p2BackupCards);
+		assertTrue(backups.contains(gau2), "the Gau of cost X is played");
+		assertFalse(backups.contains(gau3), "not the one of another cost");
+		assertEquals(List.of(monster2), mw.gameState.getP2Hand(), "and the Monster of cost X goes to the hand");
+	}
+
+	@Test
+	void gausSearchIsNotReadAsReturningACardCalledThatMonster() {
+		assertNull(ActionResolverHand.tryParseReturnNamedToHand("add that Monster to your hand."));
+	}
+
+	private static final String LEON_24_090L = "When Leon enters the field, choose 1 damaged Forward. Deal it 4000 "
+			+ "damage.[[br]]When Leon is chosen by your opponent's ability, your opponent gains control of Leon.[[br]]At "
+			+ "the end of each of your turns, if you control 1 or less Job Rebel, Leon deals you 1 point of damage.";
+
+	@Test
+	void leonDealsYouDamageOnlyWhenHeIsTheOnlyRebel() {
+		for (int otherRebels : new int[] { 0, 1 }) {
+			MainWindow mw = new MainWindow();
+			mw.suppressAutoAbilityForNextCards = 1;
+			placeP2Forward(mw, dealt("Leon", "Lightning", "Forward", 1, 9000, "Warrior/Rebel", "II", LEON_24_090L));
+			if (otherRebels > 0) placeP2Forward(mw, dealt("Rebel", "Fire", "Forward", 2, 5000, "Rebel", null, ""));
+			for (int i = 0; i < 3; i++) {
+				CardData d = makeForward("Deck" + i, "Fire", 1, 1000);
+				mw.gameState.getIdentity().put(d, false);
+				mw.gameState.getP2MainDeck().add(d);
+			}
+			mw.autoAbilityTriggers.triggerAutoAbilitiesForEndOfYourTurn(false);
+			resolveStack(mw);
+			assertEquals(otherRebels == 0 ? 1 : 0, mw.gameState.getP2DamageZone().size(),
+					otherRebels == 0 ? "Leon alone is 1 Job Rebel" : "Leon and another Rebel are 2");
+		}
+	}
+
+	private static final String BARTZ_24_050C = "When Bartz enters the field, choose up to 2 Backups. If any cards you "
+			+ "own are removed from the game, activate them.";
+
+	@Test
+	void bartzActivatesOnlyOnceACardHeOwnsIsRemovedFromTheGame() {
+		// null: nothing removed; false: one of his own; true: one of the opponent's.
+		for (Boolean removedOwnerIsP1 : new Boolean[] { null, false, true }) {
+			MainWindow mw = new MainWindow();
+			placeBackup(mw, makePlainBackup("First", "Wind", 2), false);
+			placeBackup(mw, makePlainBackup("Second", "Wind", 2), false);
+			mw.p2BackupStates[0] = CardState.DULL;
+			mw.p2BackupStates[1] = CardState.DULL;
+			if (removedOwnerIsP1 != null) {
+				CardData gone = makeForward("Gone", "Wind", 2, 5000);
+				mw.gameState.getIdentity().put(gone, removedOwnerIsP1);
+				mw.gameState.addToPermanentRfp(gone, removedOwnerIsP1);
+			}
+			CardData bartz = dealt("Bartz", "Wind", "Backup", 2, 0, "Wanderer/Warrior of Light", "THEATRHYTHM",
+					BARTZ_24_050C);
+			placeBackup(mw, bartz, false);
+			mw.autoAbilityTriggers.triggerAutoAbilitiesForEntersField(bartz, false);
+			resolveStack(mw);
+			boolean activates = Boolean.FALSE.equals(removedOwnerIsP1);
+			String why = removedOwnerIsP1 == null ? "nothing is removed"
+					: removedOwnerIsP1 ? "only the opponent's card is removed" : "a card he owns is removed";
+			CardState expected = activates ? CardState.ACTIVE : CardState.DULL;
+			assertEquals(expected, mw.p2BackupStates[0], why);
+			assertEquals(expected, mw.p2BackupStates[1], why);
+		}
+	}
+
+	private static final String EMPEROR_24_077H = "When The Emperor enters the field, gain 《C》. If your opponent has a "
+			+ "《C》, also gain 《C》.[[br]]《C》《Dull》: Choose 1 Forward of cost 4 or less. Break it.[[br]]《C》《C》《C》"
+			+ "《Dull》: Break all the Forwards and Monsters opponent controls.";
+
+	@Test
+	void theEmperorGainsTheSecondCrystalOnlyIfTheOpponentHasOne() {
+		for (int theirs : new int[] { 0, 1 }) {
+			MainWindow mw = new MainWindow();
+			if (theirs > 0) mw.buildGameContext(true).gainCrystal(theirs);
+			placeP2Forward(mw, dealt("The Emperor", "Lightning", "Forward", 3, 5000, "Emperor", "SOPFFO",
+					EMPEROR_24_077H));
+			resolveStack(mw);
+			assertEquals(theirs > 0 ? 2 : 1, mw.playerCrystals(false), "opponent's crystals: " + theirs);
+		}
+	}
+
+	private static final String SPIRITUS_20_129H_END_OF_TURN = "At the end of each of your turns, if you have paid 2 or "
+			+ "more 《C》 this turn, gain 《C》.";
+
+	@Test
+	void spiritusGainsACrystalOnlyOnceTwoArePaidThatTurn() {
+		for (int paid : new int[] { 0, 1, 2 }) {
+			MainWindow mw = new MainWindow();
+			placeBackup(mw, dealt("Spiritus", "Dark", "Backup", 5, 0, null, null, SPIRITUS_20_129H_END_OF_TURN), false);
+			mw.buildGameContext(false).gainCrystal(3);
+			for (int i = 0; i < paid; i++) mw.playerSpendCrystals(false, 1);
+			mw.autoAbilityTriggers.triggerAutoAbilitiesForEndOfYourTurn(false);
+			resolveStack(mw);
+			assertEquals(3 - paid + (paid >= 2 ? 1 : 0), mw.playerCrystals(false), "paid " + paid + " one at a time");
+		}
+	}
+
+	@Test
+	void crystalsPaidAreCountedPerPlayerAndStartAgainEachTurn() {
+		MainWindow mw = new MainWindow();
+		for (int i = 0; i < 2; i++) mw.gameState.getP1MainDeck().add(makeForward("Draw" + i, "Fire", 1, 1000));
+		mw.buildGameContext(true).gainCrystal(2);
+		mw.playerSpendCrystals(true, 2);
+		assertEquals(2, mw.buildGameContext(true).selfCrystalsPaidThisTurn());
+		assertEquals(0, mw.buildGameContext(false).selfCrystalsPaidThisTurn(), "the opponent paid none");
+
+		mw.turnPhases().runP1TurnStart();
+		assertEquals(0, mw.buildGameContext(true).selfCrystalsPaidThisTurn(), "a new turn of P1's starts the count");
+	}
+
+	@Test
+	void anUnaffordableCrystalPaymentIsNotCounted() {
+		MainWindow mw = new MainWindow();
+		mw.playerSpendCrystals(false, 2);
+		assertEquals(0, mw.buildGameContext(false).selfCrystalsPaidThisTurn());
+	}
+
 }

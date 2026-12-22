@@ -3866,14 +3866,15 @@ final class ActionResolverPatterns {
      * that literal name. 17-137S Rydia's "Add the other to your hand." was claiming her whole
      * ability and then looking for a card called "the other" — the search, the opponent's
      * selection and the Break Zone put all discarded with it. Leaving the ability unparsed is the
-     * honest answer until the two-player select behind it exists.
+     * honest answer until the two-player select behind it exists. "that" points back the same way:
+     * 24-092R Gau's "add that Monster to your hand" looked for a card called "that Monster".
      *
      * <p>The excluded words are {@link #DEPENDS_ON_PREVIOUS_SENTENCE}'s backward-reference list.
      * Every other corpus printing of "Add the … to your hand" is already claimed by a more
      * specific parser, so nothing but Rydia reaches this.
      */
     static final Pattern ADD_NAMED_TO_YOUR_HAND = Pattern.compile(
-        "(?i)\\bAdd\\s+(?!(?:it|them|\\d|up\\s+to)\\b)" +
+        "(?i)\\bAdd\\s+(?!(?:it|them|that|\\d|up\\s+to)\\b)" +
         "(?!the\\s+(?:other|others|rest|former|latter|first|second" +
         "|chosen|revealed|added|removed|discarded|selected)\\b)" +
         // A name crosses no sentence and picks nothing "among them": "Add up to 3 Characters of
@@ -4797,14 +4798,24 @@ final class ActionResolverPatterns {
      * Groups: {@code count} — the threshold, absent when {@code any} is set (which means 1);
      * {@code job} — an optional Job restriction; {@code inner} — the gated effect.
      */
-    static final Pattern IF_SELF_RFG_COUNT_INNER = Pattern.compile(
-        "(?i)^If\\s+(?:you\\s+have\\s+)?" +
+    static final String SELF_RFG_CONDITION =
+        "(?:you\\s+have\\s+)?" +
         "(?:(?<count>\\d+)\\s+or\\s+more|(?<any>any))\\s+" +
         "(?:of\\s+your\\s+)?" +
         "(?:Job\\s+(?<job>[^,]+?)|cards?)\\s+" +
         "(?:you\\s+own\\s+)?" +
-        "(?:have\\s+been\\s+|are\\s+|is\\s+)?removed\\s+from\\s+the\\s+game,\\s+(?<inner>.+)",
+        "(?:have\\s+been\\s+|are\\s+|is\\s+)?removed\\s+from\\s+the\\s+game";
+    static final Pattern IF_SELF_RFG_COUNT_INNER = Pattern.compile(
+        "(?i)^If\\s+" + SELF_RFG_CONDITION + ",\\s+(?<inner>.+)",
         Pattern.DOTALL
+    );
+    /**
+     * The condition of {@link #IF_SELF_RFG_COUNT_INNER} on its own, without "If" or the comma, for
+     * the choose chain's state gate: 24-050C Bartz's "choose up to 2 Backups. If any cards you own
+     * are removed from the game, activate them." Same groups, less {@code inner}.
+     */
+    static final Pattern SELF_RFG_CONDITION_WHOLE = Pattern.compile(
+        "(?i)^" + SELF_RFG_CONDITION + "$"
     );
 
     /**
@@ -7954,6 +7965,19 @@ final class ActionResolverPatterns {
         "(?:Card\\s+Name\\s+(?<name2>.+?)" +
             "|(?<type2>Forwards?|Backups?|Monsters?|Characters?|Summons?)\\s+of\\s+cost\\s+(?<cost2>\\d+))" +
         "\\s+and\\s+play\\s+them\\s+onto\\s+(?:the\\s+)?field[.!]?\\s*$"
+    );
+    /**
+     * "Search for up to 1 Card Name Gau of cost X and up to 1 Monster of cost X, play that Card
+     * Name Gau onto the field and add that Monster to your hand." — 24-092R Gau. Two searches of
+     * one deck, as {@link #DUAL_SEARCH_PLAY_ONTO_FIELD}, each half sent to its own place; the
+     * second clause names the two halves back. Groups: {@code name}, {@code cost1}, {@code type},
+     * {@code cost2}, and {@code name2}, {@code type2} for the clause that names them back.
+     */
+    static final Pattern DUAL_SEARCH_NAME_TO_FIELD_TYPE_TO_HAND = Pattern.compile(
+        "(?i)^search\\s+for\\s+up\\s+to\\s+1\\s+Card\\s+Name\\s+(?<name>.+?)\\s+of\\s+cost\\s+(?<cost1>X|\\d+)\\s+" +
+        "and\\s+up\\s+to\\s+1\\s+(?<type>Forward|Backup|Monster|Character)\\s+of\\s+cost\\s+(?<cost2>X|\\d+),\\s+" +
+        "play\\s+that\\s+Card\\s+Name\\s+(?<name2>.+?)\\s+onto\\s+(?:the\\s+)?field\\s+and\\s+add\\s+that\\s+" +
+        "(?<type2>Forward|Backup|Monster|Character)\\s+to\\s+your\\s+hand[.!]?\\s*$"
     );
     /**
      * Matches "Search for 2 [Element] Characters, 2 Category [X] Characters, or 1 of each,
@@ -11166,11 +11190,12 @@ final class ActionResolverPatterns {
         "(?i)Gain\\s+《C》\\s+for\\s+each\\s+CP\\s+paid\\s+as\\s+X[.!]?"
     );
     /**
-     * Matches "If your opponent has a 《C》, [also] gain 《C》."
-     * Grants 1 Crystal only when the opponent currently holds at least one Crystal.
+     * Matches "If your opponent has a 《C》, [also] gain 《C》." — 24-077H The Emperor's second
+     * sentence, read on its own. Grants 1 Crystal only when the opponent currently holds at least
+     * one Crystal. Read with matches(), so it claims only the whole sentence.
      */
     static final Pattern GAIN_CRYSTAL_IF_OPPONENT_HAS = Pattern.compile(
-        "(?i)If\\s+your\\s+opponent\\s+has\\s+a\\s+《C》,\\s+(?:also\\s+)?gain\\s+《C》[.!]?"
+        "(?i)^If\\s+your\\s+opponent\\s+has\\s+a\\s+《C》,\\s+(?:also\\s+)?gain\\s+《C》[.!]?$"
     );
     /**
      * Matches "Draw N card(s), then place M card(s) from your hand at the bottom of your deck."
@@ -13340,11 +13365,13 @@ final class ActionResolverPatterns {
     /**
      * Matches "if you control N or less/fewer [Forwards/Backups/Monsters/Characters], [effect]."
      * Groups: {@code max} — the maximum count; {@code type} — card type; {@code effect} — inner effect.
+     * {@code job} instead of {@code type} reads 24-090L Leon's "1 or less Job Rebel", which counts
+     * Characters of that Job.
      */
     static final Pattern IF_CONTROL_AT_MOST = Pattern.compile(
         "(?is)^if\\s+you\\s+control\\s+(?<max>\\d+)\\s+or\\s+(?:less|fewer)\\s+" +
         "(?:Category\\s+(?<category>\\S+)\\s+)?" +
-        "(?<type>Forwards?|Backups?|Monsters?|Characters?),\\s+(?<effect>.+)$"
+        "(?:(?<type>Forwards?|Backups?|Monsters?|Characters?)|Job\\s+(?<job>[^,]+?)),\\s+(?<effect>.+)$"
     );
     /**
      * Matches "If all the [Type] you control have [Element] Element, [effect]."

@@ -333,6 +333,11 @@ final class ActionResolverCost {
         };
     }
     static Consumer<GameContext> tryParseGainCrystal(String text) {
+        // A sentence that opens on a condition is a gate this parser cannot read, and find() would
+        // gain the crystal with the condition dropped: 20-129H Spiritus's "if you have paid 2 or
+        // more 《C》 this turn, gain 《C》." (tryParseIfPaidCrystalsGate's) and 24-077H The Emperor's
+        // "If your opponent has a 《C》, also gain 《C》." (tryParseGainCrystalIfOpponentHas's).
+        if (text.trim().matches("(?is)^if\\b.*")) return null;
         Matcher m = GAIN_CRYSTAL.matcher(text);
         if (!m.find()) return null;
         String crystalRun = m.group("crystals");
@@ -390,7 +395,7 @@ final class ActionResolverCost {
     }
 
     static Consumer<GameContext> tryParseGainCrystalIfOpponentHas(String text) {
-        if (!GAIN_CRYSTAL_IF_OPPONENT_HAS.matcher(text).find()) return null;
+        if (!GAIN_CRYSTAL_IF_OPPONENT_HAS.matcher(text.trim()).matches()) return null;
         return ctx -> {
             int opp = ctx.opponentCrystalCount();
             if (opp <= 0) return;

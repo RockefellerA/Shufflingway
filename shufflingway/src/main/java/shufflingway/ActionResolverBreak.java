@@ -442,12 +442,7 @@ final class ActionResolverBreak {
         if (!m.find()) return null;
         // "any …" is the same test with a threshold of 1.
         int threshold = m.group("count") != null ? Integer.parseInt(m.group("count")) : 1;
-        String rawJob = m.group("job");
-        // "Job Eikon or Job Dominant" (24-006C Clive) is a disjunction; meetsJobFilter reads it
-        // bar-separated, so the printed "or [Job] " joiners have to be rewritten.
-        final String jobFilter = rawJob != null
-                ? rawJob.trim().replaceAll("(?i)\\s+or\\s+(?:Job\\s+)?", "|")
-                : null;
+        final String jobFilter = selfRfgJobFilter(m.group("job"));
         Consumer<GameContext> innerEffect = parse(m.group("inner").trim(), source);
         if (innerEffect == null) return null;
         return ctx -> {

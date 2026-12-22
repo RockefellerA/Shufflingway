@@ -40,7 +40,9 @@ public sealed interface DamageInsteadCondition
                 DamageInsteadCondition.BreakZoneHasCardNamed,
                 DamageInsteadCondition.DiscardedNamedToCast,
                 DamageInsteadCondition.CostRemovedCardMatches,
-                DamageInsteadCondition.YouDrewAtLeast {
+                DamageInsteadCondition.YouDrewAtLeast,
+                DamageInsteadCondition.OwnRemovedFromGameAtLeast,
+                DamageInsteadCondition.YouPaidCrystalsAtLeast {
 
     /** "If it is active" */
     record TargetIsActive() implements DamageInsteadCondition {}
@@ -210,4 +212,14 @@ public sealed interface DamageInsteadCondition
 
     /** "If you have drawn N or more cards [this turn]" (15-122L Mog (VI)). */
     record YouDrewAtLeast(int min) implements DamageInsteadCondition {}
+
+    /**
+     * "If any cards you own are removed from the game" (24-050C Bartz) and the other wordings of
+     * {@code IF_SELF_RFG_COUNT_INNER}: at least {@code min} of your own cards removed from the game,
+     * of Job {@code jobFilter} when it is set ("A|B" for either).
+     */
+    record OwnRemovedFromGameAtLeast(int min, String jobFilter) implements DamageInsteadCondition {}
+
+    /** "If you have paid N or more 《C》 this turn" (20-129H Spiritus). */
+    record YouPaidCrystalsAtLeast(int min) implements DamageInsteadCondition {}
 }

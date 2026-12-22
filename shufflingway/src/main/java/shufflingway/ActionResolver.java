@@ -584,6 +584,9 @@ public class ActionResolver {
         result = tryParseIfDamageLeadGate(effectText, source, xValue);
         if (result != null) return claim("IfDamageLeadGate", result);
 
+        result = tryParseIfPaidCrystalsGate(effectText, source, xValue);
+        if (result != null) return claim("IfPaidCrystalsGate", result);
+
         // The opponent's hand size, both ways. Must precede OpponentDiscard and SearchDeck, which
         // would take the effect these guard with find() and drop the condition — 19-033C Lean's
         // search, 8-034R's discard. Must follow SelectFollowingActions, which reads 13-028L's modal
@@ -1697,6 +1700,11 @@ public class ActionResolver {
         // Must precede ReturnNamedToHand, which find()s the add and drops "at the end of the turn".
         result = tryParseAddSelfToHandAtEndOfTurn(effectText, source);
         if (result != null) return claim("AddSelfToHandAtEndOfTurn", result);
+
+        // Must precede tryParseReturnNamedToHand, which find()s "add that Monster to your hand" in
+        // 24-092R Gau's search. Anchored end to end, so it takes nothing else.
+        result = tryParseDualSearchNameToFieldTypeToHand(effectText, xValue);
+        if (result != null) return claim("DualSearchNameToFieldTypeToHand", result);
 
         result = tryParseReturnNamedToHand(effectText);
         if (result != null) return claim("ReturnNamedToHand", result);
@@ -4888,6 +4896,10 @@ public class ActionResolver {
         Matcher drewM = Pattern.compile("(?i)^you\\s+have\\s+drawn\\s+(\\d+)\\s+or\\s+more\\s+cards(?:\\s+this\\s+turn)?$")
                 .matcher(s);
         if (drewM.matches()) return new DamageInsteadCondition.YouDrewAtLeast(Integer.parseInt(drewM.group(1)));
+        Matcher paidCrystalsM = Pattern.compile("(?i)^you\\s+have\\s+paid\\s+(\\d+)\\s+or\\s+more\\s+《C》\\s+this\\s+turn$")
+                .matcher(s);
+        if (paidCrystalsM.matches())
+            return new DamageInsteadCondition.YouPaidCrystalsAtLeast(Integer.parseInt(paidCrystalsM.group(1)));
         Matcher discToCastM = Pattern.compile(
                 "(?i)^you\\s+discarded\\s+a\\s+Card\\s+Name\\s+(.+?)\\s+to\\s+cast\\s+(.+)$").matcher(s);
         if (discToCastM.matches())
@@ -4992,7 +5004,22 @@ public class ActionResolver {
             return new DamageInsteadCondition.YouControlAtMost(Integer.parseInt(atMostM.group(1)),
                     chars || t.equals("forwards"), chars || t.equals("backups"), chars || t.equals("monsters"));
         }
+
+        Matcher ownRfgM = SELF_RFG_CONDITION_WHOLE.matcher(s);
+        if (ownRfgM.matches())
+            return new DamageInsteadCondition.OwnRemovedFromGameAtLeast(
+                    ownRfgM.group("count") != null ? Integer.parseInt(ownRfgM.group("count")) : 1,
+                    selfRfgJobFilter(ownRfgM.group("job")));
         return null;
+    }
+
+    /**
+     * The Job of a {@code SELF_RFG_CONDITION} match as a {@link CardFilters#meetsJobFilter} filter,
+     * or {@code null} for any card. "Job Eikon or Job Dominant" (24-006C Clive) is a disjunction,
+     * which that filter reads bar-separated.
+     */
+    static String selfRfgJobFilter(String rawJob) {
+        return rawJob != null ? rawJob.trim().replaceAll("(?i)\\s+or\\s+(?:Job\\s+)?", "|") : null;
     }
 
     /**
@@ -5735,6 +5762,10 @@ public class ActionResolver {
                         .anyMatch(d -> d.name().equalsIgnoreCase(name));
             case DamageInsteadCondition.YouDrewAtLeast(int min) ->
                 ctx.selfCardsDrawnThisTurn() >= min;
+            case DamageInsteadCondition.OwnRemovedFromGameAtLeast(int min, String jobFilter) ->
+                ctx.countSelfRfgCards(null, jobFilter) >= min;
+            case DamageInsteadCondition.YouPaidCrystalsAtLeast(int min) ->
+                ctx.selfCrystalsPaidThisTurn() >= min;
             case DamageInsteadCondition.CostRemovedCardMatches(String filter) -> {
                 Predicate<CardData> f = parseRevealCondition(filter);
                 yield f != null && ctx.cardsRemovedByThisAbilitysCost().stream().anyMatch(f);

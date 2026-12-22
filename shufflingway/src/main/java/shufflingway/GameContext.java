@@ -6445,6 +6445,12 @@ public interface GameContext {
     int selfCardsDrawnThisTurn();
 
     /**
+     * How many 《C》 the ability user has paid this turn — 20-129H Spiritus's "if you have paid 2 or
+     * more 《C》 this turn". {@link PlayerTurnState#crystalsPaidThisTurn}.
+     */
+    int selfCrystalsPaidThisTurn();
+
+    /**
      * Asks the resolving player to reveal any number of cards from their hand, and answers how many
      * <em>different Elements</em> were among them.
      *

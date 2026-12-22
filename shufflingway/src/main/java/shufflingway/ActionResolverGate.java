@@ -88,6 +88,13 @@ final class ActionResolverGate {
                         ? ctx -> insteadConditionMet(ctx, lead) : null);
     }
 
+    /** "if you have paid N or more 《C》 this turn, [effect]" — 20-129H Spiritus's end-of-turn gain. */
+    static Consumer<GameContext> tryParseIfPaidCrystalsGate(String text, CardData source, int xValue) {
+        return leadingConditionGate(text, source, xValue, cond ->
+                cond instanceof DamageInsteadCondition.YouPaidCrystalsAtLeast paid
+                        ? ctx -> insteadConditionMet(ctx, paid) : null);
+    }
+
     /**
      * The body both leading-condition gates share: {@link ActionResolverPatterns#LEADING_CONDITION_GATE},
      * its condition read by {@code parseDamageInsteadCondition} — the reading the "instead" upgrades
@@ -1025,11 +1032,8 @@ final class ActionResolverGate {
             return damageReceived(damageAtLeast, ctx) >= Integer.parseInt(damageAtLeast.group("count"));
         Matcher atMost = IF_CONTROL_AT_MOST.matcher(t);
         if (atMost.matches()) {
-            int max = Integer.parseInt(atMost.group("max"));
-            String category = atMost.group("category");
-            String type = atMost.group("type").trim();
-            int count = category != null ? ctx.ownFieldCountByCategory(category, type) : ctx.ownFieldCount(type);
-            return count <= max;
+            Predicate<GameContext> holds = atMostHolds(atMost);
+            return holds == null ? null : holds.test(ctx);
         }
         Matcher gate = CONTROL_CONDITION_GATE.matcher(t);
         if (gate.matches()) {
@@ -1049,22 +1053,42 @@ final class ActionResolverGate {
     static Consumer<GameContext> tryParseIfControlAtMost(String text, CardData source, int xValue) {
         Matcher m = IF_CONTROL_AT_MOST.matcher(text.trim());
         if (!m.matches()) return null;
-        int max          = Integer.parseInt(m.group("max"));
-        String category  = m.group("category");
-        String type      = m.group("type").trim();
+        Predicate<GameContext> holds = atMostHolds(m);
+        if (holds == null) return null;
         Consumer<GameContext> inner = parse(m.group("effect").trim(), source, xValue);
         if (inner == null) return null;
-        String label = (category != null ? "Category " + category + " " : "") + type;
+        String category = m.group("category");
+        String label = (category != null ? "Category " + category + " " : "")
+                + (m.group("job") != null ? "Job " + m.group("job").trim() : m.group("type").trim());
+        String max = m.group("max");
         return ctx -> {
-            int count = category != null
-                    ? ctx.ownFieldCountByCategory(category, type)
-                    : ctx.ownFieldCount(type);
-            if (count <= max) {
+            if (holds.test(ctx)) {
                 inner.accept(ctx);
             } else {
-                ctx.logEntry("Effect: control " + count + " " + label + " (max " + max + ") — skipped");
+                ctx.logEntry("Effect: control more than " + max + " " + label + " — skipped");
             }
         };
+    }
+
+    /**
+     * Whether an {@code IF_CONTROL_AT_MOST} match holds, or {@code null} when its subject can't be
+     * counted. A Job is counted as "not N+1 or more" through {@link ControlCondition}, which already
+     * reads a Job with no type noun as Characters of that Job.
+     */
+    private static Predicate<GameContext> atMostHolds(Matcher m) {
+        int max = Integer.parseInt(m.group("max"));
+        String category = m.group("category");
+        String job = m.group("job");
+        if (job != null) {
+            if (category != null) return null;
+            ControlCondition overMax = CardData.parseControlCondition((max + 1) + " or more Job " + job.trim());
+            if (overMax == null) return null;
+            return ctx -> !ctx.controlConditionMet(overMax);
+        }
+        String type = m.group("type").trim();
+        return category != null
+                ? ctx -> ctx.ownFieldCountByCategory(category, type) <= max
+                : ctx -> ctx.ownFieldCount(type) <= max;
     }
     /**
      * Parses Siren (V)'s "Put the top card of your deck into the Break Zone. If the card put into

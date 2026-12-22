@@ -35,6 +35,7 @@ class TurnPhases {
 		mw.p2Turn.resetCastTracking();
 		mw.p2Turn.turnOpponentFwdBroken = false;
 		mw.p2Turn.cardsDrawnThisTurn = 0;
+		mw.p2Turn.crystalsPaidThisTurn = 0;
 		mw.p2Turn.discardedByEffectThisTurn = false;
 		mw.p2Turn.causedOpponentDiscardThisTurn = false;
 		mw.p2Turn.formedPartyThisTurn = false;
@@ -130,6 +131,7 @@ class TurnPhases {
 		mw.p1Turn.resetCastTracking();
 		mw.p1Turn.turnOpponentFwdBroken = false;
 		mw.p1Turn.cardsDrawnThisTurn = 0;
+		mw.p1Turn.crystalsPaidThisTurn = 0;
 		mw.p1Turn.discardedByEffectThisTurn = false;
 		mw.p1Turn.causedOpponentDiscardThisTurn = false;
 		mw.p1Turn.formedPartyThisTurn = false;
