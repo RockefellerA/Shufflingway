@@ -1358,6 +1358,13 @@ class DamageResolver {
 		mw.logEntry((isP1 ? "" : "[P2] ") + mons.get(idx).name() + " takes " + amount + " damage"
 				+ (effPow > 0 ? " (" + (effPow - accum) + " remaining)" : ""));
 		mw.floatDamage(mons.get(idx), isP1, amount);
+		// Ahead of the break check, and found again after it, as in applyDamageToForward.
+		if (asFwd) {
+			CardData damagedCard = mons.get(idx);
+			mw.autoAbilityTriggers.fireIsDealtDamageTriggers(damagedCard, isP1, amount, abilityDamageDealer());
+			idx = mw.identityIndexOf(mons, damagedCard);
+			if (idx < 0) return;
+		}
 		// "Cannot be broken" holds for a Monster acting as a Forward as it does for a Forward: it
 		// keeps the damage until the end of the turn (30-081R Don Tonberry at Damage 5).
 		boolean shielded = asFwd && effPow > 0 && accum >= effPow
@@ -1642,6 +1649,8 @@ class DamageResolver {
 		mw.logEntry((isP1 ? "" : "[P2] ") + c.name() + " takes " + amount + " damage"
 				+ (effPow > 0 ? " (" + (effPow - accum) + " remaining)" : ""));
 		mw.floatDamage(c, isP1, amount);
+		mw.autoAbilityTriggers.fireIsDealtDamageTriggers(c, isP1, amount, abilityDamageDealer());
+		if (backs[idx] != c) return;
 		// See applyDamageToForward: a Backup acting as a Forward can carry the grant too.
 		if (mw.breakOnDealtDamageGrant(isP1, ForwardTarget.CardZone.BACKUP, idx, c, amount)) return;
 		if (effPow > 0 && accum >= effPow) {

@@ -3240,7 +3240,7 @@ class ComputerPlayer implements OpponentController {
 	 * and its effect is implemented, pays its cost and schedules {@code resume}.
 	 * Returns {@code true} if an ability was dispatched.
 	 */
-	private boolean tryP2UseAbility(CardData card, boolean isFrozen, CardState state,
+	boolean tryP2UseAbility(CardData card, boolean isFrozen, CardState state,
 			int playedTurn, Runnable applyDull, Runnable resume) {
 		if (mw.lostAbilitiesCards.contains(card)) return false;
 		for (ActionAbility ability : card.actionAbilities()) {
@@ -3260,19 +3260,13 @@ class ComputerPlayer implements OpponentController {
 			if (!p2PlanAbilityPayment(ability, card, backupDullIndices, backupElems, discardIndices, discardElems))
 				continue;
 
-			// Determine X value for X-cost abilities
+			// The Backups dulled for 《X》 join the payment; an X that buys nothing leaves the ability unused.
 			int xValue = 0;
 			if (ability.hasXCost()) {
-				// Count active P2 backups not needed for CP payment
-				int usedBackups = backupDullIndices.size();
-				int totalActiveBackups = 0;
-				CardData[] payable = p2CpBackups();
-				for (int bi = 0; bi < payable.length; bi++) {
-					if (payable[bi] != null && mw.p2BackupStates[bi] == CardState.ACTIVE && !mw.p2BackupFrozen[bi])
-						totalActiveBackups++;
-				}
-				xValue = totalActiveBackups - usedBackups;
-				if (xValue < 1) continue; // skip if no remaining backups for X
+				List<Integer> forX = p2BackupsForX(ability, card, backupDullIndices);
+				if (forX.isEmpty()) continue;
+				backupDullIndices.addAll(forX);
+				xValue = ability.xBoughtBy(forX.size());
 			}
 
 			// A shot that breaks nothing alone was kept only for the shots that break a Forward
@@ -4698,6 +4692,27 @@ class ComputerPlayer implements OpponentController {
 		return spare;
 	}
 
+	/**
+	 * The Backup slots P2 dulls to pay the 《X》 of {@code ability} on {@code source}, beside the
+	 * {@code used} ones paying the rest of its cost; empty when no X it can pay buys anything. Out of
+	 * the Backups it can spare ({@link #spareBackupsForX}) that may pay for this ability — never the
+	 * source, when its own 《Dull》 is part of the cost. Enough for the card the effect then takes
+	 * ({@link AutoAbilityTriggers#aiXFor}), or all of them for an effect X only makes bigger.
+	 */
+	private List<Integer> p2BackupsForX(ActionAbility ability, CardData source, List<Integer> used) {
+		List<Integer> spare = new ArrayList<>();
+		for (int bi : spareBackupsForX()) {
+			CardData bk = mw.p2BackupCards[bi];
+			if (used.contains(bi) || (bk == source && !CpPaymentUtils.sourceCanFundOwnAbility(ability))) continue;
+			if (CpPaymentUtils.backupMayPayFor(ability, e -> mw.effectiveContainsElement(bk, e))) spare.add(bi);
+		}
+		int mostX = ability.xBoughtBy(spare.size());
+		if (mostX < 1) return List.of();
+		Integer x = mw.autoAbilityTriggers.aiXFor(ability.effectText(), source, false, mostX);
+		int units = x == null ? mostX : x;
+		return units < 1 ? List.of() : List.copyOf(spare.subList(0, units * ability.xCost()));
+	}
+
 	/** Returns unique non-empty CP cost elements, in encounter order. */
 	private static String[] p2AbilityElements(ActionAbility ability) {
 		LinkedHashSet<String> seen = new LinkedHashSet<>();
@@ -4766,6 +4781,7 @@ class ComputerPlayer implements OpponentController {
 			CardData bk = payable[bi];
 			if (bk == null || (bk == source && !CpPaymentUtils.sourceCanFundOwnAbility(ability))) continue;
 			if (mw.p2BackupStates[bi] != CardState.ACTIVE || mw.p2BackupFrozen[bi]) continue;
+			if (!CpPaymentUtils.backupMayPayFor(ability, e -> mw.effectiveContainsElement(bk, e))) continue;
 			boolean matches = false;
 			for (String e : elems) if (mw.effectiveContainsElement(bk, e)) { matches = true; break; }
 			if (matches) matchingBackups.add(bi);
@@ -4802,6 +4818,7 @@ class ComputerPlayer implements OpponentController {
 			CardData c = hand.get(i);
 			if (isKept(kept, c)) continue;
 			if (!CpPaymentUtils.canDiscardForCp(c, ldGrants)) continue;
+			if (!CpPaymentUtils.discardMayPayFor(ability, c)) continue;
 			if (elems.length == 0 || genericCount > 0) { discardable.add(i); continue; }
 			for (String e : elems) if (c.containsElement(e)) { discardable.add(i); break; }
 		}

@@ -3015,7 +3015,7 @@ public record CardData(
             String  abilityName  = rawName != null ? rawName.trim() : "";
             boolean isSpecial    = !abilityName.isEmpty();
             boolean requiresDull = false;
-            boolean hasXCost     = false;
+            int     xCost        = 0;
             int     crystalCost  = 0;
             List<String> cpCost  = new ArrayList<>();
 
@@ -3030,7 +3030,7 @@ public record CardData(
                     } else if ("C".equalsIgnoreCase(sym)) {
                         crystalCost++;
                     } else if ("X".equalsIgnoreCase(sym)) {
-                        hasXCost = true;
+                        xCost++;
                     } else if (sym.matches("\\d+")) {
                         int n = Integer.parseInt(sym);
                         for (int i = 0; i < n; i++) cpCost.add("");
@@ -3103,6 +3103,12 @@ public record CardData(
             // is used from the field, which is what the field distinguishes.
             Matcher bzOnlyM = CARD_IN_BREAK_ZONE_PATTERN.matcher(effectRaw);
             String  breakZoneOnly = bzOnlyM.find() ? bzOnlyM.group("card").trim() : null;
+            // "remove Chaos and 2 Dark Characters in the Break Zone from the game" (20-069H) prints
+            // the zone once, after the last part. Used from the Break Zone, it is every part's zone.
+            if (breakZoneOnly != null
+                    && removeFromGameCosts.stream().anyMatch(c -> "BREAK_ZONE".equals(c.zone())))
+                removeFromGameCosts = removeFromGameCosts.stream()
+                        .map(c -> "FIELD".equals(c.zone()) ? c.withZone("BREAK_ZONE") : c).toList();
             ControlCondition controlCondition = null;
             // In-hand abilities are read too: 16-058R Fina's "if you control 4 or more Wind
             // Backups and if Fina is in your hand" states both, and skipping the control half left
@@ -3196,7 +3202,8 @@ public record CardData(
             Matcher selfPowerM = SELF_POWER_AT_LEAST_RESTRICTION.matcher(effectRaw);
             int requiresSelfPowerAtLeast = selfPowerM.find()
                     ? Integer.parseInt(selfPowerM.group("power")) : 0;
-            ActionAbility parsed = new ActionAbility(abilityName, requiresDull, isSpecial, crystalCost, selfMillCost, hasXCost, cpCost, breakZoneCosts, discardCosts, removeFromGameCosts, returnToHandCosts, counterCosts, dullForwardCosts, yourTurnOnly, opponentTurnOnly, oncePerTurn, mainPhaseOnly, whileCardAtk, whileCardBlk, whilePartyAtk, whileCardInHand, hasBlockingTarget, effectRaw, damageThreshold, controlCondition, cpBackupElement, cpAllowedElements, sourceInBattle, requiresOppDiscardedThisTurn, requiresCastSummonThisTurn, requiresElementForwardEnteredThisTurn, requiresCardNameEnteredThisTurn, breakZoneOnly, requiresOpponentEmptyHand, requiresSelfEmptyHand, requiresNamedCardTookDamageThisTurn, requiresSelfReceivedDamageThisTurn, requiresForwardPutToBZThisTurn, requiresJobPutToBZThisTurn, blockerForAttacker, null, counterScaleName, minCounterRequired, minCounterType, maxOpponentHandSize, requiresSourceIsForward, maxCounterAllowed, maxCounterType, inlineCostReductionJob, inlineCostReductionExcludeName, requiresOwnWarpCard, usableByEitherPlayer, requiresSelfPowerAtLeast);
+            ActionAbility parsed = new ActionAbility(abilityName, requiresDull, isSpecial, crystalCost, selfMillCost, xCost > 0, cpCost, breakZoneCosts, discardCosts, removeFromGameCosts, returnToHandCosts, counterCosts, dullForwardCosts, yourTurnOnly, opponentTurnOnly, oncePerTurn, mainPhaseOnly, whileCardAtk, whileCardBlk, whilePartyAtk, whileCardInHand, hasBlockingTarget, effectRaw, damageThreshold, controlCondition, cpBackupElement, cpAllowedElements, sourceInBattle, requiresOppDiscardedThisTurn, requiresCastSummonThisTurn, requiresElementForwardEnteredThisTurn, requiresCardNameEnteredThisTurn, breakZoneOnly, requiresOpponentEmptyHand, requiresSelfEmptyHand, requiresNamedCardTookDamageThisTurn, requiresSelfReceivedDamageThisTurn, requiresForwardPutToBZThisTurn, requiresJobPutToBZThisTurn, blockerForAttacker, null, counterScaleName, minCounterRequired, minCounterType, maxOpponentHandSize, requiresSourceIsForward, maxCounterAllowed, maxCounterType, inlineCostReductionJob, inlineCostReductionExcludeName, requiresOwnWarpCard, usableByEitherPlayer, requiresSelfPowerAtLeast);
+            if (xCost > 1) parsed = parsed.withXCost(xCost);
             // The named card is carried rather than resolved here: this parser is not given the
             // card's own name, and the activation site is, so the self check belongs there.
             if (bottomDeckRaw != null && m.group("bottomdeckname") != null)
@@ -3232,7 +3239,7 @@ public record CardData(
 
     private static ActionAbility withOwnBzNameRequired(ActionAbility a, String bzCard) {
         return new ActionAbility(a.abilityName(), a.requiresDull(), a.isSpecial(), a.crystalCost(),
-                a.selfMillCost(), a.hasXCost(), a.cpCost(), a.breakZoneCosts(), a.discardCosts(),
+                a.selfMillCost(), a.xCost(), a.cpCost(), a.breakZoneCosts(), a.discardCosts(),
                 a.removeFromGameCosts(), a.returnToHandCosts(), a.counterCosts(), a.dullForwardCosts(),
                 a.yourTurnOnly(), a.opponentTurnOnly(), a.oncePerTurn(), a.mainPhaseOnly(), a.whileCardAttacking(),
                 a.whileCardBlocking(), a.whilePartyAttacking(), a.whileCardInHand(),
@@ -3713,7 +3720,10 @@ public record CardData(
         "(?:(?<count>\\d+)\\s+or\\s+more|only\\s+(?<exactn>\\d+)|a(?:n)?\\s+)\\s*" +
         "(?:(?<element>Fire|Ice|Wind|Earth|Lightning|Water|Light|Dark|Multi-Element)\\s+)?" +
         "(?:Category\\s+(?<category>\\S+)\\s+)?" +
-        "(?:Job\\s+(?<job>.+?)(?=\\s+(?:Forwards?|Monsters?|Backups?|Characters?)(?:\\s|$)|\\s+or\\s+Card\\s+Name\\b|\\s*$))?" +
+        "(?:Job\\s+(?<job>.+?)(?=\\s+(?:Forwards?|Monsters?|Backups?|Characters?)(?:\\s|$)|\\s+or\\s+Card\\s+Name\\b" +
+        "|(?<!\\sor)\\s+Category\\s|\\s*$))?" +
+        // The Category after the Job: G'raha Tia 20-090H's "a Job Standard Unit Category XIV Character".
+        "(?:\\s+Category\\s+(?<jobcat>\\S+))?" +
         // The space between a Job name and the type noun. Every other optional group above ends by
         // consuming its own trailing space, but the Job group ends on a lookahead, which consumes
         // nothing — so the type had to match starting at that space and never could. The engine
@@ -4755,6 +4765,17 @@ public record CardData(
     );
 
     /**
+     * "When a Backup enters your field or a Backup you control leaves the field, [effect]" (Antlion
+     * (IV) 20-065H): two events, each with a subject of its own. Split into one sentence per event.
+     */
+    private static final Pattern ENTERS_YOURS_OR_LEAVES_TRIGGER_PATTERN = Pattern.compile(
+        "(?i)When\\s+(?<entering>an?\\s+[^,\\[\\]]+?)\\s+enters\\s+your\\s+field\\s+or\\s+" +
+        "(?<leaving>an?\\s+[^,\\[\\]]+?\\s+you\\s+control)\\s+leaves\\s+the\\s+field," +
+        "\\s+(?<effect>.+?)(?=\\s*\\[\\[br\\]\\]|\\s*$)",
+        Pattern.DOTALL
+    );
+
+    /**
      * A quoted granted ability that carries a trigger of its own.
      *
      * <p>"At the beginning" counts alongside "When": a phase trigger handed to a card by a grant is
@@ -5112,6 +5133,20 @@ public record CardData(
         }
         etfOrM.appendTail(etfOrBuf);
         textForSearch = etfOrBuf.toString();
+
+        // The same split for two events with different subjects. Both halves keep the one effect
+        // text, which is what "only once per turn" is counted by, so they share the limit.
+        Matcher entersOrLeavesM = ENTERS_YOURS_OR_LEAVES_TRIGGER_PATTERN.matcher(textForSearch);
+        StringBuffer entersOrLeavesBuf = new StringBuffer();
+        while (entersOrLeavesM.find()) {
+            if (isInsideQuotes(textForSearch, entersOrLeavesM.start())) continue;
+            String effect = entersOrLeavesM.group("effect").trim();
+            result.addAll(parseAutoAbilities("When " + entersOrLeavesM.group("entering") + " enters your field, " + effect));
+            result.addAll(parseAutoAbilities("When " + entersOrLeavesM.group("leaving") + " leaves the field, " + effect));
+            entersOrLeavesM.appendReplacement(entersOrLeavesBuf, "");
+        }
+        entersOrLeavesM.appendTail(entersOrLeavesBuf);
+        textForSearch = entersOrLeavesBuf.toString();
 
         // Convert "If N or more [filter] Forwards form the party, also [effect]." into a second trigger sentence.
         textForSearch = expandPartyAttackFollowups(textForSearch);
@@ -11295,7 +11330,7 @@ public record CardData(
         }
 
         String element        = countM.group("element");
-        String category       = countM.group("category");
+        String category       = countM.group("category") != null ? countM.group("category") : countM.group("jobcat");
         String job            = countM.group("job") != null ? countM.group("job").trim() : null;
         String rawType        = countM.group("type");
         String cardType       = rawType != null ? rawType.replaceAll("(?i)s$", "").trim() : null; // normalise "Forwards" → "Forward"
@@ -11455,7 +11490,7 @@ public record CardData(
 
         // Fallback: treat entire string as a named card on field
         if (!inner.isBlank())
-            return new RemoveFromGameCost(zone, 1, inner, null, null, null);
+            return new RemoveFromGameCost(zone, 1, inner, null, null, null, true);
 
         return null;
     }

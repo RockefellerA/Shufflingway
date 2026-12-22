@@ -29,4 +29,23 @@ public record CounterCost(
     public CounterCost(String cardName, String counterName, int count) {
         this(cardName, counterName, count, false);
     }
+
+    /**
+     * Whether the counters come off a Character of the player's choosing rather than a named card:
+     * "from a Character" (Rinok 15-020R), "from a Character you control" (Cissnei 20-028R) or
+     * "from any number of Characters" (Ba'Gamnan 15-079R).
+     */
+    public boolean fromChosenCharacter() {
+        return cardName.matches("(?i)(?:a|any\\s+number\\s+of)\\s+Characters?(?:\\s+you\\s+control)?");
+    }
+
+    /** Whether {@link #fromChosenCharacter} is limited to the payer's own Characters. */
+    public boolean fromOwnCharacterOnly() {
+        return cardName.matches("(?i).*\\byou\\s+control");
+    }
+
+    /** Whether the counters may be gathered from several Characters ("any number of Characters"). */
+    public boolean fromSeveralCharacters() {
+        return cardName.matches("(?i)any\\s+number\\s+of\\b.*");
+    }
 }

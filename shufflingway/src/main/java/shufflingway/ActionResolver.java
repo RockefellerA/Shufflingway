@@ -1945,6 +1945,9 @@ public class ActionResolver {
         result = tryParseDrawPerTypeDiscardedToCast(effectText, source);
         if (result != null) return claim("DrawPerTypeDiscardedToCast", result);
 
+        result = tryParseDrawPerBreakZoneCards(effectText);
+        if (result != null) return claim("DrawPerBreakZoneCards", result);
+
         result = tryParseLeadingDrawAnd(effectText, source, xValue);
         if (result != null) return claim("LeadingDrawAnd", result);
 
@@ -3911,11 +3914,12 @@ public class ActionResolver {
             // a return, both unconditional.
             if (ActionResolverChoose.costGatedBranches(followup, 0) != null) {
                 List<String> parts = new ArrayList<>();
-                for (String s : followup.trim().split("(?<=[.!])\\s+")) {
+                for (String s : ActionResolverChoose.costGatedSentences(followup)) {
                     Matcher g = CHOSEN_COST_GATED_SENTENCE.matcher(s.trim());
                     g.matches();
                     String name = matchedFollowupName(g.group("action").trim(), source);
-                    parts.add("cost " + g.group("n") + (g.group("cmp").equalsIgnoreCase("less") ? "-" : "+")
+                    parts.add("cost " + (g.group("n") == null ? "X"
+                            : g.group("n") + (g.group("cmp").equalsIgnoreCase("less") ? "-" : "+"))
                             + ": " + (name != null ? name : "?"));
                 }
                 return "ChooseCharacter / ByCost(" + String.join(" | ", parts) + ")";
@@ -4791,6 +4795,8 @@ public class ActionResolver {
         return switch (c) {
             case DamageInsteadCondition.NamedEnteredViaWarp w ->
                 own != null && w.name().equalsIgnoreCase(own) ? c : null;
+            case DamageInsteadCondition.NamedWasCast w ->
+                own != null && w.name().equalsIgnoreCase(own) ? c : null;
             case DamageInsteadCondition.NamedEnteredByAbilityOfCategory e ->
                 own != null && e.name().equalsIgnoreCase(own)
                         ? new DamageInsteadCondition.NamedEnteredByAbilityOfCategory(e.name(), e.category(), source) : null;
@@ -4875,6 +4881,9 @@ public class ActionResolver {
         Matcher warpM = Pattern.compile("(?i)^(.+?) enters the field due to Warp$").matcher(s);
         if (warpM.find())
             return new DamageInsteadCondition.NamedEnteredViaWarp(warpM.group(1).trim());
+        Matcher wasCastM = Pattern.compile("(?i)^(.+?) was cast$").matcher(s);
+        if (wasCastM.find())
+            return new DamageInsteadCondition.NamedWasCast(wasCastM.group(1).trim());
         Matcher partyM = Pattern.compile("(?i)^(\\d+) or more Forwards form the party$").matcher(s);
         if (partyM.find())
             return new DamageInsteadCondition.PartyAtLeast(Integer.parseInt(partyM.group(1)));
@@ -5761,6 +5770,8 @@ public class ActionResolver {
                 ctx.wasExtraCostPaid();
             case DamageInsteadCondition.NamedEnteredViaWarp(String name) ->
                 ctx.sourceEnteredViaWarp();
+            case DamageInsteadCondition.NamedWasCast(String name) ->
+                ctx.sourceEnteredByCast();
             case DamageInsteadCondition.PartyAtLeast(int min) ->
                 ctx.currentPartyAttackerCount() >= min;
             case DamageInsteadCondition.EnteredCardNamed(String name) -> {
@@ -9282,7 +9293,7 @@ public class ActionResolver {
         if (CHOOSE_TIERED_DAMAGE.matcher(effectText.trim()).matches()
                 || CHOOSE_ANY_NUMBER_RETURN_TO_HAND.matcher(effectText).matches()) return null;
         if (spec != null && spec.zone() != null && !breakZonePickIsMadeOnStack(effectText, source)) return null;
-        setAiChoiceHints(effectText, source, ctx);
+        setAiChoiceHints(effectText, source, xValue, ctx);
         if (asMany != null) {
             int count = asMany.count(ctx);
             return count > 0 ? asMany.choose(ctx, count) : null;
@@ -9316,7 +9327,7 @@ public class ActionResolver {
     }
 
     /** Tells {@code ctx} what the cards {@code effectText} is about to choose are in for; read only by the AI's picker. */
-    private static void setAiChoiceHints(String effectText, CardData source, GameContext ctx) {
+    private static void setAiChoiceHints(String effectText, CardData source, int xValue, GameContext ctx) {
         // Every activation-time selection funnels through here — action abilities, Summons and auto
         // abilities alike — so it is the one place that can tell the context what the cards it is
         // about to pick are in for. Ignored unless the picker is the AI.
@@ -9335,7 +9346,13 @@ public class ActionResolver {
         ctx.setAiTargetStateHint(aiTargetStateOf(effectText));
         // And whether the payoff reaches only a pick within a cost ceiling: 11-107C Izayoi's bounce
         // skips a Forward dearer than his Ninja count, so a pick over it wastes the ability.
-        ctx.setAiCostCeiling(ActionResolverChoose.chosenCostCeiling(effectText, source, ctx));
+        // Or one exact cost: the X already paid (20-067R Ifalna), or an X still to be paid, which the
+        // chosen card's cost then has to be within reach of (17-115R Maquis the Phantasm).
+        boolean costIsX    = CHOSEN_COST_IS_X.matcher(effectText).find();
+        boolean xPaidLater = costIsX && effectText.contains("《X》");
+        ctx.setAiCostCeiling(xPaidLater ? ctx.aiMostCp()
+                : ActionResolverChoose.chosenCostCeiling(effectText, source, ctx));
+        ctx.setAiCostExactly(costIsX && !xPaidLater ? xValue : -1);
     }
 
     /**
@@ -9531,7 +9548,7 @@ public class ActionResolver {
     private static List<StackChoice> rehearseChoices(String text, CardData source, int xValue, GameContext ctx) {
         Consumer<GameContext> effect = parse(text, source, xValue);
         if (effect == null) return List.of();
-        setAiChoiceHints(text, source, ctx);
+        setAiChoiceHints(text, source, xValue, ctx);
         return ChoiceRehearsal.of(effect, ctx);
     }
 

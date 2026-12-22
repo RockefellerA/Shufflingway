@@ -129,6 +129,7 @@ final class ActionResolverDamage {
         final int damage = Integer.parseInt(m.group("amount"));
 
         return ctx -> {
+            if (!byJob) ctx.adviseElementHurtsForwards();
             String named = byJob ? ctx.selectJobNamedAgainstOpponent()
                                  : ctx.selectElement("Name 1 Element (deal " + damage
                                          + " damage to all Forwards of it):");

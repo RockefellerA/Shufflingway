@@ -6,6 +6,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /** Pure static utilities for CP element-assignment during card payment. */
 public class CpPaymentUtils {
@@ -210,6 +211,24 @@ public class CpPaymentUtils {
 		for (String e : handCard.elements())
 			if (ldDiscardGrants.contains(e)) return true;
 		return false;
+	}
+
+	/**
+	 * Whether a Backup carrying the Elements {@code carries} answers to may be dulled for CP towards
+	 * {@code ability} — "You can only pay with CP produced by [Element] Backups to use this ability"
+	 * (Tifa 20-077L) and "You can only pay with Fire CP, Ice CP, or Lightning CP …" (Hein 10-129L).
+	 * True for an ability that prints neither.
+	 */
+	public static boolean backupMayPayFor(ActionAbility ability, Predicate<String> carries) {
+		String backupElement = ability.cpBackupElement();
+		if (backupElement != null && !backupElement.isEmpty() && !carries.test(backupElement)) return false;
+		return ability.cpAllowedElements() == null
+				|| Arrays.stream(ability.cpAllowedElements().split("\\|")).anyMatch(carries);
+	}
+
+	/** Whether {@code handCard} may be discarded for CP towards {@code ability}; see {@link #backupMayPayFor}. */
+	public static boolean discardMayPayFor(ActionAbility ability, CardData handCard) {
+		return ability.cpBackupElement() == null && backupMayPayFor(ability, handCard::containsElement);
 	}
 
 	/**

@@ -110,6 +110,8 @@ final class GameContextImpl implements GameContext {
 	 * {@link #aiDamageTargetHint}.
 	 */
 	private int aiCostCeiling = -1;
+	/** The one printed cost the payoff reaches, or {@code -1} — see {@link GameContext#setAiCostExactly}. */
+	private int aiCostExactly = -1;
 	/**
 	 * What the selection about to be made does to a pick of the AI's own, and the card whose
 	 * ability is asking — see {@link GameContext#setAiOwnPick}. Instance fields for the same reason
@@ -135,6 +137,8 @@ final class GameContextImpl implements GameContext {
 	private String doSoPayoffAdvice = null;
 	/** What the next selected number is compared with — see {@link GameContext#adviseNumberUse}. */
 	private GameContext.NumberUse numberUseAdvice = null;
+	/** Whether the next named Element picks what is damaged — see {@link GameContext#adviseElementHurtsForwards}. */
+	private boolean elementHurtsForwards = false;
 	/** What the next optional price buys in damage — see {@link GameContext#adviseOptionalDamage}. */
 	private record OptionalDamage(List<ForwardTarget> chosen, String chooseText, int ifDone, int ifNot) {}
 	private OptionalDamage optionalDamageAdvice = null;
@@ -267,6 +271,17 @@ final class GameContextImpl implements GameContext {
 				at.movedOwnCardLogged = savedLogged;
 			}
 		};
+	}
+
+	/**
+	 * {@code effect}, queued for the end of a turn: it reads "you" and "your opponent" from the
+	 * player who queued it, whoever's turn is ending. The Goddess 20-057L breaks a Forward her own
+	 * opponent controls at the end of that opponent's turn.
+	 */
+	private Consumer<GameContext> asQueuedBy(Consumer<GameContext> effect) {
+		Consumer<GameContext> following = followingOwnCard(effect);
+		return later -> following.accept(
+				later instanceof GameContextImpl at && at.isP1 != isP1 ? mw.buildGameContext(isP1) : later);
 	}
 
 	/**
@@ -1529,10 +1544,37 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public String selectElement(String prompt, Set<String> excluded) {
+				String best = elementHurtsForwards ? aiElementAgainstForwards(excluded) : null;
+				elementHurtsForwards = false;
 				return firstNamed(askToName("Waiting for your opponent to name an Element...",
-						interactive -> NamedThing.of(NamedThing.Vocabulary.ELEMENT,
-								NameSelectionDialogs.selectElement(mw.frame, prompt, excluded,
-										interactive, mw::logEntry))));
+						interactive -> {
+							if (!interactive && best != null) {
+								logEntry("[AI] selected Element: " + best);
+								return NamedThing.of(NamedThing.Vocabulary.ELEMENT, best);
+							}
+							return NamedThing.of(NamedThing.Vocabulary.ELEMENT,
+									NameSelectionDialogs.selectElement(mw.frame, prompt, excluded,
+											interactive, mw::logEntry));
+						}));
+			}
+
+			@Override public void adviseElementHurtsForwards() { elementHurtsForwards = true; }
+
+			/**
+			 * The Element the most opposing Forwards have, net of the CPU's own, or {@code null} when
+			 * no Element catches more of theirs than of its own.
+			 */
+			private String aiElementAgainstForwards(Set<String> excluded) {
+				String best = null;
+				int bestNet = 0;
+				for (String e : Elements.ALL) {
+					if (excluded.stream().anyMatch(e::equalsIgnoreCase)) continue;
+					int net = 0;
+					for (CardData c : mw.playerForwardCards(!isP1)) if (mw.effectiveContainsElement(c, e)) net++;
+					for (CardData c : mw.playerForwardCards(isP1))  if (mw.effectiveContainsElement(c, e)) net--;
+					if (net > bestNet) { best = e; bestNet = net; }
+				}
+				return best;
 			}
 
 			@Override public String selectOption(String prompt, String[] choices) {
@@ -2236,16 +2278,17 @@ final class GameContextImpl implements GameContext {
 				// a Forward his Ninja count can bounce, not the dearest one on the board. A harm
 				// forced onto its own cards is aimed outside it, where the gate skips the payoff.
 				// The pool is one-sided by here, so its first card says whose it is.
-				if (aiCostCeiling >= 0 && !pool.isEmpty()) {
+				if (aiCostIsGated() && !pool.isEmpty()) {
 					boolean landIt = (pool.get(0).isP1() == isP1) == mw.aiPrefersOwnTargets;
 					List<ForwardTarget> narrowed = pool.stream()
 							.filter(t -> cardAtTarget(t) != null
-									&& (cardAtTarget(t).cost() <= aiCostCeiling) == landIt)
+									&& aiCostGateAdmits(cardAtTarget(t)) == landIt)
 							.toList();
 					if (!narrowed.isEmpty()) pool = narrowed;
 					else if (landIt && upTo) {
-						logEntry("[AI] chose nothing — no card of cost " + aiCostCeiling
-								+ " or less for the effect to reach");
+						logEntry("[AI] chose nothing — no card of cost "
+								+ (aiCostExactly >= 0 ? aiCostExactly : aiCostCeiling + " or less")
+								+ " for the effect to reach");
 						return List.of();
 					}
 				}
@@ -3784,6 +3827,17 @@ final class GameContextImpl implements GameContext {
 				return picked;
 			}
 
+			/** Whether the payoff of the selection being made reaches only some costs. */
+			private boolean aiCostIsGated() {
+				return aiCostCeiling >= 0 || aiCostExactly >= 0;
+			}
+
+			/** Whether that payoff reaches {@code card}. */
+			private boolean aiCostGateAdmits(CardData card) {
+				return (aiCostCeiling < 0 || card.cost() <= aiCostCeiling)
+						&& (aiCostExactly < 0 || card.cost() == aiCostExactly);
+			}
+
 			/** The AI's pick among {@code eligible}: up to {@code maxCount}, at random. */
 			private List<ForwardTarget> randomPicks(List<ForwardTarget> eligible, int maxCount) {
 				List<ForwardTarget> copy = new ArrayList<>(eligible);
@@ -3796,13 +3850,18 @@ final class GameContextImpl implements GameContext {
 			 * ceiling ({@link GameContext#setAiCostCeiling}). Every such payoff in the corpus plays
 			 * the card onto the field (24-053H Minwu, 7-087R and B-026 Exdeath), so the picks are
 			 * then the dearest the ceiling admits — the most board the play puts down — and a card
-			 * over it is taken only when nothing is under it.
+			 * over it is taken only when nothing is under it. One that could not stay on the field
+			 * is passed over for one that could. A payoff that reaches one exact cost
+			 * ({@link GameContext#setAiCostExactly}) is aimed at a card of that cost.
 			 */
 			private List<ForwardTarget> aiBreakZonePicks(List<ForwardTarget> eligible, int maxCount) {
-				if (aiCostCeiling < 0) return randomPicks(eligible, maxCount);
+				if (!aiCostIsGated()) return randomPicks(eligible, maxCount);
 				List<ForwardTarget> within = new ArrayList<>(eligible.stream()
-						.filter(t -> cardAtTarget(t) != null && cardAtTarget(t).cost() <= aiCostCeiling)
+						.filter(t -> cardAtTarget(t) != null && aiCostGateAdmits(cardAtTarget(t)))
 						.toList());
+				List<ForwardTarget> staying = within.stream()
+						.filter(t -> mw.autoAbilityTriggers.couldEnterField(cardAtTarget(t), isP1)).toList();
+				if (staying.size() >= maxCount) within = new ArrayList<>(staying);
 				if (within.isEmpty()) return randomPicks(eligible, maxCount);
 				java.util.Collections.shuffle(within);
 				within.sort(Comparator.comparingInt((ForwardTarget t) -> cardAtTarget(t).cost()).reversed());
@@ -8720,6 +8779,10 @@ final class GameContextImpl implements GameContext {
 			@Override public void setAiPrefersOwnTargets(boolean preferOwn) { mw.aiPrefersOwnTargets = preferOwn; }
 			@Override public void setAiDamageTargetHint(int damage) { aiDamageTargetHint = Math.max(0, damage); }
 			@Override public void setAiCostCeiling(int ceiling) { aiCostCeiling = ceiling; }
+
+			@Override public void setAiCostExactly(int cost) { aiCostExactly = cost; }
+
+			@Override public int aiMostCp() { return mw.autoAbilityTriggers.mostCpFor(isP1); }
 			@Override public void setAiAlreadyRemoving(List<ForwardTarget> targets) { aiAlreadyRemoving = List.copyOf(targets); }
 			@Override public void setAiTargetStateHint(CardState preferred) { aiTargetStateHint = preferred; }
 			@Override public void planAiDiscard(String effectText, CardData source) {
@@ -11993,7 +12056,7 @@ final class GameContextImpl implements GameContext {
 	// Scheduled effects and temporary triggers
 	// =========================================================================================
 			@Override public void addEndOfTurnEffect(Consumer<GameContext> effect) {
-				mw.endOfTurnEffects.add(followingOwnCard(effect));
+				mw.endOfTurnEffects.add(asQueuedBy(effect));
 			}
 
 			@Override public boolean joinAttackAsParty(CardData joiner, CardData partner) {
@@ -12055,8 +12118,8 @@ final class GameContextImpl implements GameContext {
 
 			@Override public void addEndOfOpponentTurnEffect(Consumer<GameContext> effect) {
 				// Schedule to fire when the OTHER player ends their turn.
-				if (isP1) mw.scheduledForP2EndTurn.add(followingOwnCard(effect));
-				else      mw.scheduledForP1EndTurn.add(followingOwnCard(effect));
+				if (isP1) mw.scheduledForP2EndTurn.add(asQueuedBy(effect));
+				else      mw.scheduledForP1EndTurn.add(asQueuedBy(effect));
 			}
 
 			@Override public boolean promptYouMay(String prompt) {
@@ -13079,6 +13142,10 @@ final class GameContextImpl implements GameContext {
 				// a trigger resolves off the Stack. The flag answers only outside any resolution.
 				CardData src = mw.currentAbilitySource;
 				return src != null ? mw.enteredViaWarp.contains(src) : mw.lastCardWarpedIn;
+			}
+			@Override public boolean sourceEnteredByCast() {
+				CardData src = mw.currentAbilitySource;
+				return src != null ? mw.enteredByCast.contains(src) : mw.lastCardWasCast;
 			}
 
 

@@ -374,6 +374,25 @@ final class ActionResolverHand {
             if (n > 0) ctx.drawCards(n);
         };
     }
+
+    /**
+     * {@link ActionResolverPatterns#DRAW_PER_BREAK_ZONE_CARDS} — 20-120C Fisher, who is in the Break
+     * Zone himself by then, put there as the cost.
+     */
+    static Consumer<GameContext> tryParseDrawPerBreakZoneCards(String text) {
+        Matcher m = DRAW_PER_BREAK_ZONE_CARDS.matcher(text.trim());
+        if (!m.matches()) return null;
+        int    draw    = Integer.parseInt(m.group("draw"));
+        int    per     = Integer.parseInt(m.group("per"));
+        String element = m.group("element");
+        return ctx -> {
+            int held = ctx.countSelfBreakZoneMatching(true, true, true, true, element, -1);
+            int n    = draw * (held / per);
+            ctx.logEntry("Effect: Draw " + draw + " card(s) for every " + per + (element == null ? "" : " " + element)
+                    + " cards in the Break Zone (" + held + " → " + n + ")");
+            if (n > 0) ctx.drawCards(n);
+        };
+    }
     /**
      * "Draw N card(s) and [effect]." — 13-119L Sophie's "draw 1 card and Sophie deals your opponent
      * 1 point of damage", 21-133S's "draw 1 card and gain 《C》". The draw, then the rest, which has

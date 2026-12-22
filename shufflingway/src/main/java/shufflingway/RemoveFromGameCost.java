@@ -31,12 +31,26 @@ package shufflingway;
  * @param element     non-null → filter by element (e.g. "Ice")
  * @param cardType    non-null → filter by type: "Summon", "Forward", "Backup", "Monster", "Character"
  * @param excludeName non-null → skip cards with this name ("other than X")
+ * @param bareName    the name is printed without "Card Name" ("remove Chaos and 2 Dark Characters"),
+ *                    which is a card naming itself: the source pays, not another copy of it
  */
 public record RemoveFromGameCost(
-        String zone,
-        int    count,
-        String cardName,
-        String element,
-        String cardType,
-        String excludeName
-) {}
+        String  zone,
+        int     count,
+        String  cardName,
+        String  element,
+        String  cardType,
+        String  excludeName,
+        boolean bareName
+) {
+    /** Compat constructor for every cost that does not name its own card. */
+    public RemoveFromGameCost(String zone, int count, String cardName, String element,
+                              String cardType, String excludeName) {
+        this(zone, count, cardName, element, cardType, excludeName, false);
+    }
+
+    /** This cost paid from {@code newZone} instead. */
+    RemoveFromGameCost withZone(String newZone) {
+        return new RemoveFromGameCost(newZone, count, cardName, element, cardType, excludeName, bareName);
+    }
+}

@@ -23,9 +23,10 @@ import java.util.List;
  *       from hand in addition to the other costs.</li>
  *   <li>{@link #crystalCost} — number of Crystals the player must spend ({@code 《C》} tokens).</li>
  *   <li>{@link #selfMillCost} — {@code > 0}: put the top N cards of the deck into the Break Zone as cost.</li>
- *   <li>{@link #hasXCost} — {@code true} when {@code 《X》} appears in the cost.  The player may
- *       pay any amount of CP beyond the fixed requirements; that surplus becomes the value of X
- *       passed to effect resolution.</li>
+ *   <li>{@link #xCost} — how many times {@code 《X》} appears in the cost.  The player may pay any
+ *       amount of CP beyond the fixed requirements; that surplus becomes the value of X passed to
+ *       effect resolution, at one CP per printed {@code 《X》} ({@link #xBoughtBy}): 8-078L Nacht's
+ *       《X》《X》 costs 2 for each 1 of X.</li>
  *   <li>{@link #breakZoneCosts} — one entry per "put X into the Break Zone" cost item;
  *       empty when no such cost is present.</li>
  *   <li>{@link #discardCosts} — one entry per "discard X from hand" cost item;
@@ -45,7 +46,7 @@ public record ActionAbility(
         boolean                 isSpecial,             // [[s]]…[[/]] or 《S》 present — requires same-name hand discard
         int                     crystalCost,           // number of Crystals the player must spend (《C》 tokens)
         int                     selfMillCost,          // > 0: put top N cards of deck into Break Zone as cost
-        boolean                 hasXCost,              // 《X》 present — surplus CP beyond fixed costs becomes X
+        int                     xCost,                 // number of 《X》 tokens — surplus CP beyond fixed costs, divided by it, becomes X
         List<String>            cpCost,                // CP cost elements (element names or "" for generic)
         List<BreakZoneCost>     breakZoneCosts,        // "put X into the Break Zone" costs (may be empty)
         List<DiscardCost>       discardCosts,          // "discard X" hand-card costs (may be empty)
@@ -97,6 +98,16 @@ public record ActionAbility(
         RevealCost              revealCost,                   // null = no such cost; else the "reveal N X in your hand" payment (Rinoa 18-097R)
         int                     requiresSelfDamageAtLeast     // 0 = no restriction; >0 = source must have received at least this much damage (12-017H Magissa, 20-053H Number 128)
 ) {
+    /** Whether 《X》 appears in the cost. */
+    public boolean hasXCost() {
+        return xCost > 0;
+    }
+
+    /** The X that {@code surplus} CP beyond the fixed cost buys; 0 when the cost has no 《X》. */
+    public int xBoughtBy(int surplus) {
+        return xCost > 0 ? Math.max(0, surplus) / xCost : 0;
+    }
+
     /**
      * Compatibility constructor preserving the prior 53-arg signature; no self-damage restriction.
      * Only three printings carry one, applied by {@link #withSelfDamageAtLeast}.
@@ -121,7 +132,7 @@ public record ActionAbility(
             String inlineCostReductionJob, String inlineCostReductionExcludeName,
             boolean requiresOwnWarpCard, boolean usableByEitherPlayer, int requiresSelfPowerAtLeast,
             String bottomOfDeckCostCardName, RevealCost revealCost) {
-        this(abilityName, requiresDull, isSpecial, crystalCost, selfMillCost, hasXCost, cpCost,
+        this(abilityName, requiresDull, isSpecial, crystalCost, selfMillCost, hasXCost ? 1 : 0, cpCost,
                 breakZoneCosts, discardCosts, removeFromGameCosts, returnToHandCosts, counterCosts,
                 dullForwardCosts, yourTurnOnly, opponentTurnOnly, oncePerTurn, mainPhaseOnly,
                 whileCardAttacking, whileCardBlocking, whilePartyAttacking, whileCardInHand,
@@ -185,7 +196,7 @@ public record ActionAbility(
      * activation must not go back and ask for a same-named discard.
      */
     public ActionAbility withCostsWaived() {
-        return new ActionAbility(abilityName(), false, false, 0, 0, false,
+        return new ActionAbility(abilityName(), false, false, 0, 0, 0,
                 List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
                 yourTurnOnly(), opponentTurnOnly(), oncePerTurn(), mainPhaseOnly(),
                 whileCardAttacking(), whileCardBlocking(), whilePartyAttacking(), whileCardInHand(),
@@ -221,7 +232,7 @@ public record ActionAbility(
     public ActionAbility withSpecialCostWaived() {
         if (!isSpecial()) return this;
         return new ActionAbility(abilityName(), requiresDull(), false, crystalCost(),
-                selfMillCost(), hasXCost(), cpCost(), breakZoneCosts(), discardCosts(),
+                selfMillCost(), xCost(), cpCost(), breakZoneCosts(), discardCosts(),
                 removeFromGameCosts(), returnToHandCosts(), counterCosts(), dullForwardCosts(),
                 yourTurnOnly(), opponentTurnOnly(), oncePerTurn(), mainPhaseOnly(),
                 whileCardAttacking(), whileCardBlocking(), whilePartyAttacking(), whileCardInHand(),
@@ -247,7 +258,7 @@ public record ActionAbility(
     public ActionAbility withEffectText(String newEffectText) {
         if (newEffectText.equals(effectText())) return this;
         return new ActionAbility(abilityName(), requiresDull(), isSpecial(), crystalCost(),
-                selfMillCost(), hasXCost(), cpCost(), breakZoneCosts(), discardCosts(),
+                selfMillCost(), xCost(), cpCost(), breakZoneCosts(), discardCosts(),
                 removeFromGameCosts(), returnToHandCosts(), counterCosts(), dullForwardCosts(),
                 yourTurnOnly(), opponentTurnOnly(), oncePerTurn(), mainPhaseOnly(),
                 whileCardAttacking(), whileCardBlocking(), whilePartyAttacking(), whileCardInHand(),
@@ -264,10 +275,30 @@ public record ActionAbility(
                 requiresSelfDamageAtLeast());
     }
 
+    /** A copy whose cost prints {@code count} 《X》 tokens (8-078L Nacht's 《X》《X》). */
+    public ActionAbility withXCost(int count) {
+        return new ActionAbility(abilityName(), requiresDull(), isSpecial(), crystalCost(),
+                selfMillCost(), count, cpCost(), breakZoneCosts(), discardCosts(),
+                removeFromGameCosts(), returnToHandCosts(), counterCosts(), dullForwardCosts(),
+                yourTurnOnly(), opponentTurnOnly(), oncePerTurn(), mainPhaseOnly(),
+                whileCardAttacking(), whileCardBlocking(), whilePartyAttacking(), whileCardInHand(),
+                hasBlockingTargetEffect(), effectText(), damageThreshold(), controlCondition(),
+                cpBackupElement(), cpAllowedElements(), sourceInBattle(), requiresOppDiscardedThisTurn(),
+                requiresCastSummonThisTurn(), requiresElementForwardEnteredThisTurn(),
+                requiresCardNameEnteredThisTurn(), breakZoneOnly(), requiresOpponentEmptyHand(),
+                requiresSelfEmptyHand(), requiresNamedCardTookDamageThisTurn(), requiresSelfReceivedDamageThisTurn(),
+                requiresForwardPutToBZThisTurn(), requiresJobPutToBZThisTurn(), blockerForAttacker(),
+                ownBreakZoneNameRequired(), counterScaleName(), minCounterRequired(), minCounterType(),
+                maxOpponentHandSize(), requiresSourceIsForward(), maxCounterAllowed(), maxCounterType(),
+                inlineCostReductionJob(), inlineCostReductionExcludeName(), requiresOwnWarpCard(),
+                usableByEitherPlayer(), requiresSelfPowerAtLeast(), bottomOfDeckCostCardName(), revealCost(),
+                requiresSelfDamageAtLeast());
+    }
+
     /** A copy whose cost also reveals cards from hand (Rinoa 18-097R). */
     public ActionAbility withRevealCost(RevealCost cost) {
         return new ActionAbility(abilityName(), requiresDull(), isSpecial(), crystalCost(),
-                selfMillCost(), hasXCost(), cpCost(), breakZoneCosts(), discardCosts(),
+                selfMillCost(), xCost(), cpCost(), breakZoneCosts(), discardCosts(),
                 removeFromGameCosts(), returnToHandCosts(), counterCosts(), dullForwardCosts(),
                 yourTurnOnly(), opponentTurnOnly(), oncePerTurn(), mainPhaseOnly(),
                 whileCardAttacking(), whileCardBlocking(), whilePartyAttacking(), whileCardInHand(),
@@ -287,7 +318,7 @@ public record ActionAbility(
     /** A copy whose cost also puts {@code cardName} at the bottom of its owner's deck. */
     public ActionAbility withBottomOfDeckCost(String cardName) {
         return new ActionAbility(abilityName(), requiresDull(), isSpecial(), crystalCost(),
-                selfMillCost(), hasXCost(), cpCost(), breakZoneCosts(), discardCosts(),
+                selfMillCost(), xCost(), cpCost(), breakZoneCosts(), discardCosts(),
                 removeFromGameCosts(), returnToHandCosts(), counterCosts(), dullForwardCosts(),
                 yourTurnOnly(), opponentTurnOnly(), oncePerTurn(), mainPhaseOnly(),
                 whileCardAttacking(), whileCardBlocking(), whilePartyAttacking(), whileCardInHand(),
@@ -307,7 +338,7 @@ public record ActionAbility(
     /** A copy usable only once the source has received {@code damage} or more (Magissa 12-017H). */
     public ActionAbility withSelfDamageAtLeast(int damage) {
         return new ActionAbility(abilityName(), requiresDull(), isSpecial(), crystalCost(),
-                selfMillCost(), hasXCost(), cpCost(), breakZoneCosts(), discardCosts(),
+                selfMillCost(), xCost(), cpCost(), breakZoneCosts(), discardCosts(),
                 removeFromGameCosts(), returnToHandCosts(), counterCosts(), dullForwardCosts(),
                 yourTurnOnly(), opponentTurnOnly(), oncePerTurn(), mainPhaseOnly(),
                 whileCardAttacking(), whileCardBlocking(), whilePartyAttacking(), whileCardInHand(),
@@ -353,7 +384,7 @@ public record ActionAbility(
         List<String> raised = new java.util.ArrayList<>(cpCost());
         for (int i = 0; i < increase; i++) raised.add("");
         return new ActionAbility(abilityName(), requiresDull(), isSpecial(), crystalCost(),
-                selfMillCost(), hasXCost(), raised, breakZoneCosts(), discardCosts(),
+                selfMillCost(), xCost(), raised, breakZoneCosts(), discardCosts(),
                 removeFromGameCosts(), returnToHandCosts(), counterCosts(), dullForwardCosts(),
                 yourTurnOnly(), opponentTurnOnly(), oncePerTurn(), mainPhaseOnly(),
                 whileCardAttacking(), whileCardBlocking(), whilePartyAttacking(), whileCardInHand(),
@@ -379,7 +410,7 @@ public record ActionAbility(
         List<String> reduced = new java.util.ArrayList<>(orig);
         for (int i = 0; i < toRemove; i++) reduced.remove("");
         return new ActionAbility(abilityName(), requiresDull(), isSpecial(), crystalCost(),
-                selfMillCost(), hasXCost(), reduced, breakZoneCosts(), discardCosts(),
+                selfMillCost(), xCost(), reduced, breakZoneCosts(), discardCosts(),
                 removeFromGameCosts(), returnToHandCosts(), counterCosts(), dullForwardCosts(),
                 yourTurnOnly(), opponentTurnOnly(), oncePerTurn(), mainPhaseOnly(),
                 whileCardAttacking(), whileCardBlocking(), whilePartyAttacking(), whileCardInHand(),

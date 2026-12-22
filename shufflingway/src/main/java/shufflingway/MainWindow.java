@@ -482,6 +482,19 @@ public class MainWindow {
 	 * {@link #enteredFieldByAbilityOf}.
 	 */
 	final Set<CardData> enteredViaWarp = Collections.newSetFromMap(new IdentityHashMap<>());
+	/** Cards now on the field that were cast there (Edge 20-044L), on the footing of {@link #enteredViaWarp}. */
+	final Set<CardData> enteredByCast = Collections.newSetFromMap(new IdentityHashMap<>());
+	/**
+	 * Set while a borrowed cast — out of a Break Zone or the removed-from-game zone — is placed.
+	 * {@link #lastCardWasCast} answers for casts from hand and stays {@code false} there.
+	 */
+	boolean borrowedCastArriving = false;
+	/**
+	 * The auto abilities a card had as it left the field, granted ones included and none when an
+	 * effect had taken them. Leaving drops the grants ({@link #clearPermanentGrants}) before "put
+	 * from the field into the Break Zone" is asked of the card, which looks back to these.
+	 */
+	final Map<CardData, List<AutoAbility>> autoAbilitiesOnLeaving = stayScoped(new IdentityHashMap<>());
 	/**
 	 * Cards whose latest move was out of a hand, until they arrive somewhere — what the
 	 * enters-field dispatch reads to tell an entry from a hand from any other. Dropped when the
@@ -7225,6 +7238,19 @@ public class MainWindow {
 		return chosen;
 	}
 
+	/**
+	 * The AI's pick for a search of one card "of cost N or less" to play onto the field: the dearest
+	 * that could stay there, the most board the search buys — and the card the AI's 《X》 was paid
+	 * for, where N is X ({@link AutoAbilityTriggers#aiXFor}). Any match when none could stay.
+	 */
+	private List<CardData> cpuDearestToPlay(List<CardData> matches, boolean isP1) {
+		List<CardData> pool = new ArrayList<>(matches.stream()
+				.filter(c -> autoAbilityTriggers.couldEnterField(c, isP1)).toList());
+		if (pool.isEmpty()) return cpuDeckSearchPicks(matches, 1, PickGate.ANY, -1);
+		Collections.shuffle(pool);
+		return List.of(Collections.max(pool, Comparator.comparingInt(CardData::cost)));
+	}
+
 	/** The AI's picks for an exact-count search: a random set of {@code count} the gate allows. */
 	private static List<CardData> cpuExactPick(List<CardData> matches, int count, PickGate gate) {
 		List<CardData> shuffled = new ArrayList<>(matches);
@@ -7330,7 +7356,11 @@ public class MainWindow {
 						: java.util.Optional.ofNullable(cardPickerDialog.pickFromDeckSearch(matches))
 								.map(List::of).orElse(List.of()),
 				// A random set that makes the count, rather than random picks that can strand short.
-				() -> exact ? cpuExactPick(matches, count, gate) : cpuDeckSearchPicks(matches, count, gate, budget),
+				() -> exact ? cpuExactPick(matches, count, gate)
+						: count == 1 && gate == PickGate.ANY && budget < 0 && costVal >= 0
+								&& "less".equalsIgnoreCase(costCmp) && "field".equals(destination)
+								? cpuDearestToPlay(matches, isP1)
+						: cpuDeckSearchPicks(matches, count, gate, budget),
 				picks -> {
 					List<CardData> sofar = new ArrayList<>();
 					int total = 0;
@@ -14471,10 +14501,15 @@ public class MainWindow {
 		// (castOnly) abilities are skipped and "enters other than from your hand" abilities fire.
 		lastCardWasCast = false;
 		Runnable placement = () -> {
-			if (card.isBackup())       { if (isP1) placeCardInFirstBackupSlot(card); else placeP2CardInFirstBackupSlot(card); }
-			else if (card.isForward()) { if (isP1) placeCardInForwardZone(card);     else placeP2CardInForwardZone(card); }
-			else if (card.isMonster()) { if (isP1) placeCardInMonsterZone(card);     else placeP2CardInMonsterZone(card); }
-			else if (card.isSummon())  showSummonOnStack(card, isP1);
+			borrowedCastArriving = !card.isSummon();
+			try {
+				if (card.isBackup())       { if (isP1) placeCardInFirstBackupSlot(card); else placeP2CardInFirstBackupSlot(card); }
+				else if (card.isForward()) { if (isP1) placeCardInForwardZone(card);     else placeP2CardInForwardZone(card); }
+				else if (card.isMonster()) { if (isP1) placeCardInMonsterZone(card);     else placeP2CardInMonsterZone(card); }
+				else if (card.isSummon())  showSummonOnStack(card, isP1);
+			} finally {
+				borrowedCastArriving = false;
+			}
 		};
 		// Cards coming out of the RFG zone animate in before they are drawn and before their
 		// enter-the-field abilities fire; everything else is placed outright.
@@ -16368,7 +16403,7 @@ public class MainWindow {
 		boolean firstCost = true;
 		if (ability.requiresDull())    { cost.append("Dull");      firstCost = false; }
 		if (ability.isSpecial())       { if (!firstCost) cost.append(", "); cost.append("S"); firstCost = false; }
-		if (ability.hasXCost())        { if (!firstCost) cost.append(", "); cost.append("X"); firstCost = false; }
+		for (int i = 0; i < ability.xCost(); i++) { if (!firstCost) cost.append(", "); cost.append("X"); firstCost = false; }
 		if (ability.crystalCost() > 0) { if (!firstCost) cost.append(", "); cost.append(ability.crystalCost()).append(" Crystal"); firstCost = false; }
 		if (ability.selfMillCost() > 0) { if (!firstCost) cost.append(", "); cost.append("mill ").append(ability.selfMillCost()); firstCost = false; }
 		// Generic CP as one circled amount, as the card prints it, where its first CP stands.
@@ -24394,6 +24429,14 @@ public class MainWindow {
 
 		if (atkFirst && blkBroken)      { atkBroken = false; dmgToAtk = 0; }
 		else if (blkFirst && atkBroken) { blkBroken = false; dmgToBlk = 0; }
+
+		// The triggers of both sides of both blows, ahead of the breaks as resolveCombat fires them.
+		if (dmgToAtk > 0) autoAbilityTriggers.fireIsDealtDamageTriggers(attacker, atkP1, dmgToAtk,
+				new AutoAbilityTriggers.DamageDealer(blocker, blkP1, false));
+		if (dmgToBlk > 0) autoAbilityTriggers.fireIsDealtDamageTriggers(blocker,  blkP1, dmgToBlk,
+				new AutoAbilityTriggers.DamageDealer(attacker, atkP1, false));
+		if (dmgToBlk > 0) autoAbilityTriggers.triggerAutoAbilitiesForDealsDamageToForward(attacker, atkP1);
+		if (dmgToAtk > 0) autoAbilityTriggers.triggerAutoAbilitiesForDealsDamageToForward(blocker,  blkP1);
 
 		// Ahead of the breaks below, as in resolveCombat: a combatant killed by this blow was still
 		// damaged by whoever struck it, and the "damaged by [X] …" printings read that on the way out.

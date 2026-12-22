@@ -29,6 +29,7 @@ public sealed interface DamageInsteadCondition
                 DamageInsteadCondition.YouCastAtLeastOtherThan,
                 DamageInsteadCondition.PaidExtraCost,
                 DamageInsteadCondition.NamedEnteredViaWarp,
+                DamageInsteadCondition.NamedWasCast,
                 DamageInsteadCondition.PartyAtLeast,
                 DamageInsteadCondition.EnteredCardNamed,
                 DamageInsteadCondition.NamedEnteredByAbilityOfCategory,
@@ -148,6 +149,9 @@ public sealed interface DamageInsteadCondition
      * that knows the source checks the name, as for {@link NamedPowerAtLeast}.
      */
     record NamedEnteredViaWarp(String name) implements DamageInsteadCondition {}
+
+    /** "If [Name] was cast" (20-044L Edge). Names the card asking, like {@link NamedEnteredViaWarp}. */
+    record NamedWasCast(String name) implements DamageInsteadCondition {}
 
     /** "If N or more Forwards form the party" (15-128L) — the attacking party's size. */
     record PartyAtLeast(int min) implements DamageInsteadCondition {}

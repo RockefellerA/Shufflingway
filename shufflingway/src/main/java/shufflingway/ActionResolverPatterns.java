@@ -9333,11 +9333,15 @@ final class ActionResolverPatterns {
 
     /**
      * One "If its cost is N or less|more, &lt;action&gt;." sentence of a choose followup — 29-037C
-     * MAI prints two, one per branch. Read by {@code costGatedBranches}.
+     * MAI prints two, one per branch. "If its cost is X, …" (8-078L Nacht) is exact, with X what the
+     * activation paid; groups {@code n} and {@code cmp} are then unset. Read by {@code costGatedBranches}.
      */
     static final Pattern CHOSEN_COST_GATED_SENTENCE = Pattern.compile(
-        "(?i)^If\\s+its\\s+cost\\s+is\\s+(?<n>\\d+)\\s+or\\s+(?<cmp>less|more),\\s+(?<action>[^.]+?)[.!]?$"
+        "(?i)^If\\s+its\\s+cost\\s+is\\s+(?:(?<n>\\d+)\\s+or\\s+(?<cmp>less|more)|X),\\s+(?<action>[^.]+?)[.!]?$"
     );
+
+    /** "If its cost is X" — a payoff that reaches only a chosen card costing exactly the X paid. */
+    static final Pattern CHOSEN_COST_IS_X = Pattern.compile("(?i)\\bif\\s+its\\s+cost\\s+is\\s+X\\b");
 
     /**
      * "During this turn, " in front of "if you …" — a question about the player, answered now (15-122L
@@ -11684,6 +11688,11 @@ final class ActionResolverPatterns {
         "(?i)^draw\\s+1\\s+card\\s+for\\s+each\\s+(?<type>Summon|Forward|Backup|Monster|card)\\s+you\\s+" +
         "discarded\\s+to\\s+cast\\s+(?<name>[^.]+?)\\.?\\s*$"
     );
+    /** "Draw 1 card for every N [element] cards in your Break Zone." — 20-120C Fisher. Anchored end to end. */
+    static final Pattern DRAW_PER_BREAK_ZONE_CARDS = Pattern.compile(
+        "(?i)^draw\\s+(?<draw>\\d+)\\s+cards?\\s+for\\s+every\\s+(?<per>[1-9]\\d*)\\s+" +
+        "(?:(?<element>Fire|Ice|Wind|Earth|Lightning|Water|Light|Dark)\\s+)?cards?\\s+in\\s+your\\s+Break\\s+Zone\\.?\\s*$"
+    );
     /**
      * "Draw N card(s)[, then discard M card(s)]." Refuses "… for each …": a count scaled by
      * something is a different effect, and read as a flat draw it ran as "Draw 1 card" whatever
@@ -11698,7 +11707,7 @@ final class ActionResolverPatterns {
      * would leave the lookaheads looking at "s for each" and "s and", which none of them refuse.
      */
     static final Pattern DRAW_CARDS = Pattern.compile(
-        "(?i)^Draw\\s+(\\d+)\\s+cards?+(?!\\s+for\\s+each\\b)(?![,.]?\\s*then\\s+(?!discard\\b))(?!\\s+and\\b)" +
+        "(?i)^Draw\\s+(\\d+)\\s+cards?+(?!\\s+for\\s+(?:each|every)\\b)(?![,.]?\\s*then\\s+(?!discard\\b))(?!\\s+and\\b)" +
         "(?!,\\s*(?!then\\b)\\S)" +
         "(?:\\s*[,.]?\\s*then\\s+discard\\s+(\\d+)\\s+cards?)?[.!]?"
     );

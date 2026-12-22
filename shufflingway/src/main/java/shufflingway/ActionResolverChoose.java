@@ -5,6 +5,7 @@ import static shufflingway.ActionResolverPatterns.*;
 import static shufflingway.ActionResolver.*;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
@@ -1993,12 +1994,15 @@ final class ActionResolverChoose {
     /**
      * A followup made only of "If its cost is N or less|more, &lt;action&gt;." sentences, as one
      * (test, action) pair per sentence in printed order, or null when any sentence is not that
-     * shape or its action is not one {@code parseTargetAction} reads whole. 29-037C MAI.
+     * shape or its action is not one {@code parseTargetAction} reads whole. 29-037C MAI, and 8-078L
+     * Nacht's "If its cost is X, break it.", tested against {@code xValue}. Playing the chosen card
+     * from a Break Zone is not an action on a target, and "If its cost is X, play it onto the
+     * field." has a branch of its own ({@link ActionResolverPatterns#FOLLOWUP_PLAY_IF_COST_IS_X}).
      */
     static List<Map.Entry<Predicate<CardData>, BiConsumer<GameContext, List<ForwardTarget>>>>
             costGatedBranches(String followup, int xValue) {
-        String[] sentences = followup.trim().split("(?<=[.!])\\s+");
-        if (sentences.length < 1) return null;
+        List<String> sentences = costGatedSentences(followup);
+        if (sentences.isEmpty()) return null;
         List<Map.Entry<Predicate<CardData>, BiConsumer<GameContext, List<ForwardTarget>>>> out = new ArrayList<>();
         for (String s : sentences) {
             Matcher m = CHOSEN_COST_GATED_SENTENCE.matcher(s.trim());
@@ -2007,11 +2011,23 @@ final class ActionResolverChoose {
             if (JOINS_SECOND_ACTION.matcher(action).find()) return null;
             BiConsumer<GameContext, List<ForwardTarget>> act = parseTargetAction(action, xValue);
             if (act == null) return null;
+            if (m.group("n") == null) {
+                if (action.toLowerCase(Locale.ROOT).startsWith("play ")) return null;
+                out.add(Map.entry(c -> c.cost() == xValue, act));
+                continue;
+            }
             int n = Integer.parseInt(m.group("n"));
             boolean less = m.group("cmp").equalsIgnoreCase("less");
             out.add(Map.entry(c -> less ? c.cost() <= n : c.cost() >= n, act));
         }
         return out;
+    }
+
+    /** {@code followup}'s sentences, less any that only says when the ability may be used. */
+    static List<String> costGatedSentences(String followup) {
+        return Arrays.stream(followup.trim().split("(?<=[.!])\\s+"))
+                .filter(s -> !s.toLowerCase(Locale.ROOT).startsWith("you can only use this ability"))
+                .toList();
     }
 
     /**

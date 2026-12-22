@@ -1074,7 +1074,7 @@ class CostCalculator {
 		if (ability.inlineCostReductionJob() != null)
 			total = Math.max(0, total - mw.computeInlineReduction(ability.inlineCostReductionJob(),
 					ability.inlineCostReductionExcludeName(), isP1));
-		return canAffordCpTokens(cost, total, isP1, reserved);
+		return canAffordCpTokens(cost, total, isP1, reserved, ability);
 	}
 
 	/**
@@ -1093,6 +1093,12 @@ class CostCalculator {
 
 	/** As {@link #canAffordCpTokens(List, int, boolean)}, never counting a {@code reserved} card as a CP source. */
 	boolean canAffordCpTokens(List<String> cost, int total, boolean isP1, ReservedCards reserved) {
+		return canAffordCpTokens(cost, total, isP1, reserved, null);
+	}
+
+	/** As above, counting only the sources {@code ability} lets pay for it; {@code null} for no limit. */
+	private boolean canAffordCpTokens(List<String> cost, int total, boolean isP1, ReservedCards reserved,
+			ActionAbility ability) {
 		if (cost.isEmpty()) return true;
 
 		LinkedHashMap<String, Integer> owed = new LinkedHashMap<>();
@@ -1118,8 +1124,10 @@ class CostCalculator {
 					|| (bkp.backupCpAnyElementOfForwards() && !mw.playerForwardCards(isP1).isEmpty())
 					|| mw.isGrantedAnyElementCp(bkp);
 			List<String> grantedSpecific = isAnyElem ? List.of() : mw.getGrantedSpecificElementsCp(bkp);
-			sources.add(elementsProducible(elems, e -> isAnyElem
-					|| mw.effectiveContainsElement(bkp, e) || grantedSpecific.contains(e)));
+			Predicate<String> makes = e -> isAnyElem
+					|| mw.effectiveContainsElement(bkp, e) || grantedSpecific.contains(e);
+			if (ability != null && !CpPaymentUtils.backupMayPayFor(ability, makes)) continue;
+			sources.add(elementsProducible(elems, makes));
 			sourceCp.add(1);
 			available += 1;
 		}
@@ -1127,6 +1135,7 @@ class CostCalculator {
 		for (CardData h : mw.playerHand(isP1)) {
 			if (!CpPaymentUtils.canDiscardForCp(h, ldGrants)) continue;
 			if (reserved.holdsHandCard(h)) continue;
+			if (ability != null && !CpPaymentUtils.discardMayPayFor(ability, h)) continue;
 			sources.add(elementsProducible(elems, h::containsElement));
 			sourceCp.add(2);
 			available += 2;

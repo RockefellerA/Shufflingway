@@ -162,6 +162,9 @@ public class AbilityPaymentDialog {
         for (int i = 0; i < backupCards.length; i++) {
             if (backupCards[i] == null || backupStates[i] != CardState.ACTIVE) continue;
             if (backupCards[i] == source && !sourceIsPayable) continue;
+            CardData bk = backupCards[i];
+            if (!CpPaymentUtils.backupMayPayFor(ability,
+                    e -> bk.backupCpAnyElement() || bk.containsElement(e))) continue;
             eligibleBackupSlots.add(i);
         }
 
@@ -233,7 +236,7 @@ public class AbilityPaymentDialog {
             canAddDiscard[0] = true;
             // X is whatever is paid beyond the fixed cost, so the fixed part has to be covered first:
             // 《1》《X》 (Golbez 25-118H) cannot be confirmed with nothing paid.
-            if (ability.hasXCost()) xValueHolder[0] = Math.max(0, total - totalCost);
+            if (ability.hasXCost()) xValueHolder[0] = ability.xBoughtBy(total - totalCost);
             confirmBtn.setEnabled(total >= totalCost && satisfied && sSlotOk);
 
             StringBuilder sb = new StringBuilder("CP: " + total + " / " + totalCost + "  (");
@@ -328,7 +331,9 @@ public class AbilityPaymentDialog {
                         if (!canAddBackup[0]) return;
                         if (backupCards[slot].backupCpAnyElement()) {
                             StandardPaymentDialog.showElementPicker(lbl, ev, backupCards[slot].name(),
-                                    StandardPaymentDialog.ALL_ELEMENTS, picked -> {
+                                    ability.cpAllowedElements() != null
+                                            ? ability.cpAllowedElements().split("\\|")
+                                            : StandardPaymentDialog.ALL_ELEMENTS, picked -> {
                                         backupElementOverrides.put(slot, picked);
                                         selectedBackups.add(slot);
                                         updateAll.run();
@@ -422,7 +427,8 @@ public class AbilityPaymentDialog {
             CardData hc = hand.get(i);
             // Same-named or proxy-substitute cards go to the S slot, not to CP payment.
             boolean sameNamed = ability.isSpecial() && paysSCost(hc);
-            boolean payable   = !sameNamed && CpPaymentUtils.canDiscardForCp(hc, ldDiscardGrants) && hc != source;
+            boolean payable   = !sameNamed && CpPaymentUtils.canDiscardForCp(hc, ldDiscardGrants) && hc != source
+                    && CpPaymentUtils.discardMayPayFor(ability, hc);
             JLabel lbl = makeCardLabel();
             lbl.setBackground(payable || sameNamed ? Color.DARK_GRAY : new Color(50, 50, 50));
             lbl.setBorder(sameNamed
@@ -509,7 +515,7 @@ public class AbilityPaymentDialog {
         boolean cf = true;
         if (ability.requiresDull())    { costDesc.append("Dull"); cf = false; }
         if (ability.isSpecial())       { if (!cf) costDesc.append(" + "); costDesc.append("S (discard ").append(sCostDescription()).append(")"); cf = false; }
-        if (ability.hasXCost())        { if (!cf) costDesc.append(" + "); costDesc.append("X CP"); cf = false; }
+        if (ability.hasXCost())        { if (!cf) costDesc.append(" + "); costDesc.append(ability.xCost() > 1 ? ability.xCost() + "X CP" : "X CP"); cf = false; }
         if (ability.crystalCost() > 0) { if (!cf) costDesc.append(" + "); costDesc.append(ability.crystalCost()).append(" Crystal"); cf = false; }
         if (ability.selfMillCost() > 0) { if (!cf) costDesc.append(" + "); costDesc.append("mill ").append(ability.selfMillCost()); cf = false; }
         for (Map.Entry<String, Integer> en : costByElem.entrySet()) {

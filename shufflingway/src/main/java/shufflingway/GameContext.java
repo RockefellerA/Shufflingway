@@ -2958,6 +2958,16 @@ public interface GameContext {
     void setAiCostCeiling(int ceiling);
 
     /**
+     * As {@link #setAiCostCeiling}, for a payoff gated on one exact printed cost — "If its cost is X,
+     * play it onto the field." (20-067R Ifalna), where X is what the activation paid. {@code -1}
+     * clears it.
+     */
+    default void setAiCostExactly(int cost) {}
+
+    /** The most CP the controller could produce now, for an AI hint; {@code -1} when not known. */
+    default int aiMostCp() { return -1; }
+
+    /**
      * Tells the AI's picker which cards the effect going on the Stack has already chosen to take off
      * the field, so another choice of the same effect is aimed at something else when it can be.
      */
@@ -4851,6 +4861,13 @@ public interface GameContext {
     default void adviseNumberUse(NumberUse use) {}
 
     /**
+     * Tells this context that the next {@link #selectElement} names the Forwards an effect will
+     * damage (The Demon 20-007L), so the CPU names an Element its opponent has. Spent by that
+     * selection; no effect on a human's answer.
+     */
+    default void adviseElementHurtsForwards() {}
+
+    /**
      * The resolving player's opponent picks a number in {@code [min, max]} — the second half of
      * "Select 1 number. Your opponent selects 1 number." (3-112H Exodus, the Judge-Sal). Asked of
      * whoever holds that seat: the local human, the CPU, or the remote player.
@@ -5959,6 +5976,12 @@ public interface GameContext {
      * trigger resolves off the Stack after the placement has finished.
      */
     boolean sourceEnteredViaWarp();
+
+    /**
+     * Whether the source card of this auto ability was cast onto the field, from any zone — "If
+     * Edge was cast" (20-044L). Read off the card, as {@link #sourceEnteredViaWarp} is.
+     */
+    boolean sourceEnteredByCast();
 
     /**
      * Marks {@code source} (a Monster on the ability user's field) as temporarily a Forward
