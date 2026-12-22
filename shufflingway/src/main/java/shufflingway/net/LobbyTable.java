@@ -48,9 +48,9 @@ import shufflingway.net.RemoteLobbyExchange.LobbyInfo;
 import shufflingway.net.RemoteLobbyExchange.LobbyState;
 
 /**
- * The Remote Game dialog's list of what is on the server, one row a game: a key if it needs a
- * password, its name, who sits in it, its deck rules, and on a lobby with a seat open a Join
- * button. Full lobbies and matches under way are listed without one, and the player's own lobby
+ * The Remote Multiplayer dialog's list of what is on the server, one row a game: a key if it
+ * needs a password, its name, who sits in it, its deck rules, and on a lobby with a seat open a
+ * Join button. Full lobbies and matches under way are listed without one, and the player's own lobby
  * comes first, in bold.
  *
  * <p>The Join buttons are drawn by a cell renderer and pressed through the table's own mouse

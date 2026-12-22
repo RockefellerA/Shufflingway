@@ -91,7 +91,7 @@ public class RemoteLobbyDialog extends JDialog {
     private volatile boolean reconnecting;
 
     public RemoteLobbyDialog(Frame owner) {
-        super(owner, "Remote Game", true);
+        super(owner, "Remote Multiplayer", true);
         setResizable(false);
         setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
 
@@ -153,9 +153,14 @@ public class RemoteLobbyDialog extends JDialog {
         games.add(lobbyTable, BorderLayout.CENTER);
         games.add(lobbyButtons, BorderLayout.SOUTH);
 
+        JPanel connect = new JPanel(new BorderLayout(0, 10));
+        connect.add(serverRow, BorderLayout.NORTH);
+        connect.add(games, BorderLayout.CENTER);
+
         JPanel top = new JPanel(new BorderLayout(0, 10));
-        top.add(serverRow, BorderLayout.NORTH);
-        top.add(games, BorderLayout.CENTER);
+        top.add(LobbyHeader.create("Play with friends anywhere using the official Shufflingway server."),
+                BorderLayout.NORTH);
+        top.add(connect, BorderLayout.CENTER);
         content.add(top, BorderLayout.NORTH);
 
         // ── Deck and status ──────────────────────────────────────────────────

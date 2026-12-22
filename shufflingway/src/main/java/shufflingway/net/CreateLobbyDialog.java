@@ -28,10 +28,10 @@ import shufflingway.ThemeColors;
 import shufflingway.dialog.FormatPicker;
 
 /**
- * The Remote Game dialog's "Create Lobby" form: the lobby's name, an optional password, and its
- * deck rules, which are fixed once it is created. One form serves the whole Remote Game dialog, so
- * a create the server refuses (a name already taken) opens it again as the player left it, with
- * the server's reason over the buttons.
+ * The Remote Multiplayer dialog's "Create Lobby" form: the lobby's name, an optional password,
+ * and its deck rules, which are fixed once it is created. One form serves the whole Remote
+ * Multiplayer dialog, so a create the server refuses (a name already taken) opens it again as the
+ * player left it, with the server's reason over the buttons.
  */
 final class CreateLobbyDialog extends JDialog {
 

@@ -65,7 +65,7 @@ public class LocalLobbyDialog extends JDialog {
     private Role committed;
 
     public LocalLobbyDialog(Frame owner) {
-        super(owner, "Local Game", true);
+        super(owner, "Local Multiplayer", true);
         setResizable(false);
         setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
 
@@ -92,7 +92,11 @@ public class LocalLobbyDialog extends JDialog {
         tabs.addTab("Host", hostPanel);
         tabs.addTab("Join", joinPanel);
         tabs.addChangeListener(e -> { if (committed == null) activate(); });
-        content.add(tabs, BorderLayout.NORTH);
+
+        JPanel top = new JPanel(new BorderLayout(0, 10));
+        top.add(LobbyHeader.create("Play with friends over a local network."), BorderLayout.NORTH);
+        top.add(tabs, BorderLayout.CENTER);
+        content.add(top, BorderLayout.NORTH);
 
         // Wide enough for either side's label, so the row does not shift when the tab changes.
         actionBtn.setText(joinPanel.actionLabel());
