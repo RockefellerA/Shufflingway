@@ -616,6 +616,36 @@ class DamageResolver {
 	}
 
 	/**
+	 * {@code text}, a field ability of {@code protector}, matched as a field-wide damage modifier whose
+	 * subject takes in {@code damaged}; {@code null} when it is not one or does not cover that Forward.
+	 * The source clause is left to the caller.
+	 */
+	private Matcher fieldDamageModifierCovering(String text, CardData protector, CardData damaged) {
+		for (String sentence : CardData.fieldDamageAlternatives(text)) {
+			Matcher m = AutoAbilityTriggers.FA_FIELD_DAMAGE_MODIFIER.matcher(sentence);
+			if (!m.find()) continue;
+			String category = m.group("category");
+			String job      = AutoAbilityTriggers.fieldDamageModifierJob(m);
+			String element  = m.group("element");
+			String costStr  = m.group("cost");
+			String except   = m.group("except1") != null ? m.group("except1") : m.group("except2");
+			if (category != null && !CardFilters.meetsCategoryFilter(damaged, category)) continue;
+			if (job      != null && !mw.meetsJobFilterEffective(damaged, job))            continue;
+			if (!CardFilters.meetsCardNameFilter(damaged, m.group("cardname")))           continue;
+			if (element  != null && !mw.effectiveElements(damaged).contains(element))     continue;
+			if (costStr  != null) {
+				int costVal = Integer.parseInt(costStr);
+				boolean orMore = "more".equalsIgnoreCase(m.group("costcmp"));
+				if (orMore ? damaged.cost() < costVal : damaged.cost() > costVal) continue;
+			}
+			if (except != null && (CardFilters.namesSource(except.trim(), protector)
+					? damaged == protector : except.trim().equalsIgnoreCase(damaged.name()))) continue;
+			return m;
+		}
+		return null;
+	}
+
+	/**
 	 * The lines {@link #applyFieldWideDamageModifiers} would contribute for {@code damaged}: the
 	 * shields its own side's cards lend it. Each names its lender, since the shield moves with it.
 	 */
@@ -638,25 +668,8 @@ class DamageResolver {
 					reduced.add("Damage is reduced by " + red.group("amount") + via + ".");
 					continue;
 				}
-				Matcher m = AutoAbilityTriggers.FA_FIELD_DAMAGE_MODIFIER
-						.matcher(CardData.fieldDamageRiderText(fa.effectText()));
-				if (!m.find()) continue;
-				String category = m.group("category");
-				String job      = AutoAbilityTriggers.fieldDamageModifierJob(m);
-				String element  = m.group("element");
-				String costStr  = m.group("cost");
-				String except   = m.group("except1") != null ? m.group("except1").trim()
-				                                             : (m.group("except2") != null ? m.group("except2").trim() : null);
-				if (category != null && !CardFilters.meetsCategoryFilter(damaged, category)) continue;
-				if (job      != null && !mw.meetsJobFilterEffective(damaged, job))            continue;
-				if (element  != null && !mw.effectiveElements(damaged).contains(element))        continue;
-				if (costStr  != null) {
-					int costVal = Integer.parseInt(costStr);
-					boolean orMore = "more".equalsIgnoreCase(m.group("costcmp"));
-					if (orMore ? damaged.cost() < costVal : damaged.cost() > costVal) continue;
-				}
-				if (except != null && (CardFilters.namesSource(except, protector)
-						? damaged == protector : except.equalsIgnoreCase(damaged.name()))) continue;
+				Matcher m = fieldDamageModifierCovering(fa.effectText(), protector, damaged);
+				if (m == null) continue;
 				String subject = "Damage" + sourceClausePhrase(m.group("sourceclause"));
 				String reduceBy = m.group("reduceby");
 				String setsTo   = m.group("setsto");
@@ -949,29 +962,8 @@ class DamageResolver {
 				}
 				// Cecil 2-129L prints the shield as a rider on a power grant; the rider is read
 				// here in the canonical wording, and the grant half by parseFieldPowerGrants.
-				Matcher m = AutoAbilityTriggers.FA_FIELD_DAMAGE_MODIFIER
-						.matcher(CardData.fieldDamageRiderText(fa.effectText()));
-				if (!m.find()) continue;
-
-				// Target filter
-				String category = m.group("category");
-				String job      = AutoAbilityTriggers.fieldDamageModifierJob(m);
-				String element  = m.group("element");
-				String costStr  = m.group("cost");
-				String costcmp  = m.group("costcmp");
-				String except   = m.group("except1") != null ? m.group("except1").trim()
-				                                             : (m.group("except2") != null ? m.group("except2").trim() : null);
-
-				if (category != null && !CardFilters.meetsCategoryFilter(damaged, category)) continue;
-				if (job      != null && !mw.meetsJobFilterEffective(damaged, job))            continue;
-				if (element  != null && !mw.effectiveElements(damaged).contains(element))        continue;
-				if (costStr  != null) {
-					int costVal = Integer.parseInt(costStr);
-					boolean orMore = "more".equalsIgnoreCase(costcmp);
-					if (orMore ? damaged.cost() < costVal : damaged.cost() > costVal) continue;
-				}
-				if (except != null && (CardFilters.namesSource(except, protector)
-						? damaged == protector : except.equalsIgnoreCase(damaged.name()))) continue;
+				Matcher m = fieldDamageModifierCovering(fa.effectText(), protector, damaged);
+				if (m == null) continue;
 
 				// Source clause
 				String src = m.group("sourceclause");

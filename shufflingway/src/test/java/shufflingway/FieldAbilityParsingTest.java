@@ -398,8 +398,8 @@ public class FieldAbilityParsingTest {
         if (CardData.parseFieldCannotBeBlockedByPower(fa.effectText(), source.name()) != null) return true;
         // Cecil 2-129L prints a damage shield as a rider on a power grant. The grant half is
         // claimed by parseFieldPowerGrants above; this is the half DamageResolver reads.
-        if (AutoAbilityTriggers.FA_FIELD_DAMAGE_MODIFIER
-                .matcher(CardData.fieldDamageRiderText(fa.effectText())).find()) return true;
+        if (CardData.fieldDamageAlternatives(fa.effectText()).stream()
+                .allMatch(s -> AutoAbilityTriggers.FA_FIELD_DAMAGE_MODIFIER.matcher(s).find())) return true;
         if (CardData.parseCannotBeBlockedByHigherPower(fa.effectText(), source.name())) return true;
         if (CardData.parseCannotBlockAtAll(fa.effectText(), source.name())) return true;
         if (CardData.parseCannotBlockHigherPower(fa.effectText(), source.name())) return true;
@@ -831,6 +831,9 @@ public class FieldAbilityParsingTest {
         }
         m = AutoAbilityTriggers.FA_ELEMENT_SUMMON_DAMAGE_BOOST.matcher(fa.effectText());
         if (m.find()) return "ElementSummonDmgBoost[" + m.group("element") + " Summon +" + m.group("amount") + "]";
+        // A shield over two subjects (Jed 21-106H, Bikke 21-113R) is named by the sentence read for each.
+        List<String> shields = CardData.fieldDamageAlternatives(fa.effectText());
+        if (shields.size() > 1) return "FieldDmgModifier[" + String.join(" | ", shields) + "]";
         m = AutoAbilityTriggers.FA_FIELD_DAMAGE_MODIFIER.matcher(fa.effectText());
         if (m.find()) {
             String src      = m.group("sourceclause");

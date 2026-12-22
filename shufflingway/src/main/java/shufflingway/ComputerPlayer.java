@@ -3119,6 +3119,7 @@ class ComputerPlayer implements OpponentController {
 				// this turn — otherwise it's a wasted Break Zone activation. The field-scan twin in
 				// tryP2UseAbility is the one Mog (VI) 17-124H reaches.
 				if (ActionResolver.isOpponentCannotSearchAbility(ability.effectText()) && !p1HasSearchOption()) continue;
+				if (p2ShouldHoldCostlySacrifice(ability, card)) continue;
 
 				List<Integer>        backupDullIndices = new ArrayList<>();
 				Map<Integer, String> backupElems       = new LinkedHashMap<>();
@@ -3382,6 +3383,8 @@ class ComputerPlayer implements OpponentController {
 		// A card-for-damage trade that breaks nothing is worth holding for a later board — unless it
 		// is paid in Crystals, and the shots they buy break a Forward P1 has no known way to save.
 		if (p2ShouldHoldDamageAbility(own) && shotsBreakTogether(own, card) == null) return true;
+		// Several cards off its own field are worth giving up only for as much in return.
+		if (p2ShouldHoldCostlySacrifice(own, card)) return true;
 		// Crystals a sweep on the same card would break more with are not spent on one Forward.
 		if (p2SavesCrystalsForSweep(own, card, state, playedTurn)) return true;
 		// Activating an already-active source changes nothing, and can now loop forever.
@@ -4185,6 +4188,49 @@ class ComputerPlayer implements OpponentController {
 		if (damage > 0) return abilityHarmsChosenTarget(ability) && !p1HasForwardBreakableBy(damage);
 		int sweep = AutoAbilityTriggers.damageToAllOpposing(ability.effectText());
 		return sweep > 0 && !p1HasForwardBreakableBy(sweep);
+	}
+
+	/** "Break all the Forwards opponent controls." (5-012H Vermilion Bird l'Cie Caetuna). */
+	private static final Pattern BREAKS_ALL_OPPOSING_FORWARDS =
+			Pattern.compile("(?i)^Break\\s+all\\s+the\\s+Forwards\\s+opponent\\s+controls\\b");
+
+	/**
+	 * True when {@code ability} costs two or more cards of a type off P2's own field ("put 4
+	 * Characters into the Break Zone", 14-106H Golbez) and buys less than they are worth, both sides
+	 * measured in printed cost. What it buys is the dearest of P1's cards its choice may take — only
+	 * those the damage would break, for a damage ability — or every P1 Forward for a sweep, or
+	 * {@code source} for an ability that plays it from the Break Zone. Anything else has no price, and
+	 * is held.
+	 */
+	boolean p2ShouldHoldCostlySacrifice(ActionAbility ability, CardData source) {
+		List<BreakZoneCost> typed = ability.breakZoneCosts().stream().filter(bz -> bz.name().isEmpty()).toList();
+		if (typed.stream().mapToInt(BreakZoneCost::count).sum() < 2) return false;
+		int paid = 0;
+		for (ForwardTarget t : mw.autoAbilityTriggers.autoResolveBzTargets(source, typed, false))
+			paid += costOf(t);
+		return costBoughtBy(ability, source) < paid;
+	}
+
+	private int costBoughtBy(ActionAbility ability, CardData source) {
+		String text = ability.effectText().trim();
+		String self = "Play " + source.name() + " onto the field";
+		if (BREAKS_ALL_OPPOSING_FORWARDS.matcher(text).find())
+			return p1Combatants().stream().mapToInt(this::costOf).sum();
+		if (text.regionMatches(true, 0, self, 0, self.length()))
+			return source.cost();
+		TargetSpec spec = ActionResolver.targetSpec(text, source);
+		if (spec == null || spec.zone() != null || spec.selfOnly()) return 0;
+		int damage = ActionResolver.chooseTargetDamageAmount(text);
+		return mw.eligibleAbilityChoiceTargets(spec, ability, source, false).stream()
+				.filter(ForwardTarget::isP1)
+				.filter(t -> damage <= 0 || mw.fieldForwardBreakableBy(true, t.zone(), t.idx(), damage))
+				.map(this::costOf).sorted(Comparator.reverseOrder())
+				.limit(Math.max(1, spec.maxCount())).mapToInt(Integer::intValue).sum();
+	}
+
+	private int costOf(ForwardTarget t) {
+		CardData card = mw.fieldCardDataOrNull(t);
+		return card == null ? 0 : card.cost();
 	}
 
 	/**

@@ -7716,6 +7716,41 @@ public record CardData(
         return seg;
     }
 
+    /** One subject of a two-subject damage shield: "Water", "Category SOPFFO", "Job Pirate" or "Card Name Viking". */
+    private static final String SHIELD_SUBJECT =
+        "(?:Category\\s+\\S+|(?:Job|Card\\s+Name)(?:\\s+(?!Forwards?\\b)[^\\s\",]+)+?|Fire|Ice|Wind|Earth|Lightning|Water|Light|Dark)";
+
+    /** "If a Water Forward or a Category SOPFFO Forward you control is dealt damage, …" (21-106H Jed). */
+    private static final Pattern FIELD_DAMAGE_TWO_SUBJECTS = Pattern.compile(
+        "(?i)^If\\s+an?\\s+(?<a>" + SHIELD_SUBJECT + ")\\s+Forward\\s+or\\s+an?\\s+(?<b>" + SHIELD_SUBJECT + ")\\s+Forward" +
+        "\\s+you\\s+control\\s+is\\s+(?<rest>dealt\\s+damage\\b.+)$");
+
+    /**
+     * "The Job Pirate Forwards and Card Name Viking Forwards other than Bikke you control gain "If
+     * this Forward is dealt damage …"" (21-113R Bikke).
+     */
+    private static final Pattern FIELD_DAMAGE_TWO_SUBJECTS_QUOTED = Pattern.compile(
+        "(?i)^The\\s+(?<a>" + SHIELD_SUBJECT + ")\\s+Forwards\\s+and\\s+(?<b>" + SHIELD_SUBJECT + ")\\s+Forwards" +
+        "(?<except>\\s+other\\s+than\\s+[^\"]+?)?\\s+you\\s+control\\s+gain\\s+\"If\\s+this\\s+Forward\\s+is\\s+" +
+        "(?<rest>dealt\\s+damage\\b[^\"]+)\"[.!]?$");
+
+    /**
+     * The sentences a field-damage scan should read for {@code seg}, a Forward being covered when any
+     * one of them names it: one per subject when {@code seg} names two, otherwise
+     * {@link #fieldDamageRiderText} alone. The shield is one ability, so a Forward both subjects name
+     * is covered once.
+     */
+    static List<String> fieldDamageAlternatives(String seg) {
+        for (Pattern p : List.of(FIELD_DAMAGE_TWO_SUBJECTS, FIELD_DAMAGE_TWO_SUBJECTS_QUOTED)) {
+            Matcher m = p.matcher(seg.trim());
+            if (!m.matches()) continue;
+            String except = p == FIELD_DAMAGE_TWO_SUBJECTS_QUOTED && m.group("except") != null ? m.group("except") : "";
+            String tail = " Forward" + except + " you control is " + m.group("rest").trim();
+            return List.of("If a " + m.group("a").trim() + tail, "If a " + m.group("b").trim() + tail);
+        }
+        return List.of(fieldDamageRiderText(seg));
+    }
+
     /**
      * A grant of quoted passives to a side's Forwards: "The Category II Forwards other than Minwu
      * you control gain "This Forward cannot be chosen by your opponent's abilities."" (24-053H),

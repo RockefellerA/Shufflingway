@@ -91,14 +91,15 @@ final class ActionResolverChoose {
             int widePool   = ctx.countSelfBreakZoneMatching(true, false, false, false, elem2, cost2);
             // With cost1 <= cost2 on the same element the narrow pool is a subset of the wide one,
             // so two distinct cards need the wide pool to hold at least two.
-            if (narrowPool == 0 || widePool < 2) {
+            // Asked of the choice, not of a pair already chosen: one that has lost a card still plays the other.
+            if (!ctx.hasStackChoices() && (narrowPool == 0 || widePool < 2)) {
                 ctx.logEntry(label + " — cannot choose both, ability does not trigger");
                 return;
             }
 
             ctx.logChooseHeader(label);
             List<ForwardTarget> chosen = ctx.selectTwoOwnBreakZoneForwards(elem1, cost1, cost2);
-            if (chosen.size() < 2) return;
+            if (chosen.isEmpty()) return;
 
             if (!ctx.controlConditionMet(cc)) {
                 ctx.logEntry("Effect: control condition not met — no play, no "
@@ -774,11 +775,15 @@ final class ActionResolverChoose {
                                 kTd1.costVal(), kTd1.costCmp(), -1, null,
                                 kTd1.fwd(), kTd1.bkp(), kTd1.mon(),
                                 null, null, null, kTd1.excludeName(), false, null, false);
-                        if (ts1.isEmpty()) return;
-                        ForwardTarget fwdTgt = ts1.get(0);
-                        CardData fwdCard = fwdTgt.isP1()
-                                ? ctx.p1Forward(fwdTgt.idx()) : ctx.p2Forward(fwdTgt.idx());
-                        int formerCost = fwdCard.cost();
+                        // Read as the choice is made. With no Forward there is no cost to be under, so
+                        // nothing can be chosen; a Backup already chosen still enters after the Forward
+                        // has gone (Kefka's FAQ).
+                        int formerCost = 0;
+                        if (!ts1.isEmpty()) {
+                            ForwardTarget fwdTgt = ts1.get(0);
+                            formerCost = (fwdTgt.isP1()
+                                    ? ctx.p1Forward(fwdTgt.idx()) : ctx.p2Forward(fwdTgt.idx())).cost();
+                        }
                         List<ForwardTarget> ts2 = selectTargets(ctx, count2, upTo2,
                                 false, true, null, null, "in your Break Zone", false, false,
                                 formerCost, "less", -1, null,
@@ -1593,6 +1598,9 @@ final class ActionResolverChoose {
     // Choose Character: entry point and shared helpers
     // =========================================================================================
     static Consumer<GameContext> tryParseChooseCharacter(String text, CardData source, int xValue) {
+        // "Dull it and it gains "…"" (21-009C Warrior) is read as two sentences, so the grant is the
+        // secondary on the chosen card. The dull followup scans with find() and would take the front alone.
+        text = DULL_IT_AND_IT_GAINS_QUOTED.matcher(text).replaceFirst("$1. It gains \"");
         Matcher bzEffectM = CHOOSE_THEN_WHEN_PUT_TO_BZ_EFFECT.matcher(text.trim());
         if (bzEffectM.matches() && source != null) {
             String delayedText = bzEffectM.group("delayed").trim();
@@ -2699,21 +2707,18 @@ final class ActionResolverChoose {
     // =========================================================================================
     // tryParseChooseCharacterInner: the followup chain
     // =========================================================================================
-    static Consumer<GameContext> tryParseChooseCharacterInner(String text, CardData source, int xValue) {
-        text = CHOOSE_ELEM_TYPE_ANDOR_ELEM_TYPE.matcher(text).replaceAll("$1$2 or $4 $3");
-        text = ELEM_TYPE_OR_ELEM_TYPE.matcher(text).replaceAll("$1 or $3 $2");
-        text = escapePeriodInName(text, source);
-        String  liftedRider = liftChooseDifferentNames(text);
-        if (liftedRider != null) text = liftedRider;
-        // Honoured by exactly one followup arm — see the guard after the sentence split.
-        final PickGate pickGate = liftedRider != null ? PickGate.DISTINCT_NAMES : PickGate.ANY;
-        Matcher m = CHOOSE_CHARACTER_PATTERN.matcher(text);
-        if (!m.find()) return null;
-        // A choose inside a quotation belongs to a granted ability or an option of a menu, never
-        // to this ability: 22-122L Tidus's first option "Choose 1 Forward. Put it at the bottom …"
-        // claimed his whole text, gate, payment and menu, as that choose and its followup.
-        if (text.substring(0, m.start()).chars().filter(ch -> ch == '"').count() % 2 != 0) return null;
-
+    /**
+     * What a {@link ActionResolverPatterns#CHOOSE_CHARACTER_PATTERN} match asks for: how many cards,
+     * of what kind, from whose side or which Break Zone. {@code null} when the header names something
+     * a {@link TargetSpec} cannot state, so the choice is declined rather than widened.
+     *
+     * <p>The one reader of the header. The choose chain selects with it as the effect resolves, and
+     * {@link ActionResolver#targetSpec} with it as the ability goes on the Stack; the two have to ask
+     * for the same cards.
+     *
+     * @param xValue what the ability's 《X》 was paid with, for a count or a cost of X
+     */
+    static TargetSpec readChoiceHeader(Matcher m, CardData source, int xValue) {
         boolean any          = m.group("anycount") != null;
         // "any number of" is an "up to" with no ceiling: every count is an answer, none included.
         // Read as a fixed count it is one the selection layer satisfies by taking every eligible
@@ -2764,7 +2769,7 @@ final class ActionResolverChoose {
                               : blockingName  != null ? "blocking:"     + blockingName.trim()
                               : blockingJob   != null ? "blocking-job:" + blockingJob.trim()
                               : postCondition != null ? "entered the field this turn"
-                              : traitGroup    != null ? "trait:"        + traitGroup.trim().replace(" ", "_").toUpperCase(java.util.Locale.ROOT)
+                              : traitGroup    != null ? "trait:"        + traitGroup.trim().replace(" ", "_").toUpperCase(Locale.ROOT)
                               : rawCondition;
         String  targets      = m.group("targets");
         String  tgtLower = targets.toLowerCase();
@@ -2802,11 +2807,16 @@ final class ActionResolverChoose {
             // Support "Card Name X" and "Card Name X or Card Name Y [or …]"
             String rest = targets.substring("Card Name ".length());
             String[] nameParts = rest.split("(?i)\\s+or\\s+Card\\s+Name\\s+");
-            cardNameFilter = String.join("|", nameParts).trim();
+            // "Card Name Cloud Forward" (23-066R Jessie): the noun names the row, not the card.
+            Matcher typeM  = TYPE_NOUN_AT_END.matcher(targets);
+            String  rowType = typeM.find() ? typeM.group(1).toLowerCase(Locale.ROOT) : null;
+            for (int i = 0; i < nameParts.length; i++)
+                nameParts[i] = nameParts[i].trim().replaceAll(TYPE_NOUN_SUFFIX, "").trim();
+            cardNameFilter = String.join("|", nameParts);
             jobFilter      = null;
-            inclForwards   = true;
-            inclBackups    = true;
-            inclMonsters   = true;
+            inclForwards   = rowType == null || rowType.startsWith("forward") || rowType.startsWith("character");
+            inclBackups    = rowType == null || rowType.startsWith("backup")  || rowType.startsWith("character");
+            inclMonsters   = rowType == null || rowType.startsWith("monster") || rowType.startsWith("character");
         } else if (tgtLower.startsWith("job ") && tgtLower.contains("or card name ")) {
             int orCnIdx    = tgtLower.indexOf("or card name ");
             String rawJob  = targets.substring("Job ".length(), orCnIdx)
@@ -2870,6 +2880,14 @@ final class ActionResolverChoose {
         String  elementsOnly     = excludedElementsOnly(m, source);
         String  excludeName      = elementsOnly != null ? null
                 : restorePeriodInName(m.group("excludename") != null ? m.group("excludename").trim() : null, source);
+        // "Character other than Forward" (11-122H Mira) leaves out a card type, not a card.
+        if (excludeName != null && excludeName.matches("(?i)(?:an?\\s+)?(?:Forward|Backup|Monster)s?")) {
+            String type = excludeName.toLowerCase(Locale.ROOT);
+            inclForwards &= !type.contains("forward");
+            inclBackups  &= !type.contains("backup");
+            inclMonsters &= !type.contains("monster");
+            excludeName   = null;
+        }
         String  rawExcludeKw     = m.group("excludekw");
         boolean withoutMulticard = "Multicard".equalsIgnoreCase(rawExcludeKw != null ? rawExcludeKw.trim() : null);
         // Three spellings of the same constraint: "of any Element except X and Y" stands alone,
@@ -2878,7 +2896,7 @@ final class ActionResolverChoose {
         // layer reads.
         String  rawExcludeElem = m.group("excludeelem") != null ? m.group("excludeelem")
                 : m.group("excludeelemlist") != null ? m.group("excludeelemlist") : elementsOnly;
-        final String fExcludeElem = rawExcludeElem != null ? rawExcludeElem.trim() : null;
+        String  fExcludeElem = rawExcludeElem != null ? rawExcludeElem.trim() : null;
         String  costStr      = m.group("cost");
         String  costListStr  = m.group("costlist");
         String  rawCostCmp   = m.group("costcmp");
@@ -2916,10 +2934,59 @@ final class ActionResolverChoose {
         String  zone         = m.group("zone") != null ? m.group("zone") : bzFieldZone;
         // "among all Break Zones" (B-026 Exdeath) is the third spelling of the same scope, and
         // the only one that says it with a plural noun rather than by naming both players.
-        boolean bothZones    = zone != null && (zone.toLowerCase(java.util.Locale.ROOT).contains("either player")
-                                             || zone.toLowerCase(java.util.Locale.ROOT).contains("any player")
-                                             || zone.toLowerCase(java.util.Locale.ROOT).contains("all break zones"));
-        boolean opponentZone = zone != null && !bothZones && zone.toLowerCase(java.util.Locale.ROOT).contains("opponent");
+        boolean bothZones    = zone != null && (zone.toLowerCase(Locale.ROOT).contains("either player")
+                                             || zone.toLowerCase(Locale.ROOT).contains("any player")
+                                             || zone.toLowerCase(Locale.ROOT).contains("all break zones"));
+        boolean opponentZone = zone != null && !bothZones && zone.toLowerCase(Locale.ROOT).contains("opponent");
+        return new TargetSpec(maxCount, upTo, opponentOnly, selfOnly, condition, element,
+                costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters,
+                jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard,
+                zone, opponentZone, bothZones);
+    }
+
+    static Consumer<GameContext> tryParseChooseCharacterInner(String text, CardData source, int xValue) {
+        text = CHOOSE_ELEM_TYPE_ANDOR_ELEM_TYPE.matcher(text).replaceAll("$1$2 or $4 $3");
+        text = ELEM_TYPE_OR_ELEM_TYPE.matcher(text).replaceAll("$1 or $3 $2");
+        text = escapePeriodInName(text, source);
+        String  liftedRider = liftChooseDifferentNames(text);
+        if (liftedRider != null) text = liftedRider;
+        // Honoured by exactly one followup arm — see the guard after the sentence split.
+        final PickGate pickGate = liftedRider != null ? PickGate.DISTINCT_NAMES : PickGate.ANY;
+        Matcher m = CHOOSE_CHARACTER_PATTERN.matcher(text);
+        if (!m.find()) return null;
+        // A choose inside a quotation belongs to a granted ability or an option of a menu, never
+        // to this ability: 22-122L Tidus's first option "Choose 1 Forward. Put it at the bottom …"
+        // claimed his whole text, gate, payment and menu, as that choose and its followup.
+        if (text.substring(0, m.start()).chars().filter(ch -> ch == '"').count() % 2 != 0) return null;
+
+        // The header is read once, for this chain and for what goes on the Stack (targetSpec).
+        TargetSpec header = readChoiceHeader(m, source, xValue);
+        if (header == null) return null;
+        boolean any              = m.group("anycount") != null;
+        String  targets          = m.group("targets");
+        int     maxCount         = header.maxCount();
+        boolean upTo             = header.upTo();
+        String  element          = header.element();
+        String  condition        = header.condition();
+        String  jobFilter        = header.jobFilter();
+        String  cardNameFilter   = header.cardNameFilter();
+        String  categoryFilter   = header.categoryFilter();
+        String  excludeName      = header.excludeName();
+        String  fExcludeElem     = header.excludeElement();
+        boolean withoutMulticard = header.withoutMulticard();
+        boolean inclForwards     = header.inclForwards();
+        boolean inclBackups      = header.inclBackups();
+        boolean inclMonsters     = header.inclMonsters();
+        boolean inclSummons      = header.inclSummons();
+        int     costVal          = header.costVal();
+        String  costCmp          = header.costCmp();
+        int     powerVal         = header.powerVal();
+        String  powerCmp         = header.powerCmp();
+        boolean opponentOnly     = header.opponentOnly();
+        boolean selfOnly         = header.selfOnly();
+        String  zone             = header.zone();
+        boolean bothZones        = header.bothZones();
+        boolean opponentZone     = header.opponentZone();
 
         // Use restrictions ("You can only use this ability once per turn.") are carried on the
         // ability, not read here. A trailing run of them is dropped before any branch sees the
@@ -6661,6 +6728,19 @@ final class ActionResolverChoose {
             if (rfgTail == null) return null;
         }
         final Consumer<GameContext> rfgThen = rfgTail;
+        // The remove-instead rider as the whole followup (21-008R Vermilion Bird l'Cie Caetuna): the
+        // chosen card is only marked. Must precede the removal below, whose find() reads "remove it
+        // from the game" inside this sentence.
+        if (FOLLOWUP_IF_PUT_TO_BZ_THIS_TURN_RFG_INSTEAD.matcher(primaryFollowup.trim()).matches()) {
+            return ctx -> {
+                ctx.logChooseHeader(choosePrefix + " — Remove From Game instead of Break Zone this turn");
+                List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
+                        opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
+                        costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
+                ts.forEach(ctx::markTargetRfgInsteadOfBzThisTurn);
+                if (secondary != null) secondary.accept(ctx);
+            };
+        }
         if (FOLLOWUP_REMOVE_FROM_GAME.matcher(primaryFollowup).find()) {
             return ctx -> {
                 ctx.logChooseHeader(choosePrefix + " — Remove From Game");
@@ -9982,8 +10062,8 @@ final class ActionResolverChoose {
             ctx.logEntry("Choose " + (upTo ? "up to " : "") + count
                     + " Forward(s) opponent controls — " + actionText
                     + " at the end of your opponent's turn");
-            List<ForwardTarget> chosen = List.copyOf(ctx.selectCharacters(count, upTo, true, false,
-                    null, null, -1, null, -1, null,
+            List<ForwardTarget> chosen = List.copyOf(selectTargets(ctx, count, upTo, true, false,
+                    null, null, null, false, false, -1, null, -1, null,
                     true, false, false, null, null, null, null, false, null, false));
             if (chosen.isEmpty()) {
                 ctx.logEntry("End-of-opponent-turn effect: nothing chosen — not queued");

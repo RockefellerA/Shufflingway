@@ -9,6 +9,7 @@ import java.awt.Point;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -477,7 +478,7 @@ final class GameContextImpl implements GameContext {
 	// =========================================================================================
 	// Effect bookkeeping: seat, log, chosen targets, progress flag
 	// =========================================================================================
-			@Override public void logEntry(String msg) { mw.logEntry(msg); }
+			@Override public void logEntry(String msg) { if (!choosingOnly) mw.logEntry(msg); }
 			@Override public void logChooseHeader(String msg) {
 				if (mw.summonEffectTextAlreadyLogged) return;
 				mw.logEntry(msg);
@@ -498,8 +499,62 @@ final class GameContextImpl implements GameContext {
 				List<Integer> d = settledDivision; settledDivision = null; return d;
 			}
 
+			/** The selections still to be replayed to the primitives that made them ({@link #preloadStackChoices}). */
+			private final Deque<StackChoice> stackChoices = new ArrayDeque<>();
+			/** Whether a primitive that chooses and then acts is running for its choice alone ({@link #chooseOnly}). */
+			private boolean             choosingOnly;
+			/** What it chose: nothing, until it says otherwise. */
+			private List<ForwardTarget> chosenOnly = List.of();
+
+			@Override public void preloadStackChoices(List<StackChoice> choices) {
+				stackChoices.clear();
+				stackChoices.addAll(choices);
+			}
+
+			@Override public boolean hasStackChoices() { return !stackChoices.isEmpty(); }
+
+			@Override public List<ForwardTarget> chooseOnly(Runnable primitive) {
+				choosingOnly = true;
+				chosenOnly   = List.of();
+				try {
+					primitive.run();
+					return chosenOnly;
+				} finally {
+					choosingOnly = false;
+				}
+			}
+
+			/** What {@code primitive} chose as this effect went on the Stack, or {@code null} when it is still to ask. */
+			private StackChoice takeStackChoice(String primitive) {
+				StackChoice next = stackChoices.peek();
+				return next == null || !next.primitive().equals(primitive) ? null : stackChoices.poll();
+			}
+
+			private List<ForwardTarget> settledChoice(String primitive) {
+				StackChoice made = takeStackChoice(primitive);
+				return made == null ? null : made.targets();
+			}
+
+			/** {@link #settledChoice} as the cards themselves, for a primitive that acts on more than one. */
+			private List<CardData> settledCards(String primitive) {
+				List<ForwardTarget> made = settledChoice(primitive);
+				return made == null ? null : made.stream().map(this::cardAtTarget).filter(Objects::nonNull).toList();
+			}
+
+			/** Records {@code cards}, each in a Break Zone, as what {@link #chooseOnly} was asked for. */
+			private void recordChosenOnly(List<CardData> cards) {
+				List<ForwardTarget> out = new ArrayList<>(cards.size());
+				for (CardData c : cards)
+					for (boolean side : new boolean[] { true, false }) {
+						int at = MainWindow.identityIndexOf(
+								side ? mw.gameState.getP1BreakZone() : mw.gameState.getP2BreakZone(), c);
+						if (at >= 0) out.add(new ForwardTarget(side, at, ForwardTarget.CardZone.BREAK_ZONE));
+					}
+				chosenOnly = out;
+			}
+
 			@Override public void resetEffectProgress() { mw.effectProgress = true; }
-			@Override public void markEffectFizzled()   { mw.effectProgress = false; }
+			@Override public void markEffectFizzled()   { if (!choosingOnly) mw.effectProgress = false; }
 			@Override public boolean effectMadeProgress() { return mw.effectProgress; }
 
 			@Override public void triggerWhenYouDoSo(CardData source, String payoffText, int xValue,
@@ -1968,6 +2023,8 @@ final class GameContextImpl implements GameContext {
 					boolean inclForwards, boolean inclBackups, boolean inclMonsters,
 					String jobFilter, String cardNameFilter, String categoryFilter, String excludeName, boolean inclSummons,
 					String excludeElement, boolean withoutMulticard) {
+				List<ForwardTarget> settled = settledChoice("selectCharacters");
+				if (settled != null) return settled;
 				List<ForwardTarget> eligible = eligibleCharacters(
 						maxCount, upTo, opponentOnly, selfOnly, condition, element,
 						costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters,
@@ -2229,6 +2286,8 @@ final class GameContextImpl implements GameContext {
 
 			@Override public List<ForwardTarget> selectCharactersEitherSpec(
 					TargetSpec first, TargetSpec second, String title) {
+				List<ForwardTarget> settled = settledChoice("selectCharactersEitherSpec");
+				if (settled != null) return settled;
 				// Both halves go through the ordinary eligibility builder, so each honours the
 				// "cannot be chosen" sets, the must-be-chosen taunt narrowing and every other rule
 				// a lone selectCharacters would apply to it.
@@ -2271,6 +2330,8 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public List<ForwardTarget> selectForwardsWithTotalCostAtMost(int maxTotalCost) {
+				List<ForwardTarget> settled = settledChoice("selectForwardsWithTotalCostAtMost");
+				if (settled != null) return settled;
 				totalCostBudget = Math.max(0, maxTotalCost);
 				try {
 					return selectCharacters(Integer.MAX_VALUE, true, false, false, null, null,
@@ -2297,6 +2358,12 @@ final class GameContextImpl implements GameContext {
 			 */
 			@Override public List<GameContext.TieredDamagePick> selectOppForwardsForTieredDamage(int[] amounts) {
 				List<GameContext.TieredDamagePick> picks = new ArrayList<>();
+				StackChoice settled = takeStackChoice("selectOppForwardsForTieredDamage");
+				if (settled != null) {
+					for (int i = 0; i < settled.targets().size(); i++)
+						picks.add(new GameContext.TieredDamagePick(settled.targets().get(i), settled.amounts().get(i)));
+					return picks;
+				}
 				List<ForwardTarget> taken = new ArrayList<>();
 				for (int amount : amounts) {
 					List<ForwardTarget> pick;
@@ -3532,6 +3599,8 @@ final class GameContextImpl implements GameContext {
 					boolean inclForwards, boolean inclBackups, boolean inclMonsters,
 					String jobFilter, String cardNameFilter, String categoryFilter, String excludeName, boolean inclSummons,
 					String excludeElement, boolean withoutMulticard) {
+				List<ForwardTarget> settled = settledChoice("selectCharactersFromBreakZone");
+				if (settled != null) return settled;
 				if (bothZones) {
 					List<CardData> p1bz = mw.gameState.getP1BreakZone();
 					List<CardData> p2bz = mw.gameState.getP2BreakZone();
@@ -3601,6 +3670,8 @@ final class GameContextImpl implements GameContext {
 			public List<ForwardTarget> selectCharactersFromBreakZone(TargetSpec spec, PickGate gate) {
 				if (spec.bothZones())
 					throw new IllegalArgumentException("the either-player Break Zone picker takes no pick gate");
+				List<ForwardTarget> settled = settledChoice("selectCharactersFromBreakZone");
+				if (settled != null) return settled;
 				PickGate g = gate == null ? PickGate.ANY : gate;
 				List<CardData> bz = isP1 != spec.opponentZone()
 						? mw.gameState.getP1BreakZone() : mw.gameState.getP2BreakZone();
@@ -3880,8 +3951,7 @@ final class GameContextImpl implements GameContext {
 				ActionResolver.StackChoices choices = mw.withAbilityFocus(newSource, copied.effectText(),
 						() -> mw.whileChoosingForStack(
 								() -> ActionResolver.chooseForStack(copied.effectText(), newSource, 0, selectCtx)));
-				List<ForwardTarget> preTargets = AutoAbilityTriggers.targetsForStack(
-						choices.targets(), choices.targetText(), newSource, selectCtx);
+				List<ForwardTarget> preTargets = AutoAbilityTriggers.targetsForStack(choices, newSource, selectCtx);
 				StackEntry copyEntry = new StackEntry(newSource, null, copied, isP1, 0, false, preTargets,
 						false, false, 0, 0, chosen.triggerCard(), chosen.enteredCard());
 				mw.gameState.insertStack(mw.gameState.stackSize(), copyEntry);
@@ -5467,10 +5537,14 @@ final class GameContextImpl implements GameContext {
 				boolean includeP1 = opponentOnly ? !isP1 : (selfOnly ? isP1 : true);
 				boolean includeP2 = opponentOnly ?  isP1 : (selfOnly ? !isP1 : true);
 
-				// One card per question, rebuilt each time so slots stay valid, until the chooser
-				// declines. A card already chosen is not offered again: one that a protection kept on
-				// the field would otherwise be offered forever, and the AI would take it every time.
-				List<CardData> tried = new ArrayList<>();
+				List<ForwardTarget> settled = settledChoice("chooseAnyNumberReturnToHand");
+				if (settled != null) {
+					returnEachToHand(settled);
+					return;
+				}
+				// One card per question, until the chooser declines; then all of them go together.
+				List<CardData>      tried  = new ArrayList<>();
+				List<ForwardTarget> chosen = new ArrayList<>();
 				String title = "Return a Character to hand (cancel when done)";
 				while (true) {
 					List<ForwardTarget> eligible = new ArrayList<>();
@@ -5489,7 +5563,7 @@ final class GameContextImpl implements GameContext {
 					}
 					eligible.removeIf(t -> cardAtTarget(t) == null
 							|| MainWindow.identityIndexOf(tried, cardAtTarget(t)) >= 0);
-					if (eligible.isEmpty()) return;
+					if (eligible.isEmpty()) break;
 					List<ForwardTarget> picked = mw.selectChosenTargets(isP1, eligible, 1, title,
 							"Waiting for your opponent to choose a Character to return...",
 							() -> {
@@ -5500,14 +5574,27 @@ final class GameContextImpl implements GameContext {
 							},
 							// The AI returns its opponent's Characters, one after another, and none of its own.
 							() -> eligible.stream().filter(t -> t.isP1() != isP1).limit(1).toList());
-					if (picked.isEmpty()) return;
-					ForwardTarget t = picked.get(0);
-					tried.add(cardAtTarget(t));
+					if (picked.isEmpty()) break;
+					tried.add(cardAtTarget(picked.get(0)));
+					chosen.add(picked.get(0));
+				}
+				if (choosingOnly) chosenOnly = chosen;
+				else              returnEachToHand(chosen);
+			}
+
+			/** Returns each of {@code targets} to its owner's hand, following the card as the slots close up behind it. */
+			private void returnEachToHand(List<ForwardTarget> targets) {
+				List<CardData> cards = targets.stream().map(this::cardAtTarget).toList();
+				for (int i = 0; i < cards.size(); i++) {
+					ForwardTarget was = targets.get(i);
+					ForwardTarget t = cards.get(i) == null ? null
+							: mw.currentFieldTargetOf(cards.get(i), was.isP1(), was.idx());
+					if (t == null) continue;
 					switch (t.zone()) {
 						case FORWARD -> { if (t.isP1()) returnP1ForwardToHand(t.idx()); else returnP2ForwardToHand(t.idx()); }
 						case BACKUP  -> { if (t.isP1()) returnP1BackupToHand(t.idx());  else returnP2BackupToHand(t.idx()); }
 						case MONSTER -> { if (t.isP1()) returnP1MonsterToHand(t.idx()); else returnP2MonsterToHand(t.idx()); }
-						default      -> { return; }
+						default      -> { }
 					}
 				}
 			}
@@ -5633,7 +5720,8 @@ final class GameContextImpl implements GameContext {
 						null, null, card.name().toLowerCase(), null, false);
 				// Nothing here may outlive this one cast: the discount and the riders are set for the
 				// payment and the play, and lifted whether or not the cast went ahead.
-				mw.activeCostReductions.add(mod);
+				// The AI takes the discount off in aiDiscountedCastPayment instead.
+				if (isP1) mw.activeCostReductions.add(mod);
 				if (anyElement)  mw.anyElementHandCasts.add(card);
 				if (rfgAfterUse) mw.rfgAfterUseHandCasts.add(card);
 				try {
@@ -6446,6 +6534,8 @@ final class GameContextImpl implements GameContext {
 
 			@Override
 			public List<ForwardTarget> selectForwardsOppFieldOrOwnBreakZone(int maxCount, boolean upTo) {
+				List<ForwardTarget> settled = settledChoice("selectForwardsOppFieldOrOwnBreakZone");
+				if (settled != null) return settled;
 				// Both halves are gathered through the ordinary eligibility builders, so the field
 				// pool honours the "cannot be chosen" sets and the Break Zone pool honours the
 				// shields that zone has of its own.
@@ -6603,19 +6693,18 @@ final class GameContextImpl implements GameContext {
 				for (int i = 0; i < bz.size(); i++) {
 					CardData c = bz.get(i);
 					if (!c.hasWarp()) continue;
-					ForwardTarget.CardZone cz = c.isBackup()  ? ForwardTarget.CardZone.BACKUP
-					                          : c.isMonster() ? ForwardTarget.CardZone.MONSTER
-					                          :                 ForwardTarget.CardZone.FORWARD;
-					eligible.add(new ForwardTarget(isP1, i, cz));
+					eligible.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.BREAK_ZONE));
 				}
 				if (eligible.isEmpty()) {
 					logEntry((isP1 ? "P1's" : "P2's") + " Break Zone has no card with Warp — skipped");
 					return;
 				}
-				List<ForwardTarget> picks = mw.selectOwnBreakZoneTargets(isP1, eligible, bz, 1,
+				List<ForwardTarget> settled = settledChoice("chooseWarpCardFromBreakZoneToHand");
+				List<ForwardTarget> picks = settled != null ? settled : mw.selectOwnBreakZoneTargets(isP1, eligible, bz, 1,
 						"Choose 1 Card with Warp from your Break Zone to add to hand",
 						"Waiting for your opponent to choose from their Break Zone...",
 						() -> costliestInBreakZone(eligible, bz, 1));
+				if (choosingOnly) { chosenOnly = picks; return; }
 				if (picks.isEmpty()) return;
 				ForwardTarget pick = picks.get(0);
 				CardData card = bz.remove(pick.idx());
@@ -7496,6 +7585,8 @@ final class GameContextImpl implements GameContext {
 
 			@Override public List<ForwardTarget> selectTwoOwnBreakZoneForwards(
 					String element, int maxCost1, int maxCost2) {
+				List<ForwardTarget> settled = settledChoice("selectTwoOwnBreakZoneForwards");
+				if (settled != null) return settled;
 				List<CardData> bz = isP1 ? mw.gameState.getP1BreakZone() : mw.gameState.getP2BreakZone();
 				ForwardTarget first = pickOwnBzForward(bz, element, maxCost1, -1);
 				if (first == null) return List.of();
@@ -8655,7 +8746,7 @@ final class GameContextImpl implements GameContext {
 				List<String> declared = takeDeclaredActions(actions);
 				if (declared != null) return declared;
 				return actionsChosenBy(isP1, source, actions, selectCount, upTo,
-						() -> aiChooseActions(actions, selectCount, upTo));
+						() -> aiChooseActions(source, actions, selectCount, upTo));
 			}
 
 			/**
@@ -8693,21 +8784,21 @@ final class GameContextImpl implements GameContext {
 			 * as a combat trick — and otherwise the picker's reading of the board. An exact count the
 			 * planned option falls short of is made up from the picker's choices.
 			 */
-			private List<String> aiChooseActions(List<String> actions, int selectCount, boolean upTo) {
+			private List<String> aiChooseActions(CardData source, List<String> actions, int selectCount, boolean upTo) {
 				List<String> planned = mw.aiDeclaredActions;
 				mw.aiDeclaredActions = null;
 				List<String> out = new ArrayList<>();
 				if (planned != null)
 					for (String a : planned) if (actions.contains(a) && out.size() < selectCount) out.add(a);
-				if (out.isEmpty()) return aiPickActions(actions, selectCount, upTo);
+				if (out.isEmpty()) return aiPickActions(source, actions, selectCount, upTo);
 				if (!upTo)
-					for (String a : aiPickActions(actions, selectCount, upTo))
+					for (String a : aiPickActions(source, actions, selectCount, upTo))
 						if (out.size() < selectCount && !out.contains(a)) out.add(a);
 				return out;
 			}
 
 			/** The AI's picks from a menu it controls, judged against the board; see {@link CPUActionPicker}. */
-			private List<String> aiPickActions(List<String> actions, int selectCount, boolean upTo) {
+			private List<String> aiPickActions(CardData source, List<String> actions, int selectCount, boolean upTo) {
 				boolean oppIsP1 = !isP1;
 				List<CardData>  oppForwardCards  = oppIsP1 ? mw.p1ForwardCards  : mw.p2ForwardCards;
 				List<CardState> oppForwardStates = oppIsP1 ? mw.p1ForwardStates : mw.p2ForwardStates;
@@ -8742,8 +8833,29 @@ final class GameContextImpl implements GameContext {
 							// wording that reading does not cover is taken at face value.
 							Function<GameContext, CardData> best = ActionResolverHand.bestPlayableFromHand(option, 0);
 							return best == null || best.apply(this) != null;
-						});
+						},
+						option -> aiHasTargetFor(option, source));
 				return CPUActionPicker.pick(actions, selectCount, upTo, board);
+			}
+
+			/**
+			 * Whether {@code option} has the cards it opens by choosing: enough for an exact count, one
+			 * for an "up to". On the field, where either side may be chosen, only the side the effect is
+			 * meant for counts — an own card for one that benefits it, an opposing one for damage. An
+			 * option that chooses nothing, or whose choice cannot be decoded, is taken to have them.
+			 */
+			private boolean aiHasTargetFor(String option, CardData source) {
+				if (!option.regionMatches(true, 0, "choose ", 0, 7)) return true;
+				TargetSpec spec = ActionResolver.targetSpec(option, source);
+				if (spec == null) return true;
+				int needed = spec.upTo() || spec.maxCount() == Integer.MAX_VALUE ? 1 : spec.maxCount();
+				if (spec.zone() != null) return eligibleCharactersFromBreakZone(spec).size() >= needed;
+				List<ForwardTarget> eligible = eligibleCharacters(spec);
+				if (eligible.size() < needed) return false;
+				if (ActionResolver.chooseEffectBenefitsTarget(option))
+					return eligible.stream().anyMatch(t -> t.isP1() == isP1);
+				return ActionResolver.chooseTargetDamageAmount(option) <= 0
+						|| eligible.stream().anyMatch(t -> t.isP1() != isP1);
 			}
 
 			@Override public List<String> chooseActionsByOpponent(CardData source,
@@ -9522,10 +9634,12 @@ final class GameContextImpl implements GameContext {
 						count, false, false, false, null, null, -1, null,
 						-1, null, true, true, true,
 						null, null, null, null, true, null, false);
-				return removeChosenFromBreakZone(eligible, count, false, false,
-						"Choose " + Math.min(count, eligible.size())
-								+ " cards in your Break Zone to remove from the game",
-						PickGate.ANY);
+				List<ForwardTarget> settled = settledChoice("chooseCardsInOwnBzRemoveFromGame");
+				return settled != null ? removePicksFromBreakZone(settled)
+						: removeChosenFromBreakZone(eligible, count, false, false,
+								"Choose " + Math.min(count, eligible.size())
+										+ " cards in your Break Zone to remove from the game",
+								PickGate.ANY);
 			}
 
 			/**
@@ -9607,6 +9721,14 @@ final class GameContextImpl implements GameContext {
 					ForwardTarget t = ForwardTarget.fromChoiceCode(code);
 					if (t != null) picks.add(t);
 				}
+				if (choosingOnly) { chosenOnly = picks; return List.of(); }
+				return removePicksFromBreakZone(picks);
+			}
+
+			/** The removal half of {@link #removeChosenFromBreakZone}: takes {@code picks} out of the game. */
+			private List<CardData> removePicksFromBreakZone(List<ForwardTarget> picks) {
+				List<CardData> p1bz = mw.gameState.getP1BreakZone();
+				List<CardData> p2bz = mw.gameState.getP2BreakZone();
 				if (picks.isEmpty()) {
 					logEntry("Effect: no cards removed from the game");
 					markEffectFizzled();
@@ -11925,8 +12047,9 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void applyNextCastCostReduction(CostReductionModifier modifier) {
-				mw.activeCostReductions.add(modifier);
-				mw.endOfTurnEffects.add(ctx -> mw.activeCostReductions.remove(modifier));
+				List<CostReductionModifier> pending = mw.activeCostReductions(isP1);
+				pending.add(modifier);
+				mw.endOfTurnEffects.add(ctx -> pending.remove(modifier));
 			}
 
 			@Override public void allowNextCastAnyElement(CostReductionModifier filter) {
@@ -11958,6 +12081,24 @@ final class GameContextImpl implements GameContext {
 				return idx < 0 ? null : candidates.get(idx);
 			}
 
+			/**
+			 * {@link #pickCard} for a primitive that chooses 1 card in a Break Zone and then acts on it:
+			 * the card it chose as its effect went on the Stack, when it chose one there. {@code null}
+			 * — so that the caller does nothing — when that card has left {@code candidates} since, and
+			 * when only the choice is wanted ({@link #chooseOnly}).
+			 */
+			private CardData pickChosenCard(String primitive, List<CardData> candidates, String what,
+					Supplier<CardData> localPick) {
+				List<CardData> settled = settledCards(primitive);
+				if (settled != null)
+					return settled.isEmpty() || MainWindow.identityIndexOf(candidates, settled.get(0)) < 0
+							? null : settled.get(0);
+				CardData picked = pickCard(candidates, what, localPick);
+				if (!choosingOnly) return picked;
+				if (picked != null) recordChosenOnly(List.of(picked));
+				return null;
+			}
+
 			@Override public void chooseSummonFromOwnBzToHand() {
 				List<CardData> bz = isP1 ? mw.gameState.getP1BreakZone() : mw.gameState.getP2BreakZone();
 				List<CardData> candidates = new ArrayList<>();
@@ -11966,7 +12107,7 @@ final class GameContextImpl implements GameContext {
 					logEntry((isP1 ? "P1's" : "P2's") + " Break Zone has no Summon — effect fizzles");
 					return;
 				}
-				CardData picked = pickCard(candidates, "a Summon from their Break Zone",
+				CardData picked = pickChosenCard("chooseSummonFromOwnBzToHand", candidates, "a Summon from their Break Zone",
 						() -> mw.chooseCardFromBzDialog(candidates, "Choose 1 Summon from your Break Zone"));
 				if (picked == null) return;
 				bz.remove(picked);
@@ -12010,8 +12151,11 @@ final class GameContextImpl implements GameContext {
 					return;
 				}
 				// Build the pool of up to `total` Summons to choose from
+				List<CardData> settled = settledCards("chooseSummonsFromBzPickOneToHandRestRfg");
 				List<CardData> pool;
-				if (allSummons.size() <= total) {
+				if (settled != null) {
+					pool = settled;
+				} else if (allSummons.size() <= total) {
 					pool = new ArrayList<>(allSummons);
 				} else {
 					// One question per Summon, each over what is left; declining stops early.
@@ -12025,8 +12169,9 @@ final class GameContextImpl implements GameContext {
 						pool.add(pick);
 						remaining.remove(MainWindow.identityIndexOf(remaining, pick));
 					}
-					if (pool.isEmpty()) return;
 				}
+				if (choosingOnly) { recordChosenOnly(pool); return; }
+				if (pool.isEmpty()) return;
 				// Pick 1 from the pool to add to hand
 				CardData kept = pickCard(pool, "a Summon to add to their hand",
 						() -> mw.chooseCardFromBzDialog(pool, "Choose 1 Summon to add to your hand"));
@@ -12057,7 +12202,7 @@ final class GameContextImpl implements GameContext {
 							+ (isP1 ? "your" : "P2's") + " Break Zone — effect fizzles");
 					return;
 				}
-				CardData picked = pickCard(candidates, "a Summon in their Break Zone",
+				CardData picked = pickChosenCard("chooseSummonInBzMakeCastable", candidates, "a Summon in their Break Zone",
 						() -> mw.chooseSummonFromBzDialog(candidates, element));
 				if (picked == null) return;
 				mw.registerBorrowedPlayable(isP1, picked, PlayableEntry.bzThisTurn(costReduction));
@@ -12096,7 +12241,7 @@ final class GameContextImpl implements GameContext {
 					logEntry("No eligible card in opponent's Break Zone — effect fizzles");
 					return;
 				}
-				CardData picked = pickCard(candidates, "a card in your Break Zone",
+				CardData picked = pickChosenCard("chooseFromOpponentBzMakeCastable", candidates, "a card in your Break Zone",
 						() -> mw.chooseCardFromBzDialog(candidates, "Choose 1 card in opponent's Break Zone"));
 				if (picked == null) return;
 				List<CardData> ownerBz = isP1 ? mw.gameState.getP2BreakZone() : mw.gameState.getP1BreakZone();
@@ -12114,22 +12259,29 @@ final class GameContextImpl implements GameContext {
 				// "Choose 2 Summons" with one there is no legal choice (rule 11.8.9): 23-067R
 				// Shantotto's FAQ — "Two Summons must be selected. If only one Summon is present in
 				// the Break Zone, it is not possible to select it." One from each zone makes two.
+				List<CardData> settled = settledCards("chooseSummonsFromBzMakeCastable");
 				int available = summonsChoosableFromBz(eitherBz).size();
-				if (available < count) {
+				if (settled == null && available < count) {
 					logEntry("Only " + available + " Summon(s) to choose from, " + count + " required — effect fizzles");
 					markEffectFizzled();
 					return;
 				}
 				List<CardData> ownBz = isP1 ? mw.gameState.getP1BreakZone() : mw.gameState.getP2BreakZone();
 				List<CardData> oppBz = isP1 ? mw.gameState.getP2BreakZone() : mw.gameState.getP1BreakZone();
-				for (int picks = 0; picks < count; picks++) {
+				List<CardData> chosen = new ArrayList<>(settled == null ? List.of() : settled);
+				for (int picks = 0; settled == null && picks < count; picks++) {
 					List<CardData> candidates = summonsChoosableFromBz(eitherBz);
-					if (candidates.isEmpty()) return;
+					candidates.removeIf(c -> MainWindow.identityIndexOf(chosen, c) >= 0);
+					if (candidates.isEmpty()) break;
 					// The controller's Break Zone first, then their opponent's — the same order on
 					// both clients, since it is the same player's.
 					CardData picked = pickCard(candidates, "a Summon from a Break Zone",
 							() -> mw.chooseCardFromBzDialog(candidates, "Choose a Summon from the Break Zone"));
-					if (picked == null) return;
+					if (picked == null) break;
+					chosen.add(picked);
+				}
+				if (choosingOnly) { recordChosenOnly(chosen); return; }
+				for (CardData picked : chosen) {
 					// The pick may come from either Break Zone; try our own first, then the opponent's.
 					// addToPermanentRfp resolves the card's true owner from the identity map.
 					boolean inOwnBz = ownBz.remove(picked);
@@ -12199,7 +12351,7 @@ final class GameContextImpl implements GameContext {
 							+ " in " + zoneLabel + " — effect fizzles");
 					return;
 				}
-				CardData picked = pickCard(candidates, "a Summon in a Break Zone",
+				CardData picked = pickChosenCard("chooseSummonInBzByMaxCostFreeCastRfgAfterUse", candidates, "a Summon in a Break Zone",
 						() -> mw.chooseCardFromBzDialog(candidates,
 								"Choose a " + elemLabel + "Summon of cost ≤ " + maxCost + " in " + zoneLabel));
 				if (picked == null) return;

@@ -498,7 +498,12 @@ final class ActionResolverGate {
 
         String rest    = m.group("rest").trim();
         String altText = m.group("alt").trim() + "." + (rest.isEmpty() ? "" : " " + rest);
-        Consumer<GameContext> baseFn = parse(m.group("base").trim(), source, xValue);
+        String base    = m.group("base").trim();
+        // "choose 1 … in your Break Zone. Add it to your hand. If you control …, play it onto the field
+        // instead." (26-099C Dragoon): "it" is the card chosen, which only the choose chain holds. Read
+        // alone here, "play it onto the field" is the source playing itself.
+        if (base.regionMatches(true, 0, "choose ", 0, 7) && altText.matches("(?is)play\\s+(?:it|them)\\b.*")) return null;
+        Consumer<GameContext> baseFn = parse(base, source, xValue);
         Consumer<GameContext> altFn  = parse(altText, source, xValue);
         if (baseFn == null || altFn == null) return null;
 

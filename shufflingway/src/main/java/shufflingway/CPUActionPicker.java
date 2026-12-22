@@ -31,6 +31,9 @@ import java.util.regex.Pattern;
  *       needs an opposing Forward meeting every qualifier, whatever is then done to it.</li>
  *   <li>"Play 1 Card Name Lightning of cost 4 or less from your hand onto the field." (26-130H
  *       Lightning) needs a card in the AI's own hand that the play would take.</li>
+ *   <li>Any other option that chooses cards needs one it may choose, on the side of the board the
+ *       effect is meant for: "Choose 1 Forward in your Break Zone. Add it to your hand." with no
+ *       Forward there would do nothing.</li>
  * </ul>
  * Anything else is taken at face value. Live options keep their printed order; dead ones are taken
  * only when the menu demands an exact count.
@@ -49,12 +52,14 @@ final class CPUActionPicker {
      * @param oppActiveCharacters active Characters (Forwards, Backups, Monsters) the opponent controls
      * @param oppDullCharacters   dull Characters the opponent controls
      * @param oppBackups          Backups the opponent controls, active or dull
+     * @param hasTarget           whether an option that chooses cards, given its text, has a card to
+     *                            choose; {@code true} of one that chooses none
      * @param ownHandCanPlay      whether a "Play … from your hand" option, given its text, would
      *                            find a card in the AI's own hand
      */
     record Board(boolean oppBreakZoneEmpty, List<OpposingForward> oppForwards,
                  int oppActiveCharacters, int oppDullCharacters, int oppBackups, int oppHandSize,
-                 boolean ownHandHasSummon, Predicate<String> ownHandCanPlay) {
+                 boolean ownHandHasSummon, Predicate<String> ownHandCanPlay, Predicate<String> hasTarget) {
         Board { oppForwards = List.copyOf(oppForwards); }
 
         /** A board on which every "Play … from your hand" option is taken at face value. */
@@ -62,6 +67,14 @@ final class CPUActionPicker {
               int oppDullCharacters, int oppBackups, int oppHandSize, boolean ownHandHasSummon) {
             this(oppBreakZoneEmpty, oppForwards, oppActiveCharacters, oppDullCharacters, oppBackups,
                     oppHandSize, ownHandHasSummon, option -> true);
+        }
+
+        /** A board on which every option that chooses cards is taken to have one to choose. */
+        Board(boolean oppBreakZoneEmpty, List<OpposingForward> oppForwards, int oppActiveCharacters,
+              int oppDullCharacters, int oppBackups, int oppHandSize, boolean ownHandHasSummon,
+              Predicate<String> ownHandCanPlay) {
+            this(oppBreakZoneEmpty, oppForwards, oppActiveCharacters, oppDullCharacters, oppBackups,
+                    oppHandSize, ownHandHasSummon, ownHandCanPlay, option -> true);
         }
 
         int oppActiveForwards() { return (int) oppForwards.stream().filter(f -> !f.dull()).count(); }
@@ -163,6 +176,7 @@ final class CPUActionPicker {
     }
 
     private static boolean isLive(String action, Kind k, Board board) {
+        if (!board.hasTarget().test(action.trim())) return false;
         return switch (k) {
             case CHOOSES_FORWARD      -> {
                 Matcher m = CHOOSES_FORWARD.matcher(action.trim());

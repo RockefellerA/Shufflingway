@@ -1043,14 +1043,21 @@ final class ActionResolverState {
                             + " or more needed — selection skipped");
                     return;
                 }
-                ctx.logEntry("Effect: Choose " + removed[0] + " " + typeRaw
-                        + " (as many as were removed) — " + actionText);
-                List<ForwardTarget> ts = selectTargets(ctx, removed[0], false,
-                        false, false, null, null, null, false, false,
-                        -1, null, -1, null, inclFwd, inclBkp, inclMon,
-                        null, null, null, null, false, null, false);
-                action.accept(ctx, ts);
-                if (after != null) after.accept(ctx);
+                // A delayed auto ability, as a "When you do so" is, with the count written in: it goes on
+                // the Stack and chooses as it does.
+                int count = removed[0];
+                String payoffText = "choose " + count + " " + typeRaw + ". " + actionText
+                        + (restText.isEmpty() ? "" : " " + restText);
+                ctx.triggerWhenYouDoSo(source, payoffText, 0, c -> {
+                    c.logEntry("Effect: Choose " + count + " " + typeRaw
+                            + " (as many as were removed) — " + actionText);
+                    List<ForwardTarget> ts = selectTargets(c, count, false,
+                            false, false, null, null, null, false, false,
+                            -1, null, -1, null, inclFwd, inclBkp, inclMon,
+                            null, null, null, null, false, null, false);
+                    action.accept(c, ts);
+                    if (after != null) after.accept(c);
+                });
             });
         }
         // "When you do so, choose 1 Forward of cost equal to or less than the number of Elements

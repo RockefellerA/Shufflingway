@@ -123,6 +123,17 @@ public record AutoAbility(
     }
 
     /**
+     * A copy of this ability carrying {@code newEffectText}, with nothing left to accept or decline.
+     * Used for what remains of a "you may search …" ability once the search has been declined.
+     */
+    public AutoAbility withMandatoryEffectText(String newEffectText) {
+        return new AutoAbility(triggerCard, trigger, false, false, newEffectText,
+                oncePerTurn, yourTurnOnly, opponentTurnOnly, rfpConditionCard, bzConditionCard, bzConditionJob,
+                castPaymentMinElements, castOnly, warpOnly, altCostOnly, damageThreshold,
+                partyMinCount, partyCategory, partyJob, partyCardNames);
+    }
+
+    /**
      * A copy of this ability carrying {@code newEffectText}, made optional for its controller. Used
      * where a gate in front of "you may …" has been settled and what remains is resolved as its own
      * optional ability — 15-061H Lehko Habhoka's cast-count gate.

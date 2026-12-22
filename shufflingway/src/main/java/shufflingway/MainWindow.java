@@ -1385,8 +1385,15 @@ public class MainWindow {
 
 	final FieldGrantCalculator fieldGrantCalculator = new FieldGrantCalculator(this);
 
-	/** Active "next cast costs N less" modifiers; consumed on first matching cast, or cleared at EOT. */
+	/** P1's active "next cast costs N less" modifiers; consumed on first matching cast, or cleared at EOT. */
 	final List<CostReductionModifier> activeCostReductions = new ArrayList<>();
+	/** P2's, read by {@link CostCalculator#castCostFor}. */
+	final List<CostReductionModifier> p2ActiveCostReductions = new ArrayList<>();
+
+	/** The "next cast costs N less" modifiers {@code isP1} may spend. */
+	List<CostReductionModifier> activeCostReductions(boolean isP1) {
+		return isP1 ? activeCostReductions : p2ActiveCostReductions;
+	}
 
 	/**
 	 * Cards moved to the RFP zone while paying the most recent ability's remove-from-game costs.
@@ -1979,6 +1986,44 @@ public class MainWindow {
 		if (choices.declared() != null) declaredSelectActions.put(entry, choices.declared());
 		if (choices.division() != null && entry.preSelectedTargets() == choices.targets())
 			stackDivisions.put(entry, choices.division());
+		if (choices.selections() != null && entry.preSelectedTargets() == choices.targets())
+			stackSelections.put(entry, choices.selections());
+	}
+
+	/**
+	 * The selections each entry's targets were made in, for one that made them by rehearsal
+	 * ({@link ChoiceRehearsal}): its pre-selected targets are these, end to end. Keyed and moved as
+	 * {@link #declaredSelectActions} is.
+	 */
+	final Map<StackEntry, List<StackChoice>> stackSelections = new IdentityHashMap<>();
+
+	/** Hands {@code ctx} everything {@code entry} settled as it went on the Stack: targets, option, division. */
+	private void preloadForResolution(StackEntry entry, GameContext ctx) {
+		List<StackChoice> selections = stackSelections.remove(entry);
+		if (selections != null)             ctx.preloadStackChoices(liveSelections(entry, selections));
+		else if (entry.preSelectedTargets() != null) ctx.preloadTargets(liveTargets(entry));
+		preloadDeclaredActions(entry, ctx);
+		preloadSettledDivision(entry, ctx);
+	}
+
+	/** {@code selections} with each target where it is now, and those no longer there left out. */
+	private List<StackChoice> liveSelections(StackEntry entry, List<StackChoice> selections) {
+		List<LiveTarget> live = followTargets(entry, true);
+		List<StackChoice> out = new ArrayList<>(selections.size());
+		int from = 0;
+		for (StackChoice s : selections) {
+			List<ForwardTarget> targets = new ArrayList<>();
+			List<Integer>       amounts = s.amounts() == null ? null : new ArrayList<>();
+			for (LiveTarget t : live) {
+				int at = t.chosenIndex() - from;
+				if (at < 0 || at >= s.targets().size()) continue;
+				targets.add(t.now());
+				if (amounts != null) amounts.add(s.amounts().get(at));
+			}
+			out.add(s.with(targets, amounts));
+			from += s.targets().size();
+		}
+		return out;
 	}
 
 	/**
@@ -3169,6 +3214,7 @@ public class MainWindow {
 		pendingMainPhase1Effects.clear();
 		summonsCastWithChosenReduction.clear();
 		activeCostReductions.clear();
+		p2ActiveCostReductions.clear();
 		lostAbilitiesCards.clear();
 		abilitiesStrippedWhileWardenOnField.clear();
 		nonActivatingWhileWardenOnField.clear();
@@ -4733,6 +4779,7 @@ public class MainWindow {
 		p2SpentLbIndices.clear();
 		declaredSelectActions.clear();
 		stackDivisions.clear();
+		stackSelections.clear();
 		lastKnownPower.clear();
 		whenYouDoSoPayoffs.clear();
 
@@ -14112,7 +14159,7 @@ public class MainWindow {
 		armSummonRecastIfWatched(card, isP1);
 		if (isP1) { gameState.removeFromHand(cardHandIdx);   refreshP1HandLabel(); }
 		else      { gameState.removeP2FromHand(cardHandIdx); refreshP2HandCountLabel(); }
-		activeCostReductions.removeIf(m -> m.consumeOnUse() && m.matches(card));
+		activeCostReductions(isP1).removeIf(m -> m.consumeOnUse() && m.matches(card));
 		turn(isP1).spendNextCastAnyElement(card);
 		if (rfgAfterUseHandCasts.remove(card)) rfgAfterUseSummons.add(card);
 		PlayerTurnState playerTurn = turn(isP1);
@@ -14389,7 +14436,7 @@ public class MainWindow {
 		refreshP2WarpZoneUI();
 		refreshPlayableCardsButton();
 
-		activeCostReductions.removeIf(m -> m.consumeOnUse() && m.matches(card));
+		activeCostReductions(isP1).removeIf(m -> m.consumeOnUse() && m.matches(card));
 		turn(isP1).spendNextCastAnyElement(card);
 		noteCardCast(card, isP1);
 		if (card.isSummon()) {
@@ -14672,6 +14719,28 @@ public class MainWindow {
 	}
 
 	/**
+	 * The choices of a Summon that makes them by rehearsal ({@link ActionResolver#choosesByRehearsal}),
+	 * or {@code null} for one that does not.
+	 *
+	 * <p>Asked on both clients, as the declaration is ({@link #declareSummonSelection}): a PLAY_CARD
+	 * carries one flat list of targets, not which of several sets each was chosen for, so the
+	 * replaying client makes the same selections and is given the caster's answer to each.
+	 */
+	private ActionResolver.StackChoices rehearseSummonChoice(CardData card, boolean isP1, boolean paidExtraCost,
+			int xValue, List<String> declared) {
+		String text = narrowedAsCast(card, resolvedSummonEffectText(card, paidExtraCost, xValue));
+		if (!ActionResolver.choosesByRehearsal(ActionResolver.targetTextAfterDeclaring(text, declared, card), card))
+			return null;
+		boolean travels = choiceTravelsWithThePlay;
+		choiceTravelsWithThePlay = false;
+		try {
+			return ActionResolver.chooseTargetsAfterDeclaring(text, declared, card, xValue, buildGameContext(isP1));
+		} finally {
+			choiceTravelsWithThePlay = travels;
+		}
+	}
+
+	/**
 	 * How a Summon that divides damage among its targets splits it, settled as it is cast with the
 	 * targets it chose ({@link ActionResolver#settleDivisionForStack}), or {@code null} when it
 	 * divides none.
@@ -14753,7 +14822,11 @@ public class MainWindow {
 		// Declared on both clients, a replayed cast included: unlike the targets it does not
 		// travel inside the PLAY_CARD (see declareSummonSelection).
 		List<String> declared = whileChoosingForStack(() -> declareSummonSelection(card, isP1, paidExtraCost, xValue));
-		List<ForwardTarget> targets = targetsKnown
+		ActionResolver.StackChoices rehearsed =
+				whileChoosingForStack(() -> rehearseSummonChoice(card, isP1, paidExtraCost, xValue, declared));
+		List<ForwardTarget> targets = rehearsed != null
+				? (rehearsed.targets() == null || rehearsed.targets().isEmpty() ? null : rehearsed.targets())
+				: targetsKnown
 				? (preTargets == null || preTargets.isEmpty() ? null : preTargets)
 				: whileChoosingForStack(() -> chooseSummonTargets(card, isP1, paidExtraCost, xValue, declared));
 		lastSummonPreTargets = targets;
@@ -14765,6 +14838,8 @@ public class MainWindow {
 		gameState.insertStack(depth, entry);
 		if (declared != null) declaredSelectActions.put(entry, declared);
 		if (division != null) stackDivisions.put(entry, division);
+		if (rehearsed != null && targets != null && rehearsed.selections() != null)
+			stackSelections.put(entry, rehearsed.selections());
 		// Every cast path records its payment before pushing; a record for another card means
 		// this one was cast by an effect without paying.
 		summonCastPayments.put(card, lastCastPaymentCard == card
@@ -15032,6 +15107,7 @@ public class MainWindow {
 		if (cancelledStackEntries.remove(entry) || noTargetLeft) {
 			declaredSelectActions.remove(entry);
 			stackDivisions.remove(entry);
+			stackSelections.remove(entry);
 			whenYouDoSoPayoffs.remove(entry);
 			abilityPaymentElementCounts.remove(entry);
 			String pfx = entry.isP1() ? "" : "[P2] ";
@@ -15117,9 +15193,7 @@ public class MainWindow {
 					// Targets were chosen when the Summon went on the Stack, so the opponent could
 					// respond to them; resolution uses that choice rather than asking again. A select
 					// Summon's declared option likewise.
-					if (entry.preSelectedTargets() != null) ctx.preloadTargets(liveTargets(entry));
-					preloadDeclaredActions(entry, ctx);
-					preloadSettledDivision(entry, ctx);
+					preloadForResolution(entry, ctx);
 					currentResolutionIsSummon   = true;
 					currentSummonSource     = entry.source();
 					currentSummonSourceIsP1 = entry.isP1();
@@ -15208,9 +15282,7 @@ public class MainWindow {
 				Consumer<GameContext> payoff = whenYouDoSoPayoffs.remove(entry);
 				logEntry("[AutoAbility] Resolving \"" + entry.source().name() + "\" (when you do so): "
 						+ entry.autoAbility().effectText());
-				if (entry.preSelectedTargets() != null) ctx.preloadTargets(liveTargets(entry));
-				preloadDeclaredActions(entry, ctx);
-				preloadSettledDivision(entry, ctx);
+				preloadForResolution(entry, ctx);
 				currentAbilitySource     = entry.source();
 				currentAbilitySourceIsP1 = entry.isP1();
 				currentAbilityIsSpecial  = false;
@@ -15246,9 +15318,7 @@ public class MainWindow {
 					logEntry("[AutoAbility] Resolving \"" + entry.source().name() + "\": " + effectText);
 					// As with Summons: an auto-ability chooses when it goes on the Stack — its targets,
 					// and a select ability's options too.
-					if (entry.preSelectedTargets() != null) ctx.preloadTargets(liveTargets(entry));
-					preloadDeclaredActions(entry, ctx);
-					preloadSettledDivision(entry, ctx);
+					preloadForResolution(entry, ctx);
 					currentAbilitySource     = entry.source();
 					currentAbilitySourceIsP1 = entry.isP1();
 					currentAbilityIsSpecial  = false;
@@ -15258,6 +15328,7 @@ public class MainWindow {
 				} else if (!conditionHolds) {
 					declaredSelectActions.remove(entry);
 					stackDivisions.remove(entry);
+					stackSelections.remove(entry);
 					logEntry("[AutoAbility] \"" + entry.source().name() + "\" — its condition no longer holds; "
 							+ "the effect is cancelled");
 				} else if (hadExtraCostClause && !entry.paidExtraCost()) {
@@ -15283,10 +15354,7 @@ public class MainWindow {
 				currentAbilityPaymentElements = abilityPaymentElementCounts.getOrDefault(entry, 0);
 				abilityPaymentElementCounts.remove(entry);
 				try {
-					if (entry.preSelectedTargets() != null) ctx.preloadTargets(liveTargets(entry));
-					// And a select menu's option, declared as the ability was used (rule 11.6.6).
-					preloadDeclaredActions(entry, ctx);
-					preloadSettledDivision(entry, ctx);
+					preloadForResolution(entry, ctx);
 					ActionResolver.resolve(entry.ability(), entry.source(), gameState, ctx, entry.xValue());
 				} finally {
 					currentAbilitySource    = null;
@@ -15791,7 +15859,7 @@ public class MainWindow {
 		// Deliberately no armSummonRecastIfWatched: 19-127L Relm watches "your next Summon of cost
 		// 4 or less cast from your hand", and this is the LB deck. executePlayFromBzP1 leaves it
 		// alone for the same reason.
-		activeCostReductions.removeIf(m -> m.consumeOnUse() && m.matches(card));
+		activeCostReductions(isP1).removeIf(m -> m.consumeOnUse() && m.matches(card));
 		turn(isP1).spendNextCastAnyElement(card);
 		PlayerTurnState playerTurn = turn(isP1);
 		noteCardCast(card, isP1);
@@ -17116,7 +17184,8 @@ public class MainWindow {
 		if (chosen == null) return false;
 		List<String> declared = declaredSelectActions.get(entry);
 		String text = declared != null && !declared.isEmpty() ? String.join(" ", declared) : entry.effectText();
-		if (!ActionResolver.stackPickIsWholeChoice(text)) return false;
+		if (!(stackSelections.containsKey(entry) ? ActionResolver.choosesOnce(text)
+				: ActionResolver.stackPickIsWholeChoice(text))) return false;
 		return chosen.isEmpty() || liveTargets(entry, false).isEmpty();
 	}
 
@@ -17145,7 +17214,8 @@ public class MainWindow {
 		List<CardData> cards = gameState.stackTargetCards(entry);
 		boolean recorded = cards != null && cards.size() == chosen.size();
 		List<CardRef> refs = recorded ? gameState.stackTargetRefs(entry) : null;
-		String state = recorded ? chosenStateCondition(entry) : null;
+		List<StackChoice> selections = stackSelections.get(entry);
+		String entryState = recorded && selections == null ? chosenStateCondition(entry) : null;
 		for (int i = 0; i < chosen.size(); i++) {
 			ForwardTarget t = chosen.get(i);
 			CardData card = recorded ? cards.get(i) : null;
@@ -17174,6 +17244,8 @@ public class MainWindow {
 			// Rule 11.11.2: a card no longer in the state the choice asked for is no longer a valid
 			// target. A dull Forward activated in response (17-138S Rosa) is out of the reach of
 			// "choose 1 dull Forward".
+			StackChoice madeIn = selections == null ? null : StackChoice.holding(selections, i);
+			String state = madeIn == null ? entryState : madeIn.state();
 			if (state != null && (fieldSlotStateAt(now) == CardState.DULL) != state.equals("dull")) {
 				if (announce) logEntry(card.name() + " is no longer " + state + " — no longer a target of "
 						+ entry.source().name());
@@ -17280,6 +17352,10 @@ public class MainWindow {
 	 */
 	private boolean targetMeetsEntrySpec(StackEntry entry, ForwardTarget t) {
 		TargetSpec spec = ActionResolver.targetSpec(entry.effectText(), entry.source());
+		// One of several sets of cards answers to its own set's header, not to the first.
+		List<StackChoice> selections = stackSelections.get(entry);
+		List<LiveTarget>  live       = selections == null ? List.of() : followTargets(entry, false);
+		if (live.size() == 1) spec = StackChoice.holding(selections, live.get(0).chosenIndex()).spec();
 		// A choice naming a Break Zone constrains cards there, not the field slots a redirect moves
 		// between, so it says nothing about this target either way.
 		if (spec == null || spec.zone() != null) return true;
@@ -17576,16 +17652,42 @@ public class MainWindow {
 	 */
 	void redirectStackEntryTargets(StackEntry entry, List<ForwardTarget> newTargets) {
 		StackEntry updated = entry.withPreSelectedTargets(newTargets);
+		List<StackChoice> selections = redirectedSelections(entry, newTargets);
 		if (!gameState.replaceStackEntry(entry, updated)) return;
 		if (cancelledStackEntries.remove(entry)) cancelledStackEntries.add(updated);
 		List<String> declared = declaredSelectActions.remove(entry);
 		if (declared != null) declaredSelectActions.put(updated, declared);
 		List<Integer> division = stackDivisions.remove(entry);
 		if (division != null) stackDivisions.put(updated, division);
+		stackSelections.remove(entry);
+		if (selections != null) stackSelections.put(updated, selections);
 		Consumer<GameContext> payoff = whenYouDoSoPayoffs.remove(entry);
 		if (payoff != null) whenYouDoSoPayoffs.put(updated, payoff);
 		Integer paidElements = abilityPaymentElementCounts.remove(entry);
 		if (paidElements != null) abilityPaymentElementCounts.put(updated, paidElements);
+	}
+
+	/**
+	 * {@code entry}'s selections once {@code newTargets} stand in for the one card it is still
+	 * choosing: they take that card's place in the selection it was made in, and every other
+	 * selection is left with nothing. {@code null} for an entry that keeps no selections.
+	 */
+	private List<StackChoice> redirectedSelections(StackEntry entry, List<ForwardTarget> newTargets) {
+		List<StackChoice> selections = stackSelections.get(entry);
+		List<LiveTarget>  live       = selections == null ? List.of() : followTargets(entry, false);
+		if (live.isEmpty()) return null;
+		int         index = live.get(0).chosenIndex();
+		StackChoice held  = StackChoice.holding(selections, index);
+		List<StackChoice> out = new ArrayList<>(selections.size());
+		int from = 0;
+		for (StackChoice s : selections) {
+			out.add(s != held ? s.with(List.of(), s.amounts() == null ? null : List.of())
+					: s.with(newTargets, s.amounts() == null ? null
+							: Collections.nCopies(newTargets.size(), s.amounts().get(index - from))));
+			if (s == held) index = -1;
+			from += s.targets().size();
+		}
+		return out;
 	}
 
 	// -------------------------------------------------------------------------
@@ -21589,7 +21691,7 @@ public class MainWindow {
 
 		p2MonsterUrls.add(card.imageUrl());
 		p2MonsterCards.add(card);
-		p2MonsterStates.add(CardState.ACTIVE);
+		p2MonsterStates.add(card.entersFieldDull() ? CardState.DULL : CardState.ACTIVE);
 		p2MonsterPlayedOnTurn.add(gameState.getTurnNumber());
 		p2MonsterFrozen.add(false);
 		p2MonsterDamage.add(0);

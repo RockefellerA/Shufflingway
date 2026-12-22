@@ -182,4 +182,17 @@ class CPUActionPickerTest {
         assertEquals(List.of(draw),
                 CPUActionPicker.pick(menu, 1, false, facing(new CPUActionPicker.OpposingForward(2, false, false))));
     }
+
+    @Test
+    void anOptionWithNothingToChooseIsLeftForOneThatHasSomething() {
+        String salvage = "Choose 1 Forward in your Break Zone. Add it to your hand.";
+        String boost   = "Choose 1 Forward you control. It gains +2000 power until the end of the turn.";
+        List<String> menu = List.of(salvage, boost);
+        CPUActionPicker.Board onlyBoost = new CPUActionPicker.Board(true, List.of(), 0, 0, 0, 0, false, option -> true, boost::equals);
+        CPUActionPicker.Board neither   = new CPUActionPicker.Board(true, List.of(), 0, 0, 0, 0, false, option -> true, option -> false);
+        assertEquals(List.of(boost), CPUActionPicker.pick(menu, 1, false, onlyBoost));
+        assertEquals(List.of(boost), CPUActionPicker.pick(menu, 2, true, onlyBoost));
+        assertEquals(List.of(), CPUActionPicker.pick(menu, 1, true, neither));
+        assertEquals(List.of(salvage), CPUActionPicker.pick(menu, 1, false, neither), "an exact count is met regardless");
+    }
 }

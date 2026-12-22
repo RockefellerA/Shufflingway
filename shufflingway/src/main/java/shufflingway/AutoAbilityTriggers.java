@@ -851,15 +851,18 @@ final class AutoAbilityTriggers {
 	 * Multi-Element Forward satisfies every clause naming one of its elements — Yuzuki 13-125R
 	 * protects Fire and Water Forwards separately and is itself Water/Fire.
 	 * Groups: {@code category}, {@code job} / {@code job2} (see {@link #fieldDamageModifierJob}),
-	 * {@code element}, {@code cost}, {@code costcmp},
+	 * {@code cardname}, {@code element}, {@code cost}, {@code costcmp},
 	 * {@code except1} (before "you control"), {@code except2} (after "you control"),
 	 * {@code sourceclause}, {@code reduceby}, {@code setsto}.
+	 * A printing that names two subjects (21-106H Jed) is read one subject at a time
+	 * ({@link CardData#fieldDamageAlternatives}).
 	 */
 	static final Pattern FA_FIELD_DAMAGE_MODIFIER = Pattern.compile(
 		"(?i)^If\\s+a\\s+" +
 		"(?:" +
 			"(?:Category\\s+(?<category>\\S+)\\s+" +
 				"|Job\\s+(?<job>.+?)\\s+(?=Forward)" +
+				"|Card\\s+Name\\s+(?<cardname>.+?)\\s+(?=Forward)" +
 				"|(?<element>Fire|Ice|Wind|Earth|Lightning|Water|Light|Dark)\\s+)?" +
 			"Forward(?:\\s+of\\s+cost\\s+(?<cost>\\d+)\\s+or\\s+(?<costcmp>less|more))?" +
 			// The type-less Job spelling (Amber Bahamut 17-036R, "a Job Winged Chaos you control"),
@@ -6387,6 +6390,14 @@ final class AutoAbilityTriggers {
 			if (!acceptsOptional(fa, isP1, source, source.name() + " — " + optionalPrompt(fa, fa.effectText()),
 					() -> aiAccepts("optional ability"))) {
 				mw.logEntry("[AutoAbility] " + source.name() + " — optional effect declined");
+				// "You may search for …. Gain 《C》." (21-134S Bartz): the refusal covers the search, and
+				// the sentence after it happens all the same.
+				String rest = fa.youMay() ? afterDeclinedSearch(resolvedText, source) : null;
+				if (rest == null) return;
+				batchInsertDepth = insertAt;
+				executeAutoAbilityImpl(fa.withMandatoryEffectText(rest), source, isP1, paidExtraCost);
+				if (fa.oncePerTurn())
+					mw.usedOncePerTurnAbilities.computeIfAbsent(source, k -> new HashSet<>()).add(fa.effectText());
 				return;
 			}
 		}
@@ -6446,7 +6457,7 @@ final class AutoAbilityTriggers {
 		if (!effectText.isBlank() && !shapeOnStack) {
 			choices = mw.withAbilityFocus(source, effectText, () -> mw.whileChoosingForStack(
 					() -> ActionResolver.chooseForStack(effectText, source, entryX, selectCtx)));
-			preTargets = targetsForStack(choices.targets(), choices.targetText(), source, selectCtx);
+			preTargets = targetsForStack(choices, source, selectCtx);
 		}
 		// "When X is dealt damage by a Forward …, deal that Forward …": the dealer came down as the
 		// trigger card (fireIsDealtDamageTriggers), and "that Forward" is it.
@@ -6480,6 +6491,28 @@ final class AutoAbilityTriggers {
 	}
 
 
+	/** Words that tie a sentence after a search to what the search found. */
+	private static final Pattern SPEAKS_OF_THE_SEARCH = Pattern.compile(
+			"(?i)\\b(?:it|its|them|they|their|among|(?:when|if)\\s+you\\s+(?:do|did|cast)|you\\s+removed|the\\s+other|"
+			+ "this\\s+(?:effect|ability|way))\\b");
+
+	/**
+	 * What is left of {@code effectText}, an optional "search for …" ability, once the search is
+	 * declined: the sentences after it, when they stand on their own — "Gain 《C》." (21-134S Bartz),
+	 * "Then, activate all the Backups you control." (14-125L Vaan). {@code null} when there are none,
+	 * when they speak of what the search found, or when they cannot be read alone.
+	 */
+	static String afterDeclinedSearch(String effectText, CardData source) {
+		String text = effectText.trim();
+		if (!text.regionMatches(true, 0, "search for ", 0, 11)) return null;
+		int stop = ActionResolverChoose.sentenceBreakOutsideQuotes(text);
+		if (stop < 0) return null;
+		String rest = text.substring(stop + 1).trim().replaceFirst("(?i)^Then,\\s+", "");
+		if (rest.isEmpty() || SPEAKS_OF_THE_SEARCH.matcher(rest).find()) return null;
+		rest = Character.toUpperCase(rest.charAt(0)) + rest.substring(1);
+		return ActionResolver.parse(rest, source) == null ? null : rest;
+	}
+
 	/**
 	 * What an auto ability carries onto the Stack from its push-time target selection: the picks,
 	 * or {@code null} to choose again as it resolves.
@@ -6497,6 +6530,13 @@ final class AutoAbilityTriggers {
 	 * empty found nothing to choose, too few for a "choose 2", or was an "up to" declined — a
 	 * choice of none each time. Anything else falls back to choosing at resolution.
 	 */
+	static List<ForwardTarget> targetsForStack(ActionResolver.StackChoices choices, CardData source, GameContext ctx) {
+		// A rehearsed choice was made whole, and choosing nothing is part of it.
+		return choices.selections() != null ? choices.targets()
+				: targetsForStack(choices.targets(), choices.targetText(), source, ctx);
+	}
+
+	/** {@link #targetsForStack(ActionResolver.StackChoices, CardData, GameContext)}, for a choice read off one spec. */
 	static List<ForwardTarget> targetsForStack(List<ForwardTarget> picked, String effectText,
 			CardData source, GameContext ctx) {
 		if (picked == null || !picked.isEmpty()) return picked;
@@ -6791,7 +6831,7 @@ final class AutoAbilityTriggers {
 				: mw.withAbilityFocus(source, payoffText, () -> mw.whileChoosingForStack(
 						() -> ActionResolver.chooseForStack(payoffText, source, xValue, selectCtx)));
 		List<ForwardTarget> preTargets = carried != null ? carried
-				: targetsForStack(choices.targets(), choices.targetText(), source, selectCtx);
+				: targetsForStack(choices, source, selectCtx);
 		StackEntry entry = new StackEntry(source, null, AutoAbility.whenYouDoSo(payoffText), effectIsP1, xValue,
 				false, preTargets, false, false, 0, 0, mw.triggeringBrokenCard, mw.triggeringEnteredCard);
 		mw.gameState.insertStack(depth, entry);
@@ -8739,7 +8779,7 @@ final class AutoAbilityTriggers {
 	 * eligible field cards when more than {@code count} qualify: P1 is prompted, and P2 — only
 	 * ever the CPU here, through {@link #executeP2AbilityActivation} — gives up its cheapest.
 	 */
-	private List<ForwardTarget> autoResolveBzTargets(CardData source, List<BreakZoneCost> bzCosts, boolean isP1) {
+	List<ForwardTarget> autoResolveBzTargets(CardData source, List<BreakZoneCost> bzCosts, boolean isP1) {
 		if (bzCosts.isEmpty()) return List.of();
 		List<ForwardTarget> result = new ArrayList<>();
 
@@ -9195,12 +9235,25 @@ final class AutoAbilityTriggers {
 
 	/**
 	 * A Break Zone cost's type read by Job or name: "Job Rebel other than Leila" (30-099H), "Job Monk
-	 * or Card Name Monk other than Ursula" (11-064L), "Job PSICOM" (23-027C Jihl Nabaat). Any
-	 * Character of that Job or name, less the cards named after "other than".
+	 * or Card Name Monk other than Ursula" (11-064L), "Job PSICOM" (23-027C Jihl Nabaat), "Card Name
+	 * Ormi or 1 Card Name Logos" (2-096H Leblanc). Any Character of that Job or name, less the cards
+	 * named after "other than".
 	 */
 	private static final Pattern BZ_COST_JOB_OR_NAME = Pattern.compile(
-		"(?i)^(?:Job\\s+(?<job>.+?)(?:\\s+or\\s+Card\\s+Name\\s+(?<orName>.+?))?|Card\\s+Name\\s+(?<name>.+?))"
+		"(?i)^(?:Job\\s+(?<job>.+?)(?:\\s+or\\s+Card\\s+Name\\s+(?<orName>.+?))?"
+		+ "|Card\\s+Name\\s+(?<name>.+?)(?:\\s+or\\s+(?:1\\s+)?Card\\s+Name\\s+(?<altName>.+?))?)"
 		+ "(?:\\s+other\\s+than\\s+(?<except>.+))?$");
+
+	/**
+	 * A Break Zone cost's type read by card type, singular or plural: "Backups" (21-008R), "Ice
+	 * Backups" (6-027L Kuja), "Characters" (14-106H Golbez), "Category VII Forward" (11-136S Cloud),
+	 * "Backup other than Cannoneer" (3-115C), "Forward without 《Multicard》" (4-094R Magic Pot),
+	 * "Character you control owned by your opponent" (16-129L Chaos).
+	 */
+	private static final Pattern BZ_COST_CARD_TYPE = Pattern.compile(
+		"(?i)^(?:Category\\s+(?<category>\\S+)\\s+|(?<element>\\S+)\\s+)?(?<type>Forward|Backup|Monster|Character)s?"
+		+ "(?:\\s+other\\s+than\\s+(?<except>.+?))?(?<single>\\s+without\\s+《Multicard》)?"
+		+ "(?:\\s+you\\s+control(?<borrowed>\\s+owned\\s+by\\s+your\\s+opponent)?)?$");
 
 	private List<ForwardTarget> eligibleBzFieldCards(BreakZoneCost bz, boolean isP1) {
 		List<ForwardTarget> result = new ArrayList<>();
@@ -9212,8 +9265,10 @@ final class AutoAbilityTriggers {
 			String job    = jobOrName.group("job");
 			String name   = jobOrName.group("name") != null ? jobOrName.group("name") : jobOrName.group("orName");
 			String except = jobOrName.group("except");
+			String alt    = jobOrName.group("altName");
 			Predicate<CardData> fits = c -> (job != null && mw.meetsJobFilterEffective(c, job.trim())
-					|| name != null && meetsCardNameFilter(c, name.trim()))
+					|| name != null && meetsCardNameFilter(c, name.trim())
+					|| alt != null && meetsCardNameFilter(c, alt.trim()))
 					&& (except == null || !c.name().equalsIgnoreCase(except.trim()));
 			for (int i = 0; i < fwds.size(); i++)
 				if (fits.test(fwds.get(i))) result.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.FORWARD));
@@ -9236,31 +9291,31 @@ final class AutoAbilityTriggers {
 					result.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.BACKUP));
 			return result;
 		}
-		String typeDesc = bz.cardType();
-		String last     = typeDesc.isEmpty() ? "" : typeDesc.substring(typeDesc.lastIndexOf(' ') + 1);
-		String elemFilt = typeDesc.contains(" ") ? typeDesc.substring(0, typeDesc.lastIndexOf(' ')).trim() : null;
-		if (last.equalsIgnoreCase("Forward")) {
-			for (int i = 0; i < fwds.size(); i++) {
-				if (elemFilt != null && !mw.effectiveContainsElement(fwds.get(i), elemFilt)) continue;
+		Matcher m = BZ_COST_CARD_TYPE.matcher(bz.cardType().trim());
+		if (!m.matches()) return result;
+		String type     = m.group("type").toLowerCase(Locale.ROOT);
+		String category = m.group("category");
+		String element  = m.group("element");
+		String except   = m.group("except");
+		boolean single   = m.group("single") != null;
+		boolean borrowed = m.group("borrowed") != null;
+		boolean any      = type.equals("character");
+		Predicate<CardData> fits = c -> CardFilters.meetsCategoryFilter(c, category)
+				&& (element == null || mw.effectiveContainsElement(c, element))
+				&& (except == null || !meetsCardNameFilter(c, except.trim()))
+				&& (!single || !c.multicard())
+				&& (!borrowed || Boolean.valueOf(!isP1).equals(mw.gameState.getIdentity().get(c)));
+		if (any || type.equals("monster"))
+			for (int i = 0; i < mons.size(); i++)
+				if (fits.test(mons.get(i))) result.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.MONSTER));
+		for (int i = 0; i < fwds.size(); i++)
+			if ((any || type.equals("forward") || type.equals("monster") && fwds.get(i).alsoCountsAsMonster())
+					&& fits.test(fwds.get(i)))
 				result.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.FORWARD));
-			}
-		} else if (last.equalsIgnoreCase("Backup")) {
-			for (int i = 0; i < bkps.length; i++) {
-				if (bkps[i] == null) continue;
-				if (elemFilt != null && !mw.effectiveContainsElement(bkps[i], elemFilt)) continue;
-				result.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.BACKUP));
-			}
-		} else if (last.equalsIgnoreCase("Monster")) {
-			for (int i = 0; i < mons.size(); i++) {
-				if (elemFilt != null && !mw.effectiveContainsElement(mons.get(i), elemFilt)) continue;
-				result.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.MONSTER));
-			}
-			for (int i = 0; i < fwds.size(); i++) {
-				if (!fwds.get(i).alsoCountsAsMonster()) continue;
-				if (elemFilt != null && !mw.effectiveContainsElement(fwds.get(i), elemFilt)) continue;
-				result.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.FORWARD));
-			}
-		}
+		if (any || type.equals("backup"))
+			for (int i = 0; i < bkps.length; i++)
+				if (bkps[i] != null && fits.test(bkps[i]))
+					result.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.BACKUP));
 		return result;
 	}
 

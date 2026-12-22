@@ -70,7 +70,8 @@ final class ActionResolverPatterns {
                     "|\\[Card\\s+Name\\s+\\([^)]+\\)\\]" +
                     "|Card\\s+Name\\s+.+?\\s+Forwards?(?:\\s+or\\s+Job\\s+.+?\\s+Forwards?)*" +
                     "|Card\\s+Name\\s+\\S+(?:\\s+\\S+)*?(?:\\s+\\([^)]+\\))?(?:\\s+or\\s+Card\\s+Name\\s+\\S+(?:\\s+\\S+)*?(?:\\s+\\([^)]+\\))?)*" +
-                    "|Job\\s+.+?\\s+(?:and/)?or\\s+Card\\s+Name\\s+\\S+" +
+                    // Kept to one sentence: 26-099C Dragoon names a Job and a Card Name in a later one.
+                    "|Job\\s+[^.]+?\\s+(?:and/)?or\\s+Card\\s+Name\\s+\\S+" +
                     "|Job\\s+.+?\\s+Forwards?(?:\\s+or\\s+Job\\s+.+?\\s+Forwards?)*" +
                     // The control clause ends the job phrase too — "Job Class Zero Cadet Characters
                     // you control" (Eight 3-051R). Without it the phrase ran to the full stop, took
@@ -6245,6 +6246,9 @@ final class ActionResolverPatterns {
         "(?is)^(?<head>.+?[.!])\\s+If\\s+(?:it|they)\\s+(?:is|are)\\s+put\\s+from\\s+the\\s+field\\s+into\\s+the\\s+" +
         "Break\\s+Zone\\s+this\\s+turn,\\s+remove\\s+(?:it|them)\\s+from\\s+the\\s+game\\s+instead[.!]?\\s*$"
     );
+    /** The joint of "Dull it and it gains "&lt;quoted ability&gt;"" (21-009C Warrior); group 1 is the dull. */
+    static final Pattern DULL_IT_AND_IT_GAINS_QUOTED = Pattern.compile(
+        "(?<=\\. )(Dull\\s+it)\\s+and\\s+it\\s+gains\\s+\"");
     static final Pattern FOLLOWUP_IF_PUT_TO_BZ_THIS_TURN_RFG_INSTEAD = Pattern.compile(
         "(?i)If\\s+(?:it|they)\\s+(?:is|are)\\s+put\\s+from\\s+the\\s+field\\s+into\\s+the\\s+Break\\s+Zone\\s+this\\s+turn,\\s+" +
         "remove\\s+(?:it|them)\\s+from\\s+the\\s+game\\s+instead\\.?"
@@ -13202,6 +13206,16 @@ final class ActionResolverPatterns {
     static final Pattern UNTIL_EOT_GAINS_POWER_TRAITS_AND_QUOTED = Pattern.compile(
         "(?i)^Until\\s+(?:the\\s+)?end\\s+of\\s+(?:the\\s+)?turn,\\s+(?<subject>.+?)\\s+gains\\s+" +
         "(?<boosts>.+?)\\s+and\\s+\"(?<quoted>.+?)\"[.!]?$");
+    /**
+     * "Until the end of the turn, [Self] gains +N power[, keywords] and "[Self] cannot be chosen by
+     * your opponent's …"", with an optional second quoted passive — 14-065L Cloud, 15-094L Nyx,
+     * 16-024H Vincent, 17-071R Dorando, 21-131S Warrior of Light.
+     * Groups: {@code subject}, {@code boosts}, {@code quote1}, {@code quote2}.
+     */
+    static final Pattern UNTIL_EOT_SELF_GAINS_POWER_AND_QUOTED_SHIELD = Pattern.compile(
+        "(?i)^Until\\s+(?:the\\s+)?end\\s+of\\s+(?:the\\s+)?turn,\\s+(?<subject>[^\"]+?)\\s+gains\\s+" +
+        "(?<boosts>\\+\\d+\\s+power[^\"]*?),?\\s+(?:and\\s+)?\"(?<quote1>[^\"]+)\"" +
+        "(?:\\s+and\\s+\"(?<quote2>[^\"]+)\")?[.!]?$");
     static final Pattern POWER_AMOUNT_PLUS = Pattern.compile("(?i)\\+(\\d+)\\s+power");
     /**
      * "Until the end of the turn, [Self] doubles its power and gains \"[quoted ability]\"." —
@@ -13509,6 +13523,8 @@ final class ActionResolverPatterns {
      * part of the job or the name, so it comes off both before they become filters.
      */
     static final String TYPE_NOUN_SUFFIX = "(?i)\\s+(?:Forwards?|Backups?|Monsters?|Characters?)$";
+    /** The noun {@link #TYPE_NOUN_SUFFIX} takes off, read for which row it names. */
+    static final Pattern TYPE_NOUN_AT_END = Pattern.compile("(?i)\\s(Forwards?|Backups?|Monsters?|Characters?)$");
     /** The same noun, found anywhere in such a phrase, to decide which rows the choose searches. */
     static final Pattern UNION_TYPE_NOUN = Pattern.compile(
         "(?i)\\b(Forwards?|Backups?|Monsters?|Characters?)\\b"

@@ -53,9 +53,8 @@ class CostCalculator {
 	 *
 	 * <p>The CPU prices its hand casts here. It used to plan and pay the printed cost, so a field
 	 * discount such as Sterne Leonis's "The cost required to cast your Forwards is reduced by 1"
-	 * never reached a P2 cast. {@link MainWindow#activeCostReductions} is left out: those one-shot
-	 * discounts are not recorded against a player, and the P2 path that grants one applies and
-	 * removes it itself.
+	 * never reached a P2 cast. P2's one-shot "next cast costs N less" discounts are taken off here too;
+	 * P1's are {@link #effectiveCastCost}'s.
 	 */
 	int castCostFor(CardData card, boolean isP1) {
 		int selfRed = 0;
@@ -81,7 +80,11 @@ class CostCalculator {
 		// they can only lower it further, so nothing can raise a cost back out of "becomes 0".
 		int cost = (setTo != null ? setTo : card.cost()) + selfInc - selfRed;
 		cost = Math.max(selfFloor, cost);
-		return mw.applyFieldReductions(cost, card, isP1);
+		cost = mw.applyFieldReductions(cost, card, isP1);
+		if (!isP1)
+			for (CostReductionModifier m : mw.p2ActiveCostReductions)
+				if (m.matches(card)) return m.apply(cost);
+		return cost;
 	}
 
 	/** Returns {@code true} if any card in P1's hand has self-cost modifiers that vary with game state. */

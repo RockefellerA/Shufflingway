@@ -492,6 +492,10 @@ public class ActionResolver {
         // "Then, you may play …" sentence (25-007R Glenn, B-036 Shinra Soldier).
         result = tryParseSearchToHandThenMayPlayFromHand(effectText, source, xValue);
         if (result != null) return claim("SearchToHandThenMayPlayFromHand", result);
+        // The same play on its own, anchored: what is left of Glenn or Rosa once the search is declined
+        // (AutoAbilityTriggers.afterDeclinedSearch).
+        result = tryParsePlayUpToNFromHand(effectText, source, xValue);
+        if (result != null) return claim("PlayUpToNFromHand", result);
         // 2-134C Horne, anchored: DrawCards find()s "Draw 1 card" off the front and drops both
         // the per-Moogle count and the put-back.
         result = tryParseDrawPerJobThenBottomAsMany(effectText);
@@ -1057,6 +1061,11 @@ public class ActionResolver {
         // of a cost, gain the quoted shield together. Beside its kin ahead of the standalone shields.
         result = tryParseSelfAndOthersGainCannotBeChosenUntilEot(effectText, source);
         if (result != null) return claim("SelfAndOthersGainCannotBeChosenUntilEot", result);
+
+        // Must precede tryParseCannotBeChosenStandalone: its named arm finds the quotation of 14-065L
+        // Cloud's "gains +1000 power and "Cloud cannot be chosen …"" alone and drops the power.
+        result = tryParseSelfGainsPowerAndCannotBeChosenUntilEot(effectText, source);
+        if (result != null) return claim("SelfGainsPowerAndCannotBeChosenUntilEot", result);
 
         result = tryParseCannotBeChosenStandalone(effectText, source);
         if (result != null) return claim("CannotBeChosenStandalone", result);
@@ -9222,16 +9231,21 @@ public class ActionResolver {
      *
      * <p>Rule 11.11.2 cancels an ability whose targets have all become invalid, and only the whole
      * set can say that. Where the selection made on the Stack holds part of it, the rest is still to
-     * be chosen as the ability resolves and may well be there: 27-027L Kefka chooses a Forward and a
-     * Backup in the Break Zone, the Stack holds only the Forward, and the FAQ has his Backup enter
-     * after the Forward has gone. Such a text is answered {@code false} and resolves as before.
+     * be chosen as the ability resolves and may well be there, so such a text is answered
+     * {@code false} and resolves. One whose sets were all chosen by rehearsal is asked
+     * {@link #choosesOnce} instead: it holds every target it has.
      */
     static boolean stackPickIsWholeChoice(String targetText) {
-        if (targetText == null) return false;
-        Matcher m = CHOOSE_WORD.matcher(targetText);
+        return choosesOnce(targetText) && !CHOOSE_COMPOUND_SET.matcher(targetText).find();
+    }
+
+    /** Whether {@code text} has one "choose" in it, however many sets of cards that one names. */
+    static boolean choosesOnce(String text) {
+        if (text == null) return false;
+        Matcher m = CHOOSE_WORD.matcher(text);
         int chooses = 0;
         while (m.find()) chooses++;
-        return chooses == 1 && !CHOOSE_COMPOUND_SET.matcher(targetText).find();
+        return chooses == 1;
     }
 
     /**
@@ -9257,7 +9271,46 @@ public class ActionResolver {
         ActionResolverChoose.AsManyAsFieldCount asMany =
                 spec == null ? ActionResolverChoose.asManyAsFieldCount(effectText) : null;
         if (spec == null && asMany == null) return null;
+        // Effects that make their choice whole, by rehearsal: read here, the first part of it would be asked
+        // for twice.
+        if (CHOOSE_TIERED_DAMAGE.matcher(effectText.trim()).matches()
+                || CHOOSE_ANY_NUMBER_RETURN_TO_HAND.matcher(effectText).matches()) return null;
         if (spec != null && spec.zone() != null && !breakZonePickIsMadeOnStack(effectText, source)) return null;
+        setAiChoiceHints(effectText, source, ctx);
+        if (asMany != null) {
+            int count = asMany.count(ctx);
+            return count > 0 ? asMany.choose(ctx, count) : null;
+        }
+        if (spec.zone() != null) {
+            // "Choose 2 cards in your opponent's Break Zone" with one there is no legal choice
+            // (rule 11.8.9): Yuffie 28-054L gains no crystals. Settled before any dialog opens.
+            if (!spec.upTo() && ctx instanceof GameContextImpl impl
+                    && impl.eligibleCharactersFromBreakZone(spec).size() < spec.maxCount())
+                return new ArrayList<>();
+            return ctx.selectCharactersFromBreakZone(spec.maxCount(), spec.upTo(), spec.opponentZone(),
+                    spec.bothZones(), spec.condition(), spec.element(), spec.costVal(), spec.costCmp(),
+                    spec.powerVal(), spec.powerCmp(), spec.inclForwards(), spec.inclBackups(),
+                    spec.inclMonsters(), spec.jobFilter(), spec.cardNameFilter(), spec.categoryFilter(),
+                    spec.excludeName(), spec.inclSummons(), spec.excludeElement(), spec.withoutMulticard());
+        }
+        // "Of the highest cost" (3-005C) is read off the board now, as selectTargets reads it.
+        int     costVal = spec.costVal();
+        String  costCmp = spec.costCmp();
+        if (COST_SUPERLATIVE_HIGHEST.equals(costCmp)) {
+            costVal = ctx.highestFieldCost(spec.opponentOnly(), spec.selfOnly(), spec.inclForwards(),
+                    spec.inclBackups(), spec.inclMonsters());
+            costCmp = null;
+            if (costVal < 0) return new ArrayList<>();
+        }
+        return ctx.selectCharacters(spec.maxCount(), spec.upTo(), spec.opponentOnly(), spec.selfOnly(),
+                spec.condition(), spec.element(), costVal, costCmp, spec.powerVal(),
+                spec.powerCmp(), spec.inclForwards(), spec.inclBackups(), spec.inclMonsters(),
+                spec.jobFilter(), spec.cardNameFilter(), spec.categoryFilter(), spec.excludeName(),
+                spec.inclSummons(), spec.excludeElement(), spec.withoutMulticard());
+    }
+
+    /** Tells {@code ctx} what the cards {@code effectText} is about to choose are in for; read only by the AI's picker. */
+    private static void setAiChoiceHints(String effectText, CardData source, GameContext ctx) {
         // Every activation-time selection funnels through here — action abilities, Summons and auto
         // abilities alike — so it is the one place that can tell the context what the cards it is
         // about to pick are in for. Ignored unless the picker is the AI.
@@ -9277,27 +9330,6 @@ public class ActionResolver {
         // And whether the payoff reaches only a pick within a cost ceiling: 11-107C Izayoi's bounce
         // skips a Forward dearer than his Ninja count, so a pick over it wastes the ability.
         ctx.setAiCostCeiling(ActionResolverChoose.chosenCostCeiling(effectText, source, ctx));
-        if (asMany != null) {
-            int count = asMany.count(ctx);
-            return count > 0 ? asMany.choose(ctx, count) : null;
-        }
-        if (spec.zone() != null) {
-            // "Choose 2 cards in your opponent's Break Zone" with one there is no legal choice
-            // (rule 11.8.9): Yuffie 28-054L gains no crystals. Settled before any dialog opens.
-            if (!spec.upTo() && ctx instanceof GameContextImpl impl
-                    && impl.eligibleCharactersFromBreakZone(spec).size() < spec.maxCount())
-                return new ArrayList<>();
-            return ctx.selectCharactersFromBreakZone(spec.maxCount(), spec.upTo(), spec.opponentZone(),
-                    spec.bothZones(), spec.condition(), spec.element(), spec.costVal(), spec.costCmp(),
-                    spec.powerVal(), spec.powerCmp(), spec.inclForwards(), spec.inclBackups(),
-                    spec.inclMonsters(), spec.jobFilter(), spec.cardNameFilter(), spec.categoryFilter(),
-                    spec.excludeName(), spec.inclSummons(), spec.excludeElement(), spec.withoutMulticard());
-        }
-        return ctx.selectCharacters(spec.maxCount(), spec.upTo(), spec.opponentOnly(), spec.selfOnly(),
-                spec.condition(), spec.element(), spec.costVal(), spec.costCmp(), spec.powerVal(),
-                spec.powerCmp(), spec.inclForwards(), spec.inclBackups(), spec.inclMonsters(),
-                spec.jobFilter(), spec.cardNameFilter(), spec.categoryFilter(), spec.excludeName(),
-                spec.inclSummons(), spec.excludeElement(), spec.withoutMulticard());
     }
 
     /**
@@ -9326,12 +9358,20 @@ public class ActionResolver {
      * @param targetText the text the targets were read off — the declared option, or the effect
      * @param division   the damage each target is dealt, settled with them
      *                   ({@link #settleDivisionForStack}), or {@code null} when the effect divides none
+     * @param selections the selections {@code targets} was made in, when {@link ChoiceRehearsal} made
+     *                   them, or {@code null}
      */
     record StackChoices(List<String> declared, List<ForwardTarget> targets, String targetText,
-            List<Integer> division) {
+            List<Integer> division, List<StackChoice> selections) {
 
         StackChoices(List<String> declared, List<ForwardTarget> targets, String targetText) {
-            this(declared, targets, targetText, null);
+            this(declared, targets, targetText, null, null);
+        }
+
+        /** The choices of an effect that made them by rehearsal: {@code targets} is all of them, in order. */
+        static StackChoices rehearsed(List<String> declared, String targetText, List<StackChoice> selections) {
+            return new StackChoices(declared,
+                    selections.stream().flatMap(c -> c.targets().stream()).toList(), targetText, null, selections);
         }
     }
 
@@ -9345,7 +9385,7 @@ public class ActionResolver {
                 source, xValue, ctx);
         List<Integer> division = settleDivisionForStack(chosen.targetText(), source, chosen.targets(), ctx);
         return division == null ? chosen
-                : new StackChoices(chosen.declared(), chosen.targets(), chosen.targetText(), division);
+                : new StackChoices(chosen.declared(), chosen.targets(), chosen.targetText(), division, chosen.selections());
     }
 
     /**
@@ -9397,7 +9437,40 @@ public class ActionResolver {
             int xValue, GameContext ctx) {
         String own = targetTextAfterDeclaring(effectText, declared, source);
         if (own == null) return new StackChoices(declared, null, effectText);
+        if (choosesByRehearsal(own, source)) {
+            List<StackChoice> selections = rehearseChoices(own, source, xValue, ctx);
+            if (!selections.isEmpty()) return StackChoices.rehearsed(declared, own, selections);
+        }
         return new StackChoices(declared, preSelectTargets(own, source, xValue, ctx), own);
+    }
+
+    /**
+     * Whether {@code text}'s opening choice is one a single {@link TargetSpec} does not state, so it
+     * is made by {@link ChoiceRehearsal} instead of {@link #preSelectTargets}: two sets of cards
+     * ("choose 1 Forward you control and 1 Forward opponent controls"), a pool or a ceiling the
+     * choose header cannot spell (2-077L Exodus, 7-057R, 6-112H Shuyin), a count or a cost of X, a
+     * "with different names" rider, or a Break Zone choice whose parser is not the choose chain.
+     *
+     * <p>Only an opening "choose": one behind a condition or after another act is made when the
+     * effect reaches it.
+     */
+    static boolean choosesByRehearsal(String text, CardData source) {
+        if (text == null) return false;
+        String own = stripExBurstPrefix(text).trim();
+        if (!own.regionMatches(true, 0, "choose ", 0, 7)) return false;
+        if (CHOOSE_COMPOUND_SET.matcher(own).find() || CHOOSE_TIERED_DAMAGE.matcher(own).matches()
+                || CHOOSE_ANY_NUMBER_RETURN_TO_HAND.matcher(own).matches()) return true;
+        TargetSpec spec = targetSpec(own, source);
+        if (spec == null) return ActionResolverChoose.asManyAsFieldCount(own) == null;
+        return spec.zone() != null && !breakZonePickIsMadeOnStack(own, source);
+    }
+
+    /** The selections {@code text} makes before it does anything, made now; see {@link ChoiceRehearsal}. */
+    private static List<StackChoice> rehearseChoices(String text, CardData source, int xValue, GameContext ctx) {
+        Consumer<GameContext> effect = parse(text, source, xValue);
+        if (effect == null) return List.of();
+        setAiChoiceHints(text, source, ctx);
+        return ChoiceRehearsal.of(effect, ctx);
     }
 
     /**
@@ -9417,7 +9490,7 @@ public class ActionResolver {
             return choosesOnlyInGrantedClauses(effectText) ? null : beforeWhenYouDoSo(effectText);
         for (String option : declared) {
             String own = beforeWhenYouDoSo(option);
-            if (targetSpec(own, source) != null) return own;
+            if (targetSpec(own, source) != null || choosesByRehearsal(own, source)) return own;
         }
         return null;
     }
@@ -9501,151 +9574,33 @@ public class ActionResolver {
         Matcher m = CHOOSE_CHARACTER_PATTERN.matcher(text);
         if (!m.find()) return null;
 
-        boolean any          = m.group("anycount") != null;
-        boolean upTo         = any || m.group("upto") != null;
-        // A count of X is the ability's variable cost, which is only settled once the payment is
-        // made; this spec is derived from the text alone and has no X to substitute, so it declines
-        // rather than guess a number the selection would then enforce.
-        if ("X".equalsIgnoreCase(m.group("count"))) return null;
-        int     maxCount     = any ? Integer.MAX_VALUE : Integer.parseInt(m.group("count"));
-        String  rawElement   = m.group("element");
-        String  element      = rawElement != null && rawElement.contains(" or ")
-                ? rawElement.replaceAll("(?i)\\s+or\\s+", "|") : rawElement;
-        String  rawCondition  = m.group("condition");
-        String  postCondition = m.group("postcondition");
-        String  blockingName  = m.group("blockingname");
-        String  blockingJob   = m.group("blockingjob");
-        // Mirrors the choose chain: the spec must carry the party filter the chain enforces, or a
-        // preselected target could be one the chain would never have offered.
-        if (m.group("formingparty") != null) {
-            if (rawCondition != null || postCondition != null
-                    || blockingName != null || blockingJob != null) return null;
-            rawCondition = CardFilters.FORMING_PARTY_CONDITION;
+        // A count or a cost of X is what the ability was paid with, which this spec, derived from the
+        // text alone, does not know: it declines rather than guess a number the selection would enforce.
+        if ("X".equalsIgnoreCase(m.group("count")) || "X".equalsIgnoreCase(m.group("cost"))) return null;
+        TargetSpec spec = readChoiceHeader(m, source, 0);
+        if (spec == null) return null;
+        // "Choose 1 Forward and 1 Backup opponent controls." (1-052R) and "up to 1 Fire Forward of cost
+        // 1 and up to 1 Fire Forward of cost 3 in your Break Zone" (10-008L): the words after the second
+        // set speak of both, and the header above stops at the first.
+        Matcher both = CHOOSE_TYPE_AND_TYPE_SPLIT_ACTIONS.matcher(effectText.trim());
+        if (both.matches() && both.group("control") != null) {
+            boolean own = both.group("control").toLowerCase(Locale.ROOT).contains("you control");
+            return withSide(spec, !own, own, spec.zone());
         }
-        String  condition     = blockingName  != null ? "blocking:"     + blockingName.trim()
-                              : blockingJob   != null ? "blocking-job:" + blockingJob.trim()
-                              : postCondition != null ? "entered the field this turn"
-                              : rawCondition;
-        String  targets      = m.group("targets");
-        String  tgtLower = targets.toLowerCase();
-        String  jobFilter;
-        String  cardNameFilter;
-        boolean inclForwards;
-        boolean inclBackups;
-        boolean inclMonsters;
-
-        if (tgtLower.startsWith("[job ")) {
-            Matcher jm = JOB_BRACKET_PATTERN.matcher(targets);
-            jobFilter      = jm.find() ? jm.group(1).trim() : null;
-            cardNameFilter = null;
-            inclForwards   = true;
-            inclBackups    = false;
-            inclMonsters   = false;
-        } else if (tgtLower.startsWith("[card name ")) {
-            Matcher nm = CARD_NAME_BRACKET_PATTERN.matcher(targets);
-            cardNameFilter = nm.find() ? nm.group(1).trim() : null;
-            jobFilter      = null;
-            inclForwards   = true;
-            inclBackups    = true;
-            inclMonsters   = true;
-        } else if (tgtLower.startsWith("card name ") && tgtLower.contains(" or job ")) {
-            int orJobIdx = tgtLower.indexOf(" or job ");
-            String cardNamePart = targets.substring("Card Name ".length(), orJobIdx).trim();
-            cardNameFilter = cardNamePart.replaceAll("(?i)\\s+(?:Forwards?|Backups?|Monsters?|Characters?)$", "").trim();
-            String jobPart = targets.substring(orJobIdx + " or job ".length()).trim();
-            jobFilter    = jobPart.replaceAll("(?i)\\s+(?:Forwards?|Backups?|Monsters?|Characters?)$", "").trim();
-            inclForwards = tgtLower.contains("forward");
-            inclBackups  = tgtLower.contains("backup");
-            inclMonsters = tgtLower.contains("monster");
-        } else if (tgtLower.startsWith("card name ")) {
-            String rest = targets.substring("Card Name ".length());
-            String[] nameParts = rest.split("(?i)\\s+or\\s+Card\\s+Name\\s+");
-            cardNameFilter = String.join("|", nameParts).trim();
-            jobFilter      = null;
-            inclForwards   = true;
-            inclBackups    = true;
-            inclMonsters   = true;
-        } else if (tgtLower.startsWith("job ") && tgtLower.contains("or card name ")) {
-            int orCnIdx    = tgtLower.indexOf("or card name ");
-            String rawJob  = targets.substring("Job ".length(), orCnIdx)
-                                    .trim().replaceAll("(?i)\\s*and\\s*/\\s*$", "").trim();
-            List<String> jobParts = new ArrayList<>();
-            for (String p : rawJob.split("(?i)\\s+or\\s+Job\\s+")) jobParts.add(p.trim());
-            jobFilter      = String.join("|", jobParts);
-            cardNameFilter = targets.substring(orCnIdx + "or card name ".length()).trim();
-            inclForwards   = true;
-            inclBackups    = true;
-            inclMonsters   = true;
-        } else if (tgtLower.startsWith("job ")) {
-            List<String> jobs = new ArrayList<>();
-            Matcher wm = JOB_WRITTEN_SEGMENT.matcher(targets);
-            while (wm.find()) jobs.add(wm.group(1).trim());
-            boolean bareJob = jobs.isEmpty();
-            if (bareJob)
-                for (String p : targets.substring("Job ".length()).trim().split("(?i)\\s+or\\s+Job\\s+"))
-                    jobs.add(p.trim());
-            jobFilter      = String.join("|", jobs);
-            cardNameFilter = null;
-            inclForwards   = true;
-            inclBackups    = bareJob;
-            inclMonsters   = bareJob;
-        } else {
-            jobFilter      = null;
-            cardNameFilter = null;
-            boolean isGenericCard = tgtLower.equals("card") || tgtLower.equals("cards");
-            inclForwards   = isGenericCard || tgtLower.contains("forward") || tgtLower.contains("character");
-            inclBackups    = isGenericCard || tgtLower.contains("backup")  || tgtLower.contains("character");
-            inclMonsters   = isGenericCard || tgtLower.contains("monster") || tgtLower.contains("character");
-        }
-        boolean inclSummons    = tgtLower.contains("summon")
-                              || tgtLower.equals("card") || tgtLower.equals("cards");
-        String  categoryFilter = m.group("category");
-        String  elementsOnly   = excludedElementsOnly(m, source);
-        String  excludeName    = elementsOnly != null ? null
-                : restorePeriodInName(m.group("excludename") != null ? m.group("excludename").trim() : null, source);
-        String  rawExcludeKw   = m.group("excludekw");
-        boolean withoutMulticard = "Multicard".equalsIgnoreCase(rawExcludeKw != null ? rawExcludeKw.trim() : null);
-        // The three spellings tryParseChooseCharacterInner reads, in the same order.
-        String  rawExcludeElem = m.group("excludeelem") != null ? m.group("excludeelem")
-                : m.group("excludeelemlist") != null ? m.group("excludeelemlist") : elementsOnly;
-        String  excludeElem    = rawExcludeElem != null ? rawExcludeElem.trim() : null;
-        String  costStr        = m.group("cost");
-        String  costListStr    = m.group("costlist");
-        String  rawCostCmp     = m.group("costcmp");
-        // As with a count of X above: this spec is derived from the text alone and has no payment
-        // behind it, so a cost of X is a constraint it cannot state rather than one it may guess.
-        if ("X".equalsIgnoreCase(costStr)) return null;
-        int     costVal2       = costStr != null ? Integer.parseInt(costStr) : -1;
-        String  costCmp;
-        if (rawCostCmp != null && rawCostCmp.matches("\\d+")) {
-            String tail = costListStr != null
-                    ? costListStr.replaceAll("\\s+", "") + "," + rawCostCmp
-                    : rawCostCmp;
-            costCmp = "or_" + tail;
-        } else {
-            costCmp = rawCostCmp;
-        }
-        String  powerStr    = m.group("power");
-        String  powerCmp    = m.group("powercmp");
-        int     powerVal    = powerStr != null ? Integer.parseInt(powerStr) : -1;
-        // Either slot may hold it — see the control2 comment on CHOOSE_CHARACTER_PATTERN.
-        String  control     = m.group("control") != null ? m.group("control") : m.group("control2");
-        boolean opponentOnly = control != null && !control.equalsIgnoreCase("you control");
-        boolean selfOnly     = "you control".equalsIgnoreCase(control);
-        String  zone        = m.group("zone");
-        String  zoneLower   = zone == null ? null : zone.toLowerCase(Locale.ROOT);
-        boolean bothZones   = zoneLower != null
-                && (zoneLower.contains("either player") || zoneLower.contains("any player"));
-        boolean opponentZone = zoneLower != null && !bothZones && zoneLower.contains("opponent");
+        if (CHOOSE_TWO_COSTS_FROM_BZ_PLAY_BOTH.matcher(effectText).find())
+            return withSide(spec, false, false, "in your Break Zone");
         // The spec has no slot for the rider, and the callers that act on a spec — preselection
         // and the redirect check — are field-only. A field choice carrying one is declined rather
         // than stated without it, as the choose chain declines it.
-        if (liftedRider != null && (zone == null || bothZones)) return null;
+        return liftedRider != null && (spec.zone() == null || spec.bothZones()) ? null : spec;
+    }
 
-        return new TargetSpec(maxCount, upTo, opponentOnly, selfOnly, condition, element,
-                costVal2, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters,
-                jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, excludeElem, withoutMulticard,
-                zone, opponentZone, bothZones);
+    /** {@code s} with its side and Break Zone replaced, everything else as read. */
+    private static TargetSpec withSide(TargetSpec s, boolean opponentOnly, boolean selfOnly, String zone) {
+        return new TargetSpec(s.maxCount(), s.upTo(), opponentOnly, selfOnly, s.condition(), s.element(), s.costVal(),
+                s.costCmp(), s.powerVal(), s.powerCmp(), s.inclForwards(), s.inclBackups(), s.inclMonsters(),
+                s.jobFilter(), s.cardNameFilter(), s.categoryFilter(), s.excludeName(), s.inclSummons(),
+                s.excludeElement(), s.withoutMulticard(), zone, s.opponentZone(), s.bothZones());
     }
 
     /**

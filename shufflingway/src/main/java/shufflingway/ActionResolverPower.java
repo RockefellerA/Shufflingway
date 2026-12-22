@@ -277,6 +277,34 @@ final class ActionResolverPower {
             abilityGrant.accept(ctx);
         };
     }
+
+    /**
+     * Parses {@link ActionResolverPatterns#UNTIL_EOT_SELF_GAINS_POWER_AND_QUOTED_SHIELD}: the power
+     * and keywords, the "cannot be chosen" shield, and the second quoted passive when one is printed.
+     * {@code null} when the first quotation is not such a shield on {@code source}, or the second one
+     * cannot be read.
+     */
+    static Consumer<GameContext> tryParseSelfGainsPowerAndCannotBeChosenUntilEot(String text, CardData source) {
+        if (source == null) return null;
+        Matcher m = UNTIL_EOT_SELF_GAINS_POWER_AND_QUOTED_SHIELD.matcher(text.trim());
+        if (!m.matches() || !m.group("subject").trim().equalsIgnoreCase(source.name())) return null;
+        Matcher shield = STANDALONE_NAMED_CANNOT_BE_CHOSEN.matcher(m.group("quote1").trim());
+        if (!shield.matches() || !shield.group("name").trim().equalsIgnoreCase(source.name())) return null;
+        Consumer<GameContext> second = m.group("quote2") == null ? ctx -> {}
+                : grantedSelfFieldAbilityEffect(m.group("quote2").trim(), source);
+        if (second == null) return null;
+        String boosts = m.group("boosts").trim();
+        Matcher pm = POWER_AMOUNT_PLUS.matcher(boosts);
+        int amount = pm.find() ? Integer.parseInt(pm.group(1)) : 0;
+        EnumSet<CardData.Trait> traits = parseTraits(boosts);
+        String scope = shield.group("scope").toLowerCase(Locale.ROOT);
+        boolean bySummons = scope.contains("summon"), byAbilities = scope.contains("abilit");
+        return ctx -> {
+            ctx.boostSourceForward(source, amount, traits);
+            ctx.shieldNamedCardCannotBeChosen(source.name(), bySummons, byAbilities);
+            second.accept(ctx);
+        };
+    }
     /**
      * Shuyin: "Choose 1 Forward [control?] with a power inferior to [source]'s. [followup]"
      * The power ceiling is computed at runtime as sourcePower − 1000 (strictly inferior,

@@ -570,6 +570,23 @@ public interface GameContext {
     default java.util.List<Integer> consumeSettledDivision() { return null; }
 
     /**
+     * Loads the selections the effect about to resolve made as it went on the Stack
+     * ({@link ChoiceRehearsal}), each cut down to the targets still there. The primitive that made
+     * each one answers from it rather than asking again.
+     */
+    default void preloadStackChoices(java.util.List<StackChoice> choices) {}
+
+    /** Whether a selection loaded by {@link #preloadStackChoices} is still to be replayed. */
+    default boolean hasStackChoices() { return false; }
+
+    /**
+     * Runs {@code primitive}, one that chooses cards and then acts on them, for its choice alone:
+     * the player chooses, nothing is done, and the choice is handed back. {@code null} when this
+     * context cannot.
+     */
+    default java.util.List<ForwardTarget> chooseOnly(Runnable primitive) { return null; }
+
+    /**
      * Moves a Stack entry's chosen target, for the five abilities whose criteria {@code spec}
      * describes (see {@link TargetRedirect}). Picks an eligible entry — prompting when more than
      * one qualifies — works out the replacement, and rewrites the entry via
