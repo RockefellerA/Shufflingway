@@ -1652,6 +1652,8 @@ public class MainWindow {
 		}
 	}
 
+	/** Flat increase to the damage a chosen Summon deals to a Forward this turn — 13-065R Rydia. */
+	final Map<CardData, Integer> summonDmgToForwardBoostThisTurn = stayScoped(new IdentityHashMap<>());
 	/** Maps a card to an element: that card cannot be chosen by Summons/abilities of that element this turn. */
 	final Map<CardData, String> cannotBeChosenByElement = stayScoped(new IdentityHashMap<>());
 	/** Maps a card to an element: damage dealt to that card by Summons/abilities of that element becomes 0 this turn. */
@@ -1863,6 +1865,14 @@ public class MainWindow {
 	 * something else. Keyed and moved as {@link #declaredSelectActions} is.
 	 */
 	final Map<StackEntry, Integer> abilityPaymentElementCounts = new IdentityHashMap<>();
+	/** What an action ability's cost removed from the game and discarded; see {@link #abilityCostCards}. */
+	record AbilityCostCards(List<CardData> removed, CardData discarded) {}
+	/**
+	 * The cards each action ability on the Stack was paid with, stood back up on
+	 * {@link #lastRfgCostCards} and {@link #lastDiscardedCostCard} for its resolution, since a
+	 * response in between pays with others. Keyed and moved as {@link #declaredSelectActions} is.
+	 */
+	final Map<StackEntry, AbilityCostCards> abilityCostCards = new IdentityHashMap<>();
 	/** Cost of the card discarded as the hand-discard extra cost; 0 if not applicable. */
 	int currentExtraCostDiscardedCardCost = 0;
 	/** The source card of the action ability currently resolving off the stack (null otherwise). */
@@ -4683,14 +4693,13 @@ public class MainWindow {
                                 for (int i = 0; i < p1ForwardPowerReduction.size(); i++) p1ForwardPowerReduction.set(i, 0);
                                 p1ForwardTempTraits.forEach(EnumSet::clear);
                                 p1ForwardRemovedTraits.forEach(EnumSet::clear);
-                                Collections.fill(p1ForwardTempJobs, null);
+                                clearTurnScopedGrantsAndMarks();
                                 for (int i = 0; i < p1ForwardCards.size(); i++) refreshP1ForwardSlot(i);
                                 for (int i = 0; i < p2ForwardDamage.size(); i++) p2ForwardDamage.set(i, 0);
                                 for (int i = 0; i < p2ForwardPowerBoost.size(); i++) p2ForwardPowerBoost.set(i, 0);
                                 for (int i = 0; i < p2ForwardPowerReduction.size(); i++) p2ForwardPowerReduction.set(i, 0);
                                 p2ForwardTempTraits.forEach(EnumSet::clear);
                                 p2ForwardRemovedTraits.forEach(EnumSet::clear);
-                                Collections.fill(p2ForwardTempJobs, null);
                                 p1MonsterPowerBoost.clear(); p2MonsterPowerBoost.clear();
                                 p1MonsterTempTraits.clear(); p2MonsterTempTraits.clear();
                                 for (int i = 0; i < p1MonsterCards.size(); i++) refreshP1MonsterSlot(i);
@@ -4710,18 +4719,13 @@ public class MainWindow {
                                 p2CannotBeBrokenUntilOppTurnEnd.clear();
                                 cannotUseActionAbilitiesThisTurn.clear();
                                 attacksMadeThisTurn.clear();            extraAttacksThisTurn.clear();
-                                grantedFieldAbilities.clear();          grantedMaxAttacks.clear();
                                 p1TempBreakZoneTriggers.clear();        p2TempBreakZoneTriggers.clear();
-                                nextIncomingDmgZeroSet.clear();   allIncomingDmgZeroThisTurnSet.clear();   nextOppEffectDmgZeroSet.clear();   nextEffectDmgZeroSet.clear();   nextForwardDmgZeroSet.clear();   nextIncomingDmgRedirectMap.clear();   nextIncomingDmgReduceMap.clear();   nextAbilityDmgReduceMap.clear();
+                                nextIncomingDmgZeroSet.clear();   allIncomingDmgZeroThisTurnSet.clear();   nextOppEffectDmgZeroSet.clear();   nextEffectDmgZeroSet.clear();   nextForwardDmgZeroSet.clear();   nextIncomingDmgReduceMap.clear();   nextAbilityDmgReduceMap.clear();
                                 nextIncomingDmgReduceKickbackMap.clear();  pendingShieldKickbacks.clear();
                                 incomingDmgIncreaseMap.clear();   globalForwardIncomingDmgIncrease = 0;   nullifyAbilityDmgSet.clear();
                                 p1Turn.nullifyAbilityDmgFilters.clear(); p2Turn.nullifyAbilityDmgFilters.clear();
                                 p1DoublecastFreeSummons = false;  p2DoublecastFreeSummons = false;
                                 p1DoublecastLastSummonCost = -1;  p2DoublecastLastSummonCost = -1;
-                                allForwardsCannotBeBlockedByHigherCostThisTurn = false;
-                                p1Turn.fwdBoostSuppressedThisTurn = false; p2Turn.fwdBoostSuppressedThisTurn = false;
-                                p1Turn.forwardsCannotBeChosenByExBurstThisTurn = false;
-                                p2Turn.forwardsCannotBeChosenByExBurstThisTurn = false;
                                 nullifyAbilityOnlyDmgSet.clear(); nullifySummonOnlyDmgSet.clear(); perCardNonLethalDmgSet.clear();
                                 nullifyOppAbilityOnlyDmgSet.clear();
                                 nextOutgoingDmgZeroSet.clear();    allOutgoingDmgZeroThisTurnSet.clear();    abilityDmgToForwardZeroedThisTurnSet.clear();    outgoingDmgMultiplierMap.clear();
@@ -4729,7 +4733,6 @@ public class MainWindow {
                                 perCardIncomingDmgMultiplierMap.clear();
                                 p1Turn.forwardIncomingDmgMult = 1;      p2Turn.forwardIncomingDmgMult = 1;
                                 p1Turn.abilityOutgoingDmgMult = 1;      p2Turn.abilityOutgoingDmgMult = 1;
-                                cannotBeChosenBySummons.clear();  cannotBeChosenByAbilities.clear();  cannotBeChosenBySummonsAnyone.clear();  cannotBeChosenByAbilitiesAnyone.clear();  forwardsCannotBeChosenByExBurstThisTurn = false;  cannotBeChosenByExBurstThisTurn.clear();  cannotBeChosenByElement.clear();  nullifyElementDamageMap.clear();  nullifyElementDamageAbilityOnlyMap.clear();  rfgInsteadOfBzThisTurn.clear();  effectOnFieldToBzThisTurn.clear();  delayedLeavesFieldTriggers.clear();  delayedSourceRefs.clear();  damageZeroedSourcesThisTurn.clear();  damagedBySourcesThisTurn.clear();
                                 breaktouchBattleSet.clear();   breakWhenDealtDamageSet.clear();
                                 p1Turn.nonLethalProtection = false;    p2Turn.nonLethalProtection = false;
                                 p1Turn.dmgReductionDisabled = false;   p2Turn.dmgReductionDisabled = false;
@@ -4776,10 +4779,7 @@ public class MainWindow {
 					nextPhaseButton.setEnabled(false);
 					opponent.runTurn();
 				}
-				usedOncePerTurnAbilities.clear();
-				abilityUsesThisTurn.clear();
-				specialAbilitiesUsedThisTurn.clear();
-				specialSCostWaivedThisTurn.clear();
+				clearPerTurnAbilityUse();
 			}
 		}
 	}
@@ -13636,7 +13636,7 @@ public class MainWindow {
 	 * carries a self-exception or a card already on P1's field grants multi-play for that
 	 * element.  Cross-element conflicts (Dark vs Light) are never suppressed.
 	 */
-	private boolean isLightDarkConflict(CardData card) {
+	boolean isLightDarkConflict(CardData card) {
 		if (!card.isLightOrDark()) return false;
 		for (String elem : card.elements()) {
 			if (!"Light".equalsIgnoreCase(elem) && !"Dark".equalsIgnoreCase(elem)) continue;
@@ -13666,6 +13666,11 @@ public class MainWindow {
 		for (CardData c : (isP1 ? p1BackupCards : p2BackupCards))
 			if (c != null && cardName.equalsIgnoreCase(c.grantsMultiNamePlay())) return true;
 		return false;
+	}
+
+	/** {@link #isLightDarkConflict} on {@code isP1}'s own field. */
+	boolean lightDarkConflict(CardData card, boolean isP1) {
+		return isP1 ? isLightDarkConflict(card) : isP2LightDarkConflict(card);
 	}
 
 	/** Returns true if P1's field contains at least one character with the given element. */
@@ -13717,19 +13722,6 @@ public class MainWindow {
 		for (CardData c : p2ForwardCards) if (element.equalsIgnoreCase(c.grantsMultiLightDarkPlay())) return true;
 		for (CardData c : p2MonsterCards) if (element.equalsIgnoreCase(c.grantsMultiLightDarkPlay())) return true;
 		for (CardData c : p2BackupCards)  if (c != null && element.equalsIgnoreCase(c.grantsMultiLightDarkPlay())) return true;
-		return false;
-	}
-
-	/** Returns true if any Light or Dark character is on the given player's field. */
-	boolean hasLightOrDarkOnField(boolean isP1) {
-		if (isP1) {
-			for (CardData c : p1ForwardCards) if (c.isLightOrDark()) return true;
-			for (CardData c : p1MonsterCards) if (c.isLightOrDark()) return true;
-			for (CardData c : p1BackupCards)  if (c != null && c.isLightOrDark()) return true;
-		} else {
-			for (CardData c : p2ForwardCards) if (c.isLightOrDark()) return true;
-			for (CardData c : p2BackupCards)  if (c != null && c.isLightOrDark()) return true;
-		}
 		return false;
 	}
 
@@ -15066,6 +15058,23 @@ public class MainWindow {
 	 */
 	void pushSummonOnStack(CardData card, boolean isP1, int extraCostRemovedCardPower,
 			int xValue, boolean paidExtraCost, List<ForwardTarget> preTargets, boolean targetsKnown) {
+		aiSummonDamageBoost = !isP1 && opponent instanceof ComputerPlayer cpu ? cpu.summonDamageBoostReady() : 0;
+		try {
+			pushSummonChoosing(card, isP1, extraCostRemovedCardPower, xValue, paidExtraCost, preTargets, targetsKnown);
+		} finally {
+			aiSummonDamageBoost = 0;
+		}
+	}
+
+	/**
+	 * What the CPU can add to the damage of the Summon it is casting once that is on the Stack
+	 * (13-065R Rydia), while it aims it; {@code 0} otherwise.
+	 */
+	int aiSummonDamageBoost = 0;
+
+	/** The body of {@link #pushSummonOnStack}. */
+	private void pushSummonChoosing(CardData card, boolean isP1, int extraCostRemovedCardPower,
+			int xValue, boolean paidExtraCost, List<ForwardTarget> preTargets, boolean targetsKnown) {
 		int depth = gameState.stackSize();
 		// Before the choice, which reads it. An alternate cast raises lastCardCastViaAltCost around
 		// the play that lands here, on the caster's client and on the one replaying it alike.
@@ -15229,6 +15238,14 @@ public class MainWindow {
 				// again, as if the Stack had come back round to it. Either way no entry is left without
 				// a window.
 				showStackWindow();
+			return;
+		}
+
+		// P2 acted, and holds priority first: the CPU may add to its own Summon before P1 answers it.
+		// What it adds goes on top and runs its own window, and the CPU is asked again as the Stack
+		// comes back round to the Summon.
+		if (cpuRespondsTo(entry)) {
+			showStackWindow();
 			return;
 		}
 
@@ -15431,6 +15448,7 @@ public class MainWindow {
 			stackSelections.remove(entry);
 			whenYouDoSoPayoffs.remove(entry);
 			abilityPaymentElementCounts.remove(entry);
+			abilityCostCards.remove(entry);
 			String pfx = entry.isP1() ? "" : "[P2] ";
 			logEntry(pfx + "\"" + entry.source().name() + "\" — "
 					+ (noTargetLeft ? "none of its targets remain, effect cancelled" : "effect cancelled"));
@@ -15676,6 +15694,12 @@ public class MainWindow {
 				currentRevealedForwardPower = entry.revealedForwardPower();
 				currentAbilityPaymentElements = abilityPaymentElementCounts.getOrDefault(entry, 0);
 				abilityPaymentElementCounts.remove(entry);
+				AbilityCostCards paidWith = abilityCostCards.remove(entry);
+				if (paidWith != null) {
+					lastRfgCostCards.clear();
+					lastRfgCostCards.addAll(paidWith.removed());
+					lastDiscardedCostCard = paidWith.discarded();
+				}
 				try {
 					preloadForResolution(entry, ctx);
 					ActionResolver.resolve(entry.ability(), entry.source(), gameState, ctx, entry.xValue());
@@ -15943,13 +15967,16 @@ public class MainWindow {
 	 */
 	private boolean cpuBuildingResponse = false;
 
-	/** Asks the AI whether it responds to P1's {@code entry}; see {@link ComputerPlayer#respondToStack}. */
+	/**
+	 * Asks the AI whether it responds to {@code entry}: P1's ({@link ComputerPlayer#respondToStack}),
+	 * or a Summon of its own ({@link ComputerPlayer#boostOwnSummon}).
+	 */
 	private boolean cpuRespondsTo(StackEntry entry) {
 		if (!(opponent instanceof ComputerPlayer cpu)) return false;
 		boolean was = cpuBuildingResponse;
 		cpuBuildingResponse = true;
 		try {
-			return cpu.respondToStack(entry);
+			return entry.isP1() ? cpu.respondToStack(entry) : cpu.boostOwnSummon(entry);
 		} finally {
 			cpuBuildingResponse = was;
 		}
@@ -18034,6 +18061,8 @@ public class MainWindow {
 		if (payoff != null) whenYouDoSoPayoffs.put(updated, payoff);
 		Integer paidElements = abilityPaymentElementCounts.remove(entry);
 		if (paidElements != null) abilityPaymentElementCounts.put(updated, paidElements);
+		AbilityCostCards paidWith = abilityCostCards.remove(entry);
+		if (paidWith != null) abilityCostCards.put(updated, paidWith);
 	}
 
 	/**
@@ -18117,6 +18146,9 @@ public class MainWindow {
 		Predicate<CardData> ownMatching = ActionResolver.cancelChoosingOwnMatching(ability.effectText());
 		if (cancelFilter != null && ownMatching != null) cancelFilter = cancelFilter.and(stackEntryChoosingOwn(ownMatching, isP1));
 		if (cancelFilter != null && gameState.getStack().stream().noneMatch(cancelFilter)) return false;
+		// Nor has a mark on a Summon or auto-ability (29-012H Neon, 13-065R Rydia) with none to choose.
+		Predicate<StackEntry> marked = ActionResolver.stackMarkFilter(ability.effectText());
+		if (marked != null && gameState.getStack().stream().noneMatch(marked)) return false;
 		// 30-076L Cloud's Punisher Mode, whose "ability that is choosing Cloud" is read off the board.
 		Predicate<StackEntry> choosingSelf = ActionResolver.opponentAbilityChoosingSelf(ability.effectText(), source, isP1);
 		if (choosingSelf != null
@@ -19646,7 +19678,11 @@ public class MainWindow {
 						for (CardState st : monSt) if (st == CardState.DULL) n++;
 						yield n;
 					}
-					case OTHER_CHARACTERS_YOU_CONTROL -> {
+					case CHARACTERS_YOU_CONTROL, FORWARDS_YOU_CONTROL, BACKUPS_YOU_CONTROL, MONSTERS_YOU_CONTROL -> {
+						boolean chars  = ssb.source() == ScalingSelfPowerBoost.Source.CHARACTERS_YOU_CONTROL;
+						boolean asFwds = ssb.source() == ScalingSelfPowerBoost.Source.FORWARDS_YOU_CONTROL;
+						boolean asBkps = chars || ssb.source() == ScalingSelfPowerBoost.Source.BACKUPS_YOU_CONTROL;
+						boolean asMons = chars || ssb.source() == ScalingSelfPowerBoost.Source.MONSTERS_YOU_CONTROL;
 						List<CardData>  fwds   = isP1 ? p1ForwardCards  : p2ForwardCards;
 						List<CardState> fwdSt  = isP1 ? p1ForwardStates : p2ForwardStates;
 						CardData[]      bkps   = isP1 ? p1BackupCards   : p2BackupCards;
@@ -19654,39 +19690,15 @@ public class MainWindow {
 						List<CardData>  mons   = isP1 ? p1MonsterCards  : p2MonsterCards;
 						List<CardState> monSt  = isP1 ? p1MonsterStates : p2MonsterStates;
 						int n = 0;
-						for (int i = 0; i < fwds.size(); i++)
-							if (scalingCharacterCounts(fwds.get(i), fwdSt.get(i), src, ssb)) n++;
+						if (chars || asFwds)
+							for (int i = 0; i < fwds.size(); i++)
+								if (scalingCharacterCounts(fwds.get(i), fwdSt.get(i), src, ssb)) n++;
 						for (int i = 0; i < bkps.length; i++)
-							if (bkps[i] != null && scalingCharacterCounts(bkps[i], bkpSt[i], src, ssb)) n++;
+							if (bkps[i] != null && (asBkps || asFwds && actsAsForward(bkps[i], isP1))
+									&& scalingCharacterCounts(bkps[i], bkpSt[i], src, ssb)) n++;
 						for (int i = 0; i < mons.size(); i++)
-							if (scalingCharacterCounts(mons.get(i), monSt.get(i), src, ssb)) n++;
-						yield n;
-					}
-					case OTHER_FORWARDS_YOU_CONTROL -> {
-						List<CardData>  fwds  = isP1 ? p1ForwardCards  : p2ForwardCards;
-						List<CardState> fwdSt = isP1 ? p1ForwardStates : p2ForwardStates;
-						int n = 0;
-						for (int i = 0; i < fwds.size(); i++) {
-							if (scalingCharacterCounts(fwds.get(i), fwdSt.get(i), src, ssb)) n++;
-						}
-						yield n;
-					}
-					case OTHER_BACKUPS_YOU_CONTROL -> {
-						CardData[]  bkps  = isP1 ? p1BackupCards  : p2BackupCards;
-						CardState[] bkpSt = isP1 ? p1BackupStates : p2BackupStates;
-						int n = 0;
-						for (int i = 0; i < bkps.length; i++) {
-							if (bkps[i] != null && scalingCharacterCounts(bkps[i], bkpSt[i], src, ssb)) n++;
-						}
-						yield n;
-					}
-					case OTHER_MONSTERS_YOU_CONTROL -> {
-						List<CardData>  mons  = isP1 ? p1MonsterCards  : p2MonsterCards;
-						List<CardState> monSt = isP1 ? p1MonsterStates : p2MonsterStates;
-						int n = 0;
-						for (int i = 0; i < mons.size(); i++) {
-							if (scalingCharacterCounts(mons.get(i), monSt.get(i), src, ssb)) n++;
-						}
+							if ((asMons || asFwds && actsAsForward(mons.get(i), isP1))
+									&& scalingCharacterCounts(mons.get(i), monSt.get(i), src, ssb)) n++;
 						yield n;
 					}
 					case DAMAGE_RECEIVED ->
@@ -19724,13 +19736,14 @@ public class MainWindow {
 	}
 
 	/**
-	 * Eligibility check for one slot when counting "other ... you control" toward a
-	 * {@link ScalingSelfPowerBoost}. Honors source-name exclusion (by name), active-state
-	 * requirement, element include/exclude, and the job/category/cardName OR-disjunction.
+	 * Eligibility check for one slot when counting "... you control" toward a
+	 * {@link ScalingSelfPowerBoost}. Honors "other than [Self]" (the source card itself, not its
+	 * namesakes), the active-state requirement, element include/exclude, and the
+	 * job/category/cardName OR-disjunction.
 	 */
 	private boolean scalingCharacterCounts(CardData c, CardState state, CardData src, ScalingSelfPowerBoost ssb) {
 		if (c == null) return false;
-		if (c.name().equalsIgnoreCase(src.name())) return false;
+		if (c == src && ssb.excludesSelf()) return false;
 		if (ssb.requireActive() && state != CardState.ACTIVE) return false;
 		if (ssb.elementFilter() != null && !effectiveContainsElement(c, ssb.elementFilter())) return false;
 		if (ssb.excludeElement() != null && effectiveContainsElement(c, ssb.excludeElement())) return false;
@@ -19949,6 +19962,48 @@ public class MainWindow {
 				}
 			}
 		}
+	}
+
+	/**
+	 * Drops what either player's cards were granted or marked with "until the end of the turn" or
+	 * "this turn", whichever player's turn it is that ends. What outlasts the turn — "until the end
+	 * of your opponent's turn" — is kept in stores of its own.
+	 */
+	void clearTurnScopedGrantsAndMarks() {
+		Collections.fill(p1ForwardTempJobs, null);
+		Collections.fill(p2ForwardTempJobs, null);
+		grantedFieldAbilities.clear();
+		grantedMaxAttacks.clear();
+		cannotBeChosenBySummons.clear();
+		cannotBeChosenByAbilities.clear();
+		cannotBeChosenBySummonsAnyone.clear();
+		cannotBeChosenByAbilitiesAnyone.clear();
+		cannotBeChosenByExBurstThisTurn.clear();
+		cannotBeChosenByElement.clear();
+		forwardsCannotBeChosenByExBurstThisTurn = false;
+		allForwardsCannotBeBlockedByHigherCostThisTurn = false;
+		for (PlayerTurnState side : new PlayerTurnState[] { p1Turn, p2Turn }) {
+			side.fwdBoostSuppressedThisTurn = false;
+			side.forwardsCannotBeChosenByExBurstThisTurn = false;
+		}
+		nextIncomingDmgRedirectMap.clear();
+		nullifyElementDamageMap.clear();
+		nullifyElementDamageAbilityOnlyMap.clear();
+		damageZeroedSourcesThisTurn.clear();
+		summonDmgToForwardBoostThisTurn.clear();
+		damagedBySourcesThisTurn.clear();
+		rfgInsteadOfBzThisTurn.clear();
+		effectOnFieldToBzThisTurn.clear();
+		delayedLeavesFieldTriggers.clear();
+		delayedSourceRefs.clear();
+	}
+
+	/** Makes every "once per turn" ability usable again, on both sides: a new turn is beginning. */
+	void clearPerTurnAbilityUse() {
+		usedOncePerTurnAbilities.clear();
+		abilityUsesThisTurn.clear();
+		specialAbilitiesUsedThisTurn.clear();
+		specialSCostWaivedThisTurn.clear();
 	}
 
 	/** Fires all queued end-of-turn effects using a context for {@code isP1}, then clears the queue. */

@@ -330,6 +330,12 @@ public interface GameContext {
     void chooseStackEntryZeroItsDamageThisTurn();
 
     /**
+     * Prompts for one Summon on the Stack, either player's, and increases the damage it deals to a
+     * Forward this turn by {@code amount} — 13-065R Rydia.
+     */
+    void chooseStackSummonDamageToForwardsIncreasesThisTurn(int amount);
+
+    /**
      * Cancels the Summon whose casting triggered the ability now resolving — Clione 4-125C's
      * "cancel the Summon's effect". Nothing is chosen: "the Summon" is definite, and it is the
      * topmost Summon on the Stack, which is the one this trigger was pushed on top of.
@@ -2996,6 +3002,12 @@ public interface GameContext {
     default void setAiCostExactly(int cost) {}
 
     /**
+     * As {@link #setAiCostCeiling}, for a payoff that reaches only a pick of at most {@code power} power
+     * — "If its power is less than The Crystal Exarch's power, break it." (13-133S). {@code -1} clears it.
+     */
+    default void setAiPowerCeiling(int power) {}
+
+    /**
      * As {@link #setAiCostCeiling}, for a payoff gated on the picks' printed powers adding up to
      * {@code total} — "If the total of their power is 3000, play them onto the field." (15-012H
      * Faris). {@code -1} clears it.
@@ -3010,6 +3022,28 @@ public interface GameContext {
      * the field, so another choice of the same effect is aimed at something else when it can be.
      */
     default void setAiAlreadyRemoving(List<ForwardTarget> targets) {}
+
+    /** How a menu option takes the card it chooses off the field, if it does. */
+    enum AiMenuRemoval { NONE, BREAKS, TO_HAND, OTHER }
+
+    /**
+     * One option of a select menu that harms the opponent's cards, as the AI weighs and aims it: the
+     * choice it opens with — {@code null} for one that hits every Forward the opponent controls — and
+     * what it does to the card chosen: {@code damage} dealt to it, {@code powerLoss} taken from it, or
+     * {@code removal} outright.
+     */
+    record AiMenuHit(TargetSpec spec, int damage, int powerLoss, AiMenuRemoval removal) {}
+
+    /**
+     * Where the AI aims each of {@code hits}, one entry per hit, so that together they take the most
+     * off the opponent's field; {@code null} in place of a hit that is {@code null} or has nothing to
+     * reach, or chooses nothing. Empty when the AI is not the one choosing. All of a menu's choices are made before any of
+     * its options acts, so no single choice can see what the others will do.
+     */
+    default List<ForwardTarget> planAiMenuAims(List<AiMenuHit> hits) { return List.of(); }
+
+    /** The card the AI's next choice takes when it may, from {@link #planAiMenuAims}; {@code null} for no plan. */
+    default void setAiMenuAim(ForwardTarget target) {}
 
     /**
      * The next option of a select menu is about to resolve: the choices replayed to it are the ones
@@ -3117,6 +3151,12 @@ public interface GameContext {
      * conditionals attached to a cost-discard ability.
      */
     String lastDiscardedCostCardName();
+
+    /**
+     * The card discarded to pay the current ability's cost, or {@code null} if none was — 13-026C
+     * Tellah's "for each CP required to cast the discarded Summon".
+     */
+    CardData lastDiscardedCostCard();
 
     /**
      * Whether the card discarded to pay the current ability's cost was a Summon — 29-107C Seer

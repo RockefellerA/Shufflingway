@@ -6,6 +6,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
@@ -1008,6 +1009,10 @@ public class ActionResolver {
         result = tryParsePlayFromHandThenWhenItEntersIf(effectText, source, xValue);
         if (result != null) return claim("PlayFromHandThenWhenItEntersIf", result);
 
+        // Must precede ChooseCharacter, which would look for the Summon on the field.
+        result = tryParseChooseStackSummonDamageIncreases(effectText);
+        if (result != null) return claim("ChooseStackSummonDamageIncreases", result);
+
         result = tryParseChooseCharacter(effectText, source, xValue);
         if (result != null) return claim("ChooseCharacter", withAiTargetPreference(effectText, source, result));
 
@@ -1389,6 +1394,10 @@ public class ActionResolver {
 
         result = tryParseUntilEotAllFieldPowerForEvery(effectText);
         if (result != null) return claim("UntilEotAllFieldPowerForEvery", result);
+
+        // Must precede UntilEotAllFieldPowerBoost, which stops at the first half's power amount.
+        result = tryParseUntilEotAllFieldPowerAndSelfGains(effectText, source);
+        if (result != null) return claim("UntilEotAllFieldPowerAndSelfGains", result);
 
         result = tryParseUntilEotAllFieldPowerBoost(effectText);
         if (result != null) return claim("UntilEotAllFieldPowerBoost", result);
@@ -6475,6 +6484,11 @@ public class ActionResolver {
             int max = grantedAttackCount(at);
             return ctx -> ctx.grantMaxAttacksUntilEndOfTurn(source, max);
         }
+        Matcher once = ATTACK_ONCE_MORE.matcher(quoted);
+        if (once.matches() && once.group("name").trim().equalsIgnoreCase(source.name()))
+            return ctx -> ctx.grantAttackOnceMore(source.name());
+        if (quoted.equalsIgnoreCase(source.name() + " cannot be blocked."))
+            return ctx -> ctx.setSourceForwardCannotBeBlocked(source);
         Matcher nb = GRANTED_CANNOT_BE_BLOCKED_BY_COST.matcher(quoted);
         if (nb.matches() && nb.group("subj").trim().equalsIgnoreCase(source.name())) {
             int cost = Integer.parseInt(nb.group("cost"));
@@ -7310,6 +7324,34 @@ public class ActionResolver {
             ctx.logEntry("Effect: Choose 1 Summon or auto-ability - its damage becomes 0 this turn");
             ctx.chooseStackEntryZeroItsDamageThisTurn();
         };
+    }
+
+    /** Parses {@link ActionResolverPatterns#CHOOSE_STACK_SUMMON_DAMAGE_INCREASES} — 13-065R Rydia. */
+    private static Consumer<GameContext> tryParseChooseStackSummonDamageIncreases(String text) {
+        Matcher m = CHOOSE_STACK_SUMMON_DAMAGE_INCREASES.matcher(text.trim());
+        if (!m.matches()) return null;
+        int amount = Integer.parseInt(m.group("amount"));
+        return ctx -> {
+            ctx.logEntry("Effect: Choose 1 Summon - its damage to Forwards increases by " + amount + " this turn");
+            ctx.chooseStackSummonDamageToForwardsIncreasesThisTurn(amount);
+        };
+    }
+
+    /** What {@link ActionResolverPatterns#CHOOSE_STACK_SUMMON_DAMAGE_INCREASES} adds to a Summon's damage, or {@code 0} for any other text. */
+    static int stackSummonDamageIncrease(String effectText) {
+        Matcher m = CHOOSE_STACK_SUMMON_DAMAGE_INCREASES.matcher(effectText == null ? "" : effectText.trim());
+        return m.matches() ? Integer.parseInt(m.group("amount")) : 0;
+    }
+
+    /**
+     * The Stack entries an ability that chooses one to mark rather than cancel may choose — 29-012H
+     * Neon's Runic, 13-065R Rydia — or {@code null} for any other text.
+     */
+    static Predicate<StackEntry> stackMarkFilter(String effectText) {
+        if (effectText == null) return null;
+        String text = effectText.trim();
+        if (CHOOSE_STACK_ENTRY_ZERO_ITS_DAMAGE.matcher(text).matches()) return e -> e.isSummon() || e.isAutoAbility();
+        return CHOOSE_STACK_SUMMON_DAMAGE_INCREASES.matcher(text).matches() ? StackEntry::isSummon : null;
     }
 
     private static Consumer<GameContext> tryParseCancelStackEntry(String text) {
@@ -9356,6 +9398,8 @@ public class ActionResolver {
         // for twice.
         if (CHOOSE_TIERED_DAMAGE.matcher(effectText.trim()).matches()
                 || CHOOSE_ANY_NUMBER_RETURN_TO_HAND.matcher(effectText).matches()) return null;
+        // The Summon it chooses is on the Stack, not in a zone the spec speaks of.
+        if (stackMarkFilter(effectText) != null) return null;
         if (spec != null && spec.zone() != null && !breakZonePickIsMadeOnStack(effectText, source)) return null;
         setAiChoiceHints(effectText, source, xValue, ctx);
         if (asMany != null) {
@@ -9431,6 +9475,8 @@ public class ActionResolver {
         ctx.setAiCostCeiling(xPaidLater ? ctx.aiMostCp()
                 : ActionResolverChoose.chosenCostCeiling(effectText, source, ctx));
         ctx.setAiCostExactly(costIsX && !xPaidLater ? xValue : -1);
+        // Or by its power, against the source's own (13-133S The Crystal Exarch, 12-055C Dark Knight).
+        ctx.setAiPowerCeiling(ActionResolverChoose.chosenPowerCeiling(effectText, source, ctx));
         // Or the picks together, by the total of their power (15-012H Faris).
         Matcher totalPowerM = CHOSEN_TOTAL_POWER_IS.matcher(effectText);
         ctx.setAiTotalPower(totalPowerM.find() ? Integer.parseInt(totalPowerM.group("total")) : -1);
@@ -9550,11 +9596,23 @@ public class ActionResolver {
                     rehearseOptions(declared, source, xValue, ctx));
         String own = targetTextAfterDeclaring(effectText, declared, source);
         if (own == null) return new StackChoices(declared, null, effectText);
-        if (choosesByRehearsal(own, source)) {
-            List<StackChoice> selections = rehearseChoices(own, source, xValue, ctx);
-            if (!selections.isEmpty()) return StackChoices.rehearsed(declared, own, selections);
+        // The AI took the option for what it would remove, and aims it there.
+        if (declared != null)
+            aiMenuAims(declared, source, ctx).stream().filter(Objects::nonNull).findFirst().ifPresent(ctx::setAiMenuAim);
+        try {
+            if (choosesByRehearsal(own, source)) {
+                List<StackChoice> selections = rehearseChoices(own, source, xValue, ctx);
+                if (!selections.isEmpty()) return StackChoices.rehearsed(declared, own, selections);
+            }
+            return new StackChoices(declared, preSelectTargets(own, source, xValue, ctx), own);
+        } finally {
+            if (declared != null) ctx.setAiMenuAim(null);
         }
-        return new StackChoices(declared, preSelectTargets(own, source, xValue, ctx), own);
+    }
+
+    /** Where the AI aims each of the {@code declared} options ({@link GameContext#planAiMenuAims}). */
+    private static List<ForwardTarget> aiMenuAims(List<String> declared, CardData source, GameContext ctx) {
+        return ctx.planAiMenuAims(declared.stream().map(o -> aiMenuHit(o, source)).toList());
     }
 
     /**
@@ -9593,24 +9651,68 @@ public class ActionResolver {
 
     /**
      * The choices of every {@code declared} option, made now in printed order, each option's behind a
-     * {@link StackChoice#optionStart}. The AI does not take one card off the field with two options.
+     * {@link StackChoice#optionStart}. The AI aims them together ({@link GameContext#planAiMenuAims}),
+     * and does not take one card off the field with two options.
      */
     private static List<StackChoice> rehearseOptions(List<String> declared, CardData source, int xValue, GameContext ctx) {
         List<StackChoice>   made     = new ArrayList<>();
         List<ForwardTarget> removing = new ArrayList<>();
-        for (String option : declared) {
+        List<ForwardTarget> aims     = aiMenuAims(declared, source, ctx);
+        for (int i = 0; i < declared.size(); i++) {
             made.add(StackChoice.optionStart());
-            String own = beforeDelayedChoice(option);
+            String own = beforeDelayedChoice(declared.get(i));
             if (!choosesNow(own, source)) continue;
             ctx.setAiAlreadyRemoving(removing);
+            ctx.setAiMenuAim(i < aims.size() ? aims.get(i) : null);
             List<StackChoice> selections = rehearseChoices(own, source, xValue, ctx);
             made.addAll(selections);
             if (TAKES_CHOSEN_OFF_FIELD.matcher(own).find())
                 selections.forEach(s -> removing.addAll(s.targets()));
         }
         ctx.setAiAlreadyRemoving(List.of());
+        ctx.setAiMenuAim(null);
         return made;
     }
+
+    /**
+     * What a menu option does to the opponent's cards, for the AI to weigh and aim it, or {@code null}
+     * when it is not a plain harm to one card — "Choose 1 Forward. Deal it 7000 damage.", "Choose 1
+     * Forward of cost 3 or less. Break it." (13-122H Aldore Emperor) — or damage to all their Forwards
+     * (27-011C Jecht). A harm with a condition or a count in it is left to the choice's own hints.
+     */
+    static GameContext.AiMenuHit aiMenuHit(String printed, CardData source) {
+        String  option = beforeDelayedChoice(printed).trim();
+        Matcher all    = AI_MENU_HITS_ALL.matcher(option);
+        if (all.matches())
+            return new GameContext.AiMenuHit(null, Integer.parseInt(all.group("amount")), 0, GameContext.AiMenuRemoval.NONE);
+        TargetSpec spec = targetSpec(option, source);
+        if (spec == null || spec.zone() != null || spec.selfOnly() || spec.maxCount() != 1
+                || choosesByRehearsal(option, source) || AI_MENU_HIT_VARIES.matcher(option).find()) return null;
+        int     damage  = chooseTargetDamageAmount(option);
+        int     loss    = chooseTargetPowerLoss(option);
+        GameContext.AiMenuRemoval removal = !TAKES_CHOSEN_OFF_FIELD.matcher(option).find() ? GameContext.AiMenuRemoval.NONE
+                : AI_MENU_BREAKS.matcher(option).find()  ? GameContext.AiMenuRemoval.BREAKS
+                : AI_MENU_TO_HAND.matcher(option).find() ? GameContext.AiMenuRemoval.TO_HAND
+                : GameContext.AiMenuRemoval.OTHER;
+        return damage > 0 || loss > 0 || removal != GameContext.AiMenuRemoval.NONE
+                ? new GameContext.AiMenuHit(spec, damage, loss, removal) : null;
+    }
+
+    /** Whether a menu option does one thing to what it hits and nothing else, so it is idle where that comes to nothing. */
+    static boolean aiMenuHitIsAllItDoes(String option) {
+        return AI_MENU_HITS_ALL.matcher(option.trim()).matches() || AI_MENU_ONE_ACT.matcher(option.trim()).matches();
+    }
+
+    /** "Deal 5000 damage to all the Forwards opponent controls." and nothing more. */
+    private static final Pattern AI_MENU_HITS_ALL = Pattern.compile(
+            "(?i)^Deal\\s+(?<amount>\\d+)\\s+damage\\s+to\\s+all\\s+the\\s+Forwards\\s+(?:your\\s+)?opponent\\s+controls[.!]?$");
+    /** A choice and one sentence about what it chose. */
+    private static final Pattern AI_MENU_ONE_ACT = Pattern.compile("(?i)^Choose\\b[^.]*\\.[^.]*\\.?$");
+    private static final Pattern AI_MENU_BREAKS  = Pattern.compile("(?i)\\bbreak\\s+it\\b");
+    private static final Pattern AI_MENU_TO_HAND = Pattern.compile("(?i)\\breturn\\s+it\\s+to\\s+[^.]*\\bhand\\b");
+
+    /** A condition or a count, on which what an option does to its pick depends. */
+    private static final Pattern AI_MENU_HIT_VARIES = Pattern.compile("(?i)\\b(?:if|for\\s+each|equal\\s+to|instead)\\b");
 
     /**
      * Whether {@code selections} hold every choice {@code declared} makes: each option chooses at most

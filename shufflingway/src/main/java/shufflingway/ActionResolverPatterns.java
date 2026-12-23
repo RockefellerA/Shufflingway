@@ -1447,6 +1447,9 @@ final class ActionResolverPatterns {
             // 17-122C Miranda. Unread, the followup fell to the flat-damage branch and dealt 3000.
             "|(?<ownhand>card\\s+in\\s+your\\s+hand)" +
             "|(?<xpaid>CP\\s+paid\\s+as\\s+X)" +
+            // What the ability's own cost took: 13-008R Caetuna, 13-026C Tellah, 4-015H Shadow.
+            "|(?<costrfgtype>card|Summon|Forward|Backup|Monster|Character)\\s+removed\\s+by\\s+this\\s+ability's\\s+cost" +
+            "|CP\\s+required\\s+to\\s+(?:cast|play)\\s+the\\s+(?<costcp>discarded|removed)\\s+(?:card|Summon|Forward|Backup|Monster|Character)" +
             "|(?<crystal>《C》)\\s+you\\s+have" +
             "|(?<cpDiffElem>CP\\s+of\\s+a\\s+different\\s+Element\\s+you\\s+paid\\s+to\\s+cast\\s+\\S+)" +
         ")" +
@@ -1766,6 +1769,15 @@ final class ActionResolverPatterns {
     static final Pattern SECONDARY_WHEN_TARGET_LEAVES_PUT_SELF_TO_BZ = Pattern.compile(
         "(?i)^When\\s+(?<subject>that\\s+(?:Forward|Character))\\s+leaves\\s+the\\s+field\\s+this\\s+turn,\\s+" +
         "(?<effect>put\\s+(?<name>.+?)\\s+into\\s+the\\s+Break\\s+Zone[.!]?)$"
+    );
+    /**
+     * Matches "Choose 1 Summon. If it deals damage to a Forward this turn, the damage increases by N
+     * instead." — 13-065R Rydia. The Summon is one on the Stack; the same sentence about a chosen
+     * Forward is {@link #FOLLOWUP_OUTGOING_DMG_BOOST_THIS_TURN}.
+     */
+    static final Pattern CHOOSE_STACK_SUMMON_DAMAGE_INCREASES = Pattern.compile(
+        "(?is)^Choose\\s+1\\s+Summon[.!]?\\s+If\\s+it\\s+deals\\s+damage\\s+to\\s+a\\s+Forward\\s+this\\s+turn,\\s+" +
+        "the\\s+damage\\s+increases\\s+by\\s+(?<amount>\\d+)\\s+instead[.!]?$"
     );
     /**
      * Matches "Choose 1 Summon or auto-ability. During this turn, if it deals damage to a Forward
@@ -6075,13 +6087,15 @@ final class ActionResolverPatterns {
     /**
      * "[Until the end of the turn, ]it gains +N power[, &lt;keywords&gt;] and "&lt;grant&gt;"[ until
      * the end of the turn]." opening a choose followup — two grants in one sentence, turn-scoped by
-     * one of the two phrases (13-050R Mid, 14-029R Shivalry, 11-066C Antlion). The power boost
+     * one of the two phrases (13-050R Mid, 14-029R Shivalry, 11-066C Antlion). Keywords alone, in
+     * {@code only}, may stand for the power ahead of a quoted trigger (13-090L Ovelia). The power boost
      * patterns find() the front of it and dropped the quotation; the choose chain rewrites it as
      * two sentences instead. {@code rest} is whatever follows the sentence.
      */
     static final Pattern FOLLOWUP_GAINS_POWER_AND_QUOTED_UNTIL_EOT = Pattern.compile(
         "(?is)^(?<lead>Until\\s+the\\s+end\\s+of\\s+the\\s+turn,\\s+)?(?<subject>(?:it|they)\\s+gains?)\\s+"
-            + "\\+(?<amount>\\d+)\\s+power(?<traits>(?:,\\s*(?:Haste|First\\s+Strike|Brave))*),?\\s+and\\s+"
+            + "(?:\\+(?<amount>\\d+)\\s+power(?<traits>(?:,\\s*(?:Haste|First\\s+Strike|Brave))*)"
+            + "|(?<only>(?:Haste|First\\s+Strike|Brave)(?:,\\s*(?:Haste|First\\s+Strike|Brave))*)(?=,?\\s+and\\s+\"When\\b)),?\\s+and\\s+"
             + "(?<quoted>\"[^\"]+\")(?<trail>\\s+until\\s+the\\s+end\\s+of\\s+the\\s+turn)?[.!]?(?<rest>(?:\\s+.*)?)$"
     );
     /**
@@ -6992,9 +7006,12 @@ final class ActionResolverPatterns {
         "(?i)^\\s*(?<name>[A-Za-z][^.]*?)\\s+(?:will|does)\\s+not\\s+activate\\s+during\\s+" +
         "your\\s+next\\s+Active\\s+Phase[.!]?\\s*$"
     );
-    /** Matches "[name] can attack once more this turn." */
+    /**
+     * Matches "[name] can attack once more this turn." A quotation is left to the grant it is part
+     * of: "Galuf gains +10000 power and "Galuf can attack once more this turn."" (12-056H).
+     */
     static final Pattern ATTACK_ONCE_MORE = Pattern.compile(
-        "(?i)^(?<name>[A-Za-z][^.]+?)\\s+can\\s+attack\\s+once\\s+more\\s+this\\s+turn[.!]?"
+        "(?i)^(?<name>[A-Za-z][^.\"]+?)\\s+can\\s+attack\\s+once\\s+more\\s+this\\s+turn[.!]?"
     );
     /** Matches "During this turn, your opponent may only declare attack once." */
     static final Pattern OPPONENT_ATTACK_ONCE_THIS_TURN = Pattern.compile(
@@ -9594,6 +9611,15 @@ final class ActionResolverPatterns {
         + "\\s+this\\s+turn,\\s+break\\s+it[.!]?$"
     );
     /**
+     * "If its power is [equal to or] less than [Name]'s power, break it." — 12-055C Dark Knight,
+     * 13-133S The Crystal Exarch. Anchored and read ahead of the plain break for the same reason.
+     * Groups: {@code orequal}, {@code name}. Matched against the followup, which it is the whole of.
+     */
+    static final Pattern FOLLOWUP_BREAK_IF_POWER_BELOW_SOURCE = Pattern.compile(
+        "(?i)(?:^|(?<=[.]\\s))If\\s+its\\s+power\\s+is\\s+(?<orequal>equal\\s+to\\s+or\\s+)?less\\s+than\\s+(?<name>[^,]+?)'s\\s+power"
+        + ",\\s+break\\s+it[.!]?$"
+    );
+    /**
      * "If it has N power or less, break it. If you control &lt;condition&gt;, break it regardless
      * of its power instead." — 3-102R Odin, the corpus's only printing of a power-gated break with
      * a control condition that lifts the gate.
@@ -12043,6 +12069,7 @@ final class ActionResolverPatterns {
         "|" +
             "(?:(?<element>Fire|Ice|Wind|Earth|Lightning|Water|Light|Dark)\\s+)?" +
             "(?:Category\\s+(?<category>\\S+)\\s+)?" +
+            "(?:Job\\s+(?<job>[^.,]+?)\\s+)?" +
             "(?<chartype>Forwards?|Characters?|Backups?|Monsters?)\\s+" +
             "(?:(?<oppcount>(?:your\\s+)?opponent\\s+controls)|you\\s+control)" +
         ")" +
@@ -12051,6 +12078,15 @@ final class ActionResolverPatterns {
         "Forwards?" +
         "(?:\\s+(?<opponent>(?:your\\s+)?opponent\\s+controls))?" +
         "[.!]?"
+    );
+    /**
+     * The same sentence with its count at the end: "Deal 2000 damage to all the Forwards opponent
+     * controls for each Job Archfiend Forward you control." (13-047H Barbariccia). Groups
+     * {@code amount}, {@code scope} and {@code each} put it back in the order above.
+     */
+    static final Pattern DEAL_DAMAGE_TO_FORWARDS_TRAILING_FOR_EACH = Pattern.compile(
+        "(?i)^Deal\\s+(?<amount>\\d+)\\s+damage\\s+(?<scope>to\\s+all\\s+[^.]*?Forwards?(?:\\s+(?:your\\s+)?opponent\\s+controls)?)" +
+        "\\s+(?<each>for\\s+each\\s+[^.]+?)[.!]?$"
     );
     /**
      * Matches "For each Job [job] and[/or] Card [Nn]ame [name] you control, deal N damage to all Forwards [opponent controls]."
@@ -13336,6 +13372,15 @@ final class ActionResolverPatterns {
     static final Pattern DO_SO_CONDITIONAL_SENTENCE = Pattern.compile(
         "(?i)^(?:When|If)\\s+you\\s+do\\s+so,");
     /**
+     * "Until the end of the turn, all the Forwards … gain/lose N power and [Self] gains …" — 13-114H
+     * Kunshira. {@code mass} and {@code self} are each a sentence of their own once the turn scope is
+     * put back in front of them.
+     */
+    static final Pattern UNTIL_EOT_ALL_FIELD_POWER_AND_SELF_GAINS = Pattern.compile(
+        "(?i)^(?<lead>Until\\s+the\\s+end\\s+of\\s+the\\s+turn,\\s+)(?<mass>all\\s+the\\s+[^\"]+?\\s+(?:gain|lose)\\s+\\+?\\d+\\s+power)"
+            + "\\s+and\\s+(?<self>(?<subject>[^\"]+?)\\s+gains\\s+.+)$"
+    );
+    /**
      * "Until the end of the turn, [Self] gains [+N power][, traits] and \"[quoted field ability]\"."
      * (e.g. Ace, Tifa). Applies the power/trait boost via {@link GameContext#boostSourceForward} and
      * routes the quoted ability to its grant primitive; returns {@code null} when the quoted ability
@@ -14430,7 +14475,10 @@ final class ActionResolverPatterns {
     static final Pattern PLAY_ALL_FROM_BREAK_ZONE_PATTERN = Pattern.compile(
         "(?i)^play\\s+all\\s+the\\s+Card\\s+Name\\s+(?<cardname>.+?)\\s+from\\s+your\\s+Break\\s+Zone\\s+onto\\s+(?:the\\s+)?field(?:\\s+(?<dull>dull))?[.!]?$"
     );
-    /** Matches "play [source card name] from [your/the] Break Zone onto [the] field [dull]." */
+    /**
+     * Matches "play [source card name] from [your/the] Break Zone onto [the] field [dull]." A granted
+     * ability says "this Forward" for the name (13-090L Ovelia).
+     */
     static final Pattern PLAY_SOURCE_FROM_BREAK_ZONE = Pattern.compile(
         "(?i)^play\\s+(?<name>.+?)\\s+from\\s+(?:your\\s+|the\\s+)?Break\\s+Zone\\s+onto\\s+(?:the\\s+)?field(?:\\s+(?<dull>dull))?[.!]?$"
     );

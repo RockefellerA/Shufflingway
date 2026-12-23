@@ -82,7 +82,10 @@ class DebugUtility {
         // The same bookkeeping every real cast records — a later ability asking how many cards,
         // which Jobs or which names were cast this turn gets the same answer either way. Nothing
         // about the payment is simulated; a debug spawn is free.
-        if (asCast) mw.noteCardCast(card, isP1);
+        if (asCast) {
+            mw.noteCardCast(card, isP1);
+            mw.leftHandAwaitingArrival.add(card);
+        }
         boolean prevCast = mw.lastCardWasCast;
         mw.lastCardWasCast = asCast;
         try {

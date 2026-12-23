@@ -261,6 +261,16 @@ final class ActionResolverPower {
         };
     }
 
+    /** Parses {@link ActionResolverPatterns#UNTIL_EOT_ALL_FIELD_POWER_AND_SELF_GAINS} — 13-114H Kunshira. Both halves or neither. */
+    static Consumer<GameContext> tryParseUntilEotAllFieldPowerAndSelfGains(String text, CardData source) {
+        if (source == null) return null;
+        Matcher m = UNTIL_EOT_ALL_FIELD_POWER_AND_SELF_GAINS.matcher(text.trim());
+        if (!m.matches() || !m.group("subject").trim().equalsIgnoreCase(source.name())) return null;
+        Consumer<GameContext> mass = tryParseUntilEotAllFieldPowerBoost(m.group("lead") + m.group("mass") + ".");
+        Consumer<GameContext> self = tryParseUntilEotGainsPowerTraitsAndQuoted(m.group("lead") + m.group("self"), source);
+        return mass == null || self == null ? null : mass.andThen(self);
+    }
+
     static Consumer<GameContext> tryParseUntilEotGainsPowerTraitsAndQuoted(String text, CardData source) {
         if (source == null) return null;
         Matcher m = UNTIL_EOT_GAINS_POWER_TRAITS_AND_QUOTED.matcher(text.trim());
@@ -269,11 +279,21 @@ final class ActionResolverPower {
         Consumer<GameContext> abilityGrant = grantedSelfFieldAbilityEffect(m.group("quoted").trim(), source);
         if (abilityGrant == null) return null;
         String boosts = m.group("boosts").trim();
+        // Another quoted ability ahead of the last one (13-088H Elle): its words are not a boost.
+        int quote = boosts.indexOf('"');
+        Consumer<GameContext> firstGrant = null;
+        if (quote >= 0) {
+            firstGrant = grantedSelfFieldAbilityEffect(boosts.substring(quote).replace("\"", "").trim(), source);
+            if (firstGrant == null) return null;
+            boosts = boosts.substring(0, quote);
+        }
         Matcher pm = POWER_AMOUNT_PLUS.matcher(boosts);
         int amount = pm.find() ? Integer.parseInt(pm.group(1)) : 0;
         EnumSet<CardData.Trait> traits = parseTraits(boosts);
+        Consumer<GameContext> first = firstGrant;
         return ctx -> {
             if (amount > 0 || !traits.isEmpty()) ctx.boostSourceForward(source, amount, traits);
+            if (first != null) first.accept(ctx);
             abilityGrant.accept(ctx);
         };
     }

@@ -94,6 +94,28 @@ class CostCalculator {
 		return false;
 	}
 
+	/**
+	 * The Characters {@code isP1} controls of {@code type}: "Forward", "Backup" or "Monster", and every
+	 * row for "Character" or {@code null}. A Backup or Monster acting as a Forward is among the
+	 * Forwards as well as in its own row.
+	 */
+	private List<CardData> controlled(boolean isP1, String type) {
+		boolean all = type == null || "Character".equalsIgnoreCase(type);
+		boolean fwd = "Forward".equalsIgnoreCase(type);
+		List<CardData> out = new ArrayList<>();
+		if (all || fwd) out.addAll(isP1 ? mw.p1ForwardCards : mw.p2ForwardCards);
+		for (CardData b : isP1 ? mw.p1BackupCards : mw.p2BackupCards)
+			if (b != null && (all || "Backup".equalsIgnoreCase(type) || fwd && mw.actsAsForward(b, isP1))) out.add(b);
+		for (CardData m : isP1 ? mw.p1MonsterCards : mw.p2MonsterCards)
+			if (all || "Monster".equalsIgnoreCase(type) || fwd && mw.actsAsForward(m, isP1)) out.add(m);
+		return out;
+	}
+
+	private boolean isJobOrNamed(CardData c, String job, String name) {
+		return mw.meetsJobFilterEffective(c, job)
+				|| name != null && !name.isEmpty() && CardFilters.meetsCardNameFilter(c, name);
+	}
+
 	int computeSelfCostUnits(SelfCostModifier mod, boolean isP1) {
 		List<CardData>   fwds  = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
 		CardData[]       bkps  = isP1 ? mw.p1BackupCards  : mw.p2BackupCards;
@@ -111,45 +133,32 @@ class CostCalculator {
 						|| castNames.contains(mod.param2().toLowerCase())) ? 1 : 0;
 			}
 			case IF_CONTROL_NAME -> {
-				String name = mod.param1();
-				String type = mod.param2();
-				boolean fwdOk = type == null || "Forward".equalsIgnoreCase(type);
-				boolean bkpOk = type == null || "Backup".equalsIgnoreCase(type);
-				yield fwdOk && fwds.stream().anyMatch(f -> f.name().equalsIgnoreCase(name))
-					|| bkpOk && Arrays.stream(bkps).filter(b -> b != null)
-					         .anyMatch(b -> b.name().equalsIgnoreCase(name))
-					? 1 : 0;
+				yield controlled(isP1, mod.param2()).stream()
+						.anyMatch(c -> CardFilters.meetsCardNameFilter(c, mod.param1())) ? 1 : 0;
 			}
 			case IF_CONTROL_NAME_OR_NAME -> {
-				String n1 = mod.param1(), n2 = mod.param2();
 				// One unit whichever name answers, and one unit when both do: the printed condition
 				// is "if you control", not "for each".
-				yield fwds.stream().anyMatch(f -> f.name().equalsIgnoreCase(n1) || f.name().equalsIgnoreCase(n2))
-					|| Arrays.stream(bkps).filter(b -> b != null)
-					         .anyMatch(b -> b.name().equalsIgnoreCase(n1) || b.name().equalsIgnoreCase(n2))
-					? 1 : 0;
+				yield controlled(isP1, "Character").stream()
+						.anyMatch(c -> CardFilters.meetsCardNameFilter(c, mod.param1())
+								|| CardFilters.meetsCardNameFilter(c, mod.param2())) ? 1 : 0;
 			}
-			case EACH_FORWARD ->
-				fwds.size();
+			case EACH_FORWARD -> {
+				yield controlled(isP1, "Forward").size();
+			}
 			case EACH_BACKUP ->
 				(int) Arrays.stream(bkps).filter(b -> b != null).count();
 			case EACH_FORWARD_WITH_CATEGORY -> {
-				String cat = mod.param1();
-				yield (int) fwds.stream()
-						.filter(f -> mw.meetsCategoryFilter(f, cat))
-						.count();
+				yield (int) controlled(isP1, "Forward").stream()
+						.filter(c -> mw.meetsCategoryFilter(c, mod.param1())).count();
 			}
 			case EACH_FORWARD_WITH_JOB -> {
-				String job = mod.param1();
-				yield (int) (fwds.stream().filter(f -> f.hasJob(job)).count()
-						+ Arrays.stream(bkps).filter(b -> b != null && b.hasJob(job)).count());
+				yield (int) controlled(isP1, mod.param2() != null ? mod.param2() : "Character").stream()
+						.filter(c -> mw.meetsJobFilterEffective(c, mod.param1())).count();
 			}
 			case EACH_FORWARD_WITH_JOB_OR_NAME -> {
-				String job  = mod.param1();
-				String name = mod.param2();
-				yield (int) (fwds.stream().filter(f -> f.hasJob(job) || name.equalsIgnoreCase(f.name())).count()
-						+ Arrays.stream(bkps).filter(b -> b != null
-								&& (b.hasJob(job) || name.equalsIgnoreCase(b.name()))).count());
+				yield (int) controlled(isP1, "Character").stream()
+						.filter(c -> isJobOrNamed(c, mod.param1(), mod.param2())).count();
 			}
 			case EACH_DAMAGE_RECEIVED ->
 				dmg.size();
@@ -171,43 +180,21 @@ class CostCalculator {
 			}
 		case IF_OPPONENT_FORWARD_BROKEN_THIS_TURN ->
 				(mw.turn(isP1).turnOpponentFwdBroken) ? 1 : 0;
-		case IF_CONTROL_N_OR_MORE_CATEGORY_TYPE -> {
+			case IF_CONTROL_N_OR_MORE_CATEGORY_TYPE -> {
 				int n = Integer.parseInt(mod.param1());
 				String[] parts = mod.param2().split("\\|", 2);
-				String cat  = parts[0];
-				String type = parts.length > 1 ? parts[1] : "Forward";
-				long fwdCount = 0, bkpCount = 0;
-				if ("Forward".equalsIgnoreCase(type) || "Character".equalsIgnoreCase(type))
-					fwdCount = fwds.stream()
-							.filter(f -> mw.meetsCategoryFilter(f, cat))
-							.count();
-				if ("Backup".equalsIgnoreCase(type) || "Character".equalsIgnoreCase(type))
-					bkpCount = Arrays.stream(bkps)
-							.filter(b -> b != null && (cat.equalsIgnoreCase(b.category1()) || cat.equalsIgnoreCase(b.category2())))
-							.count();
-				yield (fwdCount + bkpCount) >= n ? 1 : 0;
+				yield controlled(isP1, parts.length > 1 ? parts[1] : "Forward").stream()
+						.filter(c -> mw.meetsCategoryFilter(c, parts[0])).count() >= n ? 1 : 0;
 			}
-		case EACH_CATEGORY_TYPE_CONTROLLED -> {
-				String cat  = mod.param1();
+			case EACH_CATEGORY_TYPE_CONTROLLED -> {
 				String type = mod.param2() == null || mod.param2().isBlank() ? "Forward" : mod.param2();
-				long fwdCount = fwds.stream()
-						.filter(f -> mw.meetsCategoryFilter(f, cat))
-						.count();
-				long bkpCount = 0;
-				if ("Character".equalsIgnoreCase(type)) {
-					bkpCount = Arrays.stream(bkps)
-							.filter(b -> b != null)
-							.filter(b -> cat.equalsIgnoreCase(b.category1()) || cat.equalsIgnoreCase(b.category2()))
-							.count();
-				}
-				yield (int) (fwdCount + bkpCount);
+				yield (int) controlled(isP1, type).stream()
+						.filter(c -> mw.meetsCategoryFilter(c, mod.param1())).count();
 			}
-		case EACH_NAME_OR_NAME_CONTROLLED -> {
-				String name1 = mod.param1();
-				String name2 = mod.param2();
-				yield (int) fwds.stream()
-						.filter(f -> f.name().equalsIgnoreCase(name1) || f.name().equalsIgnoreCase(name2))
-						.count();
+			case EACH_NAME_OR_NAME_CONTROLLED -> {
+				yield (int) controlled(isP1, "Character").stream()
+						.filter(c -> CardFilters.meetsCardNameFilter(c, mod.param1())
+								|| CardFilters.meetsCardNameFilter(c, mod.param2())).count();
 			}
 		case PER_N_FILTERED_BZ_CARDS -> {
 				int n = Integer.parseInt(mod.param1());
@@ -227,17 +214,8 @@ class CostCalculator {
 		case IF_OWN_JOB_PUT_INTO_BZ_THIS_TURN ->
 				mw.turn(isP1).characterPutFromFieldToBzThisTurn(
 						c -> CardFilters.meetsJobFilter(c, mod.param1())) ? 1 : 0;
-		case IF_CONTROL_NONE_OF_TYPE -> {
-				String type = mod.param1() == null ? "Forward" : mod.param1();
-				long fwdCount = 0, bkpCount = 0, monCount = 0;
-				List<CardData> mons = isP1 ? mw.p1MonsterCards : mw.p2MonsterCards;
-				if ("Forward".equalsIgnoreCase(type) || "Character".equalsIgnoreCase(type))
-					fwdCount = fwds.size();
-				if ("Backup".equalsIgnoreCase(type) || "Character".equalsIgnoreCase(type))
-					bkpCount = Arrays.stream(bkps).filter(b -> b != null).count();
-				if ("Monster".equalsIgnoreCase(type) || "Character".equalsIgnoreCase(type))
-					monCount = mons.size();
-				yield (fwdCount + bkpCount + monCount) == 0 ? 1 : 0;
+			case IF_CONTROL_NONE_OF_TYPE -> {
+				yield controlled(isP1, mod.param1() == null ? "Forward" : mod.param1()).isEmpty() ? 1 : 0;
 			}
 		case IF_OPPONENT_DISCARDED_THIS_TURN ->
 				(mw.oppTurn(isP1).discardedByEffectThisTurn) ? 1 : 0;
@@ -256,67 +234,28 @@ class CostCalculator {
 				int n = Integer.parseInt(mod.param1());
 				yield (isP1 ? mw.gameState.getP2Hand() : mw.gameState.getP1Hand()).size() <= n ? 1 : 0;
 			}
-		case EACH_TYPE_WITH_MIN_COST -> {
+			case EACH_TYPE_WITH_MIN_COST -> {
 				int minCostVal = Integer.parseInt(mod.param1());
-				String type = mod.param2() == null ? "Character" : mod.param2();
-				long fwdCount = 0, bkpCount = 0;
-				if ("Forward".equalsIgnoreCase(type) || "Character".equalsIgnoreCase(type))
-					fwdCount = fwds.stream().filter(f -> f.cost() >= minCostVal).count();
-				if ("Backup".equalsIgnoreCase(type) || "Character".equalsIgnoreCase(type))
-					bkpCount = Arrays.stream(bkps)
-							.filter(b -> b != null && b.cost() >= minCostVal).count();
-				yield (int) (fwdCount + bkpCount);
+				yield (int) controlled(isP1, mod.param2() == null ? "Character" : mod.param2()).stream()
+						.filter(c -> c.cost() >= minCostVal).count();
 			}
-		case IF_OPPONENT_CONTROLS_MORE_TYPE -> {
+			case IF_OPPONENT_CONTROLS_MORE_TYPE -> {
 				String type = mod.param1() == null ? "Forward" : mod.param1();
-				List<CardData> oppFwds = isP1 ? mw.p2ForwardCards : mw.p1ForwardCards;
-				CardData[]     oppBkps = isP1 ? mw.p2BackupCards  : mw.p1BackupCards;
-				List<CardData> oppMons = isP1 ? mw.p2MonsterCards  : mw.p1MonsterCards;
-				long selfCount = 0, oppCount = 0;
-				if ("Forward".equalsIgnoreCase(type) || "Character".equalsIgnoreCase(type)) {
-					selfCount += fwds.size();
-					oppCount  += oppFwds.size();
-				}
-				if ("Backup".equalsIgnoreCase(type) || "Character".equalsIgnoreCase(type)) {
-					selfCount += Arrays.stream(bkps).filter(b -> b != null).count();
-					oppCount  += Arrays.stream(oppBkps).filter(b -> b != null).count();
-				}
-				if ("Monster".equalsIgnoreCase(type)) {
-					List<CardData> selfMons = isP1 ? mw.p1MonsterCards : mw.p2MonsterCards;
-					selfCount += selfMons.size();
-					oppCount  += oppMons.size();
-				}
-				yield oppCount > selfCount ? 1 : 0;
+				yield controlled(!isP1, type).size() > controlled(isP1, type).size() ? 1 : 0;
 			}
-		case EACH_DISTINCT_OPPONENT_TYPE_ELEMENT -> {
-				String type = mod.param1() == null ? "Character" : mod.param1();
-				List<CardData> oppFwds = isP1 ? mw.p2ForwardCards : mw.p1ForwardCards;
-				CardData[]     oppBkps = isP1 ? mw.p2BackupCards  : mw.p1BackupCards;
+			case EACH_DISTINCT_OPPONENT_TYPE_ELEMENT -> {
 				Set<String> elems = new HashSet<>();
-				if ("Forward".equalsIgnoreCase(type) || "Character".equalsIgnoreCase(type))
-					for (CardData f : oppFwds)
-						for (String e : f.element().split("/")) elems.add(e.trim().toLowerCase());
-				if ("Backup".equalsIgnoreCase(type) || "Character".equalsIgnoreCase(type))
-					for (CardData b : oppBkps)
-						if (b != null) for (String e : b.element().split("/")) elems.add(e.trim().toLowerCase());
+				for (CardData c : controlled(!isP1, mod.param1() == null ? "Character" : mod.param1()))
+					elems.addAll(mw.effectiveElements(c));
 				yield elems.size();
 			}
 		case EACH_CRYSTAL_YOU_HAVE ->
 				isP1 ? mw.gameState.getP1Crystals() : mw.gameState.getP2Crystals();
-		case IF_CONTROL_CATEGORY_TYPE_NOT_ELEMENT -> {
+			case IF_CONTROL_CATEGORY_TYPE_NOT_ELEMENT -> {
 				String[] catType = mod.param1().split("\\|", 2);
-				String cat      = catType[0];
-				String type     = catType.length > 1 ? catType[1] : "Forward";
-				String excluded = mod.param2();
-				Predicate<CardData> matches = c ->
-						mw.meetsCategoryFilter(c, cat)
-						&& !mw.effectiveContainsElement(c, excluded);
-				boolean found = false;
-				if ("Forward".equalsIgnoreCase(type) || "Character".equalsIgnoreCase(type))
-					found = fwds.stream().anyMatch(matches);
-				if (!found && ("Backup".equalsIgnoreCase(type) || "Character".equalsIgnoreCase(type)))
-					found = Arrays.stream(bkps).filter(b -> b != null).anyMatch(matches);
-				yield found ? 1 : 0;
+				yield controlled(isP1, catType.length > 1 ? catType[1] : "Forward").stream()
+						.anyMatch(c -> mw.meetsCategoryFilter(c, catType[0])
+								&& !mw.effectiveContainsElement(c, mod.param2())) ? 1 : 0;
 			}
 		case EACH_DISTINCT_BACKUP_ELEMENT -> {
 				Set<String> distinctElems = new HashSet<>();
@@ -326,67 +265,33 @@ class CostCalculator {
 				}
 				yield distinctElems.size();
 			}
-		case EACH_ELEMENT_TYPE_CONTROLLED -> {
-				String elem = mod.param1();
-				String type = mod.param2() == null ? "Forward" : mod.param2();
-				// "Character" is all three field rows, Monsters included — 22-009H Jecht's "for
-				// each Fire Character you control". The Monster row used to be reached only by a
-				// literal "Monster", so every one of the nine printings that says "Character" here
-				// counted Forwards and Backups and quietly skipped Monsters.
-				boolean anyCharacter = "Character".equalsIgnoreCase(type);
-				long count = 0;
-				if (anyCharacter || "Forward".equalsIgnoreCase(type))
-					count += fwds.stream().filter(f -> mw.effectiveContainsElement(f, elem)).count();
-				if (anyCharacter || "Backup".equalsIgnoreCase(type))
-					count += Arrays.stream(bkps).filter(b -> mw.effectiveContainsElement(b, elem)).count();
-				if (anyCharacter || "Monster".equalsIgnoreCase(type)) {
-					List<CardData> mons = isP1 ? mw.p1MonsterCards : mw.p2MonsterCards;
-					count += mons.stream().filter(mn -> mw.effectiveContainsElement(mn, elem)).count();
-				}
-				yield (int) count;
+			case EACH_ELEMENT_TYPE_CONTROLLED -> {
+				yield (int) controlled(isP1, mod.param2() == null ? "Forward" : mod.param2()).stream()
+						.filter(c -> mw.effectiveContainsElement(c, mod.param1())).count();
 			}
 		case IF_N_OR_MORE_FORWARDS_LEFT_FIELD_THIS_TURN -> {
 				int n = Integer.parseInt(mod.param1());
 				yield (mw.turn(isP1).forwardsLeftFieldThisTurn) >= n ? 1 : 0;
 			}
-		case IF_CONTROL_N_OR_MORE_JOB -> {
-				int n    = Integer.parseInt(mod.param1());
-				String job = mod.param2();
-				long count = fwds.stream().filter(f -> f.hasJob(job)).count()
-						+ Arrays.stream(bkps).filter(b -> b != null && b.hasJob(job)).count();
-				yield count >= n ? 1 : 0;
+			case IF_CONTROL_N_OR_MORE_JOB -> {
+				int n = Integer.parseInt(mod.param1());
+				yield controlled(isP1, "Character").stream()
+						.filter(c -> mw.meetsJobFilterEffective(c, mod.param2())).count() >= n ? 1 : 0;
 			}
-		case IF_CONTROL_N_OR_MORE_JOB_TYPE -> {
+			case IF_CONTROL_N_OR_MORE_JOB_TYPE -> {
 				int n = Integer.parseInt(mod.param1());
 				String[] parts = mod.param2().split("\\|", 2);
-				String job  = parts[0];
-				String type = parts.length > 1 ? parts[1] : "Forward";
-				long count = 0;
-				if ("Forward".equalsIgnoreCase(type) || "Character".equalsIgnoreCase(type))
-					count += fwds.stream().filter(f -> f.hasJob(job)).count();
-				if ("Backup".equalsIgnoreCase(type) || "Character".equalsIgnoreCase(type))
-					count += Arrays.stream(bkps).filter(b -> b != null && b.hasJob(job)).count();
-				yield count >= n ? 1 : 0;
+				yield controlled(isP1, parts.length > 1 ? parts[1] : "Forward").stream()
+						.filter(c -> mw.meetsJobFilterEffective(c, parts[0])).count() >= n ? 1 : 0;
 			}
 		case IF_ELEMENT_FORWARD_ENTERED_FIELD_THIS_TURN -> {
 				String elem = mod.param1();
 				yield (mw.turn(isP1).elementForwardsEnteredThisTurn)
 						.stream().anyMatch(e -> elem.equalsIgnoreCase(e)) ? 1 : 0;
 			}
-		case IF_OPPONENT_CONTROLS_N_OR_MORE_TYPE -> {
+			case IF_OPPONENT_CONTROLS_N_OR_MORE_TYPE -> {
 				int n = Integer.parseInt(mod.param1());
-				String type = mod.param2() == null ? "Forward" : mod.param2();
-				List<CardData> oppFwds = isP1 ? mw.p2ForwardCards : mw.p1ForwardCards;
-				CardData[]     oppBkps = isP1 ? mw.p2BackupCards  : mw.p1BackupCards;
-				List<CardData> oppMons = isP1 ? mw.p2MonsterCards : mw.p1MonsterCards;
-				long count = 0;
-				if ("Forward".equalsIgnoreCase(type) || "Character".equalsIgnoreCase(type))
-					count += oppFwds.size();
-				if ("Backup".equalsIgnoreCase(type) || "Character".equalsIgnoreCase(type))
-					count += Arrays.stream(oppBkps).filter(b -> b != null).count();
-				if ("Monster".equalsIgnoreCase(type))
-					count += oppMons.size();
-				yield count >= n ? 1 : 0;
+				yield controlled(!isP1, mod.param2() == null ? "Forward" : mod.param2()).size() >= n ? 1 : 0;
 			}
 		case IF_FORWARD_ENTERED_VIA_WARP_THIS_TURN ->
 				(mw.turn(isP1).forwardEnteredViaWarpThisTurn) ? 1 : 0;
@@ -400,44 +305,20 @@ class CostCalculator {
 				int n = Integer.parseInt(mod.param1());
 				yield dmg.size() == n ? 1 : 0;
 			}
-		case HIGHEST_COST_ELEMENT_FORWARD -> {
-				String elem = mod.param1();
-				yield fwds.stream()
-						.filter(f -> elem.equalsIgnoreCase(f.element()))
-						.mapToInt(CardData::cost)
-						.max()
-						.orElse(0);
+			case HIGHEST_COST_ELEMENT_FORWARD -> {
+				yield controlled(isP1, "Forward").stream()
+						.filter(c -> mw.effectiveContainsElement(c, mod.param1()))
+						.mapToInt(CardData::cost).max().orElse(0);
 			}
-		case IF_CONTROL_N_OR_MORE_TYPE -> {
+			case IF_CONTROL_N_OR_MORE_TYPE -> {
 				int n = Integer.parseInt(mod.param1());
-				String type = mod.param2() == null ? "Forward" : mod.param2();
-				long fwdCount = 0, bkpCount = 0, monCount = 0;
-				if ("Forward".equalsIgnoreCase(type) || "Character".equalsIgnoreCase(type))
-					fwdCount = fwds.size();
-				if ("Backup".equalsIgnoreCase(type) || "Character".equalsIgnoreCase(type))
-					bkpCount = Arrays.stream(bkps).filter(b -> b != null).count();
-				if ("Monster".equalsIgnoreCase(type)) {
-					List<CardData> mons = isP1 ? mw.p1MonsterCards : mw.p2MonsterCards;
-					monCount = mons.size();
-				}
-				yield (fwdCount + bkpCount + monCount) >= n ? 1 : 0;
+				yield controlled(isP1, mod.param2() == null ? "Forward" : mod.param2()).size() >= n ? 1 : 0;
 			}
-		case IF_CONTROL_N_OR_MORE_ELEMENT_TYPE -> {
+			case IF_CONTROL_N_OR_MORE_ELEMENT_TYPE -> {
 				int n = Integer.parseInt(mod.param1());
 				String[] parts = mod.param2().split("\\|", 2);
-				String elem = parts[0];
-				String type = parts.length > 1 ? parts[1] : "Forward";
-				long fwdCount = 0, bkpCount = 0, monCount = 0;
-				if ("Forward".equalsIgnoreCase(type) || "Character".equalsIgnoreCase(type))
-					fwdCount = fwds.stream().filter(f -> elem.equalsIgnoreCase(f.element())).count();
-				if ("Backup".equalsIgnoreCase(type) || "Character".equalsIgnoreCase(type))
-					bkpCount = Arrays.stream(bkps)
-							.filter(b -> b != null && elem.equalsIgnoreCase(b.element())).count();
-				if ("Monster".equalsIgnoreCase(type)) {
-					List<CardData> mons = isP1 ? mw.p1MonsterCards : mw.p2MonsterCards;
-					monCount = mons.stream().filter(mn -> elem.equalsIgnoreCase(mn.element())).count();
-				}
-				yield (fwdCount + bkpCount + monCount) >= n ? 1 : 0;
+				yield controlled(isP1, parts.length > 1 ? parts[1] : "Forward").stream()
+						.filter(c -> mw.effectiveContainsElement(c, parts[0])).count() >= n ? 1 : 0;
 			}
 		case IF_BOTH_NAMES_IN_BZ -> {
 				String name1 = mod.param1();
@@ -446,32 +327,17 @@ class CostCalculator {
 				boolean has2 = bz.stream().anyMatch(c -> c.name().equalsIgnoreCase(name2));
 				yield (has1 && has2) ? 1 : 0;
 			}
-		case PER_N_ELEMENT_TYPE_CONTROLLED -> {
+			case PER_N_ELEMENT_TYPE_CONTROLLED -> {
 				int n = Integer.parseInt(mod.param1());
 				String[] parts = mod.param2().split("\\|", 2);
-				String elem = parts[0];
-				String type = parts.length > 1 ? parts[1] : "Forward";
-				long fwdCount = 0, bkpCount = 0, monCount = 0;
-				if ("Forward".equalsIgnoreCase(type) || "Character".equalsIgnoreCase(type))
-					fwdCount = fwds.stream().filter(f -> elem.equalsIgnoreCase(f.element())).count();
-				if ("Backup".equalsIgnoreCase(type) || "Character".equalsIgnoreCase(type))
-					bkpCount = Arrays.stream(bkps)
-							.filter(b -> b != null && elem.equalsIgnoreCase(b.element())).count();
-				if ("Monster".equalsIgnoreCase(type)) {
-					List<CardData> mons = isP1 ? mw.p1MonsterCards : mw.p2MonsterCards;
-					monCount = mons.stream().filter(mn -> elem.equalsIgnoreCase(mn.element())).count();
-				}
-				yield (int) ((fwdCount + bkpCount + monCount) / n);
+				yield (int) (controlled(isP1, parts.length > 1 ? parts[1] : "Forward").stream()
+						.filter(c -> mw.effectiveContainsElement(c, parts[0])).count() / n);
 			}
 		case IF_IS_YOUR_TURN ->
 				(isP1 == (mw.gameState.getCurrentPlayer() == GameState.Player.P1)) ? 1 : 0;
-		case IF_CONTROL_JOB_OR_NAME -> {
-				String job  = mod.param1();
-				String name = mod.param2();
-				boolean found = fwds.stream().anyMatch(f -> f.hasJob(job) || name.equalsIgnoreCase(f.name()))
-						|| Arrays.stream(bkps).filter(b -> b != null)
-								.anyMatch(b -> b.hasJob(job) || name.equalsIgnoreCase(b.name()));
-				yield found ? 1 : 0;
+			case IF_CONTROL_JOB_OR_NAME -> {
+				yield controlled(isP1, "Character").stream()
+						.anyMatch(c -> isJobOrNamed(c, mod.param1(), mod.param2())) ? 1 : 0;
 			}
 		case EACH_MONSTER -> {
 				List<CardData> mons = isP1 ? mw.p1MonsterCards : mw.p2MonsterCards;
@@ -479,16 +345,11 @@ class CostCalculator {
 			}
 		case IF_OPPONENT_CHARACTER_RETURNED_TO_HAND_THIS_TURN ->
 				(mw.turn(isP1).turnOpponentCharReturnedToHand) ? 1 : 0;
-		case IF_CONTROL_N_OR_MORE_JOB_OR_NAME -> {
+			case IF_CONTROL_N_OR_MORE_JOB_OR_NAME -> {
 				int n = Integer.parseInt(mod.param1());
 				String[] parts = mod.param2().split("\\|", 2);
-				String job  = parts[0];
-				String name = parts.length > 1 ? parts[1] : "";
-				long count = fwds.stream()
-								.filter(f -> f.hasJob(job) || name.equalsIgnoreCase(f.name())).count()
-						+ Arrays.stream(bkps).filter(b -> b != null
-								&& (b.hasJob(job) || name.equalsIgnoreCase(b.name()))).count();
-				yield count >= n ? 1 : 0;
+				yield controlled(isP1, "Character").stream()
+						.filter(c -> isJobOrNamed(c, parts[0], parts.length > 1 ? parts[1] : null)).count() >= n ? 1 : 0;
 			}
 		case EACH_CARD_DRAWN_THIS_TURN ->
 				mw.turn(isP1).cardsDrawnThisTurn;
@@ -519,46 +380,17 @@ class CostCalculator {
 						c -> (elem != null && c.containsElement(elem))
 							|| (cat != null && CardFilters.meetsCategoryFilter(c, cat))) ? 1 : 0;
 			}
-		case IF_OPPONENT_CONTROLS_N_MORE_THAN_ME -> {
+			case IF_OPPONENT_CONTROLS_N_MORE_THAN_ME -> {
 				int n = Integer.parseInt(mod.param1());
 				String type = mod.param2() == null ? "Forward" : mod.param2();
-				List<CardData> oppFwds = isP1 ? mw.p2ForwardCards : mw.p1ForwardCards;
-				CardData[]     oppBkps = isP1 ? mw.p2BackupCards  : mw.p1BackupCards;
-				List<CardData> oppMons = isP1 ? mw.p2MonsterCards : mw.p1MonsterCards;
-				long selfCount = 0, oppCount = 0;
-				if ("Forward".equalsIgnoreCase(type) || "Character".equalsIgnoreCase(type)) {
-					selfCount += fwds.size();
-					oppCount  += oppFwds.size();
-				}
-				if ("Backup".equalsIgnoreCase(type) || "Character".equalsIgnoreCase(type)) {
-					selfCount += Arrays.stream(bkps).filter(b -> b != null).count();
-					oppCount  += Arrays.stream(oppBkps).filter(b -> b != null).count();
-				}
-				if ("Monster".equalsIgnoreCase(type)) {
-					List<CardData> selfMons = isP1 ? mw.p1MonsterCards : mw.p2MonsterCards;
-					selfCount += selfMons.size();
-					oppCount  += oppMons.size();
-				}
-				yield (oppCount - selfCount) >= n ? 1 : 0;
+				yield controlled(!isP1, type).size() - controlled(isP1, type).size() >= n ? 1 : 0;
 			}
-		case EACH_JOB_OR_ELEMENT_TYPE_CONTROLLED -> {
-				String job = mod.param1();
+			case EACH_JOB_OR_ELEMENT_TYPE_CONTROLLED -> {
 				String[] parts = mod.param2().split("\\|", 2);
-				String elem = parts[0];
-				String type = parts.length > 1 ? parts[1] : "Character";
-				List<CardData> mons = isP1 ? mw.p1MonsterCards : mw.p2MonsterCards;
-				Predicate<CardData> fwdPred = f ->
-						f.hasJob(job)
-						|| (("Forward".equalsIgnoreCase(type) || "Character".equalsIgnoreCase(type))
-							&& elem.equalsIgnoreCase(f.element()));
-				Predicate<CardData> bkpPred = b ->
-						b.hasJob(job)
-						|| (("Backup".equalsIgnoreCase(type) || "Character".equalsIgnoreCase(type))
-							&& elem.equalsIgnoreCase(b.element()));
-				yield (int) (fwds.stream().filter(fwdPred).count()
-						+ Arrays.stream(bkps).filter(b -> b != null).filter(bkpPred).count()
-						+ mons.stream().filter(mn -> mn.hasJob(job)
-								|| ("Monster".equalsIgnoreCase(type) && elem.equalsIgnoreCase(mn.element()))).count());
+				List<CardData> ofType = controlled(isP1, parts.length > 1 ? parts[1] : "Character");
+				yield (int) controlled(isP1, "Character").stream()
+						.filter(c -> mw.meetsJobFilterEffective(c, mod.param1())
+								|| ofType.contains(c) && mw.effectiveContainsElement(c, parts[0])).count();
 			}
 		};
 	}

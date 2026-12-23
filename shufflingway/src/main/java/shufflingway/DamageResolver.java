@@ -188,6 +188,10 @@ class DamageResolver {
 		if (mw.globalForwardIncomingDmgIncrease > 0)
 			amount += mw.globalForwardIncomingDmgIncrease;
 
+		// A Summon chosen for more damage this turn (Rydia 13-065R), whoever's Forward it hits
+		if (fromAbility && mw.currentResolutionIsSummon && mw.currentSummonSource != null)
+			amount += mw.summonDmgToForwardBoostThisTurn.getOrDefault(mw.currentSummonSource, 0);
+
 		// Outgoing damage boost from caster's side field cards (e.g. Caetuna — Fire Summon +1000)
 		if (fromAbility) amount = applyCasterSideElementSummonDamageBoosts(amount, isP1);
 		// Outgoing damage boost from caster's side field cards when source is an Element Forward

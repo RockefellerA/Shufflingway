@@ -2170,15 +2170,11 @@ final class AutoAbilityTriggers {
 				for (AutoAbility fa : mw.effectiveAutoAbilities(card)) {
 					if (!fa.triggerCard().equalsIgnoreCase(card.name())) continue;
 					if (!fa.trigger().contains("enter")) continue;
-					// "enters your field other than from your hand" — skip when played normally from hand
-					if (fa.trigger().equals("enters your field not from hand") && mw.lastCardWasCast) continue;
-					// And its inverse, "enters the field from your hand" (Kain 13-073H, G'raha Tia
-					// 27-044L), read off the same signal. That signal is really "cast from hand", so
-					// a card *played* from hand without being cast — Leo 16-126R, Mind Flayer
-					// 15-120H, Nanaa Mihgo 22-048H can each do it — reads as not from hand here.
-					// The engine draws that line in one place on purpose; see
-					// GameContext.triggeringCardEnteredWithoutPayingCost, which answers the same way.
-					if (fa.trigger().equals("enters the field from hand") && !mw.lastCardWasCast) continue;
+					// "enters your field other than from your hand" (Palom 2-015H) and its inverse,
+					// "enters the field from your hand" (Kain 13-073H): where it came from, cast or
+					// played by an effect alike.
+					if (fa.trigger().equals("enters your field not from hand") && fromHand) continue;
+					if (fa.trigger().equals("enters the field from hand") && !fromHand) continue;
 					// "enters the field due to an ability / a Summon or an ability / your Summons or
 					// abilities / an ability of Card Name X" — answered by what is resolving as it arrives.
 					if (fa.trigger().startsWith("enters the field by ") && !enteredByEffect(card, fa.trigger(), isP1)) continue;
@@ -2206,9 +2202,9 @@ final class AutoAbilityTriggers {
 			fireEntersEitherFieldWatchers(card);
 		});
 		// Remedi-style watchers ("a Character enters your opponent's field other than from their
-		// hand") — only when the entering card was NOT played from hand. Run inline (outside the
+		// hand") — only when the entering card did not come from a hand. Run inline (outside the
 		// batch) with the entering card supplied as the target, so "break it" can act on it.
-		if (!mw.lastCardWasCast) fireEntersOpponentFieldNotFromHandWatchers(card, isP1);
+		if (!fromHand) fireEntersOpponentFieldNotFromHandWatchers(card, isP1);
 		// Re-evaluate all conditional field boosts now that the field composition has changed
 		mw.refreshAllForwardSlots();
 		for (int i = 0; i < mw.p2ForwardCards.size(); i++) mw.refreshP2ForwardSlot(i);
@@ -3426,9 +3422,14 @@ final class AutoAbilityTriggers {
 	 * dispatched from the broken card in {@link #triggerAutoAbilitiesForBreakZone} rather than
 	 * from the board scan: no card still on the field can be the card that just left it.
 	 */
+	/** Whether {@code subject} is a granted ability's name for the card carrying it — "this Forward" (13-090L Ovelia). */
+	private static boolean isThisCard(String subject) {
+		return subject.trim().matches("(?i)this\\s+(?:Forward|Character)");
+	}
+
 	private static boolean subjectNamesItsOwnCard(AutoAbility fa, CardData source) {
 		String subject = fa.triggerCard().trim();
-		if (subject.equalsIgnoreCase(source.name())) return true;
+		if (subject.equalsIgnoreCase(source.name()) || isThisCard(subject)) return true;
 		Matcher m = BZ_SUBJECT_SELF_PARTY.matcher(subject);
 		return m.matches() && m.group("name").trim().equalsIgnoreCase(source.name());
 	}
@@ -3479,7 +3480,8 @@ final class AutoAbilityTriggers {
 				// The subject may still qualify how the card left — "Chocobo forming a party" only
 				// answers for a Chocobo that was in one — so it is put through the same matcher the
 				// board scan uses, with the broken card standing as its own source.
-				if (!matchesBreakZoneSubject(fa, broken, broken, brokenIsP1, brokenIsP1, partyMembers))
+				if (!isThisCard(fa.triggerCard())
+						&& !matchesBreakZoneSubject(fa, broken, broken, brokenIsP1, brokenIsP1, partyMembers))
 					continue;
 				executeAutoAbility(fa, broken, brokenIsP1);
 			}
@@ -4917,13 +4919,13 @@ final class AutoAbilityTriggers {
 
 	/**
 	 * Whether {@code card} could enter {@code isP1}'s field and stay: no copy of its name there already
-	 * (the unique-name rule puts both into the Break Zone), no second Light or Dark Character, and a
+	 * (the unique-name rule puts both into the Break Zone), no Light or Dark conflict, and a
 	 * free slot for a Backup.
 	 */
 	boolean couldEnterField(CardData card, boolean isP1) {
 		if (card.isSummon()) return false;
 		if (!card.multicard() && mw.hasUniquenessClashOnField(card, isP1)) return false;
-		if (card.isLightOrDark() && mw.hasLightOrDarkOnField(isP1)) return false;
+		if (mw.lightDarkConflict(card, isP1)) return false;
 		return !card.isBackup() || Arrays.stream(mw.playerBackupCards(isP1)).anyMatch(Objects::isNull);
 	}
 
@@ -10746,6 +10748,7 @@ final class AutoAbilityTriggers {
 		mw.gameState.insertStack(depth, pushed);
 		mw.recordStackChoices(pushed, choices);
 		if (paidElementCount >= 0) mw.abilityPaymentElementCounts.put(pushed, paidElementCount);
+		mw.abilityCostCards.put(pushed, new MainWindow.AbilityCostCards(List.copyOf(mw.lastRfgCostCards), mw.lastDiscardedCostCard));
 		triggerAutoAbilitiesForOpponentUsesActionAbility(pushed, source, isP1);
 		triggerAutoAbilitiesForOwnUsesActionAbility(pushed, source, isP1);
 		mw.showStackWindow();

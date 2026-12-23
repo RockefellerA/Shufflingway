@@ -38,16 +38,29 @@ class CPUActionPickerTest {
         return new CPUActionPicker.Board(true, List.of(forwards), forwards.length - dull, dull, 0, 0, false);
     }
 
-    // The game this came from: an active Shiva and no dull Forward. Breaking first found nothing;
-    // dulling her first leaves her there to break.
+    // Both options choose before either acts, so the dull cannot give the break its target: with no
+    // Forward dull already, the second pick goes to something that does work.
     @Test
-    void dullsAnActiveForwardBeforeBreakingIt() {
-        assertEquals(List.of(DULL, BREAK), CPUActionPicker.pick(SEYMOUR, 2, true, board(1, 0, 0, 3, false)));
+    void aBreakIsNotTakenOnTheStrengthOfTheDullBesideIt() {
+        assertEquals(List.of(DULL, DISCARD), CPUActionPicker.pick(SEYMOUR, 2, true, board(1, 0, 0, 3, false)));
+        assertEquals(List.of(DULL, DISCOUNT), CPUActionPicker.pick(SEYMOUR, 2, true, board(1, 0, 0, 3, true)));
+        assertEquals(List.of(DULL), CPUActionPicker.pick(SEYMOUR, 2, true, board(1, 0, 0, 0, false)));
     }
 
     @Test
-    void anExistingDullForwardIsBrokenAndTheDullStillComesFirst() {
-        assertEquals(List.of(DULL, BREAK), CPUActionPicker.pick(SEYMOUR, 2, true, board(1, 1, 0, 3, false)));
+    void aForwardAlreadyDullIsBrokenAndAnotherDulled() {
+        assertEquals(List.of(BREAK, DULL), CPUActionPicker.pick(SEYMOUR, 2, true, board(1, 1, 0, 3, false)));
+    }
+
+    // 20-003H Ifrit prints one option twice.
+    @Test
+    void anOptionPrintedTwiceIsTakenTwiceWhereTheCountAllows() {
+        String hit = "Choose 1 Forward. Deal it 5000 damage.";
+        List<String> ifrit = List.of(hit, hit);
+        assertEquals(List.of(hit), CPUActionPicker.pick(ifrit, 1, false, board(1, 0, 0, 0, false)));
+        assertEquals(ifrit, CPUActionPicker.pick(ifrit, 2, true, board(1, 0, 0, 0, false)));
+        assertEquals(List.of(), CPUActionPicker.pick(ifrit, 2, true, board(0, 0, 0, 0, false)));
+        assertEquals(ifrit, CPUActionPicker.pick(ifrit, 2, false, board(0, 0, 0, 0, false)), "an exact count is met regardless");
     }
 
     // No Forwards at all: nothing can be broken, so the discard is taken instead.
@@ -67,16 +80,15 @@ class CPUActionPickerTest {
         assertEquals(List.of(DULL, DISCOUNT), CPUActionPicker.pick(SEYMOUR, 2, true, board(0, 0, 2, 3, true)));
     }
 
-    // One pick: a break that needs the dull option ahead of it cannot have it, so it is passed over.
     @Test
-    void aBreakThatNeedsTheDullOptionIsSkippedWhenOnlyOnePickRemains() {
+    void aBreakWithNothingDullIsPassedOverForTheOnlyPick() {
         assertEquals(List.of(DULL), CPUActionPicker.pick(SEYMOUR, 1, true, board(1, 0, 0, 3, false)));
     }
 
     // An exact count still has to be met, dead options and all.
     @Test
     void anExactCountIsFilledWithDeadOptions() {
-        assertEquals(List.of(DULL, BREAK), CPUActionPicker.pick(SEYMOUR, 2, false, board(0, 0, 0, 0, false)));
+        assertEquals(List.of(BREAK, DULL), CPUActionPicker.pick(SEYMOUR, 2, false, board(0, 0, 0, 0, false)));
     }
 
     @Test

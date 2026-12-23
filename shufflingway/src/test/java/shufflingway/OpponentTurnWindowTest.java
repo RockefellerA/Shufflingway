@@ -2810,6 +2810,10 @@ class OpponentTurnWindowTest {
 		CardData bystander = makeForward("Bystander", "Water", 9, 9000);
 		placeP1Forward(mw, bystander);
 		p2Holds(mw, alexanderCard(), 1);
+		CardData top = makeForward("Top", "Water", 1, 1000);
+		mw.gameState.getIdentity().put(top, false);
+		mw.gameState.getP2MainDeck().addFirst(top);
+		mw.gameState.getP2MainDeck().add(makeForward("Next", "Water", 1, 1000));
 
 		p1BlocksTheCpusAttack(mw, striker, blocker);
 
@@ -2817,6 +2821,7 @@ class OpponentTurnWindowTest {
 		assertTrue(mw.p2ForwardCards.containsAll(List.of(striker, dear)));
 		assertTrue(mw.gameState.getP1BreakZone().contains(blocker));
 		assertTrue(mw.p1ForwardCards.contains(bystander));
+		assertTrue(mw.gameState.getP2Hand().contains(top), "Alexander was paid for with Backups only");
 	}
 
 	@Test

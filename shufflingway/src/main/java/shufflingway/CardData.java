@@ -6464,13 +6464,14 @@ public record CardData(
     );
 
     /**
-     * "The [Job X | Category Y | Element] Forwards [other than Z] you control gain
+     * "The [Job X | Category Y | Element] Forwards [other than Z] you control gain [Trait[s] and]
      * "This Forward cannot be blocked by a/Forwards of cost N or more/less.""
-     * (Vaan 15-044L for the Job form, Poppy 18-048R for the Element form.)
-     * Groups: same as {@link #FIELD_GRANT_CNB_BY_COST_DIRECT}.
+     * (Vaan 15-044L for the Job form, Poppy 18-048R for the Element form, Shikaree X 12-044R with a trait.)
+     * Groups: same as {@link #FIELD_GRANT_CNB_BY_COST_DIRECT}, and {@code traitstext} (optional).
      */
     private static final Pattern FIELD_GRANT_CNB_BY_COST_QUOTED = Pattern.compile(
-        FILTERED_FORWARDS_TARGET + "gain\\s+[\"\\u201C]This\\s+Forward\\s+cannot\\s+be\\s+blocked\\s+" +
+        FILTERED_FORWARDS_TARGET + "gain\\s+(?:(?<traitstext>(?:Haste|Brave|First\\s+Strike|Back\\s+Attack)" +
+        "(?:\\s*(?:,|and)\\s*(?:Haste|Brave|First\\s+Strike|Back\\s+Attack))*)\\s+and\\s+)?[\"\\u201C]This\\s+Forward\\s+cannot\\s+be\\s+blocked\\s+" +
         CNB_BY_COST_TAIL + "[.][\"\\u201D]\\s*\\.?\\s*$"
     );
 
@@ -7354,10 +7355,15 @@ public record CardData(
                 if (ICB_EFFECT_BRAVE.matcher(effectsStr).find())        traits.add(Trait.BRAVE);
                 if (ICB_EFFECT_FIRST_STRIKE.matcher(effectsStr).find()) traits.add(Trait.FIRST_STRIKE);
                 if (ICB_EFFECT_BACK_ATTACK.matcher(effectsStr).find())  traits.add(Trait.BACK_ATTACK);
-                if (powerBonus != 0 || !traits.isEmpty()) {
+                // The quotation 6-100C Ewen gains beside Haste.
+                boolean unblockable = effectsStr.toLowerCase(Locale.ROOT)
+                        .contains("\"" + targetName.toLowerCase(Locale.ROOT) + " cannot be blocked\"")
+                        || effectsStr.toLowerCase(Locale.ROOT)
+                        .contains("\"" + targetName.toLowerCase(Locale.ROOT) + " cannot be blocked.\"");
+                if (powerBonus != 0 || !traits.isEmpty() || unblockable) {
                     FieldPowerGrant targetFilter = parseIcbTargetFilter(targetName);
                     result.add(new IfControlBoost(List.of(), "", targetName, targetFilter,
-                            powerBonus, traits, "", false, false, false, null, 0, 0, false, 0, minFwds));
+                            powerBonus, traits, "", false, false, unblockable, null, 0, 0, false, 0, minFwds));
                 }
                 continue;
             }
@@ -7605,8 +7611,9 @@ public record CardData(
                 String recipient = r.name();
                 FieldPowerGrant targetFilter = r.filter();
                 IfControlBoost icb = new IfControlBoost(conditions, exceptName, recipient, targetFilter,
-                        powerBonus, traits, specialText, noChooseSummons, noChooseAbilits,
-                        isCannotBeBlocked, icbCostFilter);
+                        powerBonus, traits, specialText, noChooseSummons, noChooseAbilits, isCannotBeBlocked,
+                        // Quoted, the restriction reads as printed on the recipient (13-049C Counterfeit Youth).
+                        icbCostFilter != null ? icbCostFilter : parseFieldCannotBeBlockedByCost(specialText, recipient));
                 result.add(chosenImmunityOppOnly ? icb.asOpponentScopedChosenImmunity() : icb);
                 // Each further quoted grant rides on a boost of its own under the same condition, since
                 // every reader of specialText takes it as one sentence: 10-087R Willis's "When Willis is
@@ -7631,8 +7638,9 @@ public record CardData(
             boolean orMore  = !"less".equalsIgnoreCase(fm.group("costcmp"));
             FieldPowerGrant grantFilter =
                     filteredForwardsFilter(fm, EnumSet.noneOf(Trait.class));
+            EnumSet<Trait> alongside = fm == qm ? filteredQuotedTraits(qm) : EnumSet.noneOf(Trait.class);
             result.add(new IfControlBoost(List.of(), "", "", grantFilter, 0,
-                    EnumSet.noneOf(Trait.class), "", false, false, false,
+                    alongside, "", false, false, false,
                     new int[]{costVal, orMore ? 1 : 0}));
         }
 
@@ -9394,7 +9402,7 @@ public record CardData(
 
     /**
      * Parsed filter components: which Source enum to use, the filter terms, and prefix modifiers.
-     * Defaults: source = OTHER_FORWARDS_YOU_CONTROL, all filters null, requireActive = false.
+     * Defaults: source = CHARACTERS_YOU_CONTROL, all filters null, requireActive = false.
      */
     private record ScalingFilterParse(
             ScalingSelfPowerBoost.Source source,
@@ -9414,7 +9422,8 @@ public record CardData(
      * comes off every one of them, not off the last alone.
      */
     private static ScalingFilterParse parseScalingForEachFilter(String raw) {
-        ScalingSelfPowerBoost.Source source = ScalingSelfPowerBoost.Source.OTHER_FORWARDS_YOU_CONTROL;
+        // No type word is any Character: "For each Job Manikin you control" (13-003C Imaginary Soldier).
+        ScalingSelfPowerBoost.Source source = ScalingSelfPowerBoost.Source.CHARACTERS_YOU_CONTROL;
         if (raw == null) raw = "";
         String text = raw.trim();
         boolean active = false;
@@ -9427,10 +9436,9 @@ public record CardData(
         if (tm.matches()) {
             typeWord = tm.group("type");
             String t = tm.group("type").toLowerCase(Locale.ROOT);
-            if      (t.startsWith("character")) source = ScalingSelfPowerBoost.Source.OTHER_CHARACTERS_YOU_CONTROL;
-            else if (t.startsWith("backup"))    source = ScalingSelfPowerBoost.Source.OTHER_BACKUPS_YOU_CONTROL;
-            else if (t.startsWith("monster"))   source = ScalingSelfPowerBoost.Source.OTHER_MONSTERS_YOU_CONTROL;
-            // forward(s) keeps the default OTHER_FORWARDS_YOU_CONTROL
+            if      (t.startsWith("forward"))   source = ScalingSelfPowerBoost.Source.FORWARDS_YOU_CONTROL;
+            else if (t.startsWith("backup"))    source = ScalingSelfPowerBoost.Source.BACKUPS_YOU_CONTROL;
+            else if (t.startsWith("monster"))   source = ScalingSelfPowerBoost.Source.MONSTERS_YOU_CONTROL;
             text = tm.group("rest").trim();
         }
 
@@ -9624,7 +9632,7 @@ public record CardData(
                     sf.source(), perUnit,
                     sf.jobFilter(), sf.categoryFilter(), sf.cardNameFilter(),
                     sf.elementFilter(), excludeElement, sf.requireActive(), 1,
-                    sameJobAs != null));
+                    sameJobAs != null, exclude != null && excludeElement == null));
         }
         return List.copyOf(result);
     }
@@ -12638,9 +12646,9 @@ public record CardData(
     private static final Pattern SELF_SCALE_EACH_JOB_OR_ELEM_TYPE = Pattern.compile(
         "(?i)^for\\s+each\\s+Job\\s+(?<job>.+?)\\s+and/or\\s+(?<element>Fire|Ice|Wind|Earth|Lightning|Water|Light|Dark)\\s+(?<type>Forwards?|Backups?|Monsters?|Characters?)\\s+you\\s+control$"
     );
-    /** Matches "for each Job X [or Card Name Y] you control" — no "forward" keyword. */
+    /** Matches "for each Job X [Forward] [or Card Name Y] you control"; {@code fwd} is set when only Forwards count (30-057H Kimahri). */
     private static final Pattern SELF_SCALE_EACH_JOB = Pattern.compile(
-        "(?i)^for\\s+each\\s+Job\\s+(?<job>.+?)(?:\\s+or\\s+Card\\s+Name\\s+(?<name>\\S+))?\\s+you\\s+control$"
+        "(?i)^for\\s+each\\s+Job\\s+(?<job>.+?)(?<fwd>\\s+Forwards?)?(?:\\s+or\\s+Card\\s+Name\\s+(?<name>\\S+))?\\s+you\\s+control$"
     );
     /** Matches "for each CP required to cast the highest cost Element Forward you control". */
     private static final Pattern SELF_SCALE_HIGHEST_COST_ELEM_FWD = Pattern.compile(
@@ -13284,7 +13292,7 @@ public record CardData(
                         } else {
                             mod = new SelfCostModifier(amount, minCost, isIncrease,
                                     SelfCostModifier.ScalingType.EACH_FORWARD_WITH_JOB,
-                                    job, null);
+                                    job, sm.group("fwd") != null ? "Forward" : null);
                         }
                     }
                 }

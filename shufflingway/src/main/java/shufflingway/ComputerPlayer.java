@@ -346,6 +346,9 @@ class ComputerPlayer implements OpponentController {
 		}
 		paidCp.removeIf(e -> e == null || e.isEmpty());
 		paidFrom.removeIf(e -> e == null || e.isEmpty());
+		List<CardData> dulledForCp    = plan.dullBackups().stream().map(bi -> mw.p2BackupCards[bi]).toList();
+		List<CardData> discardedForCp = plan.discardIndices().stream().sorted()
+				.map(di -> mw.gameState.getP2Hand().get(di)).toList();
 
 		mw.payP2CostViaBackupsAndDiscards(
 				plan.dullBackups(),    plan.backupElements(),
@@ -389,13 +392,14 @@ class ComputerPlayer implements OpponentController {
 		}
 		mw.lastCastPaymentDistinctElements = mw.lastCastPaymentElements.size();
 		mw.lastCastPaymentCard = toPlay;
-		// See the note on the Limit Break path above: the pool payment names no Backups, and the
-		// previous cast's record must not be left standing for a Backup-source gate to read.
+		// Which cards paid, as executePlay records them: 13-120H Doga counts the Summons discarded.
 		mw.lastCastPaymentBackups.clear();
-		mw.lastCastWasPaidByBackupsOnly = false;
-		mw.lastCastPaymentDiscardCount = 0;
-		mw.lastCastPaymentDiscardTotalCost = 0;
+		mw.lastCastPaymentBackups.addAll(dulledForCp);
+		mw.lastCastWasPaidByBackupsOnly    = discardedForCp.isEmpty() && !dulledForCp.isEmpty();
+		mw.lastCastPaymentDiscardCount     = discardedForCp.size();
+		mw.lastCastPaymentDiscardTotalCost = discardedForCp.stream().mapToInt(CardData::cost).sum();
 		mw.lastCastPaymentDiscards.clear();
+		mw.lastCastPaymentDiscards.addAll(discardedForCp);
 
 		mw.logEntry("[P2] Plays " + toPlay.name()
 				+ (freeCast && mw.p2DoublecastFreeSummons ? " (free — Doublecast)"
@@ -1121,13 +1125,12 @@ class ComputerPlayer implements OpponentController {
 		// can.
 		if (mw.p2CastLimitReached()) return null;
 		List<CardData> lbDeck = mw.gameState.getP2LbDeck();
-		boolean p2HasLD = mw.hasLightOrDarkOnField(false);
 		for (int i = 0; i < lbDeck.size(); i++) {
 			if (mw.p2SpentLbIndices.contains(i)) continue;
 			CardData card = lbDeck.get(i);
 			if (card.isSummon()) continue; // skip summons — no simple board placement
 			if (clashes(card)) continue;
-			if (card.isLightOrDark() && p2HasLD) continue;
+			if (mw.isP2LightDarkConflict(card)) continue;
 			if (card.isBackup() && !mw.p2HasAvailableBackupSlot()) continue;
 			if (!mw.castRestrictionMet(card, false)) continue;
 			// Face-down LB cards available to pay the LB cost, this one excluded.
@@ -1227,7 +1230,6 @@ class ComputerPlayer implements OpponentController {
 		List<CardData> hand = mw.gameState.getP2Hand();
 		if (hand.isEmpty()) return null;
 
-		boolean p2HasLD = mw.hasLightOrDarkOnField(false);
 		// Kept for P1's turn, with the Backups to cast it then (decision 4); and the trick kept for
 		// P2's attacks (heldTrick).
 		HeldCard held = heldBackAttack();
@@ -1242,7 +1244,7 @@ class ComputerPlayer implements OpponentController {
 			if (c == heldCard) continue;
 			if (!c.isForward() && !c.isMonster()) continue;
 			if (clashes(c)) continue;
-			if (c.isLightOrDark() && p2HasLD) continue;
+			if (mw.isP2LightDarkConflict(c)) continue;
 			if (!mw.castRestrictionMet(c, false)) continue;
 			fieldCands.add(i);
 		}
@@ -1277,7 +1279,7 @@ class ComputerPlayer implements OpponentController {
 			if (c == heldCard) continue;
 			if (!c.isBackup() || !mw.p2HasAvailableBackupSlot()) continue;
 			if (clashes(c)) continue;
-			if (c.isLightOrDark() && p2HasLD) continue;
+			if (mw.isP2LightDarkConflict(c)) continue;
 			if (!mw.castRestrictionMet(c, false)) continue;
 			backupCands.add(i);
 		}
@@ -2952,7 +2954,7 @@ class ComputerPlayer implements OpponentController {
 	private boolean castableOnOpponentsTurn(CardData card) {
 		if (!card.castsAtSummonSpeed()) return false;
 		if (clashes(card)) return false;
-		if (card.isLightOrDark() && mw.hasLightOrDarkOnField(false)) return false;
+		if (mw.isP2LightDarkConflict(card)) return false;
 		if (card.isBackup() && !mw.p2HasAvailableBackupSlot()) return false;
 		return mw.castRestrictionMet(card, false);
 	}
@@ -3846,6 +3848,113 @@ class ComputerPlayer implements OpponentController {
 		if (pick == null) return false;
 		CardData best = pick.apply(mw.buildGameContext(false));
 		return best == null || best.cost() <= source.cost() + ability.cpCost().size();
+	}
+
+	// ── Adding to its own Summon's damage (13-065R Rydia) ────────────────
+
+	/** A Backup of P2's whose ability adds {@code amount} to a Summon's damage to Forwards, usable now. */
+	private record SummonBoost(int slot, CardData card, ActionAbility ability, int amount) {}
+
+	/** Every {@link SummonBoost} P2 has, save that one may still want a Summon on the Stack to choose. */
+	private List<SummonBoost> summonBoosts() {
+		List<SummonBoost> out = new ArrayList<>();
+		for (int i = 0; i < mw.p2BackupCards.length; i++) {
+			CardData card = mw.p2BackupCards[i];
+			if (card == null || mw.lostAbilitiesCards.contains(card)) continue;
+			for (ActionAbility ability : card.actionAbilities()) {
+				int amount = ActionResolver.stackSummonDamageIncrease(ability.effectText());
+				// Asked without its text, whose gate is that a Summon is on the Stack already.
+				if (amount > 0 && mw.canActivateAbility(ability.withEffectText(""), mw.p2BackupFrozen[i], mw.p2BackupStates[i],
+						mw.p2BackupPlayedOnTurn[i], card, false)) out.add(new SummonBoost(i, card, ability, amount));
+			}
+		}
+		return out;
+	}
+
+	/** What P2 could add to the damage of a Summon it is putting on the Stack ({@link #boostOwnSummon}). */
+	int summonDamageBoostReady() {
+		return summonBoosts().stream().mapToInt(SummonBoost::amount).sum();
+	}
+
+	/** "Deal 5000 damage to all the Forwards opponent controls." — group {@code theirs} is absent when it hits both sides. */
+	private static final Pattern SUMMON_HITS_ALL = Pattern.compile(
+			"(?i)^Deal\\s+(?<amount>\\d+)\\s+damage\\s+to\\s+all\\s+the\\s+Forwards(?<theirs>\\s+(?:your\\s+)?opponent\\s+controls)?[.!]");
+
+	/**
+	 * P2's own Summon {@code entry} is on top of the Stack and P2 holds priority on it: adds to its
+	 * damage where that takes more off P1's field than off P2's — a Forward the Summon leaves standing
+	 * as it is, and breaks with what P2 can add. Returns whether it did; asked again as the Stack comes
+	 * back round, for a second one.
+	 */
+	boolean boostOwnSummon(StackEntry entry) {
+		if (entry == null || entry.isP1() || !entry.isSummon()
+				|| mw.sourceDamageToForwardIsZeroedThisTurn(entry.source())) return false;
+		List<SummonBoost> ready = summonBoosts();
+		if (ready.isEmpty()) return false;
+		Map<ForwardTarget, List<Integer>> hits = summonHits(entry);
+		int added = mw.summonDmgToForwardBoostThisTurn.getOrDefault(entry.source(), 0);
+		int most  = added + ready.stream().mapToInt(SummonBoost::amount).sum();
+		int gain  = 0;
+		CardData broken = null;
+		for (Map.Entry<ForwardTarget, List<Integer>> hit : hits.entrySet()) {
+			ForwardTarget t = hit.getKey();
+			int damage = hit.getValue().stream().mapToInt(Integer::intValue).sum(), times = hit.getValue().size();
+			CardData card = mw.autoAbilityTriggers.fieldCardData(t);
+			if (card == null || mw.effectiveCardHasTrait(card, t.isP1(), CardData.Trait.CANNOT_BE_BROKEN)
+					|| mw.fieldForwardBreakableBy(t.isP1(), t.zone(), t.idx(), damage + times * added)
+					|| !mw.fieldForwardBreakableBy(t.isP1(), t.zone(), t.idx(), damage + times * most)) continue;
+			gain += t.isP1() ? card.cost() : -card.cost();
+			if (t.isP1() && (broken == null || card.cost() > broken.cost())) broken = card;
+		}
+		if (broken == null || gain <= 0) return false;
+		for (SummonBoost boost : ready) {
+			List<Integer>        backups     = new ArrayList<>();
+			Map<Integer, String> backupElems = new LinkedHashMap<>();
+			List<Integer>        discards    = new ArrayList<>();
+			Map<Integer, String> discElems   = new LinkedHashMap<>();
+			if (!p2PlanAbilityPayment(boost.ability(), boost.card(), backups, backupElems, discards, discElems)) continue;
+			mw.logEntry("[P2] Activates ability: " + boost.card().name() + " — " + boost.ability().effectText()
+					+ reasoning(" (" + entry.source().name() + " then breaks " + broken.name() + ")"));
+			if (mw.autoAbilityTriggers.executeP2AbilityActivation(boost.ability(), boost.card(),
+					mw.abilityCostDull(new ForwardTarget(false, boost.slot(), ForwardTarget.CardZone.BACKUP)),
+					backups, discards, 0)) return true;
+			logAbandonedActivation(boost.card());
+		}
+		return false;
+	}
+
+	/**
+	 * The Forwards P2's Summon {@code entry} is going to damage and by how much, one amount per hit, on
+	 * the card that takes each ({@link #takerOf}). Empty when it deals none, or none that can be read.
+	 */
+	private Map<ForwardTarget, List<Integer>> summonHits(StackEntry entry) {
+		Map<ForwardTarget, List<Integer>> hits = new LinkedHashMap<>();
+		String text = mw.resolvingEffectText(entry);
+		if (text == null) return hits;
+		Matcher all = SUMMON_HITS_ALL.matcher(text.trim());
+		if (all.find()) {
+			int amount = Integer.parseInt(all.group("amount"));
+			for (boolean side : all.group("theirs") != null ? new boolean[] {true} : new boolean[] {true, false})
+				for (int i = 0; i < (side ? mw.p1ForwardCards : mw.p2ForwardCards).size(); i++)
+					hits.computeIfAbsent(takerOf(new ForwardTarget(side, i, ForwardTarget.CardZone.FORWARD)),
+							k -> new ArrayList<>()).add(amount);
+			return hits;
+		}
+		List<ForwardTarget> targets = mw.liveTargets(entry, false);
+		if (targets == null) return hits;
+		// The declared option's own words, where the Summon is a menu.
+		List<String> declared = mw.declaredSelectActions.get(entry);
+		if (declared != null && declared.size() != 1) return hits;
+		int amount = ActionResolver.chooseTargetDamageAmount(declared != null ? declared.get(0) : text);
+		List<Integer> shares = mw.stackDivisions.get(entry);
+		if (shares != null && shares.size() != targets.size()) return hits;
+		if (amount <= 0 && shares == null) return hits;
+		for (int i = 0; i < targets.size(); i++) {
+			ForwardTarget on = takerOf(targets.get(i));
+			if (on.zone() == ForwardTarget.CardZone.BREAK_ZONE) continue;
+			hits.computeIfAbsent(on, k -> new ArrayList<>()).add(shares != null ? shares.get(i) : amount);
+		}
+		return hits;
 	}
 
 	/**

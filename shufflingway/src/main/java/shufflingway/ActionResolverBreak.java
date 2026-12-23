@@ -669,8 +669,9 @@ final class ActionResolverBreak {
         if (source == null) return null;
         Matcher m = PLAY_SOURCE_FROM_BREAK_ZONE.matcher(text.trim());
         if (!m.matches()) return null;
-        String name = m.group("name").trim();
-        if (!name.equalsIgnoreCase(source.name())) return null;
+        String printed = m.group("name").trim();
+        if (!printed.equalsIgnoreCase(source.name()) && !printed.equalsIgnoreCase("this Forward")) return null;
+        String name = source.name();
         boolean dull = m.group("dull") != null;
         // The card itself, by identity: "play Emerald Weapon from your Break Zone" means this copy.
         // Every copy of the name used to come out, and two same-named arrivals are both sent back by

@@ -129,6 +129,7 @@ class TurnPhases {
 		// Cleared again here, not only at the end of P1's own turn: anything P1 cast while holding
 		// priority during the opponent's turn belonged to that turn, not to the one starting now.
 		mw.p1Turn.resetCastTracking();
+		mw.clearPerTurnAbilityUse();
 		mw.p1Turn.turnOpponentFwdBroken = false;
 		mw.p1Turn.cardsDrawnThisTurn = 0;
 		mw.p1Turn.crystalsPaidThisTurn = 0;
@@ -277,6 +278,7 @@ class TurnPhases {
 		for (int i = 0; i < mw.p2ForwardPowerReduction.size(); i++) mw.p2ForwardPowerReduction.set(i, 0);
 		mw.p2ForwardTempTraits.forEach(EnumSet::clear);
 		mw.p2ForwardRemovedTraits.forEach(EnumSet::clear);
+		mw.clearTurnScopedGrantsAndMarks();
 		for (int i = 0; i < mw.p2ForwardCards.size(); i++) mw.refreshP2ForwardSlot(i);
 		for (int i = 0; i < mw.p1ForwardDamage.size(); i++) mw.p1ForwardDamage.set(i, 0);
 		for (int i = 0; i < mw.p1ForwardPowerBoost.size(); i++) mw.p1ForwardPowerBoost.set(i, 0);
@@ -315,7 +317,6 @@ class TurnPhases {
 		// The two until-end-of-turn break grants. P1's cleanup has always cleared the Breaktouch
 		// one; this side had not, so a grant made on P2's turn outlived it.
 		mw.breaktouchBattleSet.clear();      mw.breakWhenDealtDamageSet.clear();
-		mw.cannotBeChosenByElement.clear();  mw.nullifyElementDamageMap.clear();
 		mw.nextOutgoingDmgZeroSet.clear();    mw.allOutgoingDmgZeroThisTurnSet.clear();    mw.abilityDmgToForwardZeroedThisTurnSet.clear();    mw.outgoingDmgMultiplierMap.clear();
 		mw.nextOutgoingDmgDoublerSet.clear(); mw.outgoingDmgFlatBoostMap.clear();
 		mw.perCardIncomingDmgMultiplierMap.clear();

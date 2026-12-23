@@ -232,14 +232,14 @@ public record SelfCostModifier(
         /**
          * Scales by field cards the controller controls with category {@code param1}
          * and type matching {@code param2} ({@code null}/empty/"Forward" = Forwards only,
-         * "Character" = Forwards + Backups).
+         * "Character" = Forwards, Backups and Monsters).
          */
         EACH_CATEGORY_TYPE_CONTROLLED,
-        /** Scales by field cards the controller controls with job {@code param1}. */
+        /** Scales by field cards the controller controls with job {@code param1}; {@code param2} "Forward" counts Forwards only. */
         EACH_FORWARD_WITH_JOB,
         /** Scales by field cards with job {@code param1} OR name {@code param2}. */
         EACH_FORWARD_WITH_JOB_OR_NAME,
-        /** Scales by field Forwards the controller controls with name {@code param1} OR name {@code param2}. */
+        /** Scales by Characters the controller controls with name {@code param1} OR name {@code param2}. */
         EACH_NAME_OR_NAME_CONTROLLED,
         /** Scales by the number of points of damage the controller has received. */
         EACH_DAMAGE_RECEIVED,

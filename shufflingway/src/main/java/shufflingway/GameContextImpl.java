@@ -11,6 +11,7 @@ import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Deque;
@@ -114,6 +115,8 @@ final class GameContextImpl implements GameContext {
 	private int aiCostCeiling = -1;
 	/** The one printed cost the payoff reaches, or {@code -1} — see {@link GameContext#setAiCostExactly}. */
 	private int aiCostExactly = -1;
+	/** The most power the payoff reaches, or {@code -1} — see {@link GameContext#setAiPowerCeiling}. */
+	private int aiPowerCeiling = -1;
 	/** What the picks' powers have to add up to, or {@code -1} — see {@link GameContext#setAiTotalPower}. */
 	private int aiTotalPower = -1;
 	/**
@@ -524,6 +527,8 @@ final class GameContextImpl implements GameContext {
 
 			/** See {@link GameContext#setAiAlreadyRemoving}. */
 			private List<ForwardTarget> aiAlreadyRemoving = List.of();
+			/** See {@link GameContext#setAiMenuAim}. */
+			private ForwardTarget       aiMenuAim         = null;
 
 			/** The selections still to be replayed to the primitives that made them ({@link #preloadStackChoices}). */
 			private final Deque<StackChoice> stackChoices = new ArrayDeque<>();
@@ -1734,9 +1739,11 @@ final class GameContextImpl implements GameContext {
 			 * takes each one's damage ({@link DamageResolver#takerOf}; Daisy 18-060H): the biggest it
 			 * breaks first — same cost, strictly more removed — and each such card once before any is
 			 * hit twice. Where no one hit breaks anything, the hits of a choice of several that break
-			 * a card between them. Equal ones are left in random order.
+			 * a card between them. Equal ones are left in random order. A Summon's damage counts what
+			 * the AI can add to it once it is on the Stack ({@link MainWindow#aiSummonDamageBoost}).
 			 */
 			private List<ForwardTarget> aiDamageAims(List<ForwardTarget> pool, int maxCount) {
+				int damage = aiDamageTargetHint + mw.aiSummonDamageBoost;
 				List<ForwardTarget> shuffled = new ArrayList<>(pool);
 				java.util.Collections.shuffle(shuffled);
 				Set<ForwardTarget> alreadyHit = new HashSet<>();
@@ -1755,7 +1762,7 @@ final class GameContextImpl implements GameContext {
 					byTaker.get(on).sort(Comparator.comparing((ForwardTarget t) -> !t.equals(on)));   // itself, when it can be chosen
 				List<ForwardTarget> first = new ArrayList<>(), again = new ArrayList<>();
 				for (ForwardTarget on : takers) {
-					if (!wouldBreakUnderDamage(on, aiDamageTargetHint)) continue;
+					if (!wouldBreakUnderDamage(on, damage)) continue;
 					List<ForwardTarget> ways = byTaker.get(on);
 					first.add(ways.get(0));
 					again.addAll(ways.subList(1, ways.size()));
@@ -1765,7 +1772,7 @@ final class GameContextImpl implements GameContext {
 				for (ForwardTarget on : takers) {
 					List<ForwardTarget> ways = byTaker.get(on);
 					int hits = Math.min(maxCount, ways.size());
-					if (hits > 1 && wouldBreakUnderDamage(on, hits * aiDamageTargetHint)) return ways.subList(0, hits);
+					if (hits > 1 && wouldBreakUnderDamage(on, hits * damage)) return ways.subList(0, hits);
 				}
 				return List.of();
 			}
@@ -2401,6 +2408,13 @@ final class GameContextImpl implements GameContext {
 						return List.of();
 					}
 				}
+				// The same for a payoff gated on power (setAiPowerCeiling).
+				if (aiPowerCeiling >= 0 && !pool.isEmpty()) {
+					boolean landIt = (pool.get(0).isP1() == isP1) == mw.aiPrefersOwnTargets;
+					List<ForwardTarget> narrowed = pool.stream()
+							.filter(t -> (effectiveTargetPower(t) <= aiPowerCeiling) == landIt).toList();
+					if (!narrowed.isEmpty()) pool = narrowed;
+				}
 				// Every pick left is the AI's own and the effect says what it does to it (AiOwnPick).
 				// Left to the shuffle below, Graff 25-116H removed himself as often as the ally
 				// beside him.
@@ -2418,6 +2432,11 @@ final class GameContextImpl implements GameContext {
 							logEntry("[AI] chose " + cardAtTarget(t).name());
 							return List.of(t);
 						}
+				}
+				// One option of a menu whose options were aimed together (planAiMenuAims).
+				if (aiMenuAim != null && maxCount == 1 && pool.contains(aiMenuAim)) {
+					logEntry("[AI] chose " + cardAtTarget(aiMenuAim).name());
+					return List.of(aiMenuAim);
 				}
 				// The selection is about to be dealt damage: aim it at an opponent's Character
 				// the damage would actually break. Left to the shuffle below, a 5000-damage
@@ -4064,6 +4083,15 @@ final class GameContextImpl implements GameContext {
 						+ " deals 0 damage this turn");
 			}
 
+			@Override public void chooseStackSummonDamageToForwardsIncreasesThisTurn(int amount) {
+				StackEntry chosen = chooseStackEntry("chooseStackSummonDamageToForwardsIncreasesThisTurn",
+						"increase the damage of", false, "Summon", StackEntry::isSummon, this::latestOwnEntry);
+				if (chosen == null) return;
+				mw.summonDmgToForwardBoostThisTurn.merge(chosen.source(), amount, Integer::sum);
+				logEntry("Effect: " + chosen.source().name() + "'s damage to Forwards increases by " + amount
+						+ " this turn");
+			}
+
 			/**
 			 * Prompts for one Summon or auto-ability on the Stack, or returns {@code null} when
 			 * there is none to pick or the player cancelled. {@code verb} names the action in the
@@ -4087,6 +4115,12 @@ final class GameContextImpl implements GameContext {
 			 */
 			private StackEntry chooseStackEntry(String primitive, String verb, boolean forCancel, String what,
 					Predicate<StackEntry> eligible) {
+				return chooseStackEntry(primitive, verb, forCancel, what, eligible, this::latestOpponentEntry);
+			}
+
+			/** The same choice, with {@code cpuPick} answering for the AI. */
+			private StackEntry chooseStackEntry(String primitive, String verb, boolean forCancel, String what,
+					Predicate<StackEntry> eligible, Function<List<StackEntry>, StackEntry> cpuPick) {
 				List<StackEntry> targets = mw.gameState.getStack().stream()
 						.filter(eligible)
 						.filter(e -> !forCancel || !mw.stackEntryProtectedFromCancel(e))
@@ -4106,7 +4140,7 @@ final class GameContextImpl implements GameContext {
 						() -> askFromList("Choose 1 " + what + " to " + verb + ":",
 								"Choose Effect", options),
 						() -> {
-							StackEntry chosen = latestOpponentEntry(targets);
+							StackEntry chosen = cpuPick.apply(targets);
 							logEntry("[AI] Chose to " + verb + ": " + chosen.source().name());
 							return chosen;
 						}));
@@ -4136,6 +4170,12 @@ final class GameContextImpl implements GameContext {
 			/** The AI's usual Stack pick: the newest of its opponent's entries, else the newest of any. */
 			private StackEntry latestOpponentEntry(List<StackEntry> targets) {
 				return targets.stream().filter(e -> e.isP1() != isP1)
+						.reduce((a, b) -> b).orElse(targets.get(targets.size() - 1));
+			}
+
+			/** The AI's pick for a boost: the newest of its own entries, else the newest of any. */
+			private StackEntry latestOwnEntry(List<StackEntry> targets) {
+				return targets.stream().filter(e -> e.isP1() == isP1)
 						.reduce((a, b) -> b).orElse(targets.get(targets.size() - 1));
 			}
 
@@ -9031,10 +9071,168 @@ final class GameContextImpl implements GameContext {
 
 			@Override public void setAiCostExactly(int cost) { aiCostExactly = cost; }
 
+			@Override public void setAiPowerCeiling(int power) { aiPowerCeiling = power; }
+
 			@Override public void setAiTotalPower(int total) { aiTotalPower = total; }
 
 			@Override public int aiMostCp() { return mw.autoAbilityTriggers.mostCpFor(isP1); }
 			@Override public void setAiAlreadyRemoving(List<ForwardTarget> targets) { aiAlreadyRemoving = List.copyOf(targets); }
+			@Override public void setAiMenuAim(ForwardTarget target) { aiMenuAim = target; }
+
+			@Override public List<ForwardTarget> planAiMenuAims(List<AiMenuHit> hits) {
+				if (isP1 || mw.opponent instanceof RemoteOpponent || hits.stream().allMatch(Objects::isNull)) return List.of();
+				return Arrays.asList(aiPlanMenu(hits).aims());
+			}
+
+			/** The best aims for a menu's options together, and what they come to ({@link #aiMenuAimsWorth}). */
+			private record MenuPlan(ForwardTarget[] aims, int[] worth) {}
+
+			private MenuPlan aiPlanMenu(List<AiMenuHit> hits) {
+				List<List<ForwardTarget>> reach = new ArrayList<>();
+				for (AiMenuHit hit : hits) {
+					List<ForwardTarget> pool = aiMenuReach(hit);
+					Collections.shuffle(pool);   // equally good plans are taken at random
+					reach.add(pool);
+				}
+				ForwardTarget[] best = new ForwardTarget[hits.size()];
+				return new MenuPlan(best, searchAiMenuAims(hits, reach, new ForwardTarget[hits.size()], 0, best, null));
+			}
+
+			/** The opponent's cards {@code hit} may choose, less those whose damage would come back on the AI's own. */
+			private List<ForwardTarget> aiMenuReach(AiMenuHit hit) {
+				List<ForwardTarget> pool = new ArrayList<>();
+				if (hit != null && hit.spec() != null)
+					for (ForwardTarget t : eligibleCharacters(hit.spec()))
+						if (t.isP1() != isP1 && (hit.damage() == 0 || mw.damageResolver.takerOf(t).isP1() != isP1)) pool.add(t);
+				return pool;
+			}
+
+			/**
+			 * Tries every way to aim the hits from {@code at} on, keeping the best in {@code best};
+			 * returns what that one is worth ({@link #aiMenuAimsWorth}).
+			 */
+			private int[] searchAiMenuAims(List<AiMenuHit> hits, List<List<ForwardTarget>> reach, ForwardTarget[] aims,
+					int at, ForwardTarget[] best, int[] bestWorth) {
+				if (at == aims.length) {
+					int[] worth = aiMenuAimsWorth(hits, aims);
+					if (bestWorth != null && Arrays.compare(worth, bestWorth) <= 0) return bestWorth;
+					System.arraycopy(aims, 0, best, 0, aims.length);
+					return worth;
+				}
+				if (reach.get(at).isEmpty()) return searchAiMenuAims(hits, reach, aims, at + 1, best, bestWorth);
+				for (ForwardTarget t : reach.get(at)) {
+					aims[at] = t;
+					bestWorth = searchAiMenuAims(hits, reach, aims, at + 1, best, bestWorth);
+				}
+				aims[at] = null;
+				return bestWorth;
+			}
+
+			/**
+			 * What {@code hits} aimed at {@code aims} come to, most important first: what they take off the
+			 * opponent's field between them — twice a card's cost, or once for one returned to hand, which
+			 * can be played again — the power of those cards, and how many others they leave damaged or
+			 * weakened. Damage is judged on the card that takes it ({@link DamageResolver#takerOf}).
+			 */
+			private int[] aiMenuAimsWorth(List<AiMenuHit> hits, ForwardTarget[] aims) {
+				Map<ForwardTarget, Integer> gone = new HashMap<>();
+				Map<ForwardTarget, Integer> harm = new HashMap<>();
+				for (int i = 0; i < aims.length; i++) {
+					AiMenuHit hit = hits.get(i);
+					if (hit == null) continue;
+					int damage = hit.damage() > 0 ? hit.damage() + mw.aiSummonDamageBoost : 0;
+					if (hit.spec() == null) {
+						for (int f = 0; f < mw.playerForwardCards(!isP1).size(); f++) {
+							ForwardTarget on = mw.damageResolver.takerOf(new ForwardTarget(!isP1, f, ForwardTarget.CardZone.FORWARD));
+							if (on.isP1() != isP1) harm.merge(on, damage, Integer::sum);
+						}
+						continue;
+					}
+					if (aims[i] == null) continue;
+					switch (hit.removal()) {
+						case BREAKS  -> { if (!cannotBreak(aims[i])) gone.merge(aims[i], 2, Math::max); }
+						case OTHER   -> gone.merge(aims[i], 2, Math::max);
+						case TO_HAND -> gone.merge(aims[i], 1, Math::max);
+						case NONE    -> { }
+					}
+					if (hit.powerLoss() > 0) harm.merge(aims[i], hit.powerLoss(), Integer::sum);
+					if (damage > 0)          harm.merge(mw.damageResolver.takerOf(aims[i]), damage, Integer::sum);
+				}
+				harm.forEach((t, amount) -> {
+					if (wouldBreakUnderDamage(t, amount) && !cannotBreak(t)) gone.merge(t, 2, Math::max);
+				});
+				int value = 0, power = 0;
+				for (Map.Entry<ForwardTarget, Integer> e : gone.entrySet()) {
+					if (wouldBreakUnderDamage(e.getKey(), 0)) continue;   // doomed already
+					value += e.getValue() * cardAtTarget(e.getKey()).cost();
+					power += Math.max(0, fieldPowerAt(e.getKey()));
+				}
+				return new int[] { value, power, (int) harm.keySet().stream().filter(t -> !gone.containsKey(t)).count() };
+			}
+
+			private boolean cannotBreak(ForwardTarget t) {
+				return mw.effectiveCardHasTrait(cardAtTarget(t), t.isP1(), CardData.Trait.CANNOT_BE_BROKEN);
+			}
+
+			/**
+			 * {@code actions} in the order the AI wants them, for {@link CPUActionPicker} to take from the
+			 * front. The options that harm the opponent's cards share the places they are printed in, those
+			 * that together take the most off the field first ({@link #aiMenuAimsWorth}); one that would
+			 * take nothing goes behind every other option. An option of any other kind is not weighed
+			 * against them: it keeps its place.
+			 *
+			 * @param printedPick what the picker takes from the printed order, which says how many of the
+			 *                    harming options there is room for
+			 */
+			private List<String> aiRankMenu(CardData source, List<String> actions, List<String> printedPick) {
+				List<AiMenuHit> hits = new ArrayList<>();
+				List<Integer>   live = new ArrayList<>();
+				for (int i = 0; i < actions.size(); i++) {
+					AiMenuHit hit = ActionResolver.aiMenuHit(actions.get(i), source);
+					hits.add(hit);
+					if (hit != null && (hit.spec() == null ? !mw.playerForwardCards(!isP1).isEmpty() : !aiMenuReach(hit).isEmpty()))
+						live.add(i);
+				}
+				int room = (int) positionsOf(actions, printedPick).stream().filter(live::contains).count();
+				if (room == 0) return actions;
+				List<Integer> useful = List.of();
+				int[] most = null;
+				for (int mask = 1; mask < 1 << live.size(); mask++) {   // ascending: of equals, the one printed first
+					if (Integer.bitCount(mask) != room) continue;
+					List<Integer> some = new ArrayList<>();
+					for (int b = 0; b < live.size(); b++) if ((mask >> b & 1) != 0) some.add(live.get(b));
+					int[] worth = worthOf(hits, some);
+					if (most != null && Arrays.compare(worth, most) <= 0) continue;
+					most   = worth;
+					useful = some;
+				}
+				for (int i = useful.size() - 1; i >= 0; i--) {
+					List<Integer> without = new ArrayList<>(useful);
+					without.remove(i);
+					if (worthOf(hits, without)[0] == worthOf(hits, useful)[0]) useful = without;
+				}
+				List<Integer> inPlace = new ArrayList<>(useful), idle = new ArrayList<>();
+				for (int i : live) {
+					if (useful.contains(i)) continue;
+					List<Integer> with = new ArrayList<>(useful);
+					with.add(i);
+					boolean adds = worthOf(hits, with)[0] > worthOf(hits, useful)[0];
+					(adds || !ActionResolver.aiMenuHitIsAllItDoes(actions.get(i)) ? inPlace : idle).add(i);
+				}
+				List<String> out = new ArrayList<>();
+				for (int i = 0; i < actions.size(); i++) {
+					if (!live.contains(i))       out.add(actions.get(i));
+					else if (!inPlace.isEmpty()) out.add(actions.get(inPlace.remove(0)));
+				}
+				for (int i : idle) out.add(actions.get(i));
+				return out;
+			}
+
+			/** What the options at {@code picks} come to, aimed as well as they can be. */
+			private int[] worthOf(List<AiMenuHit> hits, List<Integer> picks) {
+				return aiPlanMenu(picks.stream().map(hits::get).toList()).worth();
+			}
+
 			@Override public void setAiTargetStateHint(CardState preferred) { aiTargetStateHint = preferred; }
 			@Override public void setAiPicksCounters(boolean onCounters) { aiPicksCounters = onCounters; }
 			@Override public void planAiDiscard(String effectText, CardData source) {
@@ -9061,6 +9259,7 @@ final class GameContextImpl implements GameContext {
 			@Override public boolean lastDiscardedCostCardIsSummon() {
 				return mw.lastDiscardedCostCard != null && mw.lastDiscardedCostCard.isSummon();
 			}
+			@Override public CardData lastDiscardedCostCard() { return mw.lastDiscardedCostCard; }
 			@Override public String lastDiscardedCostCardName() {
 				return mw.lastDiscardedCostCard == null ? null : mw.lastDiscardedCostCard.name();
 			}
@@ -9230,17 +9429,73 @@ final class GameContextImpl implements GameContext {
 							return best == null || best.apply(this) != null;
 						},
 						option -> aiHasTargetFor(option, source));
-				return CPUActionPicker.pick(actions, selectCount, upTo, board);
+				List<String> ranked = aiRankMenu(source, actions, CPUActionPicker.pick(actions, selectCount, upTo, board));
+				return CPUActionPicker.pick(ranked, selectCount, upTo, board);
+			}
+
+			/** "Activate all the Backups you control.", "All the Forwards you control gain …" — group {@code kind}. */
+			private static final Pattern OPTION_ON_ALL_OWN = Pattern.compile(
+					"(?i)^(?<activate>Activate\\s+)?all\\s+the\\s+(?<kind>Forward|Backup|Character)s\\s+you\\s+control\\b");
+			/** "Choose up to 3 Backups. Activate them." and nothing more. */
+			private static final Pattern OPTION_ONLY_ACTIVATES = Pattern.compile(
+					"(?i)^Choose\\b[^.]*\\.\\s*Activate\\s+(?:it|them)[.!]?$");
+			/** "Choose 1 Forward you control and 1 Forward opponent controls. Each Forward deals damage equal to its power to the other." */
+			private static final Pattern OPTION_FIGHT = Pattern.compile(
+					"(?i)^Choose\\s+1\\s+Forward\\s+you\\s+control\\s+and\\s+1\\s+Forward\\s+(?:your\\s+)?opponent\\s+controls\\.\\s*"
+					+ "Each\\s+Forward\\s+deals\\s+damage\\s+equal\\s+to\\s+its\\s+power\\s+to\\s+the\\s+other\\b");
+
+			private boolean isDull(ForwardTarget t) {
+				CardState s = switch (t.zone()) {
+					case FORWARD -> (t.isP1() ? mw.p1ForwardStates : mw.p2ForwardStates).get(t.idx());
+					case BACKUP  -> (t.isP1() ? mw.p1BackupStates : mw.p2BackupStates)[t.idx()];
+					case MONSTER -> (t.isP1() ? mw.p1MonsterStates : mw.p2MonsterStates).get(t.idx());
+					default      -> CardState.ACTIVE;
+				};
+				return s == CardState.DULL;
+			}
+
+			/** The slots of the AI's own cards {@code kind} names — "Forward", "Backup" or "Character". */
+			private List<ForwardTarget> ownSlots(String kind) {
+				boolean all = kind.equalsIgnoreCase("Character");
+				List<ForwardTarget> out = new ArrayList<>();
+				if (all || kind.equalsIgnoreCase("Forward"))
+					for (int i = 0; i < mw.playerForwardCards(isP1).size(); i++)
+						out.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.FORWARD));
+				CardData[] backups = mw.playerBackupCards(isP1);
+				if (all || kind.equalsIgnoreCase("Backup"))
+					for (int i = 0; i < backups.length; i++)
+						if (backups[i] != null) out.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.BACKUP));
+				if (all)
+					for (int i = 0; i < (isP1 ? mw.p1MonsterCards : mw.p2MonsterCards).size(); i++)
+						out.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.MONSTER));
+				return out;
+			}
+
+			/** Whether one of the AI's Forwards has the power to break an opposing one it would trade damage with. */
+			private boolean aiWinsAFight() {
+				int best = isP1 ? highestP1ForwardPower() : highestP2ForwardPower();
+				List<Integer> damage = isP1 ? mw.p2ForwardDamage : mw.p1ForwardDamage;
+				for (int i = 0; i < damage.size(); i++)
+					if (best > 0 && best >= effectiveTargetPower(new ForwardTarget(!isP1, i, ForwardTarget.CardZone.FORWARD))
+							- damage.get(i)) return true;
+				return false;
 			}
 
 			/**
 			 * Whether {@code option} has the cards it opens by choosing: enough for an exact count, one
 			 * for an "up to". On the field, where either side may be chosen, only the side the effect is
 			 * meant for counts — an own card for one that benefits it, an opposing one for damage, a dull,
-			 * a freeze or a break. An
+			 * a freeze or a break. One that only activates needs an own card that is dull, and one that
+			 * has two Forwards deal each other damage needs a fight worth picking. An
 			 * option that chooses nothing, or whose choice cannot be decoded, is taken to have them.
 			 */
 			boolean aiHasTargetFor(String option, CardData source) {
+				Matcher onAll = OPTION_ON_ALL_OWN.matcher(option);
+				if (onAll.find()) {
+					List<ForwardTarget> own = ownSlots(onAll.group("kind"));
+					return onAll.group("activate") == null ? !own.isEmpty() : own.stream().anyMatch(this::isDull);
+				}
+				if (OPTION_FIGHT.matcher(option).find()) return aiWinsAFight();
 				if (!option.regionMatches(true, 0, "choose ", 0, 7)) return true;
 				TargetSpec spec = ActionResolver.targetSpec(option, source);
 				if (spec == null) return true;
@@ -9248,6 +9503,8 @@ final class GameContextImpl implements GameContext {
 				if (spec.zone() != null) return eligibleCharactersFromBreakZone(spec).size() >= needed;
 				List<ForwardTarget> eligible = eligibleCharacters(spec);
 				if (eligible.size() < needed) return false;
+				if (OPTION_ONLY_ACTIVATES.matcher(option.trim()).matches())
+					return eligible.stream().anyMatch(t -> t.isP1() == isP1 && isDull(t));
 				if (ActionResolver.chooseEffectBenefitsTarget(option))
 					return eligible.stream().anyMatch(t -> t.isP1() == isP1);
 				return (ActionResolver.chooseTargetDamageAmount(option) <= 0

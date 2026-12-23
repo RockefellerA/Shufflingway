@@ -193,6 +193,8 @@ final class ActionResolverDamage {
 
         // Chain any text after the damage clause (e.g. "Philia deals you 1 point of damage.")
         String remainingText = text.substring(m.end()).trim();
+        // A count this pattern does not read scales the damage: a flat hit would not be the card's.
+        if (remainingText.toLowerCase(Locale.ROOT).startsWith("for each")) return null;
         Consumer<GameContext> afterDamage = remainingText.isEmpty() ? null : parse(remainingText, null);
 
         return ctx -> {
@@ -396,12 +398,17 @@ final class ActionResolverDamage {
         };
     }
     static Consumer<GameContext> tryParseDealDamageToForwardsForEach(String text) {
+        Matcher trailing = DEAL_DAMAGE_TO_FORWARDS_TRAILING_FOR_EACH.matcher(text.trim());
+        if (trailing.matches())
+            text = "Deal " + trailing.group("amount") + " damage " + trailing.group("each") + " "
+                    + trailing.group("scope") + ".";
         Matcher m = DEAL_DAMAGE_TO_FORWARDS_FOR_EACH.matcher(text);
         if (!m.find()) return null;
 
         int    baseDmg       = Integer.parseInt(m.group("base"));
         String element       = m.group("element");
         String category      = m.group("category");
+        String job           = m.group("job");
         String charType      = m.group("chartype");
         String condition     = m.group("condition");
         boolean countOpp     = m.group("oppcount") != null;
@@ -422,13 +429,14 @@ final class ActionResolverDamage {
             // activation, and the count is a different turn's by the next one.
             int n = byCast ? ctx.selfCardsCastThisTurn()
                     : countOpp
-                    ? ctx.countOppFieldCards(fwd, bkp, mon, null, null, category, elementFilter)
-                    : ctx.countSelfFieldCards(fwd, bkp, mon, null, null, category, elementFilter);
+                    ? ctx.countOppFieldCards(fwd, bkp, mon, job, null, category, elementFilter)
+                    : ctx.countSelfFieldCards(fwd, bkp, mon, job, null, category, elementFilter);
             int damage = baseDmg * n;
             String controller = countOpp ? "opponent controls" : "you control";
             String multLabel = byCast ? "card(s) cast this turn"
                     : (element != null ? element + " " : "")
                     + (category != null ? "Category " + category + " " : "")
+                    + (job != null ? "Job " + job + " " : "")
                     + charType + " " + controller;
             String condLabel = condition != null ? (condition + " ") : "";
             String scopeLabel = opponentOnly ? "opponent's " : "all ";

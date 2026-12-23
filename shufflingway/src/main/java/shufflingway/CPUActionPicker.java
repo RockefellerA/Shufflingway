@@ -15,9 +15,9 @@ import java.util.regex.Pattern;
  * options are worth taking on the current board, and in what order. An option is judged by its
  * wording against a {@link Board} snapshot:
  * <ul>
- *   <li>"Choose … dull Forward …" needs a dull opposing target — one already on the board, or one
- *       another picked option dulls first ("Choose up to 2 Characters. Dull them …"). Dulling
- *       options are therefore always resolved ahead of the options that want dull targets.</li>
+ *   <li>"Choose … dull Forward …" needs an opposing target that is dull already. Every option picked
+ *       chooses its targets as the menu goes on the Stack, before any of them acts, so another
+ *       option's "Choose up to 2 Characters. Dull them …" cannot supply one.</li>
  *   <li>A dulling option needs an active opposing Character of the kind it names.</li>
  *   <li>"Your opponent discards …" or "… reveals their hand …" needs cards in the opponent's hand.</li>
  *   <li>"… your next Summon is reduced …" needs a Summon in the AI's own hand.</li>
@@ -34,6 +34,8 @@ import java.util.regex.Pattern;
  *   <li>Any other option that chooses cards needs one it may choose, on the side of the board the
  *       effect is meant for: "Choose 1 Forward in your Break Zone. Add it to your hand." with no
  *       Forward there would do nothing.</li>
+ *   <li>An option that only gives up a card of the AI's own — "Select 1 Character you control. Break
+ *       it." (13-111C Delita) — is taken last of all, and only to make up an exact count.</li>
  * </ul>
  * Anything else is taken at face value. Live options keep their printed order; dead ones are taken
  * only when the menu demands an exact count.
@@ -121,9 +123,14 @@ final class CPUActionPicker {
     /** "Play 1 Card Name Lightning of cost 4 or less from your hand onto the field." */
     private static final Pattern PLAYS_FROM_HAND = Pattern.compile("(?i)^Play\\b[^.]*\\bfrom\\s+your\\s+hand\\b");
 
+    /** "Select 1 Character you control. Break it." and nothing more: a card of the AI's own for nothing. */
+    private static final Pattern GIVES_UP_OWN = Pattern.compile(
+            "(?i)^(?:Choose|Select)\\s+\\d+\\s+[^.]*?\\byou\\s+control\\.\\s*"
+            + "(?:Break\\s+(?:it|them)|Put\\s+(?:it|them)\\s+into\\s+the\\s+Break\\s+Zone|Remove\\s+(?:it|them)\\s+from\\s+the\\s+game)[.!]?$");
+
     private enum Kind { NEEDS_DULL_FORWARD, NEEDS_DULL_CHARACTER, DULLS_FORWARD, DULLS_CHARACTER,
                         REMOVES_FORWARD, REMOVES_BACKUP, REMOVES_CHARACTER, CHOOSES_FORWARD,
-                        OPP_DISCARDS, SUMMON_DISCOUNT, PLAYS_FROM_HAND, OTHER }
+                        OPP_DISCARDS, SUMMON_DISCOUNT, PLAYS_FROM_HAND, GIVES_UP_OWN, OTHER }
 
     /**
      * The options the AI takes, in the order they should resolve.
@@ -136,44 +143,24 @@ final class CPUActionPicker {
         for (String a : actions) if (removesFromOpponentBreakZone(a) && !board.oppBreakZoneEmpty()) ordered.add(a);
         for (String a : actions) if (!removesFromOpponentBreakZone(a)) ordered.add(a);
 
-        // The first dulling option that can reach an active opposing Forward, which a "dull
-        // Forward" option can then be pointed at; likewise any active Character, for "dull Character".
-        String forwardDuller = null, characterDuller = null;
-        for (String a : ordered) {
-            Kind k = kindOf(a);
-            if (k != Kind.DULLS_FORWARD && k != Kind.DULLS_CHARACTER) continue;
-            if (forwardDuller == null && board.oppActiveForwards() > 0) forwardDuller = a;
-            if (characterDuller == null && (k == Kind.DULLS_FORWARD ? board.oppActiveForwards()
-                    : board.oppActiveCharacters()) > 0) characterDuller = a;
-        }
-
+        // By place rather than by wording: 20-003H Ifrit prints one option twice, and may take both.
         List<String> chosen = new ArrayList<>();
-        for (String a : ordered) {
-            if (chosen.size() >= selectCount) break;
-            if (chosen.contains(a)) continue;
-            Kind k = kindOf(a);
-            boolean needsDull = k == Kind.NEEDS_DULL_FORWARD || k == Kind.NEEDS_DULL_CHARACTER;
-            boolean hasDullTarget = k == Kind.NEEDS_DULL_FORWARD ? board.oppDullForwards() > 0
-                    : board.oppDullCharacters() > 0;
-            if (needsDull && !hasDullTarget) {
-                // Live only behind an option that dulls its target first, and only when both fit.
-                String enabler = k == Kind.NEEDS_DULL_FORWARD ? forwardDuller : characterDuller;
-                if (enabler == null) continue;
-                if (!chosen.contains(enabler)) {
-                    if (chosen.size() + 2 > selectCount) continue;
-                    chosen.add(enabler);
-                }
-                chosen.add(a);
-            } else if (isLive(a, k, board)) {
-                chosen.add(a);
-            }
+        boolean[]    taken  = new boolean[ordered.size()];
+        for (int i = 0; i < taken.length && chosen.size() < selectCount; i++) {
+            String a = ordered.get(i);
+            if (!isLive(a, kindOf(a), board)) continue;
+            chosen.add(a);
+            taken[i] = true;
         }
         if (!upTo)
-            for (String a : ordered) {
-                if (chosen.size() >= selectCount) break;
-                if (!chosen.contains(a)) chosen.add(a);
-            }
-        return dullersFirst(chosen);
+            for (boolean givingUp : new boolean[] { false, true })
+                for (int i = 0; i < taken.length && chosen.size() < selectCount; i++) {
+                    String a = ordered.get(i);
+                    if (taken[i] || (kindOf(a) == Kind.GIVES_UP_OWN) != givingUp) continue;
+                    chosen.add(a);
+                    taken[i] = true;
+                }
+        return chosen;
     }
 
     private static boolean isLive(String action, Kind k, Board board) {
@@ -195,6 +182,7 @@ final class CPUActionPicker {
             case OPP_DISCARDS         -> board.oppHandSize() > 0;
             case SUMMON_DISCOUNT      -> board.ownHandHasSummon();
             case PLAYS_FROM_HAND      -> board.ownHandCanPlay().test(action.trim());
+            case GIVES_UP_OWN         -> false;
             case OTHER                -> true;
         };
     }
@@ -215,34 +203,12 @@ final class CPUActionPicker {
         return true;
     }
 
-    /** {@code chosen} with every option that wants a dull target moved behind the dulling options. */
-    private static List<String> dullersFirst(List<String> chosen) {
-        int lastDuller = -1;
-        for (int i = 0; i < chosen.size(); i++) {
-            Kind k = kindOf(chosen.get(i));
-            if (k == Kind.DULLS_FORWARD || k == Kind.DULLS_CHARACTER) lastDuller = i;
-        }
-        if (lastDuller < 0) return chosen;
-        List<String> before = new ArrayList<>(), moved = new ArrayList<>(), after = new ArrayList<>();
-        for (int i = 0; i < chosen.size(); i++) {
-            String a = chosen.get(i);
-            Kind k = kindOf(a);
-            boolean needsDull = k == Kind.NEEDS_DULL_FORWARD || k == Kind.NEEDS_DULL_CHARACTER;
-            if (needsDull && i < lastDuller) moved.add(a);
-            else if (i <= lastDuller)        before.add(a);
-            else                             after.add(a);
-        }
-        List<String> out = new ArrayList<>(before);
-        out.addAll(moved);
-        out.addAll(after);
-        return out;
-    }
-
     private static Kind kindOf(String action) {
         String a = action.trim();
         // About the AI's own hand rather than a target, so ahead of the own-side shortcut below: a
         // play whose cost is counted ("… equal to the number of Job X you control") is still a play.
         if (PLAYS_FROM_HAND.matcher(a).find()) return Kind.PLAYS_FROM_HAND;
+        if (GIVES_UP_OWN.matcher(a).matches()) return Kind.GIVES_UP_OWN;
         // Options aimed at the AI's own side are not about opposing targets; take them at face value.
         if (a.toLowerCase(Locale.ROOT).contains("you control")) return Kind.OTHER;
         // So are the ones that only help what they choose (17-138S Rosa's "Choose 1 Forward. Activate

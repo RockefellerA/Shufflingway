@@ -678,9 +678,13 @@ final class ActionResolverChoose {
         if (FOLLOWUP_EACH_FORWARD_MUTUAL_POWER_DAMAGE.matcher(followup).find()) {
             return ctx -> {
                 ctx.logEntry(logPrefix + " — Each deals damage equal to its power to the other");
+                // The AI fights with its strongest, at a Forward that one breaks.
+                setAiGroupHints(AI_FORMER_STRIKES_HINT, source, ctx);
                 List<ForwardTarget> selfTs = selectTargets(ctx, count1, false,
                         false, true, null, null, null, false, false, -1, null, -1, null,
                         fwd1, bak1, mon1, job1, name1, null, null, false, null, false);
+                setAiGroupHints("Deal it " + (selfTs.isEmpty() ? 0 : Math.max(0, ctx.effectiveTargetPower(selfTs.get(0))))
+                        + " damage.", source, ctx);
                 List<ForwardTarget> oppTs = selectTargets(ctx, count2, false,
                         true, false, null, null, null, false, false, -1, null, -1, null,
                         fwd2, bak2, mon2, null, null, null, null, false, null, false);
@@ -1764,6 +1768,19 @@ final class ActionResolverChoose {
     }
 
     /**
+     * The most power a chosen card may have for "If its power is [equal to or] less than [source]'s
+     * power, break it." to reach it, or {@code -1} when {@code effectText} has no such gate
+     * ({@link GameContext#setAiPowerCeiling}).
+     */
+    static int chosenPowerCeiling(String effectText, CardData source, GameContext ctx) {
+        if (source == null) return -1;
+        Matcher m = FOLLOWUP_BREAK_IF_POWER_BELOW_SOURCE.matcher(effectText.trim());
+        if (!m.find() || !m.group("name").trim().equalsIgnoreCase(source.name())) return -1;
+        int own = ctx.powerOf(source);
+        return Math.max(0, m.group("orequal") != null ? own : own - 1);
+    }
+
+    /**
      * {@code select}, with the AI told for its length that the payoff is gated on {@code ceiling}
      * ({@link GameContext#setAiCostCeiling}) — how a gate that chooses as it resolves, which is
      * every choose from a Break Zone, steers the pick. Cleared after, as the hint is only ever true
@@ -2003,7 +2020,8 @@ final class ActionResolverChoose {
         if (!g.matches() || (g.group("lead") == null) == (g.group("trail") == null)) return followup;
         String subject = g.group("subject");
         subject = Character.toUpperCase(subject.charAt(0)) + subject.substring(1);
-        return subject + " +" + g.group("amount") + " power" + g.group("traits") + " until the end of the turn. "
+        String boost = g.group("only") != null ? g.group("only") : "+" + g.group("amount") + " power" + g.group("traits");
+        return subject + " " + boost + " until the end of the turn. "
                 + subject + " " + g.group("quoted") + " until the end of the turn." + g.group("rest");
     }
 
@@ -5064,6 +5082,8 @@ final class ActionResolverChoose {
             boolean srcOppHand    = forEachM.group("opphand")   != null;
             boolean srcOwnHand    = forEachM.group("ownhand")   != null;
             boolean srcCrystal    = forEachM.group("crystal")   != null;
+            String  srcCostRfg    = forEachM.group("costrfgtype");
+            String  srcCostCp     = forEachM.group("costcp");
             boolean srcCpDiffElem = forEachM.group("cpDiffElem") != null;
             String  srcDiffElemType = forEachM.group("diffelemtype");
             boolean diffFwd = srcDiffElemType != null && srcDiffElemType.matches("(?i)Forwards?|Characters?");
@@ -5109,6 +5129,8 @@ final class ActionResolverChoose {
             else if (srcOppHand)           sourceLabel = "opponent hand";
             else if (srcOwnHand)           sourceLabel = "your hand";
             else if (srcCrystal)           sourceLabel = "《C》 you have";
+            else if (srcCostRfg    != null) sourceLabel = srcCostRfg + " removed by this ability's cost";
+            else if (srcCostCp     != null) sourceLabel = "CP required to cast the " + srcCostCp + " card";
             else if (srcCpDiffElem)        sourceLabel = "CP of a different Element paid to cast";
             else if (srcDiffElemType != null) sourceLabel = "different Element among " + srcDiffElemType + " you control";
             else if (srcEntType    != null) sourceLabel = (srcEntCat != null ? "Category " + srcEntCat + " " : "") + srcEntType + " entered your field this turn";
@@ -5168,6 +5190,15 @@ final class ActionResolverChoose {
                 else if (srcOppHand)           n = ctx.opponentHandSize();
                 else if (srcOwnHand)           n = ctx.yourHandSize();
                 else if (srcCrystal)           n = ctx.crystalCount();
+                else if (srcCostRfg    != null) n = (int) ctx.cardsRemovedByThisAbilitysCost().stream()
+                        .filter(c -> srcCostRfg.equalsIgnoreCase("card") || srcCostRfg.equalsIgnoreCase(c.type())
+                                || srcCostRfg.equalsIgnoreCase("Character") && !c.isSummon()).count();
+                else if ("removed".equalsIgnoreCase(srcCostCp))
+                    n = ctx.cardsRemovedByThisAbilitysCost().stream().mapToInt(CardData::cost).sum();
+                else if (srcCostCp     != null) {
+                    CardData discarded = ctx.lastDiscardedCostCard();
+                    n = discarded == null ? 0 : discarded.cost();
+                }
                 else if (srcCpDiffElem)        n = ctx.castPaymentDistinctElements();
                 else if (srcDiffElemType != null) n = ctx.selfDistinctElementCount(diffFwd, diffBkp, diffMon);
                 else if (srcEntType    != null) n = ctx.countSelfCharactersEnteredThisTurn(entFwd, entBkp, entMon, srcEntCat);
@@ -6512,6 +6543,16 @@ final class ActionResolverChoose {
         } else if (FOLLOWUP_BREAK_IF_ENTERED_NOT_FROM_HAND.matcher(gateText).matches()) {
             gateLabel = "it has entered the field other than from any player's hand this turn";
             breakGate = GameContext::targetEnteredOtherThanFromHandThisTurn;
+        } else if (source != null) {
+            Matcher below = FOLLOWUP_BREAK_IF_POWER_BELOW_SOURCE.matcher(gateText);
+            if (below.matches() && below.group("name").trim().equalsIgnoreCase(source.name())) {
+                boolean orEqual = below.group("orequal") != null;
+                gateLabel = "its power is " + (orEqual ? "equal to or " : "") + "less than " + source.name() + "'s power";
+                breakGate = (ctx, t) -> {
+                    int own = ctx.powerOf(source), its = ctx.effectiveTargetPower(t);
+                    return orEqual ? its <= own : its < own;
+                };
+            }
         }
         if (breakGate != null) {
             final String fGateLabel = gateLabel;

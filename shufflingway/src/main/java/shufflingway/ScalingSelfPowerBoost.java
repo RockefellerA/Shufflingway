@@ -22,11 +22,12 @@ public record ScalingSelfPowerBoost(
         String excludeElement, // exclude this element (e.g., "Fire"); null if unused
         boolean requireActive, // count only active (non-dull) characters
         int    groupSize,      // 1 for "for each", N for "for every N"
-        boolean sameJobAsSelf  // count only cards sharing a Job with the source card
+        boolean sameJobAsSelf, // count only cards sharing a Job with the source card
+        boolean excludesSelf   // "other than [Self]": the source card itself does not count
 ) {
     /** Convenience constructor for sources that do not filter at all (groupSize = 1). */
     public ScalingSelfPowerBoost(Source source, int perUnit) {
-        this(source, perUnit, null, null, null, null, null, false, 1, false);
+        this(source, perUnit, null, null, null, null, null, false, 1, false, false);
     }
 
     /** Convenience constructor with all filter fields but groupSize = 1. */
@@ -34,7 +35,7 @@ public record ScalingSelfPowerBoost(
             String jobFilter, String categoryFilter, String cardNameFilter,
             String elementFilter, String excludeElement, boolean requireActive) {
         this(source, perUnit, jobFilter, categoryFilter, cardNameFilter,
-                elementFilter, excludeElement, requireActive, 1, false);
+                elementFilter, excludeElement, requireActive, 1, false, false);
     }
 
     /** Compatibility constructor preserving the prior 9-arg canonical form; defaults {@code sameJobAsSelf} to false. */
@@ -42,7 +43,7 @@ public record ScalingSelfPowerBoost(
             String jobFilter, String categoryFilter, String cardNameFilter,
             String elementFilter, String excludeElement, boolean requireActive, int groupSize) {
         this(source, perUnit, jobFilter, categoryFilter, cardNameFilter,
-                elementFilter, excludeElement, requireActive, groupSize, false);
+                elementFilter, excludeElement, requireActive, groupSize, false, false);
     }
 
     public enum Source {
@@ -61,22 +62,24 @@ public record ScalingSelfPowerBoost(
          */
         OPPONENT_DULL_CHARACTERS,
         /**
-         * Number of Characters the controller controls whose name differs from the source card's name.
-         * Honors {@link #requireActive}, {@link #elementFilter}, {@link #excludeElement}, and the
+         * Number of Characters the controller controls. {@link #excludesSelf} says whether the
+         * source card is one of them: "For each Job Manikin you control" (13-003C Imaginary Soldier)
+         * counts itself, and "other than [Self]" leaves out that card alone, not its namesakes
+         * (6-105C Dragoon). Honors {@link #requireActive}, {@link #elementFilter}, {@link #excludeElement}, and the
          * job/category/cardName filters (as an OR disjunction across the non-null filters).
          */
-        OTHER_CHARACTERS_YOU_CONTROL,
+        CHARACTERS_YOU_CONTROL,
         /**
-         * Number of Forwards the controller controls (other than the source by name) that satisfy
+         * Number of Forwards the controller controls, a card acting as one included, that satisfy
          * the disjunction of {@link #jobFilter}, {@link #categoryFilter}, and {@link #cardNameFilter},
          * the inclusive {@link #elementFilter}, the {@link #excludeElement} exclusion, and
-         * {@link #requireActive}. When all filters are null/false, every other Forward counts.
+         * {@link #requireActive}, less the source card when {@link #excludesSelf}.
          */
-        OTHER_FORWARDS_YOU_CONTROL,
-        /** Number of Backups the controller controls (other than the source by name), honoring all filter fields. */
-        OTHER_BACKUPS_YOU_CONTROL,
-        /** Number of Monsters the controller controls (other than the source by name), honoring all filter fields. */
-        OTHER_MONSTERS_YOU_CONTROL,
+        FORWARDS_YOU_CONTROL,
+        /** Number of Backups the controller controls, honoring all filter fields. */
+        BACKUPS_YOU_CONTROL,
+        /** Number of Monsters the controller controls, honoring all filter fields. */
+        MONSTERS_YOU_CONTROL,
         /** Number of damage points the controller has received (size of their damage zone). */
         DAMAGE_RECEIVED,
         /**

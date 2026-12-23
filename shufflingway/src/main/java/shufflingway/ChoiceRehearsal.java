@@ -37,6 +37,7 @@ final class ChoiceRehearsal {
             "chooseSummonsFromBzPickOneToHandRestRfg", "chooseAnyNumberReturnToHand",
             // An entry on the Stack.
             "cancelStackEntry", "cancelChosenSummonOnStack", "chooseStackEntryZeroItsDamageThisTurn",
+            "chooseStackSummonDamageToForwardsIncreasesThisTurn",
             "cancelAutoAbilityAndDamageSourceIfForward", "copyChosenAutoAbilityOnStack", "cancelFilteredAbilityOnStack",
             "chooseAbilityOnStack", "cancelAnyNumberOfAbilitiesOnStack", "cancelFilteredAbilityOnStackUnlessOpponentPays",
             "redirectChosenTarget",
@@ -55,7 +56,7 @@ final class ChoiceRehearsal {
             "countSelfPutFromFieldToBzThisTurn", "lastRemovedFromGameCardCost", "namedJob", "controlConditionMet",
             "recordChosenTargets", "lastChosenTargets", "setSelectionExclusions", "clearSelectionExclusions",
             "setAiDamageTargetHint", "setAiPowerLossTargetHint", "setAiPrefersOwnTargets", "setAiOwnPick", "setAiTargetStateHint", "setAiPicksCounters", "setAiCostCeiling",
-            "setAiCostExactly", "setAiTotalPower", "aiMostCp", "adviseDoSoPayoff", "hasStackChoices", "choosingOnlyOwnForward", "stackEntryChoosingOwn", "stackEntryChoosing");
+            "setAiCostExactly", "setAiPowerCeiling", "setAiTotalPower", "aiMostCp", "adviseDoSoPayoff", "hasStackChoices", "choosingOnlyOwnForward", "stackEntryChoosingOwn", "stackEntryChoosing");
 
     /** What belongs to the resolution, not to the choice: skipped, and the run goes on. */
     private static final Set<String> SKIPPED = Set.of("logEntry", "logChooseHeader", "markEffectFizzled",

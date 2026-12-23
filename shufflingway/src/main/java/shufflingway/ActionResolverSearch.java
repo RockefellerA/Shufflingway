@@ -2017,8 +2017,9 @@ final class ActionResolverSearch {
         } else {
             String writtenJob = m.group("jobnm");
             if (writtenJob != null) {
-                // "Chocobo or Job Moogle or Job Ninja" → "Chocobo|Moogle|Ninja"
-                String[] parts = writtenJob.trim().split("(?i)\\s+or\\s+Job\\s+");
+                // "Chocobo or Job Moogle or Job Ninja" → "Chocobo|Moogle|Ninja", and the comma of
+                // "King, Job Prince or Job Princess" (13-093H Sara) joins as the "or" does.
+                String[] parts = writtenJob.trim().split("(?i)(?:\\s*,\\s*(?:or\\s+)?|\\s+or\\s+)Job\\s+");
                 jobFilter = String.join("|", parts);
             } else {
                 jobFilter = listJobFilter;
