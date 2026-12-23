@@ -49,13 +49,11 @@ import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.SwingConstants;
 import javax.swing.SwingWorker;
-import javax.swing.Timer;
 
 import shufflingway.dialog.StackOrderingDialog;
 import shufflingway.audio.Sound;
 import shufflingway.audio.SoundEffects;
 import shufflingway.graphics.CardAnimation;
-import shufflingway.graphics.CardSlideAnimator;
 import static shufflingway.graphics.CardAnimation.CARD_H;
 import static shufflingway.graphics.CardAnimation.CARD_W;
 import static shufflingway.CardFilters.matchesDiscardType;
@@ -3599,6 +3597,8 @@ final class AutoAbilityTriggers {
 		// Necron: cards the departing card had removed "for as long as it is on the field"
 		// re-enter their owner's field.
 		mw.returnTempExiledOnLeave(departing);
+		// Don Corneo: a Forward taken "for as long as [it] is on the field" goes back.
+		mw.restoreStolenOnLeave(departing, isP1);
 		// Garland / Lunafreya: what the departing card was granting "as long as [it] is on the
 		// field" goes with it. Ahead of the refresh and the break sweep below, which is what
 		// resolves a Forward the withdrawn power has left at or below its damage.
@@ -6177,6 +6177,10 @@ final class AutoAbilityTriggers {
 		if (fa.opponentTurnOnly()
 				&& (mw.gameState.getCurrentPlayer() == GameState.Player.P1) == isP1) {
 			mw.logEntry("[AutoAbility] " + source.name() + " — only triggers during your opponent's turn");
+			return true;
+		}
+		if (fa.attackPhaseOnly() && mw.gameState.getCurrentPhase() != GameState.GamePhase.ATTACK) {
+			mw.logEntry("[AutoAbility] " + source.name() + " — only triggers during the Attack Phase");
 			return true;
 		}
 
@@ -8817,6 +8821,15 @@ final class AutoAbilityTriggers {
 		return result.get(0);
 	}
 
+	/**
+	 * Whether the deck holds every card a "put the top N cards of your deck into the Break Zone" cost
+	 * takes (11-134S Don Corneo). A cost is paid whole or the ability cannot be used; one that takes
+	 * the last card is payable.
+	 */
+	boolean selfMillCostSatisfied(ActionAbility ability, boolean isP1) {
+		return (isP1 ? mw.gameState.getP1MainDeck() : mw.gameState.getP2MainDeck()).size() >= ability.selfMillCost();
+	}
+
 	boolean canActivateHandAbility(ActionAbility ability, CardData source, boolean isP1) {
 		// P1's use waits on Respond while the opponent's entry is on the Stack (stackLetsP1Act).
 		if (isP1 && !mw.stackLetsP1Act()) return false;
@@ -8833,10 +8846,10 @@ final class AutoAbilityTriggers {
 		// "during your Main Phase" (28-116H Louise) rules out the Attack Phase window above.
 		if (ability.mainPhaseOnly() && p == GameState.GamePhase.ATTACK) return false;
 		if (ability.crystalCost() > 0 && mw.playerCrystals(isP1) < ability.crystalCost()) return false;
+		if (!selfMillCostSatisfied(ability, isP1)) return false;
 		for (BreakZoneCost bz : ability.breakZoneCosts())
 			if (!bzCostSatisfied(bz, isP1)) return false;
-		for (RemoveFromGameCost rfg : ability.removeFromGameCosts())
-			if (!rfgCostSatisfied(rfg, isP1)) return false;
+		if (!rfgCostsSatisfied(ability, source, isP1)) return false;
 		for (ReturnToHandCost rth : ability.returnToHandCosts())
 			if (!rfthCostSatisfied(rth, isP1)) return false;
 		for (CounterCost cc : ability.counterCosts())
@@ -8867,6 +8880,7 @@ final class AutoAbilityTriggers {
 		// control condition (25-017R, 21-134S), a card that entered this turn (21-057R Fran).
 		if (!UseConditions.met(mw, ability, source, isP1)) return false;
 		if (ability.crystalCost() > 0 && mw.playerCrystals(isP1) < ability.crystalCost()) return false;
+		if (!selfMillCostSatisfied(ability, isP1)) return false;
 		for (BreakZoneCost bz : ability.breakZoneCosts())
 			if (!bzCostSatisfied(bz, isP1)) return false;
 		if (!rfgCostsSatisfied(ability, source, isP1)) return false;
@@ -9575,11 +9589,20 @@ final class AutoAbilityTriggers {
 	/**
 	 * Whether {@code source}'s remove-from-game costs can all be paid at once. A card pays one of
 	 * them: Chaos 20-069H, himself a Dark Character, does not also stand in for one of the 2 Dark
-	 * Characters removed with him. Only the Break Zone holds costs that overlap like that.
+	 * Characters removed with him, and Gadgeteer 11-089C, himself a Backup, is not the 1 Backup
+	 * removed with him.
 	 */
-	private boolean rfgCostsSatisfied(ActionAbility ability, CardData source, boolean isP1) {
+	boolean rfgCostsSatisfied(ActionAbility ability, CardData source, boolean isP1) {
 		Set<Integer> taken = new HashSet<>();
+		Set<ForwardTarget> takenOnField = new HashSet<>();
 		for (RemoveFromGameCost rfg : ability.removeFromGameCosts()) {
+			if ("FIELD".equals(rfg.zone()) && rfg.count() != -1) {
+				List<ForwardTarget> payers = new ArrayList<>(eligibleRfgFieldTargets(rfg, source, isP1));
+				payers.removeAll(takenOnField);
+				if (payers.size() < rfg.count()) return false;
+				takenOnField.addAll(payers.subList(0, rfg.count()));
+				continue;
+			}
 			if (!"BREAK_ZONE".equals(rfg.zone()) || rfg.count() == -1) {
 				if (!rfgCostSatisfied(rfg, isP1)) return false;
 				continue;
@@ -9637,6 +9660,15 @@ final class AutoAbilityTriggers {
 			result.add(i);
 		}
 		return result;
+	}
+
+	/** As below, for a cost of {@code source}'s: one that names it is paid with {@code source}, not with another copy. */
+	private List<ForwardTarget> eligibleRfgFieldTargets(RemoveFromGameCost rfg, CardData source, boolean isP1) {
+		if (rfg.bareName() && source != null && meetsCardNameFilter(source, rfg.cardName())) {
+			ForwardTarget itself = mw.findFieldSlot(source, isP1);
+			if (itself != null) return List.of(itself);
+		}
+		return eligibleRfgFieldTargets(rfg, isP1);
 	}
 
 	private List<ForwardTarget> eligibleRfgFieldTargets(RemoveFromGameCost rfg, boolean isP1) {
@@ -10307,6 +10339,7 @@ final class AutoAbilityTriggers {
 	 */
 	private boolean executeAbilityPayment(ActionAbility ability, CardData source, Runnable applyDull,
 			AbilityPayment payment, boolean isP1, Consumer<AbilityPayment> onCommit) {
+		if (!selfMillCostSatisfied(ability, isP1)) return false;
 		List<Integer> discardIndices      = payment.discards();
 		List<Integer> backupDullIndices   = payment.backupDulls();
 		List<ForwardTarget> bzTargets     = payment.bzTargets();
@@ -10692,25 +10725,7 @@ final class AutoAbilityTriggers {
 			triggerAutoAbilitiesForBecomesDull(dulled, isP1);
 
 		// Self-mill cost
-		if (ability.selfMillCost() > 0) {
-			int count = ability.selfMillCost();
-			java.util.Deque<CardData> deck = isP1 ? mw.gameState.getP1MainDeck() : mw.gameState.getP2MainDeck();
-			int available = deck.size();
-			boolean milledOut = available < count;
-			mw.buildGameContext(isP1).millCards(count);
-			if (milledOut) {
-				String msg = isP1 ? "P1 milled out — You Lose!" : "P2 milled out — Opponent Loses!";
-				if (available > 0) {
-					int animMs = ((available - 1) * 5 + CardSlideAnimator.TOTAL_FRAMES) * CardSlideAnimator.FRAME_MS;
-					Timer t = new Timer(animMs, e -> mw.playerLoses(isP1, msg));
-					t.setRepeats(false);
-					t.start();
-				} else {
-					mw.playerLoses(isP1, msg);
-				}
-				return false;
-			}
-		}
+		if (ability.selfMillCost() > 0) mw.buildGameContext(isP1).millCards(ability.selfMillCost());
 
 		// Reveal cost (Rinoa 18-097R), settled before the bottom-of-deck cost below can move the
 		// source: the cards shown stay in hand, so the only thing it leaves behind is the power the
@@ -10955,9 +10970,10 @@ final class AutoAbilityTriggers {
 				GameContext ctx = mw.buildGameContext(isP1);
 				if (rfg.cardName() != null) {
 					// Auto-find named card(s) and remove
-					List<ForwardTarget> eligible = eligibleRfgFieldTargets(rfg, isP1);
-					for (int i = 0; i < rfg.count() && i < eligible.size(); i++)
-						ctx.removeTargetFromGame(eligible.get(i));
+					List<ForwardTarget> eligible = eligibleRfgFieldTargets(rfg, source, isP1);
+					List<ForwardTarget> payers = eligible.subList(0, Math.min(rfg.count(), eligible.size()));
+					for (ForwardTarget t : payers) mw.lastRfgCostCards.add(fieldCardData(t));
+					mw.applyTargetsHighestIndexFirst(payers, ctx::removeTargetFromGame);
 				} else {
 					List<ForwardTarget> eligible = eligibleRfgFieldTargets(rfg, isP1);
 					if (eligible.isEmpty()) { mw.logEntry("No eligible field card for remove-from-game cost."); }
@@ -10967,6 +10983,7 @@ final class AutoAbilityTriggers {
 										"Remove from Game (field)",
 										"Waiting for your opponent to choose what to remove from the game...",
 										() -> new ArrayList<>(eligible.subList(0, rfg.count())));
+						for (ForwardTarget t : picks) mw.lastRfgCostCards.add(fieldCardData(t));
 						mw.applyTargetsHighestIndexFirst(picks, ctx::removeTargetFromGame);
 					}
 				}

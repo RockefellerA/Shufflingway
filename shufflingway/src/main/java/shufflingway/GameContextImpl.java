@@ -33,6 +33,7 @@ import java.util.function.Function;
 import java.util.function.IntSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.function.ToIntBiFunction;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -53,6 +54,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import javax.swing.Timer;
 
+import shufflingway.dialog.CardPickerDialog;
 import shufflingway.dialog.NameSelectionDialogs;
 import shufflingway.net.ChoiceKind;
 
@@ -133,6 +135,8 @@ final class GameContextImpl implements GameContext {
 	 * reason as {@link #aiDamageTargetHint}.
 	 */
 	private CardState aiTargetStateHint = null;
+	/** The order the AI takes the opponent's cards in, or {@code null} — see {@link GameContext#setAiTargetOrder}. */
+	private ToIntBiFunction<GameContext, ForwardTarget> aiTargetOrder = null;
 	/** Whether the selection about to be made acts on Counters its pick carries — see {@link GameContext#setAiPicksCounters}. */
 	private boolean aiPicksCounters = false;
 	/** The Element the next selection gives its pick, or {@code null} — see {@link GameContext#setAiGivesElement}. */
@@ -155,6 +159,8 @@ final class GameContextImpl implements GameContext {
 	private boolean elementHurtsForwards = false;
 	/** Whether the next named Element reads the opponent's Forwards alone — see {@link GameContext#adviseElementOfOpposingForwards}. */
 	private boolean elementOfOpposingForwards = false;
+	/** The card the next named Element is to be shared with — see {@link GameContext#adviseElementOfOwnForwards}. */
+	private CardData elementSharedWith = null;
 	/** What the next optional price buys in damage — see {@link GameContext#adviseOptionalDamage}. */
 	private record OptionalDamage(List<ForwardTarget> chosen, String chooseText, int ifDone, int ifNot) {}
 	private OptionalDamage optionalDamageAdvice = null;
@@ -555,6 +561,10 @@ final class GameContextImpl implements GameContext {
 						CardData card = mw.stackTargetCardOrNull(t);
 						if (card != null) stackChoiceCards.put(t, mw.gameState.refTo(card));
 					}
+			}
+
+			@Override public boolean lacksChoice(TargetSpec spec) {
+				return eligibleCharacters(spec).size() < MainWindow.requiredChoiceCount(spec);
 			}
 
 			@Override public boolean hasStackChoices() {
@@ -1598,9 +1608,11 @@ final class GameContextImpl implements GameContext {
 
 			@Override public String selectElement(String prompt, Set<String> excluded) {
 				String best = elementHurtsForwards || elementOfOpposingForwards
-						? aiElementAgainstForwards(excluded, !elementOfOpposingForwards) : null;
+						? aiElementAgainstForwards(excluded, !elementOfOpposingForwards)
+						: elementSharedWith != null ? aiElementOfOwnForwards(excluded, elementSharedWith) : null;
 				elementHurtsForwards = false;
 				elementOfOpposingForwards = false;
+				elementSharedWith = null;
 				return firstNamed(askToName("Waiting for your opponent to name an Element...",
 						interactive -> {
 							if (!interactive && best != null) {
@@ -1616,6 +1628,22 @@ final class GameContextImpl implements GameContext {
 			@Override public void adviseElementHurtsForwards() { elementHurtsForwards = true; }
 
 			@Override public void adviseElementOfOpposingForwards() { elementOfOpposingForwards = true; }
+
+			@Override public void adviseElementOfOwnForwards(CardData source) { elementSharedWith = source; }
+
+			/** The Element most of the CPU's Forwards other than {@code source} have, or {@code null} when it has none. */
+			private String aiElementOfOwnForwards(Set<String> excluded, CardData source) {
+				String best = null;
+				int most = 0;
+				for (String e : Elements.ALL) {
+					if (excluded.stream().anyMatch(e::equalsIgnoreCase)) continue;
+					int n = 0;
+					for (CardData c : mw.playerForwardCards(isP1))
+						if (c != source && mw.effectiveContainsElement(c, e)) n++;
+					if (n > most) { best = e; most = n; }
+				}
+				return best;
+			}
 
 			/**
 			 * The Element the most opposing Forwards have — net of the CPU's own when
@@ -2522,6 +2550,9 @@ final class GameContextImpl implements GameContext {
 							.thenComparing(Comparator.comparingInt(
 									(ForwardTarget t) -> t.zone() == ForwardTarget.CardZone.FORWARD
 											? fieldPowerAt(t) : 0).reversed()));
+				else if (aiTargetOrder != null && pool.stream().allMatch(t -> t.isP1() != isP1))
+					copy.sort(Comparator.comparingInt(
+							(ForwardTarget t) -> aiTargetOrder.applyAsInt(this, t)).reversed());
 				List<ForwardTarget> picked = List.copyOf(copy.subList(0, Math.min(maxCount, copy.size())));
 				picked.forEach(t -> {
 					CardData c = switch (t.zone()) {
@@ -3515,6 +3546,21 @@ final class GameContextImpl implements GameContext {
 				return mw.searchDeckForNamedCardWithJob(isP1, inclForwards, inclBackups, inclMonsters, inclSummons,
 						costVal, costCmp, cardNameFilter, jobFilter, elementFilter, excludeName, excludeElem, destination, count, entersDull, requireTrait);
 			}
+			@Override public boolean searchDeckForJobInCategory(boolean inclForwards, boolean inclBackups,
+					boolean inclMonsters, boolean inclSummons,
+					int costVal, String costCmp, String jobFilter, String categoryFilter,
+					String elementFilter, String excludeName, String excludeElem,
+					String destination, int count, boolean entersDull, CardData.Trait requireTrait) {
+				return mw.searchDeckForJobInCategory(isP1, inclForwards, inclBackups, inclMonsters, inclSummons,
+						costVal, costCmp, jobFilter, categoryFilter, elementFilter, excludeName, excludeElem,
+						destination, count, entersDull, requireTrait);
+			}
+			@Override public boolean searchDeckForNamedCardOrType(boolean inclForwards, boolean inclBackups,
+					boolean inclMonsters, boolean inclSummons, int costVal, String costCmp,
+					String cardName, String destination, int count) {
+				return mw.searchDeckForNamedCardOrType(isP1, inclForwards, inclBackups, inclMonsters, inclSummons,
+						costVal, costCmp, cardName, destination, count);
+			}
 			@Override public void searchDeckJobAndTypeDontShareElements(String jobFilter, String typeName) {
 				mw.searchDeckJobAndTypeDontShareElements(isP1, jobFilter, typeName);
 			}
@@ -3913,7 +3959,8 @@ final class GameContextImpl implements GameContext {
 								for (int ci = 0; ci < eligible.size(); ci++) {
 									reindexed.add(new ForwardTarget(eligible.get(ci).isP1(), ci, ForwardTarget.CardZone.BREAK_ZONE));
 								}
-								List<ForwardTarget> chosen = mw.showBreakZoneSelectDialogTabbed(reindexed, combined, maxCount, upTo, title);
+								List<ForwardTarget> chosen = mw.showBreakZoneSelectDialog(reindexed, combined, maxCount, upTo, title,
+										PickGate.ANY, CardPickerDialog.Sides.BREAK_ZONES);
 								// Map chosen reindexed targets back to original targets so callers use real BZ indices
 								List<ForwardTarget> result = new ArrayList<>();
 								for (ForwardTarget t : chosen) result.add(eligible.get(t.idx()));
@@ -6950,7 +6997,8 @@ final class GameContextImpl implements GameContext {
 							for (int i = 0; i < pool.size(); i++)
 								reindexed.add(new ForwardTarget(pool.get(i).isP1(), i, ForwardTarget.CardZone.BREAK_ZONE));
 							List<ForwardTarget> chosen =
-									mw.showBreakZoneSelectDialog(reindexed, shown, maxCount, upTo, title);
+									mw.showBreakZoneSelectDialog(reindexed, shown, maxCount, upTo, title, PickGate.ANY,
+											new CardPickerDialog.Sides("Your Break Zone", "Opponent's field"));
 							List<ForwardTarget> result = new ArrayList<>(chosen.size());
 							for (ForwardTarget t : chosen) result.add(pool.get(t.idx()));
 							return result;
@@ -9270,6 +9318,8 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void setAiTargetStateHint(CardState preferred) { aiTargetStateHint = preferred; }
+
+			@Override public void setAiTargetOrder(ToIntBiFunction<GameContext, ForwardTarget> rank) { aiTargetOrder = rank; }
 			@Override public void setAiPicksCounters(boolean onCounters) { aiPicksCounters = onCounters; }
 			@Override public void setAiGivesElement(String element) { aiGivesElement = element; }
 			@Override public void setAiMostPicks(OptionalInt most) { aiMostPicks = most == null ? -1 : most.orElse(-1); }
@@ -10331,8 +10381,9 @@ final class GameContextImpl implements GameContext {
 						+ (cardNameFilter != null ? " Card Name " + cardNameFilter : "")
 						+ breakZoneTypeLabel(forwards, backups, monsters, summons, Math.min(maxCount, eligible.size()))
 						+ formatCostFilterLabel(costVal, costCmp)
-						+ " in " + (opponentZone ? "opponent's" : "your") + " Break Zone to remove from the game";
-				return removeChosenFromBreakZone(eligible, maxCount, upTo, opponentZone, title, gate).size();
+						+ " in " + (bothZones ? "either player's" : opponentZone ? "opponent's" : "your")
+						+ " Break Zone to remove from the game";
+				return removeChosenFromBreakZone(eligible, maxCount, upTo, opponentZone, bothZones, title, gate).size();
 			}
 
 			@Override public List<CardData> chooseCardsInOwnBzRemoveFromGame(int count) {
@@ -10344,7 +10395,7 @@ final class GameContextImpl implements GameContext {
 						null, null, null, null, true, null, false);
 				List<ForwardTarget> settled = settledChoice("chooseCardsInOwnBzRemoveFromGame");
 				return settled != null ? removePicksFromBreakZone(settled)
-						: removeChosenFromBreakZone(eligible, count, false, false,
+						: removeChosenFromBreakZone(eligible, count, false, false, false,
 								"Choose " + Math.min(count, eligible.size())
 										+ " cards in your Break Zone to remove from the game",
 								PickGate.ANY);
@@ -10366,7 +10417,7 @@ final class GameContextImpl implements GameContext {
 			 * from a number.
 			 */
 			private List<CardData> removeChosenFromBreakZone(List<ForwardTarget> eligible, int maxCount,
-					boolean upTo, boolean opponentZone, String title, PickGate gate) {
+					boolean upTo, boolean opponentZone, boolean bothZones, String title, PickGate gate) {
 				if (gate == null) gate = PickGate.ANY;
 				if (eligible.isEmpty()) {
 					logEntry("Effect: no eligible cards in " + (opponentZone ? "opponent's" : "your")
@@ -10394,7 +10445,8 @@ final class GameContextImpl implements GameContext {
 							for (int i = 0; i < eligible.size(); i++)
 								reindexed.add(new ForwardTarget(eligible.get(i).isP1(), i, ForwardTarget.CardZone.BREAK_ZONE));
 							List<ForwardTarget> chosen =
-									mw.showBreakZoneSelectDialog(reindexed, pool, cap, upTo, title, g);
+									mw.showBreakZoneSelectDialog(reindexed, pool, cap, upTo, title, g,
+											bothZones ? CardPickerDialog.Sides.BREAK_ZONES : null);
 							List<Integer> codes = new ArrayList<>(chosen.size());
 							for (ForwardTarget t : chosen) codes.add(eligible.get(t.idx()).choiceCode());
 							return codes;
@@ -10496,7 +10548,7 @@ final class GameContextImpl implements GameContext {
 				for (ForwardTarget t : eligibleCharactersFromBreakZone(second))
 					if (!pool.contains(t)) pool.add(t);   // a card answering both is offered once
 				return removeChosenFromBreakZone(pool, maxCount, upTo, first.opponentZone(),
-						title, PickGate.ANY).size();
+						first.bothZones() || second.bothZones(), title, PickGate.ANY).size();
 			}
 
 			@Override public int breakZoneRemovalCapacity(TargetSpec first, TargetSpec second,
@@ -13796,6 +13848,16 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void makeTargetTemporaryForward(ForwardTarget t, int power) {
+				if (t.zone() == ForwardTarget.CardZone.BACKUP) {
+					// The end-of-turn sweep empties the Backup map wholesale, so nothing is registered here.
+					CardData backup = (t.isP1() ? mw.p1BackupCards : mw.p2BackupCards)[t.idx()];
+					if (backup == null) return;
+					(t.isP1() ? mw.p1BackupTempForwardPower : mw.p2BackupTempForwardPower).put(backup, power);
+					logEntry((t.isP1() ? "" : "[P2] ") + backup.name() + " also becomes a Forward with "
+							+ power + " power until end of turn");
+					if (t.isP1()) mw.refreshP1BackupSlot(t.idx()); else mw.refreshP2BackupSlot(t.idx());
+					return;
+				}
 				if (t.zone() != ForwardTarget.CardZone.MONSTER) return;
 				if (t.isP1()) {
 					CardData card = mw.p1MonsterCards.get(t.idx());

@@ -12,6 +12,7 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.ToIntBiFunction;
 import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -2187,6 +2188,10 @@ public class ActionResolver {
         result = tryParseSearchCostOfCardsDiscardedToCast(effectText, source);
         if (result != null) return claim("SearchCostOfCardsDiscardedToCast", result);
 
+        // Must precede SearchDeck: its card-name group takes "Marche or" as the name.
+        result = tryParseSearchNamedCardOrType(effectText);
+        if (result != null) return claim("SearchNamedCardOrType", result);
+
         result = tryParseSearchDeck(effectText, source, xValue);
         if (result != null) return claim("SearchDeck", result);
 
@@ -2231,7 +2236,7 @@ public class ActionResolver {
         result = tryParseActivateNamedCardAndEffect(effectText, source);
         if (result != null) return claim("ActivateNamedCardAndEffect", result);
 
-        result = tryParseActivateNamedCard(effectText);
+        result = tryParseActivateNamedCard(effectText, source);
         if (result != null) return claim("ActivateNamedCard", result);
 
         result = tryParseAttackOnceMore(effectText);
@@ -3130,6 +3135,9 @@ public class ActionResolver {
         // Mirrors the choose chain, which reads Faris's total-power gate ahead of the plain play.
         Matcher totalPowerM = FOLLOWUP_IF_TOTAL_POWER_PLAY_ONTO_FIELD.matcher(followupText.trim());
         if (totalPowerM.matches()) return "PlayOntoFieldIfTotalPower(" + totalPowerM.group("total") + ")";
+        // Mirrors the choose chain for Gadgeteer 11-089C's cost gate, for the same reason.
+        if (FOLLOWUP_PLAY_IF_COST_IS_TOTAL_REMOVED.matcher(followupText.trim()).matches())
+            return "PlayIfCostIsTotalRemoved";
         if (FOLLOWUP_PLAY_ONTO_FIELD.matcher(followupText).find())                    return "PlayOntoField";
         // Mirrors the choose chain, where this is read off the whole followup: the removal
         // half alone is a standalone effect and the damage half has no count to scale by.
@@ -6017,6 +6025,11 @@ public class ActionResolver {
         return CHOOSE_FOLLOWUP_BENEFITS_TARGET.matcher(effectText).find();
     }
 
+    /** Whether {@code effectText} plays a card whose cost is that of the cards its own cost removed (11-089C Gadgeteer). */
+    static boolean playsForTotalCostRemoved(String effectText) {
+        return effectText != null && PLAY_IF_COST_IS_TOTAL_REMOVED.matcher(effectText).find();
+    }
+
     /** True when a "choose …" effect opens by dulling, freezing or breaking its pick ({@link #CHOOSE_FOLLOWUP_PLAINLY_HARMS}). */
     static boolean chooseEffectPlainlyHarmsTarget(String effectText) {
         return effectText != null && CHOOSE_FOLLOWUP_PLAINLY_HARMS.matcher(effectText.trim()).find();
@@ -6119,10 +6132,12 @@ public class ActionResolver {
         boolean benefits = chooseEffectBenefitsTarget(effectText);
         GameContext.AiOwnPick ownPick = aiOwnPickOf(effectText);
         CardState wantedState = aiTargetStateOf(effectText);
+        ToIntBiFunction<GameContext, ForwardTarget> order = aiTargetOrderOf(effectText);
         return ctx -> {
             ctx.setAiPrefersOwnTargets(benefits);
             ctx.setAiOwnPick(ownPick, source);
             ctx.setAiTargetStateHint(wantedState);
+            ctx.setAiTargetOrder(order);
             fn.accept(ctx);
         };
     }
@@ -6289,6 +6304,11 @@ public class ActionResolver {
     static String restorePeriodInName(String text, CardData source) {
         if (source == null || !source.name().contains(".")) return text;
         return text.replace(source.name().replace('.', '·'), source.name());
+    }
+
+    /** The card a {@link #CHOOSE_CHARACTER_PATTERN} match excludes by name, printed ahead of the zone or behind it. */
+    static String chosenExcludeName(Matcher choose) {
+        return choose.group("excludename") != null ? choose.group("excludename") : choose.group("excludename2");
     }
 
     /**
@@ -6525,6 +6545,10 @@ public class ActionResolver {
         Matcher cb = GRANTED_CANNOT_BLOCK.matcher(quoted);
         if (cb.matches() && cb.group("subj").trim().equalsIgnoreCase(source.name()))
             return ctx -> ctx.grantSelfCannotBlockUntilEndOfTurn(source);
+        // "[Self] cannot become dull by your opponent's Summons or abilities." — 11-075C Biran.
+        Matcher undulled = STANDALONE_NAMED_CANNOT_BECOME_DULL_OPP.matcher(quoted);
+        if (undulled.matches() && undulled.group("name").trim().equalsIgnoreCase(source.name()))
+            return ctx -> ctx.boostSourceForward(source, 0, EnumSet.of(CardData.Trait.CANNOT_BE_DULLED_BY_OPP));
         if (exBurstSuppressionMaxCost(quoted, source.name()) != null)
             return ctx -> ctx.grantSelfExBurstSuppression(source);
         // "If [Self] deals damage to a Forward or your opponent, double the damage instead."
@@ -9471,6 +9495,8 @@ public class ActionResolver {
         // And the state an opposing pick should be in for the effect to change it: Yazoo 11-040C's
         // "Dull it." dulled an already-dull Forward beside an active one.
         ctx.setAiTargetStateHint(aiTargetStateOf(effectText));
+        // And the order opposing picks are worth taking in.
+        ctx.setAiTargetOrder(aiTargetOrderOf(effectText));
         // And whether it acts on Counters the pick has to be carrying.
         ctx.setAiPicksCounters(SELECTS_COUNTER_ON_CHOSEN.matcher(effectText).find());
         // And the Element it is given, which a card of that Element already gains nothing by.
@@ -9484,7 +9510,10 @@ public class ActionResolver {
         boolean xPaidLater = costIsX && effectText.contains("《X》");
         ctx.setAiCostCeiling(xPaidLater ? ctx.aiMostCp()
                 : ActionResolverChoose.chosenCostCeiling(effectText, source, ctx));
-        ctx.setAiCostExactly(costIsX && !xPaidLater ? xValue : -1);
+        // Or the total cost of the cards its cost removed (11-089C Gadgeteer).
+        ctx.setAiCostExactly(costIsX && !xPaidLater ? xValue
+                : playsForTotalCostRemoved(effectText)
+                        ? ctx.cardsRemovedByThisAbilitysCost().stream().mapToInt(CardData::cost).sum() : -1);
         // Or by its power, against the source's own (13-133S The Crystal Exarch, 12-055C Dark Knight).
         ctx.setAiPowerCeiling(ActionResolverChoose.chosenPowerCeiling(effectText, source, ctx));
         // Or the picks together, by the total of their power (15-012H Faris).

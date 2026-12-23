@@ -416,6 +416,9 @@ final class ActionResolverRestriction {
      * via {@link #hasCannotBeDulledByOppFieldAbility}.
      */
     static Consumer<GameContext> tryParseCannotBecomeDullOpp(String text, CardData source) {
+        // 11-075C Biran grants himself the sentence for the turn, with Brave beside it: that is
+        // tryParseUntilEotGainsPowerTraitsAndQuoted's, and nothing standing.
+        if (UNTIL_EOT_GAINS_POWER_TRAITS_AND_QUOTED.matcher(text.trim()).matches()) return null;
         Matcher m = STANDALONE_NAMED_CANNOT_BECOME_DULL_OPP.matcher(text);
         if (!m.find() || source == null) return null;
         String nm = m.group("name").trim();

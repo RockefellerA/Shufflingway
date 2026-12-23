@@ -38,6 +38,7 @@ import javax.swing.JToggleButton;
 import javax.swing.SwingConstants;
 import javax.swing.SwingWorker;
 
+import shufflingway.dialog.CardGridPane;
 import shufflingway.graphics.CardAnimation;
 import static shufflingway.graphics.CardAnimation.CARD_H;
 import static shufflingway.graphics.CardAnimation.CARD_W;
@@ -2881,7 +2882,7 @@ class LookAtDeckDialogs {
             }
         };
 
-        JPanel cardsPanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 8));
+        List<JPanel> cells = new ArrayList<>(n);
         for (int i = 0; i < n; i++) {
             final int idx = i;
             JLabel lbl = makeCardLabel(null);
@@ -2934,7 +2935,7 @@ class LookAtDeckDialogs {
             wrapper.setOpaque(false);
             wrapper.add(lbl,      BorderLayout.CENTER);
             wrapper.add(fieldBtn, BorderLayout.SOUTH);
-            cardsPanel.add(wrapper);
+            cells.add(wrapper);
         }
 
         refreshFieldButtons.run();
@@ -2976,8 +2977,8 @@ class LookAtDeckDialogs {
         south.add(btnRow, BorderLayout.SOUTH);
 
         dlg.getContentPane().setLayout(new BorderLayout(0, 4));
-        dlg.getContentPane().add(cardsPanel, BorderLayout.CENTER);
-        dlg.getContentPane().add(south,      BorderLayout.SOUTH);
+        dlg.getContentPane().add(CardGridPane.of(cells), BorderLayout.CENTER);
+        dlg.getContentPane().add(south, BorderLayout.SOUTH);
         dlg.pack();
         dlg.setLocationRelativeTo(frame);
         dlg.setVisible(true);

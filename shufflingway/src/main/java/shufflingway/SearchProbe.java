@@ -74,6 +74,13 @@ final class SearchProbe {
 			case "searchDeckForNamedCardWithJob" -> new Found(mw.deckSearchMatches(deck,
 					fwd, bk, mn, sm, cost, cmp, -1, null, (String) p[6], (String) p[7], null,
 					(String) p[8], (String) p[9], (String) p[10], (CardData.Trait) p[14], true), (String) p[11]);
+			// (…, job, category, element, excludeName, excludeElem, destination, count, dull, trait) — no name
+			case "searchDeckForJobInCategory" -> new Found(mw.deckSearchMatches(deck,
+					fwd, bk, mn, sm, cost, cmp, -1, null, null, (String) p[6], (String) p[7],
+					(String) p[8], (String) p[9], (String) p[10], (CardData.Trait) p[14], true), (String) p[11]);
+			// (…, name, destination, count)
+			case "searchDeckForNamedCardOrType" -> new Found(
+					mw.deckSearchMatchesNamedOrType(deck, fwd, bk, mn, sm, (String) p[6]), (String) p[7]);
 			default -> null;
 		};
 	}

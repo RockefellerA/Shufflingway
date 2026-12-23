@@ -70,6 +70,7 @@ import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import javax.imageio.ImageIO;
 import javax.swing.BorderFactory;
@@ -123,6 +124,7 @@ import shufflingway.audio.Sound;
 import shufflingway.audio.SoundEffects;
 import shufflingway.dialog.AltCostPaymentDialog;
 import shufflingway.dialog.BreakZoneDialog;
+import shufflingway.dialog.CardGridPane;
 import shufflingway.dialog.CardPickerDialog;
 import shufflingway.dialog.DeckSelectDialog;
 import shufflingway.dialog.DivideIntoGroupsDialog;
@@ -4199,10 +4201,10 @@ public class MainWindow {
 	void refreshPlayableCardsButton() { refreshHandFan(); }
 
 	/**
-	 * Why P1 may not cast the borrowed card {@code cd} right now, or {@code null} when nothing but
-	 * the per-turn cast limit could stop them — the same play legality the hand-cast path enforces
-	 * (timing, uniqueness, Light/Dark, backup slot), plus the Summon bans and a Summon's need for a
-	 * target. Both dialogs a borrowed card is cast from ask it: Playable Cards, and the Break Zone's
+	 * Why P1 may not cast the borrowed card {@code cd} right now, or {@code null} when they may —
+	 * the same play legality the hand-cast path enforces (timing, uniqueness, Light/Dark, backup
+	 * slot, the per-turn cast limit), plus the Summon bans and a Summon's need for a target. Both
+	 * dialogs a borrowed card is cast from ask it: Playable Cards, and the Break Zone's
 	 * own ({@link #bzCastOffered}).
 	 *
 	 * <p>Timing comes first, and is {@link #castTimingWindowOpen} as for a card in hand: with the
@@ -4223,7 +4225,9 @@ public class MainWindow {
 				: noSlot ? "No slot" : summonBlocked ? "Summons blocked"
 				: noTarget ? "No target"
 				: !borrowedHandConditionMet(cd, true) ? "Hand not empty"
-				: !selfCastGateOpen(cd, true) ? "Condition not met" : null;
+				: !selfCastGateOpen(cd, true) ? "Condition not met"
+				: !p1CastLimitReached() ? null
+				: p1Turn.cannotCastThisTurn ? "Casting blocked" : "Cast limit reached";
 	}
 
 	/**
@@ -4248,14 +4252,14 @@ public class MainWindow {
 		dlg.setResizable(false);
 		dlg.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
 
-		JPanel cardsPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 8));
+		List<Component> cells = new ArrayList<>(entries.size());
 		for (Map.Entry<CardData, PlayableEntry> en : entries) {
 			final CardData cd = en.getKey();
 			final PlayableEntry pe = en.getValue();
 			final int cost = borrowedCastCost(cd, pe, true);
 
 			final String reason   = borrowedCastBlockReason(cd);
-			final boolean legal   = reason == null && !p1CastLimitReached();
+			final boolean legal   = reason == null;
 
 			JLabel lbl = new JLabel("...", SwingConstants.CENTER);
 			lbl.setPreferredSize(new Dimension(CARD_W, CARD_H));
@@ -4314,21 +4318,16 @@ public class MainWindow {
 			String tag = !legal ? reason : pe.freeCast() ? "Free" : pe.anyElement() ? "Any Element" : null;
 			JLabel info = new JLabel(cd.name() + (tag != null ? "  [" + tag + "]" : ""), SwingConstants.CENTER);
 			info.setFont(FontLoader.loadPixelFont(9));
-			info.setForeground(legal ? Color.WHITE : new Color(230, 120, 120));
+			if (!legal) info.setForeground(ThemeColors.text(new Color(180, 60, 60)));
 			info.setPreferredSize(new Dimension(CARD_W, 18));
 
 			JPanel wrapper = new JPanel(new BorderLayout(0, 4));
-			wrapper.setBackground(cardsPanel.getBackground());
 			wrapper.add(lbl,  BorderLayout.CENTER);
 			wrapper.add(info, BorderLayout.SOUTH);
-			cardsPanel.add(wrapper);
+			cells.add(wrapper);
 		}
 
-		JScrollPane scrollPane = new JScrollPane(cardsPanel,
-				JScrollPane.VERTICAL_SCROLLBAR_NEVER, JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
-		scrollPane.setPreferredSize(new Dimension(
-				Math.min(entries.size() * (CARD_W + 16) + 16, 900), CARD_H + 60));
-		dlg.getContentPane().add(scrollPane, BorderLayout.CENTER);
+		dlg.getContentPane().add(CardGridPane.of(cells), BorderLayout.CENTER);
 		dlg.pack();
 		dlg.setLocationRelativeTo(frame);
 		dlg.setVisible(true);
@@ -5323,7 +5322,7 @@ public class MainWindow {
 	boolean bzCastOffered(CardData card) {
 		PlayableEntry entry = bzPlayableP1.get(card);
 		return entry != null && entry.source() == PlayableEntry.SourceZone.BREAK_ZONE
-				&& borrowedCastBlockReason(card) == null && !p1CastLimitReached();
+				&& borrowedCastBlockReason(card) == null;
 	}
 
 	CardData chooseSummonFromBzDialog(List<CardData> candidates, String element) {
@@ -6030,8 +6029,6 @@ public class MainWindow {
 		if (!toRfg) p1Turn.forwardPutToBZThisTurn = true;
 		// If the broken card was itself stolen from P2, drop its tracking entry
 		stolenForwards.remove(card);
-		// Restore any forwards that were conditioned on this card remaining on the field
-		checkAndRestoreStolenOnLeave(card.name());
 
 		syncBzForwardPlayables(true);
 		refreshP1BreakLabel();
@@ -6332,6 +6329,15 @@ public class MainWindow {
 		if (victimIdx < 0 || victimIdx >= victimCards.size()) return;
 		CardData card = victimCards.get(victimIdx);
 		CardData acting = thiefIsP1 ? effectiveP2Forward(victimIdx) : effectiveP1Forward(victimIdx);
+
+		// "For as long as Don Corneo is on the field" is over before it starts once he has left.
+		if (condition.startsWith("whileCardOnField:")) {
+			String holder = condition.substring("whileCardOnField:".length());
+			if (!namedCardOnField(holder, thiefIsP1)) {
+				logEntry(acting.name() + " — control not taken: " + holder + " is no longer on the field");
+				return;
+			}
+		}
 
 		if (!transferForwardControl(card, activate ? CardState.ACTIVE : null)) return;
 
@@ -6845,16 +6851,29 @@ public class MainWindow {
 		}
 	}
 
-	/** Checks if any stolen forward had {@code leavingCardName} as its on-field condition and restores them. */
-	private void checkAndRestoreStolenOnLeave(String leavingCardName) {
-		String condKey = "whileCardOnField:" + leavingCardName;
+	/**
+	 * Hands back each Forward taken "for as long as {@code departing} is on the field" (11-134S Don
+	 * Corneo) as {@code departing} leaves {@code wasP1}'s field. The other player's copy of the card
+	 * holds what that player took, so a Forward on the other side stays there while such a copy does.
+	 */
+	void restoreStolenOnLeave(CardData departing, boolean wasP1) {
+		String condKey = "whileCardOnField:" + departing.name();
 		List<CardData> toRestore = new ArrayList<>();
-		for (Map.Entry<CardData, String> e : stolenForwards.entrySet())
-			if (e.getValue().equalsIgnoreCase(condKey)) toRestore.add(e.getKey());
+		for (Map.Entry<CardData, String> e : stolenForwards.entrySet()) {
+			if (!e.getValue().equalsIgnoreCase(condKey)) continue;
+			boolean heldByP1 = identityIndexOf(p1ForwardCards, e.getKey()) >= 0;
+			if (heldByP1 == wasP1 || !namedCardOnField(departing.name(), heldByP1)) toRestore.add(e.getKey());
+		}
 		for (CardData c : toRestore) {
 			stolenForwards.remove(c);
 			restoreStolenForward(c);
 		}
+	}
+
+	/** Whether {@code isP1}'s field holds a Character named {@code name}. */
+	private boolean namedCardOnField(String name, boolean isP1) {
+		return Stream.of(playerForwardCards(isP1), playerMonsterCards(isP1), Arrays.asList(playerBackupCards(isP1)))
+				.flatMap(List::stream).anyMatch(c -> c != null && c.name().equalsIgnoreCase(name));
 	}
 
 	// -------------------------------------------------------------------------
@@ -7024,6 +7043,9 @@ public class MainWindow {
 	 * thirty-odd call sites stay as they are: only one printing in the corpus needs the flag.
 	 */
 	private boolean searchIdentityConjunctive = false;
+
+	/** The name a search takes beside its card types, set for one call by {@link #searchDeckForNamedCardOrType}. */
+	private String searchNamedOrType = null;
 
 	/**
 	 * The constraint a search puts on which cards may be taken <em>together</em> — "with different
@@ -7264,6 +7286,39 @@ public class MainWindow {
 		}
 	}
 
+	/** As {@link #searchDeckForNamedCardWithJob}, for the Job and the Category together — 11-058H Bel Dat. */
+	boolean searchDeckForJobInCategory(boolean isP1,
+			boolean inclForwards, boolean inclBackups,
+			boolean inclMonsters, boolean inclSummons,
+			int costVal, String costCmp, String jobFilter, String categoryFilter,
+			String elementFilter, String excludeName, String excludeElem,
+			String destination, int count, boolean entersDull, CardData.Trait requireTrait) {
+		searchIdentityConjunctive = true;
+		try {
+			return searchDeckForCard(isP1, inclForwards, inclBackups, inclMonsters, inclSummons,
+					costVal, costCmp, null, jobFilter, categoryFilter, elementFilter,
+					excludeName, excludeElem, destination, count, entersDull, requireTrait);
+		} finally {
+			searchIdentityConjunctive = false;
+		}
+	}
+
+	/**
+	 * Searches for a card named {@code cardName} or one of the included types — 11-053H Doned. Rides
+	 * the ordinary search as {@link #searchDeckForNamedCardWithJob} does.
+	 */
+	boolean searchDeckForNamedCardOrType(boolean isP1,
+			boolean inclForwards, boolean inclBackups, boolean inclMonsters, boolean inclSummons,
+			int costVal, String costCmp, String cardName, String destination, int count) {
+		searchNamedOrType = cardName;
+		try {
+			return searchDeckForCard(isP1, inclForwards, inclBackups, inclMonsters, inclSummons,
+					costVal, costCmp, null, null, null, null, null, null, destination, count, false, null);
+		} finally {
+			searchNamedOrType = null;
+		}
+	}
+
 	/**
 	 * @return whether the search actually moved a card — false when searching is blocked, when the
 	 *         deck holds no match, or when the player looked and picked nothing. Callers that only
@@ -7418,6 +7473,15 @@ public class MainWindow {
 		return set != null ? set : List.of();
 	}
 
+	/** The cards of {@code deck} named {@code cardName} or of an included type, in deck order. */
+	List<CardData> deckSearchMatchesNamedOrType(Collection<CardData> deck, boolean inclForwards, boolean inclBackups,
+			boolean inclMonsters, boolean inclSummons, String cardName) {
+		return deck.stream().filter(c -> CardFilters.meetsCardNameFilter(c, cardName)
+				|| inclForwards && c.isForward() || inclBackups && c.isBackup()
+				|| inclMonsters && (c.isMonster() || c.alsoCountsAsMonster())
+				|| inclSummons && c.isSummon()).toList();
+	}
+
 	/**
 	 * The cards of {@code deck} a search with these filters finds, in deck order. The whole of what
 	 * a search matches on, apart from the riders on what may be taken together; {@link SearchProbe}
@@ -7488,7 +7552,9 @@ public class MainWindow {
 			String categoryFilter, String elementFilter, String excludeName, String excludeElem,
 			String destination, int count, boolean entersDull, CardData.Trait requireTrait) {
 		Deque<CardData> deck = isP1 ? gameState.getP1MainDeck() : gameState.getP2MainDeck();
-		List<CardData> matches = deckSearchMatches(deck,
+		List<CardData> matches = searchNamedOrType != null
+				? deckSearchMatchesNamedOrType(deck, inclForwards, inclBackups, inclMonsters, inclSummons, searchNamedOrType)
+				: deckSearchMatches(deck,
 				inclForwards, inclBackups, inclMonsters, inclSummons, costVal, costCmp,
 				searchPowerVal, searchPowerCmp, cardNameFilter, jobFilter, categoryFilter, elementFilter,
 				excludeName, excludeElem, requireTrait, searchIdentityConjunctive);
@@ -18270,10 +18336,10 @@ public class MainWindow {
 		// a waived ability is no more legal to use than it was, only cheaper.
 		if (costWaived) return true;
 		if (ability.crystalCost() > 0 && playerCrystals(isP1) < ability.crystalCost()) return false;
+		if (!autoAbilityTriggers.selfMillCostSatisfied(ability, isP1)) return false;
 		for (BreakZoneCost bz : ability.breakZoneCosts())
 			if (!autoAbilityTriggers.bzCostSatisfied(bz, isP1)) return false;
-		for (RemoveFromGameCost rfg : ability.removeFromGameCosts())
-			if (!autoAbilityTriggers.rfgCostSatisfied(rfg, isP1)) return false;
+		if (!autoAbilityTriggers.rfgCostsSatisfied(ability, source, isP1)) return false;
 		for (ReturnToHandCost rth : ability.returnToHandCosts())
 			if (!autoAbilityTriggers.rfthCostSatisfied(rth, isP1)) return false;
 		for (CounterCost cc : ability.counterCosts())
@@ -21305,7 +21371,6 @@ public class MainWindow {
 				}
 				removeP1ForwardSlotState(i);
 				stolenForwards.remove(c);
-				checkAndRestoreStolenOnLeave(c.name());
 				refreshP1BreakLabel();
 				rebuildP1ForwardPanel();
 				autoAbilityTriggers.triggerAutoAbilitiesForLeavesField(c, true);
@@ -21783,7 +21848,7 @@ public class MainWindow {
 		return both;
 	}
 
-	/** Stacks {@code opponentRow} above {@code selfRow} with section labels; omits empty rows. */
+	/** {@link CardPickerDialog#pickFromBreakZone} for an effect with no gate, reading one player's zone. */
 	List<ForwardTarget> showBreakZoneSelectDialog(
 			List<ForwardTarget> eligible, List<CardData> zone,
 			int maxCount, boolean upTo, String title) {
@@ -21801,25 +21866,23 @@ public class MainWindow {
 	List<ForwardTarget> showBreakZoneSelectDialog(
 			List<ForwardTarget> eligible, List<CardData> zone,
 			int maxCount, boolean upTo, String title, PickGate gate) {
+		return showBreakZoneSelectDialog(eligible, zone, maxCount, upTo, title, gate, null);
+	}
+
+	/**
+	 * As above; {@code sides} names each player's tab for an effect offering cards of both, and is
+	 * {@code null} for one reading a single player's zone.
+	 */
+	List<ForwardTarget> showBreakZoneSelectDialog(
+			List<ForwardTarget> eligible, List<CardData> zone,
+			int maxCount, boolean upTo, String title, PickGate gate, CardPickerDialog.Sides sides) {
 		if (eligible.isEmpty()) { logEntry("Choose: no eligible targets in break zone"); return List.of(); }
 		if (!upTo && eligible.size() <= maxCount) {
 			List<CardData> pool = new ArrayList<>(eligible.size());
 			for (ForwardTarget t : eligible) pool.add(zone.get(t.idx()));
 			if (gate.maxSelectable(pool, maxCount) == eligible.size()) return List.copyOf(eligible);
 		}
-		return cardPickerDialog.pickFromBreakZone(eligible, zone, maxCount, upTo, title, gate);
-	}
-
-	/**
-	 * Like {@link #showBreakZoneSelectDialog} but presents both players' break zones as
-	 * separate P1 / P2 tabs (used for "either player's Break Zone" selections).
-	 */
-	List<ForwardTarget> showBreakZoneSelectDialogTabbed(
-			List<ForwardTarget> eligible, List<CardData> zone,
-			int maxCount, boolean upTo, String title) {
-		if (eligible.isEmpty()) { logEntry("Choose: no eligible targets in break zone"); return List.of(); }
-		if (!upTo && eligible.size() <= maxCount) return List.copyOf(eligible);
-		return cardPickerDialog.pickFromBreakZoneTabbed(eligible, zone, maxCount, upTo, title);
+		return cardPickerDialog.pickFromBreakZone(eligible, zone, maxCount, upTo, title, gate, sides);
 	}
 
 	// -------------------------------------------------------------------------
@@ -23938,9 +24001,8 @@ public class MainWindow {
 					return "use " + c.name() + "'s ability from your Break Zone";
 
 		// Borrowed casts are not checked for affordability, as their dialog does not check it either.
-		if (!p1CastLimitReached())
-			for (CardData c : bzPlayableP1.keySet())
-				if (borrowedCastBlockReason(c) == null) return "cast " + c.name() + " from outside your hand";
+		for (CardData c : bzPlayableP1.keySet())
+			if (borrowedCastBlockReason(c) == null) return "cast " + c.name() + " from outside your hand";
 
 		CardData lb = p1CastableLbCard();
 		return lb == null ? null : "cast " + lb.name() + " from your LB deck";

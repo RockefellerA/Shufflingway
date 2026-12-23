@@ -91,6 +91,7 @@ public record AutoAbility(
         boolean oncePerTurn,           // "This effect will trigger only once per turn"
         boolean yourTurnOnly,          // "This effect will trigger only during your turn"
         boolean opponentTurnOnly,      // "During your opponent's turn, when …" — fires only while the opponent has the turn
+        boolean attackPhaseOnly,       // "During your opponent's Attack Phase, when …" — with opponentTurnOnly, fires only in that phase
         String  rfpConditionCard,      // non-empty: trigger only if this card is in the RFP zone
         String  bzConditionCard,       // non-empty: trigger only if this card is in the owner's Break Zone
         String  bzConditionJob,        // non-empty: the Break Zone card must also have this Job
@@ -117,7 +118,7 @@ public record AutoAbility(
      */
     public AutoAbility withEffectText(String newEffectText) {
         return new AutoAbility(triggerCard, trigger, youMay, opponentMay, newEffectText,
-                oncePerTurn, yourTurnOnly, opponentTurnOnly, rfpConditionCard, bzConditionCard, bzConditionJob,
+                oncePerTurn, yourTurnOnly, opponentTurnOnly, attackPhaseOnly, rfpConditionCard, bzConditionCard, bzConditionJob,
                 castPaymentMinElements, castOnly, warpOnly, altCostOnly, damageThreshold,
                 partyMinCount, partyCategory, partyJob, partyCardNames);
     }
@@ -128,7 +129,7 @@ public record AutoAbility(
      */
     public AutoAbility withMandatoryEffectText(String newEffectText) {
         return new AutoAbility(triggerCard, trigger, false, false, newEffectText,
-                oncePerTurn, yourTurnOnly, opponentTurnOnly, rfpConditionCard, bzConditionCard, bzConditionJob,
+                oncePerTurn, yourTurnOnly, opponentTurnOnly, attackPhaseOnly, rfpConditionCard, bzConditionCard, bzConditionJob,
                 castPaymentMinElements, castOnly, warpOnly, altCostOnly, damageThreshold,
                 partyMinCount, partyCategory, partyJob, partyCardNames);
     }
@@ -140,7 +141,7 @@ public record AutoAbility(
      */
     public AutoAbility withOptionalEffectText(String newEffectText) {
         return new AutoAbility(triggerCard, trigger, true, false, newEffectText,
-                oncePerTurn, yourTurnOnly, opponentTurnOnly, rfpConditionCard, bzConditionCard, bzConditionJob,
+                oncePerTurn, yourTurnOnly, opponentTurnOnly, attackPhaseOnly, rfpConditionCard, bzConditionCard, bzConditionJob,
                 castPaymentMinElements, castOnly, warpOnly, altCostOnly, damageThreshold,
                 partyMinCount, partyCategory, partyJob, partyCardNames);
     }
@@ -153,7 +154,7 @@ public record AutoAbility(
      */
     public AutoAbility withOncePerTurn() {
         return oncePerTurn ? this : new AutoAbility(triggerCard, trigger, youMay, opponentMay, effectText,
-                true, yourTurnOnly, opponentTurnOnly, rfpConditionCard, bzConditionCard, bzConditionJob,
+                true, yourTurnOnly, opponentTurnOnly, attackPhaseOnly, rfpConditionCard, bzConditionCard, bzConditionJob,
                 castPaymentMinElements, castOnly, warpOnly, altCostOnly, damageThreshold,
                 partyMinCount, partyCategory, partyJob, partyCardNames);
     }
@@ -167,9 +168,21 @@ public record AutoAbility(
     public AutoAbility withOpponentTurnOnly() {
         return opponentTurnOnly ? this
                 : new AutoAbility(triggerCard, trigger, youMay, opponentMay, effectText,
-                        oncePerTurn, yourTurnOnly, true, rfpConditionCard, bzConditionCard, bzConditionJob,
+                        oncePerTurn, yourTurnOnly, true, attackPhaseOnly, rfpConditionCard, bzConditionCard, bzConditionJob,
                         castPaymentMinElements, castOnly, warpOnly, altCostOnly, damageThreshold,
                         partyMinCount, partyCategory, partyJob, partyCardNames);
+    }
+
+    /**
+     * A copy of this ability with {@link #opponentTurnOnly()} and {@link #attackPhaseOnly()} set —
+     * Edward 11-028R's "During your opponent's Attack Phase," prefix, lifted off as
+     * {@link #withOpponentTurnOnly()} lifts off the whole-turn one.
+     */
+    public AutoAbility withOpponentAttackPhaseOnly() {
+        return new AutoAbility(triggerCard, trigger, youMay, opponentMay, effectText,
+                oncePerTurn, yourTurnOnly, true, true, rfpConditionCard, bzConditionCard, bzConditionJob,
+                castPaymentMinElements, castOnly, warpOnly, altCostOnly, damageThreshold,
+                partyMinCount, partyCategory, partyJob, partyCardNames);
     }
 
     /**
@@ -181,7 +194,7 @@ public record AutoAbility(
     public AutoAbility withAltCostOnly() {
         return altCostOnly ? this
                 : new AutoAbility(triggerCard, trigger, youMay, opponentMay, effectText,
-                        oncePerTurn, yourTurnOnly, opponentTurnOnly, rfpConditionCard, bzConditionCard, bzConditionJob,
+                        oncePerTurn, yourTurnOnly, opponentTurnOnly, attackPhaseOnly, rfpConditionCard, bzConditionCard, bzConditionJob,
                         castPaymentMinElements, castOnly, warpOnly, true, damageThreshold,
                         partyMinCount, partyCategory, partyJob, partyCardNames);
     }
@@ -207,7 +220,7 @@ public record AutoAbility(
      */
     public static AutoAbility delayed(String triggerCard, String trigger, String effectText) {
         return new AutoAbility(triggerCard, trigger, false, false, effectText,
-                false, false, false, "", "", "", 0, false, false, false, 0,
+                false, false, false, false, "", "", "", 0, false, false, false, 0,
                 0, null, null, List.of());
     }
 

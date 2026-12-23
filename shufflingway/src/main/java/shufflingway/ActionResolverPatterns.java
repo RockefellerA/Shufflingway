@@ -168,6 +168,10 @@ final class ActionResolverPatterns {
                     // is "among" and the noun is plural, so neither half of that arm fits it.
                     "(?:\\s+(?<zone>(?:in(?:to)?|from)\\s+(?:your(?:\\s+opponent(?:'s)?)?|the|either\\s+player'?s|any\\s+player'?s)\\s+Break\\s+Zone" +
                     "|among\\s+all\\s+Break\\s+Zones))?" +
+                    // The exclusion behind the zone — "up to 2 Category VII Characters in your Break
+                    // Zone other than Card Name Aerith" (11-139S). Without it the category group ran
+                    // on to "other than" and left "Card Name Aerith" as what was being chosen.
+                    "(?:\\s+other\\s+than\\s+Card\\s+Name\\s+(?<excludename2>[^.,]+?)(?=\\s*[.,]))?" +
                     "(?:\\s+blocking\\s+" +
                     "(?:(?:a\\s+(?:Job\\s+)?(?<blockingjob>[^.,]+?)(?=\\s*[.,]))" +
                     "|(?<blockingname>[^.,]+?)(?=\\s*[.,])))?" +
@@ -3177,6 +3181,19 @@ final class ActionResolverPatterns {
         "(?i)^If\\s+the\\s+total\\s+of\\s+their\\s+power\\s+is\\s+(?<total>\\d+),\\s*" +
         "play\\s+them\\s+onto\\s+(?:the\\s+)?field(?<dull>\\s+dull)?[.!]?$"
     );
+    /**
+     * "If its cost is equal to the total cost of the 2 cards removed from the game, play it onto the
+     * field." — 11-089C Gadgeteer, whose cost removes itself and 1 Backup. Anchored for the reason
+     * {@link #FOLLOWUP_IF_TOTAL_POWER_PLAY_ONTO_FIELD} is.
+     */
+    static final Pattern FOLLOWUP_PLAY_IF_COST_IS_TOTAL_REMOVED = Pattern.compile(
+        "(?i)^If\\s+its\\s+cost\\s+is\\s+equal\\s+to\\s+the\\s+total\\s+cost\\s+of\\s+the\\s+(?:\\d+\\s+)?" +
+        "cards?\\s+removed\\s+from\\s+the\\s+game,\\s*play\\s+it\\s+onto\\s+the\\s+field[.!]?$"
+    );
+    /** The gate {@link #FOLLOWUP_PLAY_IF_COST_IS_TOTAL_REMOVED} opens with, inside a whole "choose …" text. */
+    static final Pattern PLAY_IF_COST_IS_TOTAL_REMOVED = Pattern.compile(
+        "(?i)\\bif\\s+its\\s+cost\\s+is\\s+equal\\s+to\\s+the\\s+total\\s+cost\\s+of\\s+the\\s+(?:\\d+\\s+)?" +
+        "cards?\\s+removed\\s+from\\s+the\\s+game,");
     /** The condition {@link #FOLLOWUP_IF_TOTAL_POWER_PLAY_ONTO_FIELD} opens with, inside a whole "choose …" text. */
     static final Pattern CHOSEN_TOTAL_POWER_IS = Pattern.compile(
         "(?i)\\bif\\s+the\\s+total\\s+of\\s+their\\s+power\\s+is\\s+(?<total>\\d+),");
@@ -6345,10 +6362,17 @@ final class ActionResolverPatterns {
      * clause, keeping the whole "Choose … . &lt;primary&gt;." prefix intact for the normal parser.
      * Groups: {@code head} — the choose-and-act text; {@code delayed} — what happens when the
      * marked card goes, dispatched back through {@link ActionResolver#parse}.
+     *
+     * <p>11-044H Warrior of Light states the turn first and names the card: "During this turn, when
+     * that Forward is put from the field into the Break Zone, …". A use restriction printed behind
+     * the clause is not part of what is delayed.
      */
     static final Pattern CHOOSE_THEN_WHEN_PUT_TO_BZ_EFFECT = Pattern.compile(
-        "(?is)^(?<head>.+)\\s+When\\s+(?:it|they)\\s+(?:is|are)\\s+put\\s+from\\s+the\\s+field\\s+" +
-        "into\\s+the\\s+Break\\s+Zone\\s+this\\s+turn,\\s+(?<delayed>.+?)[.!]?$"
+        "(?is)^(?<head>.+)\\s+(?:When\\s+(?:it|they)\\s+(?:is|are)\\s+put\\s+from\\s+the\\s+field\\s+" +
+        "into\\s+the\\s+Break\\s+Zone\\s+this\\s+turn" +
+        "|During\\s+this\\s+turn,\\s+when\\s+(?:it|that\\s+(?:Forward|Character|Monster|Backup))\\s+is\\s+put\\s+" +
+        "from\\s+the\\s+field\\s+into\\s+the\\s+Break\\s+Zone)" +
+        ",\\s+(?<delayed>.+?)[.!]?(?:\\s+You\\s+can\\s+only\\s+use\\s+this\\s+ability\\b[^.]*\\.?)?$"
     );
     /** Standalone: "[CardName] gains '[...] cannot be broken.' until end of turn." */
     static final Pattern STANDALONE_SELF_SHIELD_CANNOT_BE_BROKEN = Pattern.compile(
@@ -8281,6 +8305,15 @@ final class ActionResolverPatterns {
      */
     static final Pattern AUTO_ABILITIES_WILL_NOT_TRIGGER = Pattern.compile(
         "(?i)\\s*(?:Their|Its|The)\\s+auto[- ]abilit(?:y|ies)\\s+will\\s+not\\s+trigger[.!]?\\s*"
+    );
+    /**
+     * "Search for 1 Card Name X or [Type] and add it to your hand." — 11-053H Doned, a card named X or
+     * any card of the type. {@link #SEARCH_DECK_PATTERN} takes "Marche or" as the name and Monster as
+     * a type it must also be. Anchored; groups {@code name}, {@code type}.
+     */
+    static final Pattern SEARCH_NAMED_CARD_OR_TYPE_TO_HAND = Pattern.compile(
+        "(?i)^search\\s+for\\s+1\\s+Card\\s+Name\\s+(?<name>(?:(?!\\s+or\\s+)[^,.])+)\\s+or\\s+" +
+        "(?<type>Forward|Backup|Monster|Summon)\\s+and\\s+add\\s+it\\s+to\\s+your\\s+hand[.!]?$"
     );
     static final Pattern SEARCH_DECK_PATTERN = Pattern.compile(
         // "for" is optional: 11-058H Bel Dat is the corpus's only "search 1 …" wording, every other

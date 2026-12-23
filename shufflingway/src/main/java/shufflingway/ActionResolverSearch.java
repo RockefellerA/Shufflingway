@@ -1934,6 +1934,22 @@ final class ActionResolverSearch {
         };
     }
     /**
+     * Parses "search for 1 Card Name X or [Type] and add it to your hand." — 11-053H Doned: the card
+     * named, of any type, or any card of the type.
+     */
+    static Consumer<GameContext> tryParseSearchNamedCardOrType(String text) {
+        Matcher m = SEARCH_NAMED_CARD_OR_TYPE_TO_HAND.matcher(text.trim());
+        if (!m.matches()) return null;
+        String name = m.group("name").trim();
+        String type = m.group("type").toLowerCase(Locale.ROOT);
+        return ctx -> {
+            ctx.logEntry("Effect: Search deck for 1 [Name " + name + "] or " + type + " → hand");
+            ctx.searchDeckForNamedCardOrType(type.equals("forward"), type.equals("backup"),
+                    type.equals("monster"), type.equals("summon"), -1, null, name, "hand", 1);
+        };
+    }
+
+    /**
      * What an optional search asks before it runs ("You may search for …"). Named so that an
      * accepted EX Burst opening with that search can recognise its prompt and answer it: see
      * {@link GameContextImpl#promptYouMay}.
@@ -2186,6 +2202,9 @@ final class ActionResolverSearch {
         final boolean fDull = entersDull;
         final CardData.Trait fTrait = requireTrait;
         final boolean fBoth = identityConjunctive;
+        // "1 Job Standard Unit Category FFCC Forward" (11-058H Bel Dat) wants the one card that is
+        // both; "Category X or Job Y" sets the same two filters and wants either.
+        final boolean fJobInCategory = catAfterJob != null && jobFilter != null;
         final PickGate fGate = gate;
         // "Search for 2 … with different names / each of a different Element" finds that many or
         // none — Lucio 24-111H's FAQ, Snow 12-033R's printed "(Snow cannot search for 1 card)".
@@ -2220,6 +2239,9 @@ final class ActionResolverSearch {
             } else if (fPower >= 0) {
                 ctx.searchDeckForCardWithPower(fwd, bk, mn, sm, fCost, fCostCmp, fPower, fPowerCmp,
                         fName, fJob, fCat, fElem, fExclude, fExclElem, destination, fCount, fDull, fTrait);
+            } else if (fJobInCategory) {
+                ctx.searchDeckForJobInCategory(fwd, bk, mn, sm, fCost, fCostCmp, fJob, fCat,
+                        fElem, fExclude, fExclElem, destination, fCount, fDull, fTrait);
             } else if (fBoth) {
                 ctx.searchDeckForNamedCardWithJob(fwd, bk, mn, sm, fCost, fCostCmp, fName, fJob,
                         fElem, fExclude, fExclElem, destination, fCount, fDull, fTrait);

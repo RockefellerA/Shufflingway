@@ -65,7 +65,7 @@ final class ActionResolverFieldAbility {
         if (!m.matches()) return null;
         String self = m.group("subject").trim();
         if (!self.equalsIgnoreCase(source.name())) return null;
-        Consumer<GameContext> activate = ActionResolverState.tryParseActivateNamedCard("activate " + self + ".");
+        Consumer<GameContext> activate = ActionResolverState.tryParseActivateNamedCard("activate " + self + ".", source);
         Consumer<GameContext> gains    = ActionResolver.parse(self + " gains " + m.group("rest").trim(), source);
         if (activate == null || gains == null) return null;
         return activate.andThen(gains);

@@ -7,6 +7,7 @@ import java.util.OptionalInt;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.function.ToIntBiFunction;
 
 /**
  * Bridge interface that gives {@link ActionResolver} controlled access to the
@@ -585,6 +586,12 @@ public interface GameContext {
 
     /** Whether a selection loaded by {@link #preloadStackChoices} is still to be replayed. */
     default boolean hasStackChoices() { return false; }
+
+    /**
+     * Whether the field holds too few cards for the mandatory choice {@code spec} spells out
+     * ({@link MainWindow#requiredChoiceCount}). A question only: nothing is chosen.
+     */
+    default boolean lacksChoice(TargetSpec spec) { return false; }
 
     /**
      * Runs {@code primitive}, one that chooses and then acts on the choice, for its choice alone:
@@ -3108,6 +3115,13 @@ public interface GameContext {
     void setAiTargetStateHint(CardState preferred);
 
     /**
+     * Ranks the opponent's cards for the selection this context is about to make, highest first:
+     * 11-025H Orphan's Doom Counter goes on the card that already holds the most. {@code rank} is
+     * handed the context that picks. {@code null} clears it. Advisory: no effect on a human's choice.
+     */
+    default void setAiTargetOrder(ToIntBiFunction<GameContext, ForwardTarget> rank) {}
+
+    /**
      * Tells this context that the selection it is about to make acts on Counters already on its pick
      * ("Select 1 Counter placed on it." — 14-050R Naja Salaheem), so a card with none is a wasted
      * one. Advisory, and scoped to this context instance: no effect on a human's choice.
@@ -5009,6 +5023,13 @@ public interface GameContext {
     default void adviseElementOfOpposingForwards() {}
 
     /**
+     * Tells this context that the next named Element is the one the CPU's own Forwards are to share
+     * with {@code source} (11-128H Princess Sarah lifts the Forwards of her Element), so the CPU names
+     * the one most of its other Forwards have. Spent and advisory as {@link #adviseElementHurtsForwards} is.
+     */
+    default void adviseElementOfOwnForwards(CardData source) {}
+
+    /**
      * The resolving player's opponent picks a number in {@code [min, max]} — the second half of
      * "Select 1 number. Your opponent selects 1 number." (3-112H Exodus, the Judge-Sal). Asked of
      * whoever holds that seat: the local human, the CPU, or the remote player.
@@ -5184,6 +5205,24 @@ public interface GameContext {
             int costVal, String costCmp, String cardNameFilter, String jobFilter,
             String elementFilter, String excludeName, String excludeElem,
             String destination, int count, boolean entersDull, CardData.Trait requireTrait);
+
+    /**
+     * As {@link #searchDeckForCard}, for a card of {@code jobFilter} that is also of
+     * {@code categoryFilter} — 11-058H Bel Dat's "1 Job Standard Unit Category FFCC Forward".
+     */
+    boolean searchDeckForJobInCategory(boolean inclForwards, boolean inclBackups,
+            boolean inclMonsters, boolean inclSummons,
+            int costVal, String costCmp, String jobFilter, String categoryFilter,
+            String elementFilter, String excludeName, String excludeElem,
+            String destination, int count, boolean entersDull, CardData.Trait requireTrait);
+
+    /**
+     * Searches for a card named {@code cardName}, of any type, or a card of one of the included types
+     * — 11-053H Doned's "1 Card Name Marche or Monster".
+     */
+    boolean searchDeckForNamedCardOrType(boolean inclForwards, boolean inclBackups,
+            boolean inclMonsters, boolean inclSummons, int costVal, String costCmp,
+            String cardName, String destination, int count);
 
     /**
      * Searches the deck for up to 1 card with {@code jobFilter} job and up to 1 card of {@code typeName} type

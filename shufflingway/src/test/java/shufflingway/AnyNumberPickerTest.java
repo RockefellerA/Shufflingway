@@ -26,12 +26,15 @@ import java.util.function.Supplier;
 import javax.swing.JButton;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
+import javax.swing.JTabbedPane;
 import javax.swing.SwingUtilities;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+
+import shufflingway.dialog.CardPickerDialog;
 
 /**
  * The two target pickers driven for real — opened on the EDT, clicked, confirmed.
@@ -120,6 +123,53 @@ class AnyNumberPickerTest {
 
         SwingUtilities.invokeLater(skip::doClick);
         assertEquals(List.of(), answer.poll(5, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void bothPlayersCardsShareOneSelectionAcrossTheirTabs() throws Exception {
+        assumeDisplay();
+        mw = new MainWindow();
+        List<CardData> zone = List.of(turk("Reno", 3), turk("Rude", 3), turk("Elena", 3));
+        List<ForwardTarget> eligible = List.of(
+                new ForwardTarget(true, 0, ForwardTarget.CardZone.BREAK_ZONE),
+                new ForwardTarget(false, 1, ForwardTarget.CardZone.BREAK_ZONE),
+                new ForwardTarget(false, 2, ForwardTarget.CardZone.BREAK_ZONE));
+        BlockingQueue<List<ForwardTarget>> answer = new ArrayBlockingQueue<>(1);
+        SwingUtilities.invokeLater(() -> answer.add(mw.showBreakZoneSelectDialog(eligible, zone, 2, true, TITLE,
+                PickGate.ANY, new CardPickerDialog.Sides("Your Break Zone", "Opponent's field"))));
+
+        JDialog dlg = awaitDialog();
+        JTabbedPane tabs = onEdt(() -> tabsIn(dlg.getContentPane()));
+        assertEquals("Your Break Zone — 1", onEdt(() -> tabs.getTitleAt(0)));
+        assertEquals("Opponent's field — 2", onEdt(() -> tabs.getTitleAt(1)));
+        click(labels(dlg, l -> "Reno".equals(l.getText())).get(0));
+        SwingUtilities.invokeAndWait(() -> tabs.setSelectedIndex(1));
+        click(labels(dlg, l -> "Elena".equals(l.getText())).get(0));
+
+        SwingUtilities.invokeLater(button(dlg, "Confirm")::doClick);
+        assertEquals(List.of(eligible.get(0), eligible.get(2)), answer.poll(5, TimeUnit.SECONDS));
+    }
+
+    // ── Card image chooser ───────────────────────────────────────────────
+
+    @Test
+    void selectTakesAnyCountFromTheMinimumUp() throws Exception {
+        // 15-088H Vayne: "remove any number of" his Backups, at least one.
+        assumeDisplay();
+        mw = new MainWindow();
+        List<CardData> cards = List.of(turk("Reno", 3), turk("Rude", 3), turk("Elena", 3));
+        BlockingQueue<List<Integer>> answer = new ArrayBlockingQueue<>(1);
+        SwingUtilities.invokeLater(() -> answer.add(
+                mw.cardPickerDialog.pickMultiCardImage(cards, TITLE, 3, false, false, 1)));
+
+        JDialog dlg = awaitDialog("Choose Cards");
+        JButton select = button(dlg, "Select");
+        assertFalse(onEdt(select::isEnabled));
+        click(labels(dlg, l -> l.isOpaque()).get(1));
+        assertTrue(onEdt(select::isEnabled));
+
+        SwingUtilities.invokeLater(select::doClick);
+        assertEquals(List.of(1), answer.poll(5, TimeUnit.SECONDS));
     }
 
     // ── Field target bar ─────────────────────────────────────────────────
@@ -241,12 +291,14 @@ class AnyNumberPickerTest {
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless(), "needs a display");
     }
 
-    private JDialog awaitDialog() throws Exception {
+    private JDialog awaitDialog() throws Exception { return awaitDialog(TITLE); }
+
+    private JDialog awaitDialog(String title) throws Exception {
         long deadline = System.currentTimeMillis() + 5000;
         while (System.currentTimeMillis() < deadline) {
             JDialog found = onEdt(() -> {
                 for (Window w : mw.frame.getOwnedWindows())
-                    if (w instanceof JDialog d && d.isShowing() && TITLE.equals(d.getTitle())) return d;
+                    if (w instanceof JDialog d && d.isShowing() && title.equals(d.getTitle())) return d;
                 return null;
             });
             if (found != null) return found;
@@ -259,6 +311,15 @@ class AnyNumberPickerTest {
     private static JButton button(JDialog dlg, String text) throws Exception {
         return onEdt(() -> buttons(dlg).stream().filter(b -> text.equals(b.getText())).findFirst()
                 .orElseThrow(() -> new AssertionError("no " + text + " button")));
+    }
+
+    private static JTabbedPane tabsIn(Container root) {
+        for (Component c : root.getComponents()) {
+            if (c instanceof JTabbedPane t) return t;
+            JTabbedPane found = c instanceof Container k ? tabsIn(k) : null;
+            if (found != null) return found;
+        }
+        return null;
     }
 
     private static List<JButton> buttons(Container root) {

@@ -34,11 +34,9 @@ import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
-import javax.swing.ScrollPaneConstants;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
-import javax.swing.JTabbedPane;
 import javax.swing.border.Border;
 
 import shufflingway.CardData;
@@ -86,19 +84,10 @@ public class CardPickerDialog {
 
         CardData[] picked = { matches.get(0) };
 
-        final int CARDS_PER_ROW = 10;
-        JPanel cardsPanel = new JPanel();
-        cardsPanel.setLayout(new BoxLayout(cardsPanel, BoxLayout.Y_AXIS));
-        JPanel currentRow = null;
+        List<Component> cells = new ArrayList<>(matches.size());
         for (int idx = 0; idx < matches.size(); idx++) {
             CardData candidate = matches.get(idx);
-            if (idx % CARDS_PER_ROW == 0) {
-                currentRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 12, 12));
-                currentRow.setAlignmentX(Component.LEFT_ALIGNMENT);
-                cardsPanel.add(currentRow);
-            }
             JPanel wrapper = new JPanel(new BorderLayout(0, 4));
-            wrapper.setBackground(cardsPanel.getBackground());
 
             JLabel lbl = new JLabel("...", SwingConstants.CENTER);
             lbl.setPreferredSize(new Dimension(CARD_W, CARD_H));
@@ -141,32 +130,14 @@ public class CardPickerDialog {
 
             wrapper.add(lbl, BorderLayout.CENTER);
             wrapper.add(nameLabel, BorderLayout.SOUTH);
-            currentRow.add(wrapper);
+            cells.add(wrapper);
         }
 
         JLabel hint = new JLabel("Click a card to select it", SwingConstants.CENTER);
         hint.setFont(FontLoader.loadPixelFont(9));
 
-        // Wrap in a scroll pane sized to show at most 2 rows; scroll vertically when more.
-        // Row height = FlowLayout vgap (12) above + card (CARD_H) + BorderLayout vgap (4) + name (18) + vgap below (12)
-        int rowHeight = 12 + CARD_H + 4 + 18 + 12;
-        int rowsToShow = Math.min(2, (matches.size() + CARDS_PER_ROW - 1) / CARDS_PER_ROW);
-        // Row width = left margin (12) + N cards × CARD_W + (N-1) × hgap (12) + right margin (12)
-        int colsInWidest = Math.min(matches.size(), CARDS_PER_ROW);
-        int rowWidth = 12 + colsInWidest * CARD_W + (colsInWidest - 1) * 12 + 12;
-
-        JScrollPane scroll = new JScrollPane(cardsPanel,
-                ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
-                ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
-        scroll.setBorder(null);
-        scroll.getVerticalScrollBar().setUnitIncrement(rowHeight);
-        // Reserve scrollbar width when content exceeds the visible rows so cards don't get clipped.
-        int scrollbarPad = matches.size() > rowsToShow * CARDS_PER_ROW
-                ? scroll.getVerticalScrollBar().getPreferredSize().width : 0;
-        scroll.setPreferredSize(new Dimension(rowWidth + scrollbarPad, rowsToShow * rowHeight));
-
         dlg.getContentPane().setLayout(new BorderLayout(0, 6));
-        dlg.getContentPane().add(scroll, BorderLayout.CENTER);
+        dlg.getContentPane().add(CardGridPane.of(cells, CardGridPane.SEARCH_COLUMNS), BorderLayout.CENTER);
         dlg.getContentPane().add(hint, BorderLayout.SOUTH);
         dlg.pack();
         dlg.setLocationRelativeTo(owner);
@@ -246,20 +217,11 @@ public class CardPickerDialog {
             }
         };
 
-        final int CARDS_PER_ROW = 10;
-        JPanel cardsPanel = new JPanel();
-        cardsPanel.setLayout(new BoxLayout(cardsPanel, BoxLayout.Y_AXIS));
-        JPanel currentRow = null;
+        List<Component> cells = new ArrayList<>(matches.size());
         for (int idx = 0; idx < matches.size(); idx++) {
             CardData candidate = matches.get(idx);
             final int cardIdx = idx;
-            if (idx % CARDS_PER_ROW == 0) {
-                currentRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 12, 12));
-                currentRow.setAlignmentX(Component.LEFT_ALIGNMENT);
-                cardsPanel.add(currentRow);
-            }
             JPanel wrapper = new JPanel(new BorderLayout(0, 4));
-            wrapper.setBackground(cardsPanel.getBackground());
 
             JLabel lbl = new JLabel("...", SwingConstants.CENTER);
             lbl.setPreferredSize(new Dimension(CARD_W, CARD_H));
@@ -311,25 +273,11 @@ public class CardPickerDialog {
             nameLabel.setPreferredSize(new Dimension(CARD_W, 18));
             wrapper.add(lbl,       BorderLayout.CENTER);
             wrapper.add(nameLabel, BorderLayout.SOUTH);
-            currentRow.add(wrapper);
+            cells.add(wrapper);
         }
 
         confirmBtn.addActionListener(ev -> { confirmed[0] = true; onZoomHide.run(); dlg.dispose(); });
         skipBtn.addActionListener(ev    -> {                       onZoomHide.run(); dlg.dispose(); });
-
-        int rowHeight    = 12 + CARD_H + 4 + 18 + 12;
-        int rowsToShow   = Math.min(2, (matches.size() + CARDS_PER_ROW - 1) / CARDS_PER_ROW);
-        int colsInWidest = Math.min(matches.size(), CARDS_PER_ROW);
-        int rowWidth     = 12 + colsInWidest * CARD_W + (colsInWidest - 1) * 12 + 12;
-
-        JScrollPane scroll = new JScrollPane(cardsPanel,
-                ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
-                ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
-        scroll.setBorder(null);
-        scroll.getVerticalScrollBar().setUnitIncrement(rowHeight);
-        int scrollbarPad = matches.size() > rowsToShow * CARDS_PER_ROW
-                ? scroll.getVerticalScrollBar().getPreferredSize().width : 0;
-        scroll.setPreferredSize(new Dimension(rowWidth + scrollbarPad, rowsToShow * rowHeight));
 
         JPanel btnRow = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 4));
         btnRow.add(confirmBtn);
@@ -341,7 +289,7 @@ public class CardPickerDialog {
 
         refresh.run();
         dlg.getContentPane().setLayout(new BorderLayout(0, 6));
-        dlg.getContentPane().add(scroll, BorderLayout.CENTER);
+        dlg.getContentPane().add(CardGridPane.of(cells, CardGridPane.SEARCH_COLUMNS), BorderLayout.CENTER);
         dlg.getContentPane().add(south,  BorderLayout.SOUTH);
         dlg.pack();
         dlg.setLocationRelativeTo(owner);
@@ -436,20 +384,11 @@ public class CardPickerDialog {
             }
         };
 
-        final int CARDS_PER_ROW = 10;
-        JPanel cardsPanel = new JPanel();
-        cardsPanel.setLayout(new BoxLayout(cardsPanel, BoxLayout.Y_AXIS));
-        JPanel currentRow = null;
+        List<Component> cells = new ArrayList<>(matches.size());
         for (int idx = 0; idx < matches.size(); idx++) {
             CardData candidate = matches.get(idx);
             final int cardIdx = idx;
-            if (idx % CARDS_PER_ROW == 0) {
-                currentRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 12, 12));
-                currentRow.setAlignmentX(Component.LEFT_ALIGNMENT);
-                cardsPanel.add(currentRow);
-            }
             JPanel wrapper = new JPanel(new BorderLayout(0, 4));
-            wrapper.setBackground(cardsPanel.getBackground());
 
             JLabel lbl = new JLabel("...", SwingConstants.CENTER);
             lbl.setPreferredSize(new Dimension(CARD_W, CARD_H));
@@ -498,25 +437,11 @@ public class CardPickerDialog {
             nameLabel.setPreferredSize(new Dimension(CARD_W, 18));
             wrapper.add(lbl,       BorderLayout.CENTER);
             wrapper.add(nameLabel, BorderLayout.SOUTH);
-            currentRow.add(wrapper);
+            cells.add(wrapper);
         }
 
         confirmBtn.addActionListener(ev -> { confirmed[0] = true; onZoomHide.run(); dlg.dispose(); });
         skipBtn.addActionListener(ev    -> {                       onZoomHide.run(); dlg.dispose(); });
-
-        int rowHeight    = 12 + CARD_H + 4 + 18 + 12;
-        int rowsToShow   = Math.min(2, (matches.size() + CARDS_PER_ROW - 1) / CARDS_PER_ROW);
-        int colsInWidest = Math.min(matches.size(), CARDS_PER_ROW);
-        int rowWidth     = 12 + colsInWidest * CARD_W + (colsInWidest - 1) * 12 + 12;
-
-        JScrollPane scroll = new JScrollPane(cardsPanel,
-                ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
-                ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
-        scroll.setBorder(null);
-        scroll.getVerticalScrollBar().setUnitIncrement(rowHeight);
-        int scrollbarPad = matches.size() > rowsToShow * CARDS_PER_ROW
-                ? scroll.getVerticalScrollBar().getPreferredSize().width : 0;
-        scroll.setPreferredSize(new Dimension(rowWidth + scrollbarPad, rowsToShow * rowHeight));
 
         JPanel btnRow = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 4));
         btnRow.add(confirmBtn);
@@ -528,7 +453,7 @@ public class CardPickerDialog {
 
         refresh.run();
         dlg.getContentPane().setLayout(new BorderLayout(0, 6));
-        dlg.getContentPane().add(scroll, BorderLayout.CENTER);
+        dlg.getContentPane().add(CardGridPane.of(cells, CardGridPane.SEARCH_COLUMNS), BorderLayout.CENTER);
         dlg.getContentPane().add(south,  BorderLayout.SOUTH);
         dlg.pack();
         dlg.setLocationRelativeTo(owner);
@@ -581,33 +506,9 @@ public class CardPickerDialog {
                         : BorderFactory.createLineBorder(Color.GRAY, 2));
         };
 
-        JPanel content = new JPanel();
-        content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
-        if (!pool1.isEmpty()) {
-            JLabel hdr = new JLabel(label1, SwingConstants.LEFT);
-            hdr.setFont(FontLoader.loadPixelFont(11));
-            hdr.setAlignmentX(Component.LEFT_ALIGNMENT);
-            content.add(hdr);
-            content.add(buildDualSearchPoolPanel(pool1, labels1, 0, sel, refresh));
-        }
-        if (!pool1.isEmpty() && !pool2.isEmpty()) content.add(Box.createVerticalStrut(10));
-        if (!pool2.isEmpty()) {
-            JLabel hdr = new JLabel(label2, SwingConstants.LEFT);
-            hdr.setFont(FontLoader.loadPixelFont(11));
-            hdr.setAlignmentX(Component.LEFT_ALIGNMENT);
-            content.add(hdr);
-            content.add(buildDualSearchPoolPanel(pool2, labels2, 1, sel, refresh));
-        }
-
-        int colsInWidest = Math.min(Math.max(pool1.size(), pool2.size()), 10);
-        int rowWidth     = 12 + colsInWidest * CARD_W + (colsInWidest - 1) * 12 + 12;
-        int rowHeight    = 12 + CARD_H + 4 + 18 + 12;
-        int sections     = (pool1.isEmpty() ? 0 : 1) + (pool2.isEmpty() ? 0 : 1);
-        JScrollPane scroll = new JScrollPane(content,
-                ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
-                ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
-        scroll.setBorder(null);
-        scroll.setPreferredSize(new Dimension(rowWidth, sections * rowHeight + (sections > 1 ? 30 : 0)));
+        JComponent content = CardGridPane.stacked(CardGridPane.SEARCH_COLUMNS, List.of(
+                new CardGridPane.Pool(label1, buildDualSearchCells(pool1, labels1, 0, sel, refresh)),
+                new CardGridPane.Pool(label2, buildDualSearchCells(pool2, labels2, 1, sel, refresh))));
 
         JPanel bottom = new JPanel(new BorderLayout(4, 4));
         bottom.setBorder(BorderFactory.createEmptyBorder(4, 8, 8, 8));
@@ -616,7 +517,7 @@ public class CardPickerDialog {
 
         refresh.run();
         dlg.getContentPane().setLayout(new BorderLayout(0, 4));
-        dlg.getContentPane().add(scroll, BorderLayout.CENTER);
+        dlg.getContentPane().add(content, BorderLayout.CENTER);
         dlg.getContentPane().add(bottom, BorderLayout.SOUTH);
         dlg.pack();
         dlg.setLocationRelativeTo(owner);
@@ -630,22 +531,13 @@ public class CardPickerDialog {
         return false;
     }
 
-    private JPanel buildDualSearchPoolPanel(List<CardData> pool, List<JLabel> labels,
+    /** The clickable cells of one pool of a two-pool search, picking into {@code sel[slot]}. */
+    private List<Component> buildDualSearchCells(List<CardData> pool, List<JLabel> labels,
             int slot, CardData[] sel, Runnable refresh) {
-        final int CARDS_PER_ROW = 10;
-        JPanel cardsPanel = new JPanel();
-        cardsPanel.setLayout(new BoxLayout(cardsPanel, BoxLayout.Y_AXIS));
-        cardsPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
-        JPanel currentRow = null;
+        List<Component> cells = new ArrayList<>(pool.size());
         for (int idx = 0; idx < pool.size(); idx++) {
             CardData candidate = pool.get(idx);
-            if (idx % CARDS_PER_ROW == 0) {
-                currentRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 12, 12));
-                currentRow.setAlignmentX(Component.LEFT_ALIGNMENT);
-                cardsPanel.add(currentRow);
-            }
             JPanel wrapper = new JPanel(new BorderLayout(0, 4));
-            wrapper.setBackground(cardsPanel.getBackground());
 
             JLabel lbl = new JLabel("...", SwingConstants.CENTER);
             lbl.setPreferredSize(new Dimension(CARD_W, CARD_H));
@@ -691,9 +583,9 @@ public class CardPickerDialog {
             nameLabel.setPreferredSize(new Dimension(CARD_W, 18));
             wrapper.add(lbl, BorderLayout.CENTER);
             wrapper.add(nameLabel, BorderLayout.SOUTH);
-            currentRow.add(wrapper);
+            cells.add(wrapper);
         }
-        return cardsPanel;
+        return cells;
     }
 
     // -------------------------------------------------------------------------
@@ -726,12 +618,11 @@ public class CardPickerDialog {
         int[] selection = { -1 };
         int captionLines = captionLineCount(cards, costFn);
 
-        JPanel cardsPanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 12, 12));
+        List<Component> cells = new ArrayList<>(cards.size());
         for (int idx = 0; idx < cards.size(); idx++) {
             final int pos = idx;
             CardData candidate = cards.get(idx);
             JPanel wrapper = new JPanel(new BorderLayout(0, 4));
-            wrapper.setBackground(cardsPanel.getBackground());
 
             JLabel lbl = new JLabel("...", SwingConstants.CENTER);
             lbl.setPreferredSize(new Dimension(CARD_W, CARD_H));
@@ -771,14 +662,14 @@ public class CardPickerDialog {
 
             wrapper.add(lbl, BorderLayout.CENTER);
             wrapper.add(cardCaption(candidate, costFn, captionLines), BorderLayout.SOUTH);
-            cardsPanel.add(wrapper);
+            cells.add(wrapper);
         }
 
         JLabel hint = new JLabel(allowCancel ? "Click a card to choose it, or close to decline"
                 : "Click a card to choose it", SwingConstants.CENTER);
         hint.setFont(FontLoader.loadPixelFont(9));
 
-        layoutChooser(dlg, title, cardsPanel, hint);
+        layoutChooser(dlg, title, CardGridPane.of(cells), hint);
         dlg.setLocationRelativeTo(owner);
         dlg.setVisible(true);
 
@@ -829,12 +720,11 @@ public class CardPickerDialog {
                     + " (" + selected.size() + "/" + count + ")");
         };
 
-        JPanel cardsPanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 12, 12));
+        List<Component> cells = new ArrayList<>(cards.size());
         for (int idx = 0; idx < cards.size(); idx++) {
             final int pos = idx;
             CardData candidate = cards.get(idx);
             JPanel wrapper = new JPanel(new BorderLayout(0, 4));
-            wrapper.setBackground(cardsPanel.getBackground());
 
             JLabel lbl = new JLabel("...", SwingConstants.CENTER);
             lbl.setPreferredSize(new Dimension(CARD_W, CARD_H));
@@ -876,7 +766,7 @@ public class CardPickerDialog {
 
             wrapper.add(lbl, BorderLayout.CENTER);
             wrapper.add(cardCaption(candidate, costFn, captionLines), BorderLayout.SOUTH);
-            cardsPanel.add(wrapper);
+            cells.add(wrapper);
             labels.add(lbl);
         }
 
@@ -900,7 +790,7 @@ public class CardPickerDialog {
         btnRow.add(cancelBtn);
         south.add(btnRow, BorderLayout.SOUTH);
 
-        layoutChooser(dlg, title, cardsPanel, south);
+        layoutChooser(dlg, title, CardGridPane.of(cells), south);
         dlg.setLocationRelativeTo(owner);
         dlg.setVisible(true);
 
@@ -977,11 +867,11 @@ public class CardPickerDialog {
 
     /**
      * Lays out an image chooser and packs it: {@code prompt} — what the player is being asked —
-     * centred above {@code cards} and wrapped to the wider of the cards' row and {@code footer}, with
+     * centred above {@code cards} and wrapped to the wider of the cards and {@code footer}, with
      * {@code footer} below, all inside {@link #CHOOSER_PAD}. The prompt is here rather than in the title
      * bar, which cuts a long one short.
      */
-    static void layoutChooser(JDialog dlg, String prompt, JPanel cards, JComponent footer) {
+    static void layoutChooser(JDialog dlg, String prompt, JComponent cards, JComponent footer) {
         int width = Math.max(cards.getPreferredSize().width, footer.getPreferredSize().width);
         JLabel promptLabel = new JLabel(centredHtml(wrapToWidth(prompt, promptFont(), width)), SwingConstants.CENTER);
         promptLabel.setFont(promptFont());
@@ -1625,6 +1515,11 @@ public class CardPickerDialog {
     // Break-zone picker
     // -------------------------------------------------------------------------
 
+    /** What the two players' tabs are called in a picker that offers cards of both. */
+    public record Sides(String own, String opponent) {
+        public static final Sides BREAK_ZONES = new Sides("Your Break Zone", "Opponent's Break Zone");
+    }
+
     /**
      * Card selection from a break zone list. Callers are responsible for the early-exit
      * guards (empty list, auto-select when size ≤ maxCount) before invoking this.
@@ -1632,7 +1527,7 @@ public class CardPickerDialog {
     public List<ForwardTarget> pickFromBreakZone(
             List<ForwardTarget> eligible, List<CardData> zone,
             int maxCount, boolean upTo, String title) {
-        return pickFromBreakZone(eligible, zone, maxCount, upTo, title, PickGate.ANY);
+        return pickFromBreakZone(eligible, zone, maxCount, upTo, title, PickGate.ANY, null);
     }
 
     /**
@@ -1645,10 +1540,15 @@ public class CardPickerDialog {
      *
      * <p>A gate can put {@code maxCount} out of reach — four different Elements cannot be found in
      * a zone holding three — so a mandatory selection confirms at the largest legal size instead.
+     *
+     * <p>{@code sides} names the two pools of an effect that offers both players' cards, which gives
+     * each a tab, an empty one included; the picks are shared across them. {@code null} is an effect
+     * reading one player's zone, whose cards need no name beyond the title's. Cards of both players
+     * are never mixed in one grid: without names, they get {@link Sides#BREAK_ZONES}.
      */
     public List<ForwardTarget> pickFromBreakZone(
             List<ForwardTarget> eligible, List<CardData> zone,
-            int maxCount, boolean upTo, String title, PickGate gate) {
+            int maxCount, boolean upTo, String title, PickGate gate, Sides sides) {
         JDialog dlg = new JDialog(owner, title, true);
         dlg.setResizable(false);
         dlg.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
@@ -1657,8 +1557,8 @@ public class CardPickerDialog {
         Set<Integer> sel = new LinkedHashSet<>();
         List<JLabel> cardLabels = new ArrayList<>(eligible.size());
 
-        JPanel opponentRow = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 4));
-        JPanel selfRow     = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 4));
+        List<Component> ownCells      = new ArrayList<>();
+        List<Component> opponentCells = new ArrayList<>();
 
         JButton confirmBtn = new JButton("Confirm");
         confirmBtn.setFont(FontLoader.loadPixelFont(11));
@@ -1679,9 +1579,14 @@ public class CardPickerDialog {
             JPanel wrapper = buildBreakZoneCardCell(target, card, i, cardLabels, sel,
                     maxCount, upTo, confirmBtn, normalBorder, selectedBorder,
                     gate, pool::get, reachable);
-            if (!target.isP1()) opponentRow.add(wrapper);
-            else                selfRow.add(wrapper);
+            (target.isP1() ? ownCells : opponentCells).add(wrapper);
         }
+        boolean bothSides = !ownCells.isEmpty() && !opponentCells.isEmpty();
+        Sides names = sides == null && bothSides ? Sides.BREAK_ZONES : sides;
+        JComponent cards = names == null
+                ? CardGridPane.of(ownCells.isEmpty() ? opponentCells : ownCells)
+                : CardGridPane.byPlayer(new CardGridPane.Pool(names.own(), ownCells),
+                        new CardGridPane.Pool(names.opponent(), opponentCells));
 
         confirmBtn.addActionListener(ae -> {
             for (int si : sel) chosen.add(eligible.get(si));
@@ -1701,85 +1606,8 @@ public class CardPickerDialog {
         hdr.setBorder(BorderFactory.createEmptyBorder(8, 8, 4, 8));
 
         dlg.getContentPane().setLayout(new BorderLayout(0, 4));
-        dlg.getContentPane().add(hdr,                                        BorderLayout.NORTH);
-        dlg.getContentPane().add(buildTwoRowTargetPanel(opponentRow, selfRow), BorderLayout.CENTER);
-        dlg.getContentPane().add(south,                                        BorderLayout.SOUTH);
-        dlg.pack();
-        dlg.setLocationRelativeTo(owner);
-        dlg.setVisible(true);
-        return List.copyOf(chosen);
-    }
-
-    /**
-     * Tabbed break-zone picker for "either player's Break Zone" selections. One tab per
-     * player shows that player's eligible cards; selection (capped at {@code maxCount}) is
-     * shared across both tabs. Callers own the early-exit guards, exactly as with
-     * {@link #pickFromBreakZone}.
-     */
-    public List<ForwardTarget> pickFromBreakZoneTabbed(
-            List<ForwardTarget> eligible, List<CardData> zone,
-            int maxCount, boolean upTo, String title) {
-        JDialog dlg = new JDialog(owner, title, true);
-        dlg.setResizable(false);
-        dlg.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
-
-        List<ForwardTarget> chosen = new ArrayList<>();
-        Set<Integer> sel = new LinkedHashSet<>();
-        List<JLabel> cardLabels = new ArrayList<>(eligible.size());
-
-        JButton confirmBtn = new JButton("Confirm");
-        confirmBtn.setFont(FontLoader.loadPixelFont(11));
-        confirmBtn.setEnabled(false);
-
-        Border normalBorder   = BorderFactory.createLineBorder(new Color(100, 100, 100), 2);
-        Border selectedBorder = BorderFactory.createLineBorder(Color.YELLOW, 3);
-
-        boolean anyNumber = isAnyNumber(maxCount, upTo);
-        if (anyNumber) armAnyNumberConfirm(confirmBtn, eligible.size());
-
-        JPanel p1Row = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 4));
-        JPanel p2Row = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 4));
-        p1Row.setOpaque(false);
-        p2Row.setOpaque(false);
-        int p1Count = 0, p2Count = 0;
-
-        for (int i = 0; i < eligible.size(); i++) {
-            ForwardTarget target = eligible.get(i);
-            CardData card = zone.get(target.idx());
-            JPanel wrapper = buildBreakZoneCardCell(target, card, i, cardLabels, sel,
-                    maxCount, upTo, confirmBtn, normalBorder, selectedBorder,
-                    PickGate.ANY, ci -> zone.get(eligible.get(ci).idx()), maxCount);
-            if (target.isP1()) { p1Row.add(wrapper); p1Count++; }
-            else               { p2Row.add(wrapper); p2Count++; }
-        }
-
-        confirmBtn.addActionListener(ae -> {
-            for (int si : sel) chosen.add(eligible.get(si));
-            dlg.dispose();
-        });
-        JPanel south = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 4));
-        south.add(confirmBtn);
-        if (upTo && !anyNumber) {
-            JButton skipBtn = new JButton("Skip");
-            skipBtn.setFont(FontLoader.loadPixelFont(11));
-            skipBtn.addActionListener(ae -> dlg.dispose());
-            south.add(skipBtn);
-        }
-
-        JTabbedPane tabs = new JTabbedPane();
-        tabs.setFont(FontLoader.loadPixelFont(10));
-        tabs.addTab("Player 1 (You) — " + p1Count, wrapBreakZoneTab(p1Row, p1Count));
-        tabs.addTab("Player 2 (Opponent) — " + p2Count, wrapBreakZoneTab(p2Row, p2Count));
-        // Open on the tab that actually has cards when one break zone is empty.
-        if (p1Count == 0 && p2Count > 0) tabs.setSelectedIndex(1);
-
-        JLabel hdr = new JLabel(title, SwingConstants.CENTER);
-        hdr.setFont(FontLoader.loadPixelFont(11));
-        hdr.setBorder(BorderFactory.createEmptyBorder(8, 8, 4, 8));
-
-        dlg.getContentPane().setLayout(new BorderLayout(0, 4));
         dlg.getContentPane().add(hdr,   BorderLayout.NORTH);
-        dlg.getContentPane().add(tabs,  BorderLayout.CENTER);
+        dlg.getContentPane().add(cards, BorderLayout.CENTER);
         dlg.getContentPane().add(south, BorderLayout.SOUTH);
         dlg.pack();
         dlg.setLocationRelativeTo(owner);
@@ -1814,19 +1642,6 @@ public class CardPickerDialog {
         confirmBtn.setPreferredSize(confirmBtn.getPreferredSize());
         confirmBtn.setText(chosenLabel(0));
         confirmBtn.setEnabled(true);
-    }
-
-    /** Wraps a player's break-zone card row in a horizontally-scrollable, height-capped tab body. */
-    private JScrollPane wrapBreakZoneTab(JPanel row, int count) {
-        JScrollPane sp = new JScrollPane(row,
-                ScrollPaneConstants.VERTICAL_SCROLLBAR_NEVER,
-                ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED);
-        sp.setBorder(null);
-        int cols = Math.min(Math.max(count, 1), 8);
-        int width  = 16 + cols * (CARD_W + 8) + 16;
-        int height = CARD_H + 18 + 2 + 20; // card + name + gap + horizontal scrollbar allowance
-        sp.setPreferredSize(new Dimension(width, height));
-        return sp;
     }
 
     /**
@@ -2102,25 +1917,5 @@ public class CardPickerDialog {
         dlg.setLocationRelativeTo(owner);
         dlg.setVisible(true);
         return result;
-    }
-
-    private static JPanel buildTwoRowTargetPanel(JPanel opponentRow, JPanel selfRow) {
-        JPanel center = new JPanel();
-        center.setLayout(new BoxLayout(center, BoxLayout.Y_AXIS));
-        if (opponentRow.getComponentCount() > 0) {
-            JLabel lbl = new JLabel("— Opponent —", SwingConstants.CENTER);
-            lbl.setFont(FontLoader.loadPixelFont(9));
-            lbl.setAlignmentX(Component.CENTER_ALIGNMENT);
-            center.add(lbl);
-            center.add(opponentRow);
-        }
-        if (selfRow.getComponentCount() > 0) {
-            JLabel lbl = new JLabel("— Yours —", SwingConstants.CENTER);
-            lbl.setFont(FontLoader.loadPixelFont(9));
-            lbl.setAlignmentX(Component.CENTER_ALIGNMENT);
-            center.add(lbl);
-            center.add(selfRow);
-        }
-        return center;
     }
 }

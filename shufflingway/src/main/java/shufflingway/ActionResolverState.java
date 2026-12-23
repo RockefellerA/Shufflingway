@@ -273,6 +273,7 @@ final class ActionResolverState {
         String cardName = m.group("name").trim();
         if (source == null || !cardName.equalsIgnoreCase(source.name())) return null;
         return ctx -> {
+            ctx.adviseElementOfOwnForwards(source);
             String elem = ctx.selectElement("Select 1 Element (" + cardName + " becomes that Element):");
             if (elem != null) ctx.setCardElement(cardName, elem);
         };
@@ -1272,14 +1273,15 @@ final class ActionResolverState {
     /**
      * Parses "Activate &lt;cardName&gt;[.]" — activates named card(s) the ability user controls.
      * Handles single plain names ("Activate <cardName>"), "Card Name X" notation, and
-     * "Card Name X and Card Name Y [you control]" multi-target form.
+     * "Card Name X and Card Name Y [you control]" multi-target form. A plain name that is
+     * {@code source}'s own means {@code source} itself.
      */
-    static Consumer<GameContext> tryParseActivateNamedCard(String text) {
+    static Consumer<GameContext> tryParseActivateNamedCard(String text, CardData source) {
         Matcher m = ACTIVATE_NAMED_CARD.matcher(text);
         if (!m.find()) return null;
         // "activate Johnny and draw 1 card" is two effects, read by tryParseActivateNamedCardAndEffect.
         if (ACTIVATE_NAMED_AND_EFFECT.matcher(m.group("card").trim()).matches()) return null;
-        return activateNamedCard(m.group("card"));
+        return activateNamedCard(m.group("card"), source);
     }
 
     /**
@@ -1293,11 +1295,16 @@ final class ActionResolverState {
         if (!and.matches()) return null;
         Consumer<GameContext> rest = ActionResolver.parse(and.group("rest").trim(), source);
         if (rest == null) return null;
-        return activateNamedCard(and.group("card")).andThen(rest);
+        return activateNamedCard(and.group("card"), source).andThen(rest);
     }
 
-    /** Activates the card(s) {@code target} names: "Johnny", or "Card Name X [and Card Name Y] [you control]". */
-    private static Consumer<GameContext> activateNamedCard(String target) {
+    /**
+     * Activates the card(s) {@code target} names: "Johnny", or "Card Name X [and Card Name Y] [you
+     * control]". {@code source}'s own plain name is this very card, not another copy of it: each of
+     * two Mooties (11-012C) activates herself. A {@code source} found in no slot of its own — the
+     * top card of a primed Forward — is looked up by name.
+     */
+    private static Consumer<GameContext> activateNamedCard(String target, CardData source) {
         String raw = target.trim();
         // Strip optional trailing "you control"
         raw = raw.replaceAll("(?i)\\s+you\\s+control$", "").trim();
@@ -1311,9 +1318,15 @@ final class ActionResolverState {
         } else {
             names.add(raw);
         }
+        boolean itself = source != null && raw.equalsIgnoreCase(source.name());
 
         return ctx -> {
             ctx.logEntry("Effect: Activate " + String.join(", ", names));
+            ForwardTarget own = itself ? ctx.fieldSlotOf(source) : null;
+            if (own != null) {
+                ctx.activateTarget(own);
+                return;
+            }
             for (String name : names) {
                 List<ForwardTarget> ts = ctx.selectCharacters(
                         1, false, false, true, null, null, -1, null, -1, null,

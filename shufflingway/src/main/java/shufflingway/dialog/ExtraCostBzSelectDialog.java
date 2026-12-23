@@ -51,7 +51,7 @@ public class ExtraCostBzSelectDialog {
 
         Set<Integer>   selected   = new HashSet<>();
         List<JLabel>   cardLabels = new ArrayList<>();
-        JPanel         cardsPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 8));
+        List<Component> cells     = new ArrayList<>();
 
         JLabel statusLabel = new JLabel("", SwingConstants.CENTER);
         statusLabel.setFont(FontLoader.loadPixelFont(10));
@@ -79,7 +79,6 @@ public class ExtraCostBzSelectDialog {
             CardData cd = eligible.get(i);
 
             JPanel wrapper = new JPanel(new BorderLayout(0, 4));
-            wrapper.setBackground(cardsPanel.getBackground());
 
             JLabel lbl = HandPickDialog.makeCardLabel();
             lbl.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
@@ -103,7 +102,7 @@ public class ExtraCostBzSelectDialog {
 
             wrapper.add(lbl,       BorderLayout.CENTER);
             wrapper.add(nameLabel, BorderLayout.SOUTH);
-            cardsPanel.add(wrapper);
+            cells.add(wrapper);
         }
 
         refresh.run();
@@ -118,13 +117,6 @@ public class ExtraCostBzSelectDialog {
             onConfirm.accept(chosen);
         });
 
-        JScrollPane scrollPane = new JScrollPane(cardsPanel,
-                JScrollPane.VERTICAL_SCROLLBAR_NEVER,
-                JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
-        scrollPane.setPreferredSize(new Dimension(
-                Math.min(eligible.size() * (CARD_W + 16) + 16, 900),
-                CARD_H + 60));
-
         JLabel titleLabel = new JLabel(
                 "<html><center>" + card.name() + " — Extra Cost: " + ec.description() + "</center></html>",
                 SwingConstants.CENTER);
@@ -137,7 +129,7 @@ public class ExtraCostBzSelectDialog {
         JPanel mainPanel = new JPanel(new BorderLayout(0, 6));
         mainPanel.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
         mainPanel.add(titleLabel,  BorderLayout.NORTH);
-        mainPanel.add(scrollPane,  BorderLayout.CENTER);
+        mainPanel.add(CardGridPane.of(cells), BorderLayout.CENTER);
         mainPanel.add(south,       BorderLayout.SOUTH);
 
         dlg.getContentPane().add(mainPanel);

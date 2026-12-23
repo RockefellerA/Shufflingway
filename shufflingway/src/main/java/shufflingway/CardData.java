@@ -4795,10 +4795,12 @@ public record CardData(
      *
      * <p>The remainder is a whole trigger sentence rather than an effect: what the gate restricts is
      * when the trigger may fire, so it is lifted off and the sentence behind it read as any other.
-     * Group {@code rest} runs to the next {@code [[br]]} or to the end of the text.
+     * Group {@code rest} runs to the next {@code [[br]]} or to the end of the text; group
+     * {@code attackphase} is set when the window is "your opponent's Attack Phase" (Edward 11-028R).
      */
     private static final Pattern DURING_OPP_TURN_TRIGGER_PATTERN = Pattern.compile(
-        "(?i)During\\s+your\\s+opponent'?s\\s+turn,\\s+(?<rest>When\\b.+?)(?=\\s*\\[\\[br\\]\\]|\\s*$)",
+        "(?i)During\\s+your\\s+opponent'?s\\s+(?:turn|(?<attackphase>Attack\\s+Phase)),\\s+" +
+        "(?<rest>When\\b.+?)(?=\\s*\\[\\[br\\]\\]|\\s*$)",
         Pattern.DOTALL
     );
 
@@ -5167,7 +5169,8 @@ public record CardData(
         StringBuffer oppTurnBuf = new StringBuffer();
         while (oppTurnM.find()) {
             for (AutoAbility inner : parseAutoAbilities(oppTurnM.group("rest").trim()))
-                result.add(inner.withOpponentTurnOnly());
+                result.add(oppTurnM.group("attackphase") != null
+                        ? inner.withOpponentAttackPhaseOnly() : inner.withOpponentTurnOnly());
             oppTurnM.appendReplacement(oppTurnBuf, "");
         }
         oppTurnM.appendTail(oppTurnBuf);
@@ -5958,7 +5961,7 @@ public record CardData(
         // its own number and none declines it, so asking first would put the one offer twice.
         if (youMay && ActionResolver.isDiscardAnyNumberOffer(effect)) youMay = false;
         return new AutoAbility(card, trigger, youMay, opponentMay, effect,
-                oncePerTurn, yourTurnOnly, opponentTurnOnly, rfpConditionCard, bzConditionCard, bzConditionJob, castPaymentMinElements, castOnly, warpOnly, false, damageThreshold,
+                oncePerTurn, yourTurnOnly, opponentTurnOnly, false, rfpConditionCard, bzConditionCard, bzConditionJob, castPaymentMinElements, castOnly, warpOnly, false, damageThreshold,
                 partyMinCount, partyCategory, partyJob, partyCardNames);
     }
 
@@ -11560,14 +11563,23 @@ public record CardData(
         return ControlCondition.forAll(conditions);
     }
 
+    /** The "or" between a filter ending in a card type (group 1) and an "&lt;Element&gt; &lt;type&gt;" with no article. */
+    private static final Pattern SECOND_FILTER_WITHOUT_ARTICLE = Pattern.compile(
+        "(?i)(?<=\\s)(Forward|Backup|Monster|Character)\\s+or\\s+" +
+        "(?=(?:Fire|Ice|Wind|Earth|Lightning|Water|Light|Dark)\\s+(?:Forward|Backup|Monster|Character)$)");
+
     /**
      * Reads {@code cond} as "a &lt;filter&gt; or a &lt;filter&gt;[ or …]" — one card matching any
      * of them — or returns {@code null}. The sibling of {@link #parseControlConditionConjunction},
      * split the same way (only before an article). Card Name lists stay with named mode, and every
      * part has to be a single-card count condition, or the whole clause is left to the reads below.
+     *
+     * <p>The article may be printed once for both when the second filter is an Element — "a Job
+     * Warrior of Light Forward or Light Forward" (11-101H Meia).
      */
     private static ControlCondition parseControlConditionDisjunction(String cond) {
-        String[] parts = cond.split("(?i)\\s+or\\s+(?=an?\\s)");
+        String articled = SECOND_FILTER_WITHOUT_ARTICLE.matcher(cond).replaceAll("$1 or a ");
+        String[] parts = articled.split("(?i)\\s+or\\s+(?=an?\\s)");
         if (parts.length < 2) return null;
         List<ControlCondition> alternatives = new ArrayList<>();
         for (String part : parts) {
@@ -12713,6 +12725,11 @@ public record CardData(
             // fragment of some larger ability that happens to open the same way. Cloud 21-090R is
             // the case that makes the delta optional at all, and it always carries the permission.
             if (amountRaw == null && becomesRaw == null && m.group("anyelem") == null) continue;
+            // "The cost required to cast your Summons is reduced by 1 for each …" (11-123R Yunalesca)
+            // prices other cards: a field cost reduction, not one on the card printing it.
+            String priced = m.group("name1") != null ? m.group("name1")
+                    : m.group("name2") != null ? m.group("name2") : m.group("name3");
+            if (priced.trim().toLowerCase(Locale.ROOT).startsWith("your ")) continue;
             boolean isIncrease = "increased".equalsIgnoreCase(m.group("dir"));
             int amount = amountRaw != null ? Integer.parseInt(amountRaw) : 0;
 

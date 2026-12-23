@@ -31,6 +31,7 @@ import javax.swing.SwingWorker;
 
 import static shufflingway.CpPaymentUtils.contributingElement;
 import static shufflingway.CpPaymentUtils.matchesAnyElement;
+import shufflingway.dialog.CardGridPane;
 import shufflingway.graphics.CardAnimation;
 import static shufflingway.graphics.CardAnimation.CARD_H;
 import static shufflingway.graphics.CardAnimation.CARD_W;
@@ -536,11 +537,10 @@ class Priming {
 		// Holds the picked version; defaults to first match so closing without a click auto-picks.
 		CardData[] picked = { matches.get(0) };
 
-		JPanel cardsPanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 12, 12));
+		List<Component> cells = new ArrayList<>(matches.size());
 
 		for (CardData candidate : matches) {
 			JPanel wrapper = new JPanel(new BorderLayout(0, 4));
-			wrapper.setBackground(cardsPanel.getBackground());
 
 			JLabel lbl = new JLabel("...", SwingConstants.CENTER);
 			lbl.setPreferredSize(new Dimension(CARD_W, CARD_H));
@@ -583,14 +583,14 @@ class Priming {
 
 			wrapper.add(lbl, BorderLayout.CENTER);
 			wrapper.add(nameLabel, BorderLayout.SOUTH);
-			cardsPanel.add(wrapper);
+			cells.add(wrapper);
 		}
 
 		JLabel hint = new JLabel("Click a card to select it", SwingConstants.CENTER);
 		hint.setFont(FontLoader.loadPixelFont(9));
 
 		dlg.getContentPane().setLayout(new BorderLayout(0, 6));
-		dlg.getContentPane().add(cardsPanel, BorderLayout.CENTER);
+		dlg.getContentPane().add(CardGridPane.of(cells), BorderLayout.CENTER);
 		dlg.getContentPane().add(hint, BorderLayout.SOUTH);
 		dlg.pack();
 		dlg.setLocationRelativeTo(mw.frame);

@@ -21,6 +21,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.function.ToIntBiFunction;
 import java.util.function.ToIntFunction;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -635,6 +636,8 @@ final class ActionResolverChoose {
         if (FOLLOWUP_RETURN_TO_OWNERS_HAND.matcher(followup).find()) {
             return ctx -> {
                 ctx.logEntry(logPrefix + " — Return to owner's hand");
+                if (lacksHalfOfChoice(ctx, fieldSpec(count1, false, true, fwd1, bak1, mon1, job1, name1),
+                        fieldSpec(count2, true, false, fwd2, bak2, mon2, null, null))) return;
                 List<ForwardTarget> selfTs = selectTargets(ctx, count1, false,
                         false, true, null, null, null, false, false, -1, null, -1, null,
                         fwd1, bak1, mon1, job1, name1, null, null, false, null, false);
@@ -1478,6 +1481,7 @@ final class ActionResolverChoose {
                      + " and " + (upTo2 ? "up to " : "") + count2 + " " + desc2;
         return ctx -> {
             ctx.logChooseHeader(label);
+            if (lacksHalfOfChoice(ctx, fieldSpec(td1, count1, upTo1), fieldSpec(td2, count2, upTo2))) return;
             List<ForwardTarget> all = new ArrayList<>(selectByTargetDesc(ctx, td1, count1, upTo1));
             all.addAll(selectByTargetDesc(ctx, td2, count2, upTo2));
             // Rule 11.11.2: an "up to" choice that took nothing cancels the whole effect, the
@@ -1490,6 +1494,34 @@ final class ActionResolverChoose {
             if (then != null) then.accept(ctx);
         };
     }
+    /**
+     * Whether a choice of two sets cannot be made whole: a set it must fill has too few to choose
+     * from (11-118L Celes's "1 Backup you control and 1 Forward opponent controls" with no Backup),
+     * so nothing is chosen. Asked of the choice, not of one already made: a pair that has lost a card
+     * still acts on the other. A {@code null} set is not asked about.
+     */
+    private static boolean lacksHalfOfChoice(GameContext ctx, TargetSpec first, TargetSpec second) {
+        if (ctx.hasStackChoices()) return false;
+        if ((first == null || !ctx.lacksChoice(first)) && (second == null || !ctx.lacksChoice(second))) return false;
+        ctx.logEntry("Not everything it chooses is there to choose — the effect does nothing");
+        return true;
+    }
+
+    /** One set of a two-set choice of cards on the field, as {@link #lacksHalfOfChoice} asks about it. */
+    private static TargetSpec fieldSpec(int count, boolean opponentOnly, boolean selfOnly,
+            boolean fwd, boolean bkp, boolean mon, String job, String cardName) {
+        return new TargetSpec(count, false, opponentOnly, selfOnly, null, null, -1, null, -1, null,
+                fwd, bkp, mon, job, cardName, null, null, false, null, false, null, false, false);
+    }
+
+    /** {@link #fieldSpec} for a {@link TargetDesc}; {@code null} for an "up to" set or one in a Break Zone. */
+    private static TargetSpec fieldSpec(TargetDesc td, int count, boolean upTo) {
+        if (upTo || td.fromBreakZone()) return null;
+        return new TargetSpec(count, false, td.opponentOnly(), td.selfOnly(), td.condition(), td.element(),
+                td.costVal(), td.costCmp(), -1, null, td.fwd(), td.bkp(), td.mon(),
+                null, null, null, td.excludeName(), false, null, false, null, false, false);
+    }
+
     /** Runs one {@link TargetDesc} through {@link #selectTargets}, rebuilding its zone string. */
     private static List<ForwardTarget> selectByTargetDesc(
             GameContext ctx, TargetDesc td, int count, boolean upTo) {
@@ -1778,6 +1810,36 @@ final class ActionResolverChoose {
         if (!m.find() || !m.group("name").trim().equalsIgnoreCase(source.name())) return -1;
         int own = ctx.powerOf(source);
         return Math.max(0, m.group("orequal") != null ? own : own - 1);
+    }
+
+    /**
+     * The order the AI takes the opponent's cards in for {@code effectText}
+     * ({@link GameContext#setAiTargetOrder}), or {@code null} when it has none of its own.
+     *
+     * <p>Damage equal to the pick's power less N goes to the strongest of those it breaks, then to the
+     * strongest: 11-037L Barthandelus breaks only a Forward that has already taken the 2000 his damage
+     * is short by. A Counter goes on the card that holds the most of its kind (11-025H Orphan), then on
+     * the strongest.
+     */
+    static ToIntBiFunction<GameContext, ForwardTarget> aiTargetOrderOf(String effectText) {
+        if (effectText == null) return null;
+        Matcher exprM = FOLLOWUP_DAMAGE_EXPR.matcher(effectText);
+        if (exprM.find() && exprM.group("itspower") != null) {
+            int subtract = exprM.group("minus") != null ? Integer.parseInt(exprM.group("minus")) : 0;
+            return (c, t) -> {
+                int power = c.effectiveTargetPower(t);
+                int taken = t.zone() != ForwardTarget.CardZone.FORWARD ? 0
+                        : t.isP1() ? c.p1ForwardCurrentDamage(t.idx()) : c.p2ForwardCurrentDamage(t.idx());
+                return power + (power > subtract && taken >= subtract ? 1_000_000 : 0);
+            };
+        }
+        Matcher placeM = CHOSEN_PLACE_COUNTERS.matcher(effectText);
+        if (placeM.find()) {
+            String counter = placeM.group("name").trim();
+            return (c, t) -> c.getCounters(c.targetCard(t), counter) * 1_000_000
+                    + (t.zone() == ForwardTarget.CardZone.FORWARD ? c.effectiveTargetPower(t) : 0);
+        }
+        return null;
     }
 
     /**
@@ -2934,7 +2996,7 @@ final class ActionResolverChoose {
         String  categoryFilter = m.group("category");
         String  elementsOnly     = excludedElementsOnly(m, source);
         String  excludeName      = elementsOnly != null ? null
-                : restorePeriodInName(m.group("excludename") != null ? m.group("excludename").trim() : null, source);
+                : restorePeriodInName(chosenExcludeName(m) != null ? chosenExcludeName(m).trim() : null, source);
         // "Character other than Forward" (11-122H Mira) leaves out a card type, not a card.
         if (excludeName != null && excludeName.matches("(?i)(?:an?\\s+)?(?:Forward|Backup|Monster)s?")) {
             String type = excludeName.toLowerCase(Locale.ROOT);
@@ -7094,6 +7156,28 @@ final class ActionResolverChoose {
                 // it, which would otherwise shift every later pick's index.
                 sortedByIdxDesc(ts, true) .forEach(ctx::playTargetOntoOwnField);
                 sortedByIdxDesc(ts, false).forEach(ctx::playTargetOntoOwnField);
+                if (secondary != null) secondary.accept(ctx);
+            };
+        }
+
+        // --- "If its cost is equal to the total cost of the 2 cards removed from the game, play it onto
+        // the field." (11-089C Gadgeteer) --- Ahead of the plain play for the reason Faris's is.
+        if (FOLLOWUP_PLAY_IF_COST_IS_TOTAL_REMOVED.matcher(primaryFollowup.trim()).matches() && zone != null) {
+            return ctx -> {
+                int total = ctx.cardsRemovedByThisAbilitysCost().stream().mapToInt(CardData::cost).sum();
+                ctx.logChooseHeader(choosePrefix + " — play it if its cost is " + total);
+                List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
+                        opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
+                        costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters,
+                        jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
+                for (ForwardTarget t : ts) {
+                    CardData c = t.isP1() ? ctx.p1BreakZoneCard(t.idx()) : ctx.p2BreakZoneCard(t.idx());
+                    if (c == null || c.cost() != total) {
+                        ctx.logEntry("Effect: its cost is not " + total + " — it is not played");
+                        continue;
+                    }
+                    playOneFromBreakZone(ctx, t, zone, false, false, false, new ArrayList<>());
+                }
                 if (secondary != null) secondary.accept(ctx);
             };
         }

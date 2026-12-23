@@ -4,52 +4,79 @@ import static shufflingway.graphics.CardAnimation.CARD_W;
 
 import java.awt.Component;
 import java.awt.Dimension;
+import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.GridLayout;
 import java.util.List;
 
-import javax.swing.BorderFactory;
+import javax.swing.BoxLayout;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
+import javax.swing.JTabbedPane;
 import javax.swing.SwingConstants;
 
 import shufflingway.FontLoader;
 import shufflingway.UiScale;
 
 /**
- * The card area of a zone viewer — the Break Zone, Removed From Play: a grid up to
- * {@link #COLUMNS} cards across with as many rows as the zone needs, sized to show
- * {@link #VISIBLE_ROWS} rows and scrolling vertically past that. Never horizontally: a long zone
+ * The card area of a dialog that shows or picks from a zone or a deck: a grid up to
+ * {@link #COLUMNS} cards across with as many rows as the cards need, sized to show
+ * {@link #VISIBLE_ROWS} rows and scrolling vertically past that. Never horizontally: a long list
  * grows downward instead of into a strip wider than the screen, and a short one is only as wide
  * as its cards.
+ *
+ * <p>A dialog offering two pools separates them by whose they are: pools of different players go
+ * on tabs ({@link #byPlayer}), pools of one player are stacked under headings ({@link #stacked}).
  */
-final class CardGridPane {
+public final class CardGridPane {
 
-    static final int COLUMNS      = 5;
-    static final int VISIBLE_ROWS = 2;
+    /** Cards across in most dialogs. */
+    static final int COLUMNS        = 5;
+    /** Cards across in a deck search, whose lists run the longest. */
+    static final int SEARCH_COLUMNS = 8;
+    static final int VISIBLE_ROWS   = 2;
     private static final int GAP  = 8;
 
     private CardGridPane() {}
 
+    /** Cards that belong together, under the name a tab or a heading gives them. */
+    record Pool(String name, List<? extends Component> cells) {}
+
+    /** Lays {@code cells} out {@link #COLUMNS} across. */
+    public static JScrollPane of(List<? extends Component> cells) {
+        return of(cells, COLUMNS);
+    }
+
+    /** Lays {@code cells} out {@code columns} across, showing {@link #VISIBLE_ROWS} rows. */
+    static JScrollPane of(List<? extends Component> cells, int columns) {
+        return of(cells, columns, VISIBLE_ROWS);
+    }
+
     /**
-     * Lays {@code cells} out in the grid. Every cell is the size the first one asks for, which
-     * holds for the viewers' card-plus-caption cells; the grid would stretch a smaller one.
+     * Lays {@code cells} out in the grid. Every cell takes the size of the largest. The grid keeps
+     * its own width, centred, when a prompt or a row of buttons makes the dialog wider than it.
      */
-    static JScrollPane of(List<? extends Component> cells) {
-        int cols = Math.max(1, Math.min(COLUMNS, cells.size()));
+    static JScrollPane of(List<? extends Component> cells, int columns, int visibleRows) {
+        int cols = Math.max(1, Math.min(columns, cells.size()));
         int rows = (cells.size() + cols - 1) / cols;
 
         JPanel grid = new JPanel(new GridLayout(0, cols, GAP, GAP));
-        grid.setBorder(BorderFactory.createEmptyBorder(GAP, GAP, GAP, GAP));
-        for (Component c : cells) grid.add(c);
+        Dimension cell = new Dimension(0, 0);
+        for (Component c : cells) {
+            grid.add(c);
+            Dimension size = c.getPreferredSize();
+            cell.setSize(Math.max(cell.width, size.width), Math.max(cell.height, size.height));
+        }
+        JPanel centred = new JPanel(new FlowLayout(FlowLayout.CENTER, GAP, GAP));
+        centred.add(grid);
 
-        Dimension cell  = cells.isEmpty() ? new Dimension(0, 0) : cells.get(0).getPreferredSize();
-        int       shown = Math.max(1, Math.min(rows, VISIBLE_ROWS));
+        int shown = Math.max(1, Math.min(rows, visibleRows));
         int w = cols  * cell.width  + (cols  - 1) * GAP + 2 * GAP;
         int h = shown * cell.height + (shown - 1) * GAP + 2 * GAP;
 
-        JScrollPane scroll = new JScrollPane(grid,
+        JScrollPane scroll = new JScrollPane(centred,
                 JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
         // The viewport is sized, not the pane: the pane then adds room for the scrollbar itself
         // when the grid is taller than the viewport, rather than taking it out of the cards.
@@ -57,6 +84,35 @@ final class CardGridPane {
         // A wheel notch moves a fraction of a row; the default single pixel barely moves at all.
         scroll.getVerticalScrollBar().setUnitIncrement(Math.max(16, cell.height / 6));
         return scroll;
+    }
+
+    /**
+     * Two players' pools, a tab each with its count on it, open on the first that has any cards.
+     */
+    static JTabbedPane byPlayer(Pool own, Pool opponent) {
+        JTabbedPane tabs = new JTabbedPane();
+        tabs.setFont(FontLoader.loadPixelFont(10));
+        for (Pool p : List.of(own, opponent)) tabs.addTab(p.name() + " — " + p.cells().size(), of(p.cells()));
+        if (own.cells().isEmpty() && !opponent.cells().isEmpty()) tabs.setSelectedIndex(1);
+        return tabs;
+    }
+
+    /**
+     * One player's pools, stacked under their names with every one in view: each shows a single row
+     * and scrolls by itself. An empty pool is left out, and one left alone gets the usual rows.
+     */
+    static JComponent stacked(int columns, List<Pool> pools) {
+        List<Pool> filled = pools.stream().filter(p -> !p.cells().isEmpty()).toList();
+        JPanel stack = new JPanel();
+        stack.setLayout(new BoxLayout(stack, BoxLayout.Y_AXIS));
+        for (Pool p : filled) {
+            JLabel heading = new JLabel(p.name(), SwingConstants.CENTER);
+            heading.setFont(FontLoader.loadPixelFont(11));
+            heading.setAlignmentX(Component.CENTER_ALIGNMENT);
+            stack.add(heading);
+            stack.add(of(p.cells(), columns, filled.size() > 1 ? 1 : VISIBLE_ROWS));
+        }
+        return stack;
     }
 
     /** Height of the caption strip under a card. */

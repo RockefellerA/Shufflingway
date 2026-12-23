@@ -3693,6 +3693,9 @@ class ComputerPlayer implements OpponentController {
 		return false;
 	}
 
+	/** The cards P2 keeps in its deck when it pays a cost out of it: four turns of draws. */
+	private static final int DECK_KEPT_AFTER_MILL_COST = 8;
+
 	/**
 	 * Whether P2 leaves {@code ability} on {@code card} unused for now although it could pay for it,
 	 * because what it does buys nothing on the board as it stands. Asked by {@link #tryP2UseAbility}
@@ -3711,6 +3714,12 @@ class ComputerPlayer implements OpponentController {
 		// block, a battle, a dodge. Swept up here, 17-138S Rosa activated herself, already active.
 		// The readying section and the combat tricks choose that moment instead.
 		if (readiesOrBoostsOnly(own, card)) return true;
+		// A deck put into the Break Zone as a cost is not there to draw from: 11-134S Don Corneo's 15
+		// cards would run P2 out of it, and out of the game, for one Forward.
+		if (own.selfMillCost() > 0
+				&& mw.gameState.getP2MainDeck().size() - own.selfMillCost() < DECK_KEPT_AFTER_MILL_COST) return true;
+		// Two Backups for one out of the Break Zone (11-089C Gadgeteer) leaves P2 a Backup short.
+		if (ActionResolver.playsForTotalCostRemoved(text)) return true;
 		if (abilityHarmsChosenTarget(own) && !p1HasAnyForward()) return true;
 		// Any other harm to what it chooses — a power loss, a break — with no P1 card to choose.
 		if (harmWouldOnlyHitP2(own, card)) return true;

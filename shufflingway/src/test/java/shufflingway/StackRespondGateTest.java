@@ -96,6 +96,28 @@ class StackRespondGateTest {
 		assertEquals("Wrong timing", mw.borrowedCastBlockReason(knight));
 	}
 
+	@Test
+	void aLentCardSaysWhenTheCastLimitOrABanHoldsIt() {
+		MainWindow mw = inMain1(GameState.Player.P1);
+		CardData knight = forward("Knight", "");
+		mw.gameState.getIdentity().put(knight, true);
+		mw.gameState.getP1BreakZone().add(knight);
+		mw.registerBorrowedPlayable(true, knight,
+				new PlayableEntry(PlayableEntry.SourceZone.BREAK_ZONE, 0, false, false, false, false));
+		mw.placeCardInForwardZone(forward("Ace", "You can only cast up to 2 cards per turn."));
+		assertNull(mw.borrowedCastBlockReason(knight), "the control: nothing cast yet");
+
+		mw.p1Turn.cardsCastThisTurn = 2;
+		assertEquals("Cast limit reached", mw.borrowedCastBlockReason(knight));
+		assertFalse(mw.bzCastOffered(knight));
+
+		// 28-117H Vayne bars every cast, however few came before it.
+		mw.p1Turn.cardsCastThisTurn = 0;
+		mw.p1Turn.cannotCastThisTurn = true;
+		assertEquals("Casting blocked", mw.borrowedCastBlockReason(knight));
+		assertFalse(mw.bzCastOffered(knight));
+	}
+
 	// ── Passing by itself ────────────────────────────────────────────────
 
 	@Test
@@ -213,7 +235,7 @@ class StackRespondGateTest {
 	private static CardData forward(String name, String text) {
 		return new CardData(null, name, "Water", 1, 5000, "Forward", false, 0, false, false,
 				Set.of(), 0, List.of(), "", List.of(),
-				CardData.parseActionAbilities(text), List.of(), List.of(), List.of(), List.of(), List.of(),
+				CardData.parseActionAbilities(text), List.of(), CardData.parseFieldAbilities(text, "Forward"), List.of(), List.of(), List.of(),
 				List.of(), List.of(), List.of(), List.of(),
 				false, false, null, false, false, false, false, false, 1,
 				null, null, null, text);
