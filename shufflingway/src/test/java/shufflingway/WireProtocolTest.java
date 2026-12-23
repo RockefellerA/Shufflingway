@@ -6,12 +6,17 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -20,12 +25,16 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.TimeUnit;
 
+import javax.swing.SwingUtilities;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import scraper.DeckDatabase.DeckCardDetail;
+import shufflingway.dialog.CardPickerDialog;
 import shufflingway.net.ActionType;
 import shufflingway.net.ChoiceKind;
 import shufflingway.net.ConnectionListener;
@@ -251,19 +260,6 @@ class WireProtocolTest {
         mw.onOpponentDisconnected("Connection closed");
         assertEquals("over", afterFirst);
         assertTrue(mw.gameState.isP1GameOver());
-    }
-
-    @Test
-    void aPartyBlockWhoseBlockerLeftResumesTheAttackAsBlockedRatherThanDeclined() {
-        MainWindow mw = networkedWindow();
-        RemoteOpponent remote = (RemoteOpponent) mw.opponent;
-        List<Integer> chosen = new ArrayList<>();
-        remote.requestPartyBlocker(List.of(0, 1), 8000, false, chosen::add);
-
-        remote.onActionReceived(RemoteOpponent.partyBlockerLeftAction());
-
-        assertEquals(List.of(OpponentController.PARTY_BLOCKER_LEFT), chosen,
-                "a null here reads as no block, and the party would go on to hit the player");
     }
 
     @Test
@@ -572,6 +568,211 @@ class WireProtocolTest {
     private static GameAction onlyOne(List<GameAction> blocks) {
         assertEquals(1, blocks.size(), "exactly one answer per attack: " + blocks);
         return blocks.get(0);
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // A BLOCK that beats the attacker's block step.
+    //
+    // The defender passes and declines in the same instant when it has nothing to block with. The
+    // attacker opens its block step only once its own board has settled, so the answer can be here
+    // first. It used to be thrown away as a desync, and then both clients waited for good.
+    // -----------------------------------------------------------------------------------------
+
+    /**
+     * A window attacking on P1's turn with two active Forwards, the second of which keeps the Attack
+     * Phase open once the first has attacked.
+     */
+    private MainWindow attackingWindow() {
+        MainWindow mw = sendingWindow();
+        mw.desyncReported = true;   // a report's dialog would hold the run open
+        List<CardData> deck = new ArrayList<>();
+        for (int i = 0; i < 10; i++) deck.add(forward("Filler " + i));
+        mw.gameState.initializeP2MainDeck(deck, new Random(1));
+        mw.gameState.startFirstTurn(GameState.Player.P1);
+        mw.placeCardInForwardZone(forward("Attacker"));
+        mw.placeCardInForwardZone(forward("Reserve"));
+        mw.p1ForwardStates.set(0, CardState.ACTIVE);
+        mw.p1ForwardStates.set(1, CardState.ACTIVE);
+        for (int i = 0; i < 2; i++) mw.p1ForwardPlayedOnTurn.set(i, -1);
+        mw.gameState.advancePhase();   // DRAW
+        mw.gameState.advancePhase();   // MAIN_1
+        mw.gameState.advancePhase();   // ATTACK
+        mw.attackSubStep = 1;
+        return mw;
+    }
+
+    @Test
+    void aBlockAnswerThatArrivesBeforeTheBoardSettlesStillEndsTheAttack() throws Exception {
+        MainWindow[] window = new MainWindow[1];
+        SwingUtilities.invokeAndWait(() -> {
+            MainWindow mw = window[0] = attackingWindow();
+            RemoteOpponent remote = (RemoteOpponent) mw.opponent;
+            mw.turnFlowGate.beginPendingTrigger();   // an attack trigger is still on its way here
+            mw.executeP1Attack(List.of(0));
+
+            remote.onActionReceived(RemoteOpponent.choiceAction(ChoiceKind.PRIORITY_PASS, List.of()));
+            remote.onActionReceived(RemoteOpponent.blockAction(null, -1));
+            assertEquals(0, mw.gameState.getP2DamageZone().size(), "the block step has not opened yet");
+
+            // Their half of the round that follows the block, as they send it after ours.
+            remote.onActionReceived(RemoteOpponent.choiceAction(ChoiceKind.PRIORITY_PASS, List.of()));
+            mw.turnFlowGate.endPendingTrigger();
+        });
+
+        int[] damage = {0};
+        for (int i = 0; i < 100 && damage[0] == 0; i++) {
+            Thread.sleep(50);
+            SwingUtilities.invokeAndWait(() -> damage[0] = window[0].gameState.getP2DamageZone().size());
+        }
+        assertEquals(1, damage[0], "the attack went unanswered here, and both clients would wait for good");
+    }
+
+    @Test
+    void anEarlyBlockNamesTheBlockerOnTheBoardTheBlockStepOpensOn() {
+        MainWindow mw = attackingWindow();
+        RemoteOpponent remote = (RemoteOpponent) mw.opponent;
+        mw.p1DeclaredAttackers.add(mw.p1ForwardCards.get(0));
+
+        // Slot 0 is still empty here: the Forward that blocks arrives as this client catches up.
+        remote.onActionReceived(RemoteOpponent.blockAction(ForwardTarget.CardZone.FORWARD, 0));
+        seatP2Forward(mw, forward("Blocker"));
+        List<ForwardTarget> chosen = new ArrayList<>();
+        remote.requestBlocker(7000, new ForwardTarget(true, 0, ForwardTarget.CardZone.FORWARD), false, chosen::add);
+
+        assertEquals(List.of(new ForwardTarget(false, 0, ForwardTarget.CardZone.FORWARD)), chosen);
+    }
+
+    @Test
+    void anEarlyAnswerToAPartyIsKeptToo() {
+        MainWindow mw = attackingWindow();
+        RemoteOpponent remote = (RemoteOpponent) mw.opponent;
+        mw.p1DeclaredAttackers.addAll(mw.p1ForwardCards);
+
+        remote.onActionReceived(RemoteOpponent.blockAction(null, -1));
+        List<Integer> chosen = new ArrayList<>();
+        remote.requestPartyBlocker(List.of(0, 1), 14000, false, chosen::add);
+
+        assertEquals(1, chosen.size(), "answered at once");
+        assertNull(chosen.get(0), "with no blocker");
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // A blocked party. The priority round after the block sits between the blocker being declared
+    // and its damage being spread, and the attacker passes in it only once it has the block. The
+    // block used to wait for the spread, so each client waited on the other for good.
+    // -----------------------------------------------------------------------------------------
+
+    /** Hands {@code mw} a damage-assignment dialog that answers {@code spread} at once. */
+    private static void assignsPartyDamage(MainWindow mw, Map<Integer, Integer> spread) {
+        mw.cardPickerDialog = mock(CardPickerDialog.class);
+        when(mw.cardPickerDialog.assignPartyDamage(any(), any(), any(), anyInt())).thenReturn(spread);
+    }
+
+    @Test
+    void aPartyBlockGoesOutBeforeTheRoundThatNeedsIt() throws InterruptedException {
+        MainWindow mw = defendingWindow();
+        seatP2Forward(mw, forward("Left"));
+        seatP2Forward(mw, forward("Right"));
+        CardData blocker = forward("Blocker");
+        mw.gameState.getIdentity().put(blocker, true);
+        mw.placeCardInForwardZone(blocker);
+        mw.p1ForwardStates.set(0, CardState.ACTIVE);
+        Map<Integer, Integer> spread = new LinkedHashMap<>();
+        spread.put(1, 4000);
+        spread.put(0, 3000);
+        assignsPartyDamage(mw, spread);
+        boolean[] over = {false};
+
+        mw.initP1BlockDeclarationVsParty(List.of(0, 1), 14000, () -> over[0] = true);
+        mw.p1BlockerSelection = 0;
+        mw.handleP1BlockAction();
+
+        assertEquals(ChoiceKind.PRIORITY_PASS.name(), next().payload().getString("kind"), "on the attack");
+        GameAction block = next();
+        assertEquals(ActionType.BLOCK, block.type(), "the block is sent as it is declared");
+        assertEquals("FORWARD", block.payload().getString("zone"));
+        assertEquals(0, block.payload().getInt("idx"));
+        assertEquals(ChoiceKind.PRIORITY_PASS.name(), next().payload().getString("kind"), "on the block");
+        GameAction damage = next();
+        assertEquals(ChoiceKind.PARTY_DAMAGE.name(), damage.payload().getString("kind"));
+        assertEquals(List.of(1, 4000, 0, 3000), indicesOf(damage), "in the order the player's client deals it");
+        assertTrue(over[0]);
+    }
+
+    @Test
+    void aBlockedPartyFightsTheBlockerAsTheDefenderSpreadsItsDamage() throws Exception {
+        MainWindow[] window = new MainWindow[1];
+        CardData left = triggered("Left", "When Left is blocked, draw 1 card.");
+        SwingUtilities.invokeAndWait(() -> {
+            MainWindow mw = window[0] = attackingWindow();
+            List<CardData> deck = new ArrayList<>();
+            for (int i = 0; i < 10; i++) deck.add(forward("Mine " + i));
+            mw.gameState.initializeDeck(deck, List.of(), new Random(1));
+            mw.gameState.getIdentity().put(left, true);
+            mw.placeCardInForwardZone(left);
+            mw.p1ForwardStates.set(2, CardState.ACTIVE);
+            mw.p1ForwardPlayedOnTurn.set(2, -1);
+            seatP2Forward(mw, forward("Blocker"));
+            RemoteOpponent remote = (RemoteOpponent) mw.opponent;
+
+            // Everything the defender sends, in the order it sends it.
+            remote.onActionReceived(RemoteOpponent.choiceAction(ChoiceKind.PRIORITY_PASS, List.of()));
+            remote.onActionReceived(RemoteOpponent.choiceAction(ChoiceKind.PRIORITY_PASS, List.of()));
+            remote.onActionReceived(RemoteOpponent.partyDamageAction(Map.of(2, 7000)));
+            mw.executeP1Attack(List.of(0, 2));
+            remote.onActionReceived(RemoteOpponent.blockAction(ForwardTarget.CardZone.FORWARD, 0));
+        });
+
+        boolean[] over = {false};
+        for (int i = 0; i < 100 && !over[0]; i++) {
+            Thread.sleep(50);
+            SwingUtilities.invokeAndWait(() -> over[0] = window[0].p1DeclaredAttackers.isEmpty());
+        }
+        assertTrue(over[0], "the battle never finished");
+        SwingUtilities.invokeAndWait(() -> {
+            MainWindow mw = window[0];
+            assertTrue(mw.p2ForwardCards.isEmpty(), "the party's 14000 broke the blocker");
+            assertFalse(mw.p1ForwardCards.contains(left), "the whole spread was aimed at Left");
+            assertEquals(2, mw.p1ForwardCards.size(), "and nothing else took any");
+            assertEquals(1, mw.gameState.getP1Hand().size(),
+                    "Left's \"is blocked\" fires here as it does on the defender's client");
+            assertEquals(-1, mw.p2BlockingIdx, "nobody is blocking once the battle is over");
+        });
+    }
+
+    @Test
+    void aSpreadOverMoreThanTheBlockersPowerIsRefused() {
+        MainWindow mw = attackingWindow();
+        RemoteOpponent remote = (RemoteOpponent) mw.opponent;
+        List<Map<Integer, Integer>> assigned = new ArrayList<>();
+
+        remote.onActionReceived(RemoteOpponent.partyDamageAction(Map.of(0, 8000)));
+        remote.requestPartyBlockerDamage(List.of(0, 1), 7000, assigned::add);
+        remote.onActionReceived(RemoteOpponent.partyDamageAction(Map.of(5, 1000)));
+        remote.requestPartyBlockerDamage(List.of(0, 1), 7000, assigned::add);
+        remote.onActionReceived(RemoteOpponent.partyDamageAction(Map.of(1, 7000)));
+        remote.requestPartyBlockerDamage(List.of(0, 1), 7000, assigned::add);
+
+        assertEquals(List.of(Map.of(), Map.of(), Map.of(1, 7000)), assigned,
+                "too much damage, then a card that is not attacking, then a legal spread");
+    }
+
+    /** A Forward with {@code text}'s auto abilities, built as a card out of the database is. */
+    private static CardData triggered(String name, String text) {
+        return MainWindow.buildCardData(new DeckCardDetail(null, name, "Fire", 3, 7000, "Forward",
+                false, 0, false, text, false, "", "", null));
+    }
+
+    @Test
+    void aBlockWithNoAttackDeclaredIsNotKeptForTheNextOne() {
+        MainWindow mw = attackingWindow();
+        RemoteOpponent remote = (RemoteOpponent) mw.opponent;
+
+        remote.onActionReceived(RemoteOpponent.blockAction(null, -1));
+        List<ForwardTarget> chosen = new ArrayList<>();
+        remote.requestBlocker(7000, new ForwardTarget(true, 0, ForwardTarget.CardZone.FORWARD), false, chosen::add);
+
+        assertTrue(chosen.isEmpty(), "it answered no attack, so it must not answer a later one");
     }
 
     @Test

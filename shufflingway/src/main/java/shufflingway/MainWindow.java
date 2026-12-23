@@ -9149,7 +9149,7 @@ public class MainWindow {
 				// through a priority round of its own before damage. The attacking client is still
 				// parked on a BLOCK answer, so the declined block has to go out as though chosen.
 				logEntry("No eligible blockers.");
-				sendToOpponent(RemoteOpponent.blockAction(null, -1, null));
+				sendToOpponent(RemoteOpponent.blockAction(null, -1));
 				combatPriorityRound(false, null, () -> {
 					setAttackSubStep(3);
 					unblockedAttackerHits(attacker, false, () -> {
@@ -9399,7 +9399,7 @@ public class MainWindow {
 		if (!hasEligibleP1Blocker()) {
 			logEntry("No eligible blockers.");
 			// As in initP1BlockDeclaration: the attacking client waits on a BLOCK either way.
-			sendToOpponent(RemoteOpponent.blockAction(null, -1, null));
+			sendToOpponent(RemoteOpponent.blockAction(null, -1));
 			// Held by card across the priority round below.
 			List<CardData> members = partyMemberBaseCards(false, attackerIndices);
 			combatPriorityRound(false, null, () -> {
@@ -23651,7 +23651,7 @@ public class MainWindow {
 
 		// The answer goes out before the local board acts on it, so the attacking client is
 		// resuming its combat while this one resolves the same battle.
-		sendToOpponent(RemoteOpponent.blockAction(blkZone, blkIdx, null));
+		sendToOpponent(RemoteOpponent.blockAction(blkZone, blkIdx));
 
 		// Clear pending state before any callbacks to avoid re-entrancy
 		p1DeclaredBlocker           = blkZone != null ? partyMemberBaseCard(true, p1ChosenBlockerCode()) : null;
@@ -23745,6 +23745,10 @@ public class MainWindow {
 		// Held by card from here: the priority round below can move or remove a member.
 		List<CardData> members = partyMemberBaseCards(false, attackerIndices);
 		if (blocker != null) {
+			// Out before this client waits on the round that follows: the attacker passes in that
+			// round only once it has the block. How the blocker spreads its damage is chosen as the
+			// damage is dealt, and crosses then (see resolveP1BlockVsP2Party).
+			sendToOpponent(RemoteOpponent.blockAction(blockerSlot.zone(), blockerSlot.idx()));
 			if (blockerSlot.zone() == ForwardTarget.CardZone.FORWARD) p1BlockingIdx = blockerSlot.idx();
 			autoAbilityTriggers.triggerAutoAbilitiesForBlock(blocker, true);
 			for (CardData member : members)
@@ -23752,20 +23756,7 @@ public class MainWindow {
 			// Block declared: the turn player (P2) responds first, then P1, then damage.
 			combatPriorityRound(false, blocker.name() + " blocks the party!", () -> {
 				setAttackSubStep(3);
-				// Unlike a single block, the party answer is not complete at declaration time: how
-				// the blocker splits its damage is chosen during resolution, and the attacking
-				// client needs that map to reach the same board. So the answer goes out here. The
-				// blocker is named where it stands now, before anything lands — the attacking client
-				// reads that slot off the same board — and a blocker that has left the field is said
-				// so outright, since there is then no slot to name and the party is still blocked.
-				ForwardTarget blkNow = currentFieldTargetOf(blocker, true, -1);
-				if (blkNow == null) {
-					logEntry(blocker.name() + " left the field before damage — combat skipped");
-					sendToOpponent(RemoteOpponent.partyBlockerLeftAction());
-				} else {
-					Map<Integer, Integer> spread = resolveP1BlockVsP2Party(blocker, members);
-					sendToOpponent(RemoteOpponent.blockAction(blkNow.zone(), blkNow.idx(), spread));
-				}
+				resolveP1BlockVsP2Party(blocker, members);
 				p1BlockingIdx       = -1;
 				p1BlockedByAttacker = null;
 				p1DeclaredBlocker   = null;
@@ -23775,7 +23766,7 @@ public class MainWindow {
 				onDone.run();
 			});
 		} else {
-			sendToOpponent(RemoteOpponent.blockAction(null, -1, null));
+			sendToOpponent(RemoteOpponent.blockAction(null, -1));
 			combatPriorityRound(false, "No blocker declared — taking the party's damage.", () -> {
 				setAttackSubStep(3);
 				unblockedPartyHits(false, members, () -> {
@@ -24346,6 +24337,11 @@ public class MainWindow {
 		return !p1DeclaredAttackers.isEmpty();
 	}
 
+	/** True while P1's declared attack is in its declaration's priority round, its block step still to open. */
+	boolean p1AttackAwaitsBlockStep() {
+		return attackSubStep == 1 && p1AttackDeclarationInFlight();
+	}
+
 	/**
 	 * Attack Preparation on P2's turn: P2 has taken its actions, so P1 holds priority before P2 may
 	 * declare an attacker. P1 passes with Next, which runs {@code onPassed}. The mirror of P1's own
@@ -24365,6 +24361,7 @@ public class MainWindow {
 	/** P1's attack ended before the block step because nothing is left attacking. */
 	private void skipBlockStepNoAttackers() {
 		logEntry("No attackers remain — Declare Blockers skipped.");
+		if (opponent instanceof RemoteOpponent remote) remote.onBlockStepSkipped();
 		setAttackSubStep(3);
 		continueAttackPhase();
 	}
@@ -25238,30 +25235,27 @@ public class MainWindow {
 		// forces the block — the same reading handleP1PartyBlockAction takes on the human side.
 		boolean forced = members.stream().anyMatch(this::attackerMustBeBlocked) || forwardsMustBlock(false);
 		requestP2PartyBlocker(attackerIndices, combinedPower, forced, chosenCode -> {
-			if (chosenCode != null && chosenCode == OpponentController.PARTY_BLOCKER_LEFT) {
-				// A remote blocker that left the field in the priority round after its block. The
-				// party is still blocked, so nothing is dealt either way; the round is mirrored as
-				// it is for any block.
-				logEntry("[P2]'s blocker left the field before damage — combat skipped");
-				combatPriorityRound(true, null, () -> {
-					setAttackSubStep(3);
-					if (onDone != null) onDone.run();
-				});
-				return;
-			}
 			// The blocker comes back as a slot code: a Forward, or a Monster or Backup acting as one.
 			ForwardTarget blockerSlot = chosenCode != null ? ForwardTarget.fromSlotCode(false, chosenCode) : null;
-			CardData      blocker     = blockerSlot != null ? fieldCardDataOrNull(blockerSlot) : null;
+			CardData      blocker     = blockerSlot != null ? partyMemberCard(false, chosenCode) : null;
 			if (blocker != null) {
 				logEntry("[P2] " + blocker.name() + " blocks the party!");
-				p2DeclaredBlocker = blocker;   // the slot's base card, as fieldCardDataOrNull reads it
-				refreshCombatGlows();
+				// Recorded before the triggers, as for a single block. No one attacker is named: the
+				// blocker is in Battle with the whole party. The triggers fire in the order
+				// handleP1PartyBlockAction fires them, so both clients stack the same abilities.
+				recordP2Block(blockerSlot, null);
+				autoAbilityTriggers.triggerAutoAbilitiesForBlock(blocker, false);
+				for (CardData member : members)
+					autoAbilityTriggers.triggerAutoAbilitiesForIsBlocked(member, true);
 				// Both players may respond to the block before damage is worked out.
 				combatPriorityRound(true, null, () -> {
 					setAttackSubStep(3);
 					// How the blocker spreads its damage is the opponent's call.
 					resolvePartyBlockDamage(true, members, blocker, opponent::requestPartyBlockerDamage,
-							spread -> { if (onDone != null) onDone.run(); });
+							spread -> {
+								p2BlockingIdx = -1;
+								if (onDone != null) onDone.run();
+							});
 				});
 			} else {
 				logEntry("[P2] declares no blocker.");
@@ -25736,7 +25730,12 @@ public class MainWindow {
 					}
 					Map<Integer, Integer> damageMap = cardPickerDialog.assignPartyDamage(
 							live, attackerCards, effectivePowers, blockerPower);
-					onSpread.accept(damageMap.isEmpty() ? aiBuildPartyDamageMap(false, live, blockerPower) : damageMap);
+					Map<Integer, Integer> spread = damageMap.isEmpty()
+							? aiBuildPartyDamageMap(false, live, blockerPower) : damageMap;
+					// Before it lands: what the damage triggers can wait on the attacker's client,
+					// which is waiting for this.
+					sendToOpponent(RemoteOpponent.partyDamageAction(spread));
+					onSpread.accept(spread);
 				},
 				result::add);
 		return result.isEmpty() ? Map.of() : result.get(0);

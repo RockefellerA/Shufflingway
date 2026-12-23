@@ -248,6 +248,14 @@ public enum ChoiceKind {
 	CAST_PAYMENT,
 
 	/**
+	 * How the sender's blocker spreads its damage across the receiver's attacking party: attacker
+	 * slot code and amount, alternating, in the order the damage lands. A slot code names no side,
+	 * so nothing flips. Sent before the damage lands, and only when there is damage to spread — a
+	 * party that struck first and broke the blocker takes none back.
+	 */
+	PARTY_DAMAGE,
+
+	/**
 	 * The sender has passed on the entry at the top of the Stack — the one its controller, the
 	 * receiver, is waiting to resolve. Carries nothing.
 	 *

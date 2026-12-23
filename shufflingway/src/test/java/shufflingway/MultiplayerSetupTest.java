@@ -306,7 +306,7 @@ class MultiplayerSetupTest {
 
     @Test
     void decliningToBlockSendsNoSlotAtAll() {
-        JSONObject declined = RemoteOpponent.blockAction(null, -1, null).payload();
+        JSONObject declined = RemoteOpponent.blockAction(null, -1).payload();
         assertFalse(declined.getBoolean("blocked"));
         assertFalse(declined.has("zone"), "a declined block names no blocker");
         assertFalse(declined.has("idx"),  "...and no slot, so a stale index cannot be read back");
@@ -315,7 +315,7 @@ class MultiplayerSetupTest {
     @Test
     void aSingleBlockCarriesItsSlotAndNoDamageSpread() {
         JSONObject blocked = RemoteOpponent.blockAction(
-                ForwardTarget.CardZone.BACKUP, 1, null).payload();
+                ForwardTarget.CardZone.BACKUP, 1).payload();
         assertTrue(blocked.getBoolean("blocked"));
         assertEquals("BACKUP", blocked.getString("zone"));
         assertEquals(1, blocked.getInt("idx"));
@@ -324,35 +324,18 @@ class MultiplayerSetupTest {
     }
 
     @Test
-    void aPartyBlockWhoseBlockerLeftStaysBlockedAndNamesNoSlot() {
-        JSONObject left = RemoteOpponent.partyBlockerLeftAction().payload();
-        assertTrue(left.getBoolean("blocked"),
-                "the party is still blocked, so this must not read as a declined block");
-        assertTrue(left.getBoolean("blockerLeft"));
-        assertFalse(left.has("zone"), "there is no slot left to name");
-        assertFalse(left.has("idx"));
-        assertEquals(Map.of(), RemoteOpponent.damageSpread(left), "and nothing to spread");
-    }
-
-    @Test
-    void aPartyBlocksDamageSpreadSurvivesItsStringKeys() {
+    void aPartyDamageSpreadComesBackInTheOrderItWasSent() {
         Map<Integer, Integer> spread = new LinkedHashMap<>();
-        spread.put(0, 3000);
         spread.put(3, 5000);
+        spread.put(0, 3000);
 
-        JSONObject payload = RemoteOpponent.blockAction(
-                ForwardTarget.CardZone.FORWARD, 2, spread).payload();
+        JSONObject payload = RemoteOpponent.partyDamageAction(spread).payload();
+        Map<Integer, Integer> back = RemoteOpponent.damageSpread(intList(payload.getJSONArray("indices")));
 
-        assertEquals(spread, RemoteOpponent.damageSpread(payload),
-                "attacker slots go out as JSON keys, which are strings — they have to come back "
-                + "as the Integers the damage map is keyed by, or every slot misses");
-    }
-
-    @Test
-    void aBlockWithNoSpreadReadsAsNoDamageRatherThanNull() {
-        JSONObject declined = RemoteOpponent.blockAction(null, -1, null).payload();
-        assertEquals(Map.of(), RemoteOpponent.damageSpread(declined),
-                "the caller assigns whatever this returns, so an absent spread must be empty");
+        assertEquals("PARTY_DAMAGE", payload.getString("kind"));
+        assertEquals(new ArrayList<>(spread.entrySet()), new ArrayList<>(back.entrySet()),
+                "both clients deal the shares in this order, so it has to survive the trip");
+        assertEquals(Map.of(), RemoteOpponent.damageSpread(List.of()), "and no answer deals nothing");
     }
 
     // =========================================================================================

@@ -85,6 +85,7 @@ class RemoteOpponent implements OpponentController {
 		Consumer<Integer>       partyBlock = pendingPartyBlock;
 		pendingBlock      = null;
 		pendingPartyBlock = null;
+		earlyBlock        = null;
 		mw.setAwaitingRemoteBlock(false);
 		for (StackWait w : stackWaits) w.released = true;
 		for (Parked p : parked) p.end();
@@ -637,26 +638,25 @@ class RemoteOpponent implements OpponentController {
 	 * side there and on P2's here — the same flip {@link #applyAttack} makes — so the target is
 	 * rebuilt against the local board before the parked callback resumes the combat that was
 	 * waiting on it.
+	 *
+	 * <p>It can arrive before this client's block step has opened, and is then kept in
+	 * {@link #earlyBlock} for it.
 	 */
 	private void applyBlock(JSONObject payload) {
+		if (pendingBlock == null && pendingPartyBlock == null && earlyBlock == null
+				&& mw.p1AttackAwaitsBlockStep()) {
+			earlyBlock = payload;
+			return;
+		}
 		mw.setAwaitingRemoteBlock(false);
 		boolean blocked = payload.optBoolean("blocked", false);
 
 		if (pendingPartyBlock != null) {
 			Consumer<Integer> resume = pendingPartyBlock;
 			pendingPartyBlock = null;
-			pendingPartyAttackers = List.of();
-			if (!blocked) { resume.accept(null); return; }
-			// Blocked, but the blocker left the field before damage: no slot to name, nothing dealt.
-			if (payload.optBoolean("blockerLeft", false)) {
-				resume.accept(OpponentController.PARTY_BLOCKER_LEFT);
-				return;
-			}
-			ForwardTarget blocker = blockerOf(payload);
-			if (blocker == null) { resume.accept(null); return; }
-			partyDamageAnswer = damageSpread(payload);
+			ForwardTarget blocker = blocked ? blockerOf(payload) : null;
 			// A party's blocker is handed back as a slot code: it may be a Monster or Backup.
-			resume.accept(blocker.slotCode());
+			resume.accept(blocker == null ? null : (Integer) blocker.slotCode());
 			return;
 		}
 
@@ -920,13 +920,27 @@ class RemoteOpponent implements OpponentController {
 				.put("indices", new JSONArray(indices)));
 	}
 
-	/** Reads the blocker's party damage spread, keyed by attacker slot code. */
-	static Map<Integer, Integer> damageSpread(JSONObject payload) {
-		JSONObject raw = payload.optJSONObject("damage");
-		if (raw == null) return Map.of();
+	/** Builds the CHOICE carrying how the local player's blocker spreads its damage across a party. */
+	static GameAction partyDamageAction(Map<Integer, Integer> spread) {
+		List<Integer> flat = new ArrayList<>(spread.size() * 2);
+		spread.forEach((attacker, amount) -> { flat.add(attacker); flat.add(amount); });
+		return choiceAction(ChoiceKind.PARTY_DAMAGE, flat);
+	}
+
+	/** Reads {@link #partyDamageAction}'s answer back: attacker slot code → damage, in the order sent. */
+	static Map<Integer, Integer> damageSpread(List<Integer> flat) {
 		Map<Integer, Integer> out = new LinkedHashMap<>();
-		for (String key : raw.keySet()) out.put(Integer.valueOf(key), raw.getInt(key));
+		for (int i = 0; i + 1 < flat.size(); i += 2) out.put(flat.get(i), flat.get(i + 1));
 		return out;
+	}
+
+	/** Whether {@code flat} spreads no more than {@code blockerPower} over members of {@code party}, each named once. */
+	private static boolean isLegalSpread(List<Integer> flat, List<Integer> party, int blockerPower) {
+		Map<Integer, Integer> spread = damageSpread(flat);
+		return flat.size() == spread.size() * 2
+				&& party.containsAll(spread.keySet())
+				&& spread.values().stream().allMatch(amount -> amount >= 0)
+				&& spread.values().stream().mapToLong(Integer::longValue).sum() <= blockerPower;
 	}
 
 	/** The opponent settled on an opening hand order; mirror it so hand indices line up. */
@@ -1059,14 +1073,41 @@ class RemoteOpponent implements OpponentController {
 	 */
 	private Consumer<ForwardTarget> pendingBlock;
 	private Consumer<Integer>       pendingPartyBlock;
-	/** The party the local player is attacking with, for validating the answer's damage spread. */
-	private List<Integer>           pendingPartyAttackers = List.of();
+
+	/**
+	 * A BLOCK that arrived while the attack it answers was still in its declaration's priority round
+	 * here, or {@code null}. The defender passes and, with nothing to block with, declines in the
+	 * same instant, while this client opens its block step only once its own board has settled — a
+	 * poll, an animation or an open dialog later. Kept unread until then, so that the blocker's slot
+	 * is looked up on the board it was chosen from.
+	 */
+	private JSONObject earlyBlock;
+
+	/** Answers the block request just parked with a BLOCK that arrived before it, if one did. */
+	private boolean answeredByEarlyBlock() {
+		if (earlyBlock == null) return false;
+		JSONObject payload = earlyBlock;
+		earlyBlock = null;
+		applyBlock(payload);
+		return true;
+	}
+
+	/**
+	 * The local attack ended with no block step, as nothing is left attacking. A BLOCK already here
+	 * for it means the opponent's board still has an attacker.
+	 */
+	void onBlockStepSkipped() {
+		if (earlyBlock == null) return;
+		earlyBlock = null;
+		mw.reportDesync("opponent declared a block, but no attacker remains on this client");
+	}
 
 	@Override
 	public void requestBlocker(int effectiveAttackerPower, ForwardTarget attacker, boolean forcedBlock,
 	                           Consumer<ForwardTarget> onChosen) {
 		if (cancelled) { onChosen.accept(null); return; }
 		pendingBlock = onChosen;
+		if (answeredByEarlyBlock()) return;
 		mw.logEntry("Waiting for the opponent to declare a blocker...");
 		mw.setAwaitingRemoteBlock(true);
 	}
@@ -1077,28 +1118,27 @@ class RemoteOpponent implements OpponentController {
 		// forcedBlock is not sent: the blocking client evaluates the compulsion off its own board,
 		// the same way it does for a single attacker.
 		if (cancelled) { onChosen.accept(null); return; }
-		pendingPartyBlock     = onChosen;
-		pendingPartyAttackers = List.copyOf(attackerIndices);
+		pendingPartyBlock = onChosen;
+		if (answeredByEarlyBlock()) return;
 		mw.logEntry("Waiting for the opponent to declare a blocker...");
 		mw.setAwaitingRemoteBlock(true);
 	}
 
 	/**
-	 * The blocker's damage spread across the party. It rode in on the same BLOCK the block
-	 * declaration did — the remote player assigns it in one interaction, and splitting it into a
-	 * second round trip would leave the two clients' combats interleaved — so by the time this is
-	 * asked the answer is already here.
+	 * The blocker's damage spread across the party, which the remote player chooses as the damage is
+	 * dealt. It cannot ride in on the BLOCK: a priority round separates the two, and this client
+	 * passes in it only once it has the BLOCK. Both clients work out alike whether there is damage
+	 * to spread at all, so this is asked exactly when the far client sends an answer.
 	 */
 	@Override
 	public void requestPartyBlockerDamage(List<Integer> attackerIndices, int blockerPower,
 	                                      Consumer<Map<Integer, Integer>> onAssigned) {
-		Map<Integer, Integer> answered = partyDamageAnswer;
-		partyDamageAnswer = null;
-		onAssigned.accept(answered != null ? answered : Map.of());
+		List<Integer> answer = awaitAnswer(PlayerChoice.by(false, ChoiceKind.PARTY_DAMAGE)
+				.prompting("Waiting for your opponent to assign their blocker's damage...")
+				.legalWhen(flat -> isLegalSpread(flat, attackerIndices, blockerPower),
+						"the blocker has " + blockerPower + " to spread across " + attackerIndices + " here"));
+		onAssigned.accept(damageSpread(answer));
 	}
-
-	/** The spread carried by the BLOCK that answered a party attack; consumed by the request above. */
-	private Map<Integer, Integer> partyDamageAnswer;
 
 	@Override
 	public void holdPriority(PriorityWindow window, Runnable onPass) {
@@ -1510,30 +1550,14 @@ class RemoteOpponent implements OpponentController {
 	}
 
 	/**
-	 * Builds a BLOCK answering the opponent's attack. A {@code null} zone declines the block.
-	 *
-	 * @param damage the blocker's spread across a blocked party, keyed by attacker slot code; {@code null}
-	 *               for a single attacker, where the blocker deals all its power to the one card
+	 * Builds a BLOCK answering the opponent's attack, sent as the block is declared. A {@code null}
+	 * zone declines the block. A party's blocker spreads its damage later, by
+	 * {@link #partyDamageAction}.
 	 */
-	static GameAction blockAction(ForwardTarget.CardZone zone, int idx, Map<Integer, Integer> damage) {
+	static GameAction blockAction(ForwardTarget.CardZone zone, int idx) {
 		JSONObject payload = new JSONObject().put("blocked", zone != null);
-		if (zone != null) {
-			payload.put("zone", zone.name()).put("idx", idx);
-			if (damage != null && !damage.isEmpty()) {
-				JSONObject spread = new JSONObject();
-				damage.forEach((attacker, amount) -> spread.put(String.valueOf(attacker), amount));
-				payload.put("damage", spread);
-			}
-		}
+		if (zone != null) payload.put("zone", zone.name()).put("idx", idx);
 		return GameAction.of(ActionType.BLOCK, payload);
-	}
-
-	/**
-	 * Builds a BLOCK answering a party attack whose blocker left the field before damage. The
-	 * party stays blocked, so it must not read as a declined block, and there is no slot to name.
-	 */
-	static GameAction partyBlockerLeftAction() {
-		return GameAction.of(ActionType.BLOCK, new JSONObject().put("blocked", true).put("blockerLeft", true));
 	}
 
 	/** Builds a DISCARD_HAND for hand cards the local player is discarding without payment. */
