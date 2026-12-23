@@ -881,7 +881,7 @@ public class CardPickerDialog {
         }
 
         selectBtn.addActionListener(ev -> {
-            if (selected.size() != count) return;
+            if (selected.size() < min || selected.size() > count) return;
             confirmed[0] = true;
             onZoomHide.run();
             dlg.dispose();

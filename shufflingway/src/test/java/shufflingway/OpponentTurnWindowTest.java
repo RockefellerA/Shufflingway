@@ -868,6 +868,129 @@ class OpponentTurnWindowTest {
 		assertTrue(mw.p1ForwardCards.contains(wall));
 	}
 
+	// ---- Removal counting what 13-065R Rydia adds to it --------------------------------------
+
+	private static CardData rydia() {
+		return makeTextCard("Rydia", "Earth", "Backup", 6, 0, "Summoner",
+				"《Dull》: Choose 1 Summon. If it deals damage to a Forward this turn, the damage increases by 1000 instead.");
+	}
+
+	/** P1's Forward of {@code power} attacks a CPU with {@code summon} in hand, Rydia, and {@code aides} Fire Backups. */
+	private static MainWindow attackIntoRydia(int power, CardData summon, int aides) throws Exception {
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.ATTACK);
+		mw.attackSubStep = 1;
+		p1Attacker(mw, power);
+		placeP2Backup(mw, rydia());
+		p2Holds(mw, summon, aides);
+		mw.opponent = new ScriptedCpu(mw);
+		p1AttacksWith(mw);
+		return mw;
+	}
+
+	@Test
+	void theCpuCountsRydiaWhenItBreaksYourAttacker() throws Exception {
+		MainWindow mw = attackIntoRydia(10000, bolt(), 1);
+		assertEquals(List.of(), mw.p1ForwardCards, "9000, and 1000 from Rydia");
+		assertTrue(mw.gameState.getP2DamageZone().isEmpty());
+		assertEquals(CardState.DULL, mw.p2BackupStates[0]);
+	}
+
+	@Test
+	void theCpuKeepsASummonEvenRydiaLeavesShort() throws Exception {
+		CardData bolt = bolt();
+		MainWindow mw = attackIntoRydia(11000, bolt, 1);
+		assertTrue(mw.gameState.getP2Hand().contains(bolt));
+		assertEquals(CardState.ACTIVE, mw.p2BackupStates[0]);
+	}
+
+	@Test
+	void rydiaIsNotSpentOnASummonThatBreaksWithoutHer() throws Exception {
+		MainWindow mw = attackIntoRydia(9000, bolt(), 1);
+		assertEquals(List.of(), mw.p1ForwardCards);
+		assertEquals(CardState.ACTIVE, mw.p2BackupStates[0]);
+	}
+
+	@Test
+	void rydiaDoesNotPayForTheSummonSheHasToAddTo() throws Exception {
+		// Two CP: one Aide and Rydia could pay it, and would leave 9000 against 10000.
+		for (int aides : new int[] {1, 2}) {
+			CardData bolt = makeSummon("Bolt", "Fire", 2, "Choose 1 Forward opponent controls. Deal it 9000 damage.");
+			MainWindow mw = attackIntoRydia(10000, bolt, aides);
+			assertEquals(aides == 1, mw.gameState.getP2Hand().contains(bolt));
+			assertEquals(aides == 1 ? 1 : 0, mw.p1ForwardCards.size());
+		}
+	}
+
+	@Test
+	void asYourTurnEndsTheCpuBreaksTheDearestForwardRydiaLetsIt() throws Exception {
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.MAIN_2);
+		CardData mid = makeForward("Mid", "Water", 3, 9000), dear = makeForward("Dear", "Water", 5, 10000);
+		placeP1Forward(mw, mid);
+		placeP1Forward(mw, dear);
+		placeP2Backup(mw, rydia());
+		p2Holds(mw, bolt(), 1);
+		ScriptedCpu cpu = new ScriptedCpu(mw);
+		mw.opponent = cpu;
+
+		onEdt(mw::onNextPhase);
+		playOut(mw, () -> cpu.turnBegan, "P2's turn to begin");
+		onEdt(() -> mw.gameState.setP1GameOver(true));
+
+		assertEquals(List.of(mid), mw.p1ForwardCards);
+		assertTrue(mw.gameState.getP1BreakZone().contains(dear));
+	}
+
+	@Test
+	void theCpuCountsRydiaWhenItAnswersYourBuff() throws Exception {
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.MAIN_1);
+		CardData brute = makeForward("Brute", "Water", 3, 10000);
+		placeP1Forward(mw, brute);
+		placeP2Backup(mw, rydia());
+		p2Holds(mw, bolt(), 1);
+		mw.opponent = new ScriptedCpu(mw);
+
+		p1CastsAt(mw, makeSummon("Pump", "Water", 1, "Choose 1 Forward. It gains +3000 power until the end of the turn."),
+				new ForwardTarget(true, mw.p1ForwardCards.indexOf(brute), ForwardTarget.CardZone.FORWARD));
+		playOut(mw, () -> mw.gameState.getStack().isEmpty(), "the Stack to empty");
+
+		assertTrue(mw.gameState.getP1BreakZone().contains(brute));
+	}
+
+	@Test
+	void theCpuCountsRydiaForASummonItWasLent() throws Exception {
+		CardData bolt = bolt();
+		MainWindow mw = kefkaFallsAt(GameState.GamePhase.ATTACK, bolt);
+		mw.attackSubStep = 1;
+		CardData attacker = p1Attacker(mw, 10000);
+		placeP2Backup(mw, rydia());
+		mw.opponent = new ScriptedCpu(mw);
+		kefkaBreaks(mw);
+		p1AttacksWith(mw);
+		assertTrue(mw.gameState.getP1BreakZone().contains(attacker));
+	}
+
+	/** Whether the CPU puts Jack in against an arrival of {@code power}, holding {@code summon}, with Rydia and an Aide beside him. */
+	private static boolean jackPaysBesideRydia(int power, CardData summon) {
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.MAIN_1);
+		mw.opponent = new ScriptedCpu(mw);
+		placeP2Backup(mw, rydia());
+		mw.gameState.getIdentity().put(summon, false);
+		mw.gameState.getP2Hand().add(summon);
+		arrivalUnderJack(mw, power, 1);
+		return jackPaid(mw);
+	}
+
+	@Test
+	void aFollowUpToJacksDamageCountsRydia() {
+		assertTrue(jackPaysBesideRydia(14000, spark()), "9000, then 4000 and Rydia's 1000");
+		assertFalse(jackPaysBesideRydia(15000, spark()));
+	}
+
+	@Test
+	void jackIsKeptWhereASummonAndRydiaAreEnough() {
+		assertFalse(jackPaysBesideRydia(10000, bolt()), "the Bolt's 9000 and Rydia's 1000 break it without him");
+	}
+
 	// ---- Stack responses (decision 7) --------------------------------------------------------
 
 	/** P1 casts {@code summon} with its targets already chosen; returns once the CPU has had its say. */

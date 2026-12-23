@@ -2154,6 +2154,10 @@ public class ActionResolver {
         result = tryParseDualSearchPlayOntoField(effectText);
         if (result != null) return claim("DualSearchPlayOntoField", result);
 
+        // Must precede SearchDeck, whose name exclusion runs on through "and up to 1 …" (Gawain 12-126R).
+        result = tryParseDualSearchAddToHand(effectText, source, xValue);
+        if (result != null) return claim("DualSearchAddToHand", result);
+
         // "Return [Self] to the field dull." on its own — Calbrena 5-079H's granted leaves-field
         // trigger, where the sentence arrives with no search in front of it. Anchored end to end
         // and self-named, so it cannot reach Vanille 1-093H's, which is the tail of a longer text
@@ -6021,10 +6025,13 @@ public class ActionResolver {
     /**
      * True when a "choose …" effect does anything to its pick its controller's opponent would rather
      * it did not — damage, a break, a dull or freeze, a power loss ({@link #CHOOSE_FOLLOWUP_HARMS_TARGET}).
-     * Broad by design: it is what a mixed effect is kept from being read as a buff by.
+     * Broad by design: it is what a mixed effect is kept from being read as a buff by. What an
+     * ability granted to the pick goes on to do ("When this Forward attacks, … Deal it 5000 damage.")
+     * is done to another card, and is not counted ({@link #CHOOSE_FOLLOWUP_GRANTS_ABILITY}).
      */
     static boolean chooseEffectHarmsTarget(String effectText) {
-        return effectText != null && CHOOSE_FOLLOWUP_HARMS_TARGET.matcher(effectText).find();
+        return effectText != null && CHOOSE_FOLLOWUP_HARMS_TARGET.matcher(
+                CHOOSE_FOLLOWUP_GRANTS_ABILITY.matcher(effectText).replaceAll("")).find();
     }
 
     /**
@@ -9466,6 +9473,9 @@ public class ActionResolver {
         ctx.setAiTargetStateHint(aiTargetStateOf(effectText));
         // And whether it acts on Counters the pick has to be carrying.
         ctx.setAiPicksCounters(SELECTS_COUNTER_ON_CHOSEN.matcher(effectText).find());
+        // And the Element it is given, which a card of that Element already gains nothing by.
+        Matcher elementM = CHOSEN_ELEMENT_BECOMES.matcher(effectText);
+        ctx.setAiGivesElement(elementM.find() ? elementM.group("element") : null);
         // And whether the payoff reaches only a pick within a cost ceiling: 11-107C Izayoi's bounce
         // skips a Forward dearer than his Ninja count, so a pick over it wastes the ability.
         // Or one exact cost: the X already paid (20-067R Ifalna), or an X still to be paid, which the
@@ -9710,6 +9720,19 @@ public class ActionResolver {
     private static final Pattern AI_MENU_ONE_ACT = Pattern.compile("(?i)^Choose\\b[^.]*\\.[^.]*\\.?$");
     private static final Pattern AI_MENU_BREAKS  = Pattern.compile("(?i)\\bbreak\\s+it\\b");
     private static final Pattern AI_MENU_TO_HAND = Pattern.compile("(?i)\\breturn\\s+it\\s+to\\s+[^.]*\\bhand\\b");
+
+    /**
+     * What a menu option is worth less than a card off the opponent's field: a card drawn for a card
+     * discarded, a dull, a freeze or an activation, or anything that ends with the turn.
+     */
+    private static final Pattern AI_MENU_SLIGHT = Pattern.compile(
+            "(?i)^Draw\\s+(?<n>\\d+)\\s+cards?,?\\s+then\\s+discard\\s+\\k<n>\\s+cards?\\b[^.]*\\.?$"
+            + "|^Choose\\b[^.]*\\.\\s*(?:Dull|Freeze|Activate)\\s+(?:it|them)(?:\\s+(?:and|or)\\s+(?:Dull|Freeze|Activate)\\s+(?:it|them))?[.!]?$"
+            + "|^During\\s+this\\s+turn,"
+            + "|\\buntil\\s+the\\s+end\\s+of\\s+the\\s+turn\\b");
+
+    /** Whether a menu option gives way to one that takes a card off the opponent's field ({@link #AI_MENU_SLIGHT}). */
+    static boolean aiMenuOptionIsSlight(String option) { return AI_MENU_SLIGHT.matcher(option.trim()).find(); }
 
     /** A condition or a count, on which what an option does to its pick depends. */
     private static final Pattern AI_MENU_HIT_VARIES = Pattern.compile("(?i)\\b(?:if|for\\s+each|equal\\s+to|instead)\\b");

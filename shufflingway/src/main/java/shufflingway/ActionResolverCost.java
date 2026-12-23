@@ -654,8 +654,12 @@ final class ActionResolverCost {
         String sub  = splitSelfGainClause(m.group("sub").trim(), source);
         if (!scaledPayoffReads(sub, PER_BACKUP_DULLED, source)) return null;
         String label = "active " + (elem != null ? elem + " " : "") + "Backups";
+        // Damage and nothing else is worth only what it breaks; Illua's own power scales with every one.
+        Matcher perM = PER_BACKUP_DULLED_DAMAGE_ALONE.matcher(sub);
+        final int damageEach = perM.matches() ? Integer.parseInt(perM.group("amt")) : 0;
         return ctx -> {
             ctx.logEntry("Effect: Dull any number of " + label + " you control");
+            if (damageEach > 0) ctx.setAiMostPicks(ctx.aiLeastBackupsToBreak(damageEach, elem));
             // Five is the Backup zone's size, so it is "any number" with room for every one.
             List<ForwardTarget> dulled = ctx.selectCharacters(5, true, false, true, "active", elem,
                     -1, null, -1, null, false, true, false, null, null, null, null, false, null, false);

@@ -13,6 +13,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Hand parsers split out of {@link ActionResolver}.
@@ -1495,10 +1496,15 @@ final class ActionResolverHand {
             int costVal, String costCmp, int costVal2, String job, String name, String category,
             String element, String excludeName, boolean entersDull, String excludeElement,
             boolean suppressAuto, String withTrait, boolean dynamic, String dynJob, String dynName,
-            String label) {
+            String dynElement, String dynType, String label) {
 
         int resolvedCost(GameContext ctx) {
             if (!dynamic) return costVal;
+            if (dynType != null) {
+                boolean all = dynType.equals("character");
+                return ctx.countSelfFieldCards(all || dynType.equals("forward"), all || dynType.equals("backup"),
+                        all || dynType.equals("monster"), null, null, null, dynElement);
+            }
             if (dynJob != null && dynName != null)
                 return ctx.countSelfFieldCards(true, true, true, dynJob, null)
                      + ctx.countSelfFieldCards(true, true, true, null, dynName)
@@ -1514,6 +1520,10 @@ final class ActionResolverHand {
                     costVal2, job, name, category, element, excludeName, excludeElement, withTrait);
         }
     }
+
+    /** "[Element] Backups", the counted cards of "the number of [Element] Backups you control". */
+    private static final Pattern COUNTED_ELEMENT_TYPE = Pattern.compile(
+            "(?i)(?:(?<element>Fire|Ice|Wind|Earth|Lightning|Water|Light|Dark)\\s+)?(?<type>Forward|Backup|Monster|Character)s?");
 
     private static PlaySpec playSpec(String text, int xValue) {
         Matcher m = PLAY_FROM_HAND_PATTERN.matcher(text);
@@ -1571,7 +1581,7 @@ final class ActionResolverHand {
         // --- Resolve cost ---
         String dynFilterRaw = m.group("dynfilter");
         boolean isDynamic   = dynFilterRaw != null;
-        String dynJob = null, dynName = null;
+        String dynJob = null, dynName = null, dynElement = null, dynType = null;
         if (isDynamic) {
             Matcher djm = java.util.regex.Pattern.compile(
                 "(?i)Job\\s+(.+?)(?:\\s+and/or\\s+|$)").matcher(dynFilterRaw);
@@ -1579,6 +1589,14 @@ final class ActionResolverHand {
                 "(?i)Card\\s+Name\\s+(\\S+(?:\\s+\\([^)]+\\))?)").matcher(dynFilterRaw);
             if (djm.find()) dynJob  = djm.group(1).trim();
             if (dnm.find()) dynName = dnm.group(1).trim();
+            if (dynJob == null && dynName == null) {
+                // "Ice Backups" (12-032R The Crystal Exarch), "Backups" (26-014L Faris). A count
+                // that is none of these is left unread rather than counting every card.
+                Matcher typed = COUNTED_ELEMENT_TYPE.matcher(dynFilterRaw.trim());
+                if (!typed.matches()) return null;
+                dynElement = typed.group("element");
+                dynType    = typed.group("type").toLowerCase(Locale.ROOT);
+            }
         }
 
         String costStr  = m.group("cost");
@@ -1632,7 +1650,7 @@ final class ActionResolverHand {
                 + (fSuppressAuto ? " (no ETF auto-ability)" : "");
         return new PlaySpec(inclForwards, inclBackups, inclMonsters, fCostVal, fCostCmp, fCostVal2,
                 fJob, fName, fCat, fElem, fExclude, fEntersDull, fExcludeElem, fSuppressAuto, fWithTrait,
-                isDynamic, fDynJob, fDynName, label);
+                isDynamic, fDynJob, fDynName, dynElement, dynType, label);
     }
     static Consumer<GameContext> tryParseOpponentMillIfSameElementDraw(String text) {
         Matcher m = OPPONENT_MILL_IF_SAME_ELEMENT_DRAW.matcher(text);

@@ -3,6 +3,7 @@ package shufflingway;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -3112,6 +3113,26 @@ public interface GameContext {
      * one. Advisory, and scoped to this context instance: no effect on a human's choice.
      */
     default void setAiPicksCounters(boolean onCounters) {}
+
+    /**
+     * Tells this context that the selection it is about to make gives its pick {@code element} (12-021R
+     * Necron's "Its Element becomes Dark."), which does nothing for a card that has it alone already;
+     * {@code null} clears it. Advisory, and scoped to this context instance: no effect on a human's choice.
+     */
+    default void setAiGivesElement(String element) {}
+
+    /**
+     * The fewest of its active Backups of {@code element} ({@code null} for any) an AI controller has to
+     * dull, at {@code damageEach}, to break the dearest opposing Forward they can break between them; 0
+     * when they can break none. Empty for a human controller, who decides for themselves.
+     */
+    default OptionalInt aiLeastBackupsToBreak(int damageEach, String element) { return OptionalInt.empty(); }
+
+    /**
+     * Caps the next selection an AI controller makes at {@code most} picks; empty leaves it uncapped.
+     * Advisory, read by that selection only: no effect on a human's choice.
+     */
+    default void setAiMostPicks(OptionalInt most) {}
 
     /**
      * Tells this context that the discard it is about to make pays for {@code effectText}, whose

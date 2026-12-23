@@ -7395,6 +7395,11 @@ final class ActionResolverPatterns {
     static final Pattern PER_BACKUP_DULLED = Pattern.compile(
         "(?i)(?<amt>\\d+)\\s+(?<unit>damage|power)\\s+for\\s+each\\s+Backup\\s+you\\s+dulled\\s+due\\s+to\\s+this\\s+ability"
     );
+    /** {@link #PER_BACKUP_DULLED} as the whole payoff, and only damage — 12-010C Warrior. Group {@code amt}. */
+    static final Pattern PER_BACKUP_DULLED_DAMAGE_ALONE = Pattern.compile(
+        "(?i)^choose\\s+1\\s+Forward(?:\\s+opponent\\s+controls)?\\.\\s+Deal\\s+it\\s+(?<amt>\\d+)\\s+damage\\s+for\\s+each\\s+" +
+        "Backup\\s+you\\s+dulled\\s+due\\s+to\\s+this\\s+ability[.!]?$"
+    );
     /**
      * "reveal any number of [kind] from your hand. When you do so, [payoff scaled per card]" —
      * 19-080R Vivi. Groups: {@code spec} (the kind, read by {@code revealKindFilter}), {@code sub}.
@@ -8064,6 +8069,18 @@ final class ActionResolverPatterns {
         "\\s+and\\s+play\\s+them\\s+onto\\s+(?:the\\s+)?field[.!]?\\s*$"
     );
     /**
+     * "Search for up to 1 [half] and up to 1 [half] and add them to your hand." — 12-126R Gawain's
+     * Fire Job Knight and Water Job Knight, each "other than Card Name Gawain". Two searches of one
+     * deck, as {@link #DUAL_SEARCH_PLAY_ONTO_FIELD}; each half is read again as a search of its own,
+     * so it may carry any filter {@link #SEARCH_DECK_PATTERN} knows. A rider over the pair
+     * (19-068R Rydia's "that don't share Elements") is not one of those. Groups: {@code first},
+     * {@code second}.
+     */
+    static final Pattern DUAL_SEARCH_ADD_TO_HAND = Pattern.compile(
+        "(?i)^(?:you\\s+may\\s+)?search\\s+for\\s+(?<first>up\\s+to\\s+1\\s+[^.,]+?)\\s+and\\s+" +
+        "(?<second>up\\s+to\\s+1\\s+(?:(?!\\s+that\\s+don)[^.,])+?)\\s+and\\s+add\\s+them\\s+to\\s+your\\s+hand[.!]?\\s*$"
+    );
+    /**
      * "Search for up to 1 Card Name Gau of cost X and up to 1 Monster of cost X, play that Card
      * Name Gau onto the field and add that Monster to your hand." — 24-092R Gau. Two searches of
      * one deck, as {@link #DUAL_SEARCH_PLAY_ONTO_FIELD}, each half sent to its own place; the
@@ -8213,6 +8230,15 @@ final class ActionResolverPatterns {
      */
     static final Pattern SEARCH_EACH_OF_A_DIFFERENT_ELEMENT = Pattern.compile(
         "(?i),?\\s+each\\s+of\\s+a\\s+different\\s+Element\\b,?"
+    );
+    /**
+     * The "each with a different cost" constraint — 12-033R Snow's "search for 2 Card Name Serah,
+     * each with a different cost, and add them to your hand", lifted off with both its commas for
+     * the reason {@link #SEARCH_EACH_OF_A_DIFFERENT_ELEMENT} is. The searches that print it of a
+     * Summon or of two pools have parsers of their own ({@link #SEARCH_N_ELEM_SUMMONS_DIFF_COST}).
+     */
+    static final Pattern SEARCH_EACH_WITH_A_DIFFERENT_COST = Pattern.compile(
+        "(?i),?\\s+each\\s+with\\s+a\\s+different\\s+cost\\b,?"
     );
     /**
      * The "each of a different Element and cost" constraint — 11-061L Yuna, the one printing that
@@ -12980,11 +13006,28 @@ final class ActionResolverPatterns {
         "(?i)^play\\s+(?:it|them)\\s+onto\\s+the\\s+field[.!]?$"
     );
     /**
+     * "It gains "…"" where the quoted ability is one its controller wants: an attack or damage
+     * trigger (12-013C Ninja, 27-104C), an action ability (12-057C Machinist), a protection, a second
+     * attack. A granted curse — "This Forward cannot block.", "When this Forward is dealt damage,
+     * break this Forward." — is not among them. Matches through the closing quote, so what the
+     * granted ability does to some other card can be set aside.
+     */
+    static final Pattern CHOOSE_FOLLOWUP_GRANTS_ABILITY = Pattern.compile(
+        "(?i)\\b(?:it|they)\\s+gains?\\s+(?<grantquote>[\"'])(?:"
+        + "When\\s+this\\s+Forward\\s+(?:attacks|deals)\\b"
+        + "|When\\s+this\\s+Forward\\s+is\\s+put\\s+from\\s+the\\s+field\\s+into\\s+the\\s+Break\\s+Zone,\\s+play\\s+this\\b"
+        + "|《"
+        + "|This\\s+(?:Forward|Character)\\s+(?:can\\s+attack|cannot\\s+become\\s+dull|cannot\\s+be\\s+(?:chosen|broken|blocked))\\b"
+        + "|If\\s+this\\s+Forward\\s+is\\s+dealt\\s+damage\\b[^.]*\\bbecomes\\s+0\\b"
+        + "|If\\s+this\\s+Forward\\s+deals\\s+damage\\b"
+        + ").*?\\.\\k<grantquote>");
+    /**
      * Followup wordings that only help the chosen target — power and keyword grants, and
      * activation.  Dragoon 6-104C ("It gains First Strike until the end of the turn") is the
      * motivating case: an AI controller pointing that at the human's Forward is never right.
      */
     static final Pattern CHOOSE_FOLLOWUP_BENEFITS_TARGET = Pattern.compile(
+        CHOOSE_FOLLOWUP_GRANTS_ABILITY.pattern() + "|" +
         "(?i)\\b(?:it|they)\\s+(?:gains?\\s+(?:\\+\\d+\\s+power|Haste|First\\s+Strike|Brave)"
         + "|becomes?\\s+active)\\b|\\bActivate\\s+(?:it|them)\\b"
         // 13-100R Leviathan: a shield on the chosen card; 24-099C Siren's zeroes it.
@@ -12999,6 +13042,9 @@ final class ActionResolverPatterns {
         + "the\\s+damage\\s+becomes\\s+0\\b"
         // 14-050R Naja Salaheem: more of the Counters the chosen Character already has.
         + "|\\bDouble\\s+all\\s+Counters\\b");
+    /** "Its Element becomes Dark." of what is chosen, inside the whole "choose …" text (12-021R Necron). Group {@code element}. */
+    static final Pattern CHOSEN_ELEMENT_BECOMES = Pattern.compile(
+        "(?i)\\bchoose\\s[^.]*\\.\\s+(?:Its|Their)\\s+Elements?\\s+becomes?\\s+(?<element>\\w+)");
     /** "Select 1 Counter placed on it" — what is chosen has to carry one (14-050R, 11-026H, 12-079C). */
     static final Pattern SELECTS_COUNTER_ON_CHOSEN = Pattern.compile(
         "(?i)\\bSelect\\s+1\\s+Counter\\s+placed\\s+on\\s+it\\b");

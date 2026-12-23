@@ -413,6 +413,19 @@ final class ActionResolverSearch {
     }
 
     /**
+     * Parses "Search for up to 1 [half] and up to 1 [half] and add them to your hand" — 12-126R
+     * Gawain. Two searches of the one deck in printed order, as {@link
+     * #tryParseDualSearchPlayOntoField} runs them; {@code null} unless both halves read.
+     */
+    static Consumer<GameContext> tryParseDualSearchAddToHand(String text, CardData source, int xValue) {
+        Matcher m = DUAL_SEARCH_ADD_TO_HAND.matcher(text.trim());
+        if (!m.matches()) return null;
+        Consumer<GameContext> first  = tryParseSearchDeck("Search for " + m.group("first")  + " and add it to your hand.", source, xValue);
+        Consumer<GameContext> second = tryParseSearchDeck("Search for " + m.group("second") + " and add it to your hand.", source, xValue);
+        return first == null || second == null ? null : first.andThen(second);
+    }
+
+    /**
      * Parses 24-092R Gau's "Search for up to 1 Card Name Gau of cost X and up to 1 Monster of cost
      * X, play that Card Name Gau onto the field and add that Monster to your hand." Two searches of
      * the one deck in printed order, as {@link #tryParseDualSearchPlayOntoField} runs them, the
@@ -1933,6 +1946,11 @@ final class ActionResolverSearch {
         if (SEARCH_WITH_DIFFERENT_NAMES.matcher(text).find()) {
             gate = PickGate.DISTINCT_NAMES;
             text = SEARCH_WITH_DIFFERENT_NAMES.matcher(text).replaceFirst("");
+        }
+        if (SEARCH_EACH_WITH_A_DIFFERENT_COST.matcher(text).find()) {
+            if (gate != PickGate.ANY) return null;
+            gate = PickGate.DISTINCT_COSTS;
+            text = SEARCH_EACH_WITH_A_DIFFERENT_COST.matcher(text).replaceFirst("");
         }
         // Ahead of the Element-only rider below, which is a prefix of this one — see the pattern.
         if (SEARCH_EACH_OF_A_DIFFERENT_ELEMENT_AND_COST.matcher(text).find()) {

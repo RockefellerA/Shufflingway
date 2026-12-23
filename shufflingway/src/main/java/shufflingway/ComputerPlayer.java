@@ -15,6 +15,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntUnaryOperator;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.function.ToIntFunction;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -2502,17 +2503,21 @@ class ComputerPlayer implements OpponentController {
 			for (int i = 0; i < hand.size(); i++) {
 				CardData c = hand.get(i);
 				if (!c.isSummon() || mw.summonCastBlocked(c, false) || !mw.castRestrictionMet(c, false)) continue;
-				Removal r = Removal.of(c.summonEffect());
-				if (r == null || !worth.test(r) || !choiceReaches(c.summonEffect(), c, target, false)) continue;
-				P2Plan plan = planCast(c, i, false);
+				SummonRemoval r = summonRemoval(c, worth, null);
+				if (r == null || !choiceReaches(c.summonEffect(), c, target, false)) continue;
+				int at = i;
+				P2Plan plan = keepingActive(r.boosts(), () -> planCast(c, at, false));
 				if (plan == null) continue;
-				out.add(new RemovalPlay(c.name(), r, plan.discardIndices().size(), c.cost(), () -> executeP2HandPlay(plan)));
+				out.add(new RemovalPlay(c.name(), r.removal(), plan.discardIndices().size(), c.cost(), () -> executeP2HandPlay(plan)));
 			}
 		}
 		for (BorrowedCast b : borrowedSummons()) {
-			Removal r = Removal.of(b.card().summonEffect());
-			if (r == null || !worth.test(r) || !choiceReaches(b.card().summonEffect(), b.card(), target, false)) continue;
-			out.add(new RemovalPlay(b.card().name(), r, b.discards().size(), b.cost(), () -> execute(b)));
+			SummonRemoval r = summonRemoval(b.card(), worth, null);
+			if (r == null || !choiceReaches(b.card().summonEffect(), b.card(), target, false)) continue;
+			BorrowedCast cast = r.boosts().isEmpty() ? b : keepingActive(r.boosts(), this::borrowedSummons).stream()
+					.filter(o -> o.card() == b.card()).findFirst().orElse(null);
+			if (cast == null) continue;
+			out.add(new RemovalPlay(cast.card().name(), r.removal(), cast.discards().size(), cast.cost(), () -> execute(cast)));
 		}
 		for (int i = 0; i < mw.p2ForwardCards.size(); i++)
 			addFieldRemoval(out, target, worth, new ForwardTarget(false, i, ForwardTarget.CardZone.FORWARD), mw.p2ForwardCards.get(i),
@@ -2526,6 +2531,45 @@ class ComputerPlayer implements OpponentController {
 					mw.p2MonsterFrozen.get(i), mw.p2MonsterStates.get(i), mw.p2MonsterPlayedOnTurn.get(i));
 		out.sort(Comparator.comparingInt(RemovalPlay::discards).thenComparingInt(RemovalPlay::cost));
 		return out;
+	}
+
+	/** A Summon of P2's as a removal, its damage counting what {@code boosts} — none, where it needs none — will add to it. */
+	private record SummonRemoval(Removal removal, List<SummonBoost> boosts) {}
+
+	/**
+	 * The removal casting {@code summon} would be, if {@code worth} accepts it: as printed, or else its
+	 * damage with as many of P2's {@link SummonBoost}s as that takes (13-065R Rydia), which
+	 * {@link #boostOwnSummon} adds once the Summon is on the Stack. Only a boost that costs no CP, which
+	 * the Summon's own payment would have to be planned around; and none from {@code spent}, a card that
+	 * will have left the field by then ({@code null}: none). {@code null} when neither is worth it.
+	 */
+	private SummonRemoval summonRemoval(CardData summon, Predicate<Removal> worth, CardData spent) {
+		Removal r = Removal.of(summon.summonEffect());
+		if (r == null) return null;
+		if (worth.test(r)) return new SummonRemoval(r, List.of());
+		if (r.kind() != Removal.Kind.DAMAGE) return null;
+		List<SummonBoost> with = new ArrayList<>();
+		for (SummonBoost boost : summonBoosts()) {
+			if (boost.card() == spent || !boost.ability().cpCost().isEmpty()) continue;
+			with.add(boost);
+			r = new Removal(Removal.Kind.DAMAGE, r.amount() + boost.amount());
+			if (worth.test(r)) return new SummonRemoval(r, List.copyOf(with));
+		}
+		return null;
+	}
+
+	/** The Backups a Summon's payment must leave active, to add to its damage afterwards ({@link #p2CpBackups}). */
+	private List<CardData> keptForBoost = List.of();
+
+	/** What {@code plan} answers with the Backups of {@code boosts} paying for nothing. */
+	private <T> T keepingActive(List<SummonBoost> boosts, Supplier<T> plan) {
+		List<CardData> was = keptForBoost;
+		keptForBoost = boosts.stream().map(SummonBoost::card).toList();
+		try {
+			return plan.get();
+		} finally {
+			keptForBoost = was;
+		}
 	}
 
 	private void addFieldRemoval(List<RemovalPlay> out, ForwardTarget target, Predicate<Removal> worth, ForwardTarget slot,
@@ -2550,7 +2594,8 @@ class ComputerPlayer implements OpponentController {
 	 * Whether {@code text}, made for {@code source}'s side, is a removal ({@link Removal}) whose choice
 	 * can take P1's Forward at {@code target} and that would break it outright as the board stands:
 	 * damage, or power lost, of at least what it has left — not one its damage already dooms — and
-	 * for a break or damage, not one that cannot be broken. Printed amounts, so a boost is not counted.
+	 * for a break or damage, not one that cannot be broken. Printed amounts, so a boost is not counted
+	 * ({@link #summonRemoval} counts P2's own).
 	 */
 	private boolean removalBreaks(String text, CardData source, ForwardTarget target, boolean special) {
 		return removalBreaks(text, source, target, special, 0);
@@ -2716,7 +2761,8 @@ class ComputerPlayer implements OpponentController {
 	 * Whether, with {@code extraDamage} dealt to P1's Forward at {@code target} — what a sacrifice
 	 * buys (28-010R Jack Garland's 9000) — P2 could finish it later this turn: a damage or power-loss
 	 * removal, a Summon from hand or an ability on its field, that would break it then and would not
-	 * now, which it can pay for without {@code spent}, while a window it plays removal in is still ahead
+	 * now — what Rydia would add to the Summon counted both times ({@link #summonRemoval}) — which it
+	 * can pay for without {@code spent}, while a window it plays removal in is still ahead
 	 * — the end of P1's Main Phase 2 on P1's turn (decision 6), its own Main Phase on its own.
 	 */
 	boolean followUpFinishes(ForwardTarget target, int extraDamage, CardData spent) {
@@ -2732,9 +2778,12 @@ class ComputerPlayer implements OpponentController {
 			for (int i = 0; i < hand.size(); i++) {
 				CardData c = hand.get(i);
 				if (!c.isSummon() || mw.summonCastingBanned(false) || !mw.castRestrictionMet(c, false)) continue;
-				if (!removalBreaks(c.summonEffect(), c, target, false, extraDamage)
-						|| removalBreaks(c.summonEffect(), c, target, false, 0)) continue;
-				if (planCast(c, i, false) != null) return true;
+				if (!choiceReaches(c.summonEffect(), c, target, false)) continue;
+				int at = i;
+				SummonRemoval now  = summonRemoval(c, r -> removalBreaks(r, target, 0), null);
+				if (now != null && keepingActive(now.boosts(), () -> planCast(c, at, false)) != null) continue;
+				SummonRemoval then = summonRemoval(c, r -> removalBreaks(r, target, extraDamage), spent);
+				if (then != null && keepingActive(then.boosts(), () -> planCast(c, at, false)) != null) return true;
 			}
 			boolean[] found = { false };
 			forEachFieldAbility((slot, card, ability) -> {
@@ -5140,18 +5189,21 @@ class ComputerPlayer implements OpponentController {
 	 *
 	 * <p>On P2's own turn the Backups set aside for a held card — the Back Attack Character
 	 * ({@link #heldBackAttack}), the trick for its attacks ({@link #heldTrick}) — are masked too, so
-	 * nothing else P2 does on its turn spends them.
+	 * nothing else P2 does on its turn spends them. So, on either turn, are the ones a Summon being
+	 * planned wants active once it is cast ({@link #keptForBoost}).
 	 */
 	private CardData[] p2CpBackups() {
 		CardData[] row = mw.cpPayableBackupCards(false);
 		HeldCard held = heldBackAttack(), trick = heldTrick();
 		boolean spending = spentByTheOffer != null && Arrays.asList(row).contains(spentByTheOffer);
-		if ((held == null || held.backups().isEmpty()) && (trick == null || trick.backups().isEmpty()) && !spending) return row;
+		if ((held == null || held.backups().isEmpty()) && (trick == null || trick.backups().isEmpty()) && !spending
+				&& keptForBoost.isEmpty()) return row;
 		CardData[] open = row.clone();
 		if (held != null) for (int bi : held.backups()) if (bi < open.length) open[bi] = null;
 		if (trick != null) for (int bi : trick.backups()) if (bi < open.length) open[bi] = null;
 		// A Backup a sacrifice is about to put into the Break Zone pays for nothing after it.
-		for (int bi = 0; bi < open.length; bi++) if (open[bi] == spentByTheOffer) open[bi] = null;
+		for (int bi = 0; bi < open.length; bi++)
+			if (open[bi] == spentByTheOffer || keptForBoost.contains(open[bi])) open[bi] = null;
 		return open;
 	}
 

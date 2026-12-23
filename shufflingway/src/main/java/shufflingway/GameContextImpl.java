@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.function.BooleanSupplier;
@@ -134,6 +135,10 @@ final class GameContextImpl implements GameContext {
 	private CardState aiTargetStateHint = null;
 	/** Whether the selection about to be made acts on Counters its pick carries — see {@link GameContext#setAiPicksCounters}. */
 	private boolean aiPicksCounters = false;
+	/** The Element the next selection gives its pick, or {@code null} — see {@link GameContext#setAiGivesElement}. */
+	private String aiGivesElement = null;
+	/** The most cards the AI's next selection takes, or -1 for no cap — see {@link GameContext#setAiMostPicks}. */
+	private int aiMostPicks = -1;
 	/**
 	 * The hand card the AI's next discard leads with, chosen for a payoff that turns on it — see
 	 * {@link GameContext#planAiDiscard}. Taken, and cleared, by the next {@link #worstHandCards}.
@@ -2331,7 +2336,10 @@ final class GameContextImpl implements GameContext {
 
 			private List<ForwardTarget> aiSelectCharacters(List<ForwardTarget> eligible, int maxCount,
 					boolean upTo, boolean opponentOnly, boolean selfOnly) {
-				if (eligible.isEmpty()) return List.of();
+				int most = aiMostPicks;
+				aiMostPicks = -1;
+				if (upTo && most >= 0) maxCount = Math.min(maxCount, most);
+				if (eligible.isEmpty() || maxCount == 0) return List.of();
 				// A budgeted selection spends rather than counts, so it gets its own pick: the
 				// opponent's Forwards, most expensive first, taking each one the budget still
 				// covers. Most expensive first because the budget is spent in printed cost and
@@ -2382,6 +2390,18 @@ final class GameContextImpl implements GameContext {
 						carriers.forEach(t -> logEntry("[AI] chose " + cardAtTarget(t).name()));
 						return carriers;
 					}
+				}
+				// An Element is given to a card that is not that Element already, a Backup last: it
+				// pays its CP in the Element it has. Of those the strongest.
+				if (aiGivesElement != null) {
+					List<ForwardTarget> order = pool.stream()
+							.sorted(Comparator.comparing((ForwardTarget t) ->
+											mw.effectiveElements(cardAtTarget(t)).equals(List.of(aiGivesElement)))
+									.thenComparing(t -> t.zone() == ForwardTarget.CardZone.BACKUP)
+									.thenComparing(Comparator.comparingInt(this::fieldPowerAt).reversed()))
+							.limit(maxCount).toList();
+					order.forEach(t -> logEntry("[AI] chose " + cardAtTarget(t).name()));
+					return order;
 				}
 				// One card is not taken off the field twice (setAiAlreadyRemoving).
 				if (!aiAlreadyRemoving.isEmpty()) {
@@ -2472,7 +2492,10 @@ final class GameContextImpl implements GameContext {
 				// A removal aimed at the opponent — broken, put into the Break Zone, removed from the
 				// game — takes their dearest card: the most board it removes for the same effect, and
 				// the pick CPUOptional's break chance is judged on (26-031H Cid Raines' family).
-				boolean orderByCost = !orderByPower && aiOwnPick == AiOwnPick.SPEND
+				// So does a payoff gated on the pick's cost or power, once the pool is what it reaches
+				// (12-124L Thancred's "If its cost is equal to or less than …, break it.").
+				boolean gated = (aiCostIsGated() || aiPowerCeiling >= 0) && aiTargetStateHint == null;
+				boolean orderByCost = !orderByPower && (aiOwnPick == AiOwnPick.SPEND || gated)
 						&& pool.stream().allMatch(t -> t.isP1() != isP1);
 				// A dull or a lone freeze aimed at the opponent goes where it changes something
 				// (aiTargetStateHint): "Dull it" at an active card, "Freeze it" at a dull one. Yazoo
@@ -9178,8 +9201,10 @@ final class GameContextImpl implements GameContext {
 			 * {@code actions} in the order the AI wants them, for {@link CPUActionPicker} to take from the
 			 * front. The options that harm the opponent's cards share the places they are printed in, those
 			 * that together take the most off the field first ({@link #aiMenuAimsWorth}); one that would
-			 * take nothing goes behind every other option. An option of any other kind is not weighed
-			 * against them: it keeps its place.
+			 * take nothing goes behind every other option. One that takes a card goes ahead of an option
+			 * worth less than that ({@link ActionResolver#aiMenuOptionIsSlight}): 12-113C Leon's 3000
+			 * damage, where it breaks a Forward, over his dull. An option of any other kind is not
+			 * weighed against them: it keeps its place.
 			 *
 			 * @param printedPick what the picker takes from the printed order, which says how many of the
 			 *                    harming options there is room for
@@ -9193,7 +9218,11 @@ final class GameContextImpl implements GameContext {
 					if (hit != null && (hit.spec() == null ? !mw.playerForwardCards(!isP1).isEmpty() : !aiMenuReach(hit).isEmpty()))
 						live.add(i);
 				}
-				int room = (int) positionsOf(actions, printedPick).stream().filter(live::contains).count();
+				boolean removes = live.stream().anyMatch(i -> worthOf(hits, List.of(i))[0] > 0);
+				Predicate<Integer> slight = i -> removes && !live.contains(i)
+						&& ActionResolver.aiMenuOptionIsSlight(actions.get(i));
+				int room = (int) positionsOf(actions, printedPick).stream().filter(i -> live.contains(i) || slight.test(i)).count();
+				room = Math.min(room, live.size());
 				if (room == 0) return actions;
 				List<Integer> useful = List.of();
 				int[] most = null;
@@ -9219,13 +9248,20 @@ final class GameContextImpl implements GameContext {
 					boolean adds = worthOf(hits, with)[0] > worthOf(hits, useful)[0];
 					(adds || !ActionResolver.aiMenuHitIsAllItDoes(actions.get(i)) ? inPlace : idle).add(i);
 				}
-				List<String> out = new ArrayList<>();
+				List<Integer> order = new ArrayList<>();
 				for (int i = 0; i < actions.size(); i++) {
-					if (!live.contains(i))       out.add(actions.get(i));
-					else if (!inPlace.isEmpty()) out.add(actions.get(inPlace.remove(0)));
+					if (!live.contains(i))       order.add(i);
+					else if (!inPlace.isEmpty()) order.add(inPlace.remove(0));
 				}
-				for (int i : idle) out.add(actions.get(i));
-				return out;
+				order.addAll(idle);
+				for (Integer i : useful) {
+					int at = 0;
+					while (at < order.size() && !slight.test(order.get(at))) at++;
+					if (at >= order.indexOf(i)) continue;
+					order.remove(i);
+					order.add(at, i);
+				}
+				return order.stream().map(actions::get).toList();
 			}
 
 			/** What the options at {@code picks} come to, aimed as well as they can be. */
@@ -9235,6 +9271,24 @@ final class GameContextImpl implements GameContext {
 
 			@Override public void setAiTargetStateHint(CardState preferred) { aiTargetStateHint = preferred; }
 			@Override public void setAiPicksCounters(boolean onCounters) { aiPicksCounters = onCounters; }
+			@Override public void setAiGivesElement(String element) { aiGivesElement = element; }
+			@Override public void setAiMostPicks(OptionalInt most) { aiMostPicks = most == null ? -1 : most.orElse(-1); }
+
+			@Override public OptionalInt aiLeastBackupsToBreak(int damageEach, String element) {
+				if (isP1) return OptionalInt.empty();
+				int able = eligibleCharacters(new TargetSpec(5, true, false, true, "active", element,
+						-1, null, -1, null, false, true, false, null, null, null, null, false, null, false, null, false, false)).size();
+				int least = 0, dearest = -1;
+				for (int n = 1; n <= able; n++)
+					for (int i = 0; i < mw.playerForwardCards(!isP1).size(); i++) {
+						ForwardTarget t = mw.damageResolver.takerOf(new ForwardTarget(!isP1, i, ForwardTarget.CardZone.FORWARD));
+						if (t.isP1() == isP1 || cannotBreak(t) || wouldBreakUnderDamage(t, 0)
+								|| !wouldBreakUnderDamage(t, n * damageEach) || cardAtTarget(t).cost() <= dearest) continue;
+						dearest = cardAtTarget(t).cost();
+						least   = n;
+					}
+				return OptionalInt.of(least);
+			}
 			@Override public void planAiDiscard(String effectText, CardData source) {
 				aiDiscardPick = mw.autoAbilityTriggers.discardPlan(effectText, source, isP1).pick();
 			}

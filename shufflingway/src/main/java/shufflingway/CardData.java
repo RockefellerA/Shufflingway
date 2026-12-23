@@ -10095,7 +10095,9 @@ public record CardData(
 
     /** Matches "[CardName] can form a party with Forwards of any Element." (self-grant on card text). */
     private static final Pattern PARTY_ANY_ELEMENT_PATTERN = Pattern.compile(
-        "(?i)\\S.*?\\s+can\\s+form\\s+a\\s+party\\s+with\\s+Forwards?\\s+of\\s+any\\s+Element\\s*\\.?"
+        "(?i)\\S.*?\\s+can\\s+form\\s+a\\s+party\\s+with\\s+Forwards?\\s+of\\s+any\\s+Element\\b"
+        // 12-047C Chocobo's effect lasts for the turn it resolves in; it is no field ability.
+        + "(?!\\s+this\\s+turn)\\s*\\.?"
     );
 
     /**
@@ -10107,7 +10109,7 @@ public record CardData(
         "(?i)The\\s+" +
         "(?:Job\\s+(?<job>.+?)\\s+|Category\\s+(?<category>\\S+)\\s+|Card\\s+Name\\s+(?<cardname>\\S+)\\s+)?" +
         "Forwards?\\s+you\\s+control\\s+can\\s+form\\s+a\\s+party\\s+with\\s+" +
-        "(?:Job\\s+(?<partnerjob>.+?)\\s+)?Forwards?\\s+of\\s+any\\s+Element\\s*\\.?"
+        "(?:Job\\s+(?<partnerjob>.+?)\\s+)?Forwards?\\s+of\\s+any\\s+Element\\b(?!\\s+this\\s+turn)\\s*\\.?"
     );
 
     /**
