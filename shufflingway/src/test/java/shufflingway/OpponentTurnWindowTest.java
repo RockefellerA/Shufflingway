@@ -1269,6 +1269,21 @@ class OpponentTurnWindowTest {
 	}
 
 	@Test
+	void theCpuUsesAnAbilityThatChoosesTheForwardBlockingItsAttacker() throws Exception {
+		// 1-112R Delita, whose choice exists only once he is blocked.
+		MainWindow mw = p2sAttackPhase();
+		CardData delita = p2TextForward(mw, "Delita", 7000, "《0》: Choose 1 Forward blocking Delita. Break it.");
+		CardData bystander = p1Blocker(mw, "Bystander", 9000);
+		CardData blocker = p1Blocker(mw, "Blocker", 9000);
+
+		p1BlocksTheCpusAttack(mw, delita, blocker);
+
+		assertTrue(mw.gameLogText().contains("[P2] Combat trick — Delita's ability to save Delita"));
+		assertTrue(mw.p2ForwardCards.contains(delita));
+		assertEquals(List.of(bystander), mw.p1ForwardCards, "the Forward blocking him, not the one beside it");
+	}
+
+	@Test
 	void yourBlockerStaysOrangeFromTheBlockUntilTheBattleIsOver() throws Exception {
 		MainWindow mw = p2sAttackPhase();
 		CardData striker = p2Forward(mw, "Striker", 7000);

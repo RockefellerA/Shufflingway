@@ -636,8 +636,6 @@ final class ActionResolverChoose {
         if (FOLLOWUP_RETURN_TO_OWNERS_HAND.matcher(followup).find()) {
             return ctx -> {
                 ctx.logEntry(logPrefix + " — Return to owner's hand");
-                if (lacksHalfOfChoice(ctx, fieldSpec(count1, false, true, fwd1, bak1, mon1, job1, name1),
-                        fieldSpec(count2, true, false, fwd2, bak2, mon2, null, null))) return;
                 List<ForwardTarget> selfTs = selectTargets(ctx, count1, false,
                         false, true, null, null, null, false, false, -1, null, -1, null,
                         fwd1, bak1, mon1, job1, name1, null, null, false, null, false);
@@ -1481,7 +1479,6 @@ final class ActionResolverChoose {
                      + " and " + (upTo2 ? "up to " : "") + count2 + " " + desc2;
         return ctx -> {
             ctx.logChooseHeader(label);
-            if (lacksHalfOfChoice(ctx, fieldSpec(td1, count1, upTo1), fieldSpec(td2, count2, upTo2))) return;
             List<ForwardTarget> all = new ArrayList<>(selectByTargetDesc(ctx, td1, count1, upTo1));
             all.addAll(selectByTargetDesc(ctx, td2, count2, upTo2));
             // Rule 11.11.2: an "up to" choice that took nothing cancels the whole effect, the
@@ -1495,31 +1492,59 @@ final class ActionResolverChoose {
         };
     }
     /**
-     * Whether a choice of two sets cannot be made whole: a set it must fill has too few to choose
-     * from (11-118L Celes's "1 Backup you control and 1 Forward opponent controls" with no Backup),
-     * so nothing is chosen. Asked of the choice, not of one already made: a pair that has lost a card
-     * still acts on the other. A {@code null} set is not asked about.
+     * {@code effect}, the reading of {@code text}, held to {@link #twoSetChoice}: with either set short
+     * (11-118L Celes's "1 Backup you control and 1 Forward opponent controls" with no Backup) nothing is
+     * chosen and nothing happens. Asked of the choice, not of one already made: a pair that has lost a
+     * card since it was chosen still acts on the other.
      */
-    private static boolean lacksHalfOfChoice(GameContext ctx, TargetSpec first, TargetSpec second) {
-        if (ctx.hasStackChoices()) return false;
-        if ((first == null || !ctx.lacksChoice(first)) && (second == null || !ctx.lacksChoice(second))) return false;
-        ctx.logEntry("Not everything it chooses is there to choose — the effect does nothing");
-        return true;
+    static Consumer<GameContext> needingBothSets(String text, Consumer<GameContext> effect) {
+        TwoSetChoice choice = twoSetChoice(text);
+        if (choice == null) return effect;
+        return ctx -> {
+            if (!ctx.hasStackChoices() && ctx.lacksChoice(choice)) {
+                ctx.logEntry("Not everything it chooses is there to choose — the effect does nothing");
+                return;
+            }
+            effect.accept(ctx);
+        };
     }
 
-    /** One set of a two-set choice of cards on the field, as {@link #lacksHalfOfChoice} asks about it. */
-    private static TargetSpec fieldSpec(int count, boolean opponentOnly, boolean selfOnly,
-            boolean fwd, boolean bkp, boolean mon, String job, String cardName) {
-        return new TargetSpec(count, false, opponentOnly, selfOnly, null, null, -1, null, -1, null,
-                fwd, bkp, mon, job, cardName, null, null, false, null, false, null, false, false);
+    /**
+     * The two sets {@code text} opens by choosing, or {@code null} when it does not open with two, when
+     * either is an "up to" one, or when either is not read — a set this cannot read imposes nothing.
+     * "1 Forward and 1 Backup opponent controls" (1-052R Hades) states one side for both.
+     */
+    static TwoSetChoice twoSetChoice(String text) {
+        if (text == null) return null;
+        String t = stripExBurstPrefix(text);
+        Matcher each = CHOOSE_ONE_EACH_PATTERN.matcher(t);
+        if (each.lookingAt()) {
+            String job = each.group("job1"), name = each.group("name1");
+            return new TwoSetChoice(
+                    setSpec(parseTargetDesc(each.group("targets1") + " you control"), each.group("count1"),
+                            job != null ? job.trim() : null, name != null ? name.trim() : null),
+                    setSpec(parseTargetDesc(each.group("targets2") + " opponent controls"), each.group("count2"), null, null));
+        }
+        Matcher mixed = CHOOSE_TWO_MIXED_TYPES_PATTERN.matcher(t);
+        if (mixed.lookingAt()) {
+            String side = mixed.group("control") != null ? " " + mixed.group("control") : "";
+            return new TwoSetChoice(setSpec(parseTargetDesc(mixed.group("type1") + side), mixed.group("count1"), null, null),
+                    setSpec(parseTargetDesc(mixed.group("type2") + side), mixed.group("count2"), null, null));
+        }
+        Matcher m = CHOOSE_FORMER_LATTER_PATTERN.matcher(t);
+        if (!m.find() || m.group("upTo1") != null || m.group("upTo2") != null) return null;
+        TargetDesc first  = parseTargetDesc(m.group("desc1"));
+        TargetDesc second = parseTargetDesc(m.group("desc2").trim().replaceFirst("(?i)^other\\s+", ""));
+        if (first == null || second == null) return null;
+        return new TwoSetChoice(setSpec(first, m.group("count1"), null, null), setSpec(second, m.group("count2"), null, null));
     }
 
-    /** {@link #fieldSpec} for a {@link TargetDesc}; {@code null} for an "up to" set or one in a Break Zone. */
-    private static TargetSpec fieldSpec(TargetDesc td, int count, boolean upTo) {
-        if (upTo || td.fromBreakZone()) return null;
-        return new TargetSpec(count, false, td.opponentOnly(), td.selfOnly(), td.condition(), td.element(),
+    /** One set of a {@link TwoSetChoice}: {@code count} of what {@code td} describes. */
+    private static TargetSpec setSpec(TargetDesc td, String count, String job, String cardName) {
+        String zone = td.fromBreakZone() ? "in " + (td.opponentBz() ? "your opponent's" : "your") + " Break Zone" : null;
+        return new TargetSpec(Integer.parseInt(count), false, td.opponentOnly(), td.selfOnly(), td.condition(), td.element(),
                 td.costVal(), td.costCmp(), -1, null, td.fwd(), td.bkp(), td.mon(),
-                null, null, null, td.excludeName(), false, null, false, null, false, false);
+                job, cardName, null, td.excludeName(), false, null, false, zone, td.opponentBz(), false);
     }
 
     /** Runs one {@link TargetDesc} through {@link #selectTargets}, rebuilding its zone string. */
@@ -9907,7 +9932,7 @@ final class ActionResolverChoose {
     }
 
     /** Deals each of {@code ts} its share of {@code amounts}, P1's side first; a share of 0 deals nothing. */
-    private static void dealDivided(GameContext ctx, List<ForwardTarget> ts, List<Integer> amounts, boolean unreduced) {
+    static void dealDivided(GameContext ctx, List<ForwardTarget> ts, List<Integer> amounts, boolean unreduced) {
         if (amounts == null || amounts.size() != ts.size()) return;
         Map<ForwardTarget, Integer> amountByTarget = new HashMap<>();
         for (int i = 0; i < ts.size(); i++) amountByTarget.put(ts.get(i), amounts.get(i));

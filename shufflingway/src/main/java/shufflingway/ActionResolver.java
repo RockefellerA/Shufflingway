@@ -734,14 +734,17 @@ public class ActionResolver {
         result = tryParseDamageToCombatBlocker(effectText);
         if (result != null) return claim("DamageToCombatBlocker", result);
 
+        result = tryParseDamageToBattlePartner(effectText, source);
+        if (result != null) return claim("DamageToBattlePartner", result);
+
         result = tryParseChooseOneEach(effectText, source);
-        if (result != null) return claim("ChooseOneEach", result);
+        if (result != null) return claim("ChooseOneEach", needingBothSets(effectText, result));
 
         result = tryParseChooseForwardRedirectToNamed(effectText);
         if (result != null) return claim("ChooseForwardRedirectToNamed", result);
 
         result = tryParseChooseFormerLatter(effectText, source);
-        if (result != null) return claim("ChooseFormerLatter", result);
+        if (result != null) return claim("ChooseFormerLatter", needingBothSets(effectText, result));
 
         result = tryParseChooseFwdPowerLeAndOptOppBzFwdRfp(effectText);
         if (result != null) return claim("ChooseFwdPowerLeAndOptOppBzFwdRfp", result);
@@ -749,13 +752,13 @@ public class ActionResolver {
         // Anchored end to end; ahead of the mixed-type pair, which applies one action to both
         // groups and so cannot read an action per type.
         result = tryParseChooseTypeAndTypeSplitActions(effectText, source);
-        if (result != null) return claim("ChooseTypeAndTypeSplitActions", result);
+        if (result != null) return claim("ChooseTypeAndTypeSplitActions", needingBothSets(effectText, result));
 
         result = tryParseChooseThreeMixedTypes(effectText, source);
         if (result != null) return claim("ChooseThreeMixedTypes", result);
 
         result = tryParseChooseTwoMixedTypes(effectText, source);
-        if (result != null) return claim("ChooseTwoMixedTypes", result);
+        if (result != null) return claim("ChooseTwoMixedTypes", needingBothSets(effectText, result));
 
         result = tryParseChooseForwardDealSelfDamageBreakIfCostLeDamage(effectText);
         if (result != null) return claim("ChooseForwardDealSelfDamageBreakIfCostLeDamage", result);
@@ -871,7 +874,7 @@ public class ActionResolver {
         // every specific two-clause parser, because its descriptors are broad enough to claim
         // their texts.
         result = tryParseChooseTwoJointAction(effectText, source);
-        if (result != null) return claim("ChooseTwoJointAction", result);
+        if (result != null) return claim("ChooseTwoJointAction", needingBothSets(effectText, result));
 
         // Must precede tryParseChooseCharacter: that chain reads "as many … as you want" as an
         // unbounded choose and has nowhere to put the total-cost budget, so it would offer every

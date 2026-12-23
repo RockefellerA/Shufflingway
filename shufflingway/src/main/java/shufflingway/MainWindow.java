@@ -62,6 +62,7 @@ import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
 import java.util.function.ObjIntConsumer;
@@ -842,6 +843,22 @@ public class MainWindow {
 	boolean isForwardBlocking(boolean isP1, int idx) {
 		return idx >= 0 && idx == (isP1 ? p1BlockingIdx : p2BlockingIdx);
 	}
+
+	/**
+	 * The attackers {@code blockerIsP1}'s blocking Forward is blocking: the one it was declared
+	 * against, or every member of a party, which is blocked as one Character (rule 10.1.3.4). Empty
+	 * when no Forward of that player's is blocking.
+	 */
+	List<CardData> blockedAttackers(boolean blockerIsP1) {
+		if ((blockerIsP1 ? p1BlockingIdx : p2BlockingIdx) < 0) return List.of();
+		CardData one = blockerIsP1 ? p1BlockedByAttacker : p2BlockedByAttacker;
+		return one != null ? List.of(one) : blockerIsP1 ? p2DeclaredAttackers : p1DeclaredAttackers;
+	}
+
+	/** Whether the combat in progress has reached its block: the priority round after it, or the damage. */
+	private boolean blockDeclared() {
+		return gameState.getCurrentPhase() == GameState.GamePhase.ATTACK && attackSubStep >= 2;
+	}
 	int                  p1BlockingIdx     = -1;
 
 	// In-place field targeting: while active, the normal field-card click handlers
@@ -874,8 +891,7 @@ public class MainWindow {
 	/**
 	 * The P1 Character blocking in the combat in progress, by identity — the slot's base card, as
 	 * {@link #slotLift} keys it — from block declaration until combat resolves. Unlike
-	 * {@link #p1BlockingIdx} it covers Monsters and Backups, and it does not drift if a slot index
-	 * shifts during the priority round.
+	 * {@link #p1BlockingIdx} it covers Monsters and Backups.
 	 */
 	CardData              p1DeclaredBlocker       = null;
 	List<Integer>         pendingP2PartyIndices   = null; // slot codes; set while P1 declares blocker vs P2 party
@@ -2248,6 +2264,8 @@ public class MainWindow {
 		AppLogger.init();
 		UpdateChecker.logStagedUpdateFailure();
 		UiScale.init();
+		LaunchSplash.start();
+		LaunchSplash.reached(LaunchSplash.Stage.SCREEN_MEASURED);
 		Thread.setDefaultUncaughtExceptionHandler((thread, throwable) ->
 				AppLogger.log("Uncaught exception in thread: " + thread.getName(), throwable));
 		Runtime.getRuntime().addShutdownHook(new Thread(ImageCache::shutdown));
@@ -2258,7 +2276,9 @@ public class MainWindow {
 				try {
 					// Before any window exists, so the first one is built in the chosen look.
 					Theme.saved().apply();
+					LaunchSplash.reached(LaunchSplash.Stage.THEME_APPLIED);
 					MainWindow window = new MainWindow();
+					LaunchSplash.reached(LaunchSplash.Stage.WINDOW_BUILT);
 					window.frame.setVisible(true);
 					ImageIcon icon40 = new ImageIcon(getClass().getResource("/images/shufflingway.png"));
 					window.frame.setIconImage(icon40.getImage());
@@ -2266,6 +2286,8 @@ public class MainWindow {
 						new WelcomeDialog(window.frame).setVisible(true);
 				} catch (Exception e) {
 					AppLogger.log("Startup exception", e);
+				} finally {
+					LaunchSplash.close();
 				}
 			}
 		});
@@ -2290,6 +2312,7 @@ public class MainWindow {
 	}
 
 	private void initialize() {
+		LaunchSplash.reached(LaunchSplash.Stage.WINDOW_STARTED);
 		frame = new JFrame("Shufflingway");
 		cardPickerDialog = new CardPickerDialog(frame, this::showZoomAt, this::hideZoom);
 		frame.getContentPane().setBackground(Color.LIGHT_GRAY);
@@ -2384,6 +2407,7 @@ public class MainWindow {
 		// The deck and Break Zone slots hold piles of field-sized cards; the corner column is their width.
 		Dimension slotSize = pileSlotSize();
 
+		LaunchSplash.reached(LaunchSplash.Stage.MENUS_BUILT);
 		// --- P2 Zones (top of screen) ---
 		p2RemoveLabel = new GrayscaleLabel("");
 
@@ -2519,6 +2543,7 @@ public class MainWindow {
 			p2ZonesPanel.add(p2MainArea, z);
 		}
 
+		LaunchSplash.reached(LaunchSplash.Stage.OPPONENT_SIDE_BUILT);
 		// --- P1 Zones (bottom of screen) ---
 		JPanel p1DamagePanel = buildDamageZonePanel("P1");
 
@@ -5861,11 +5886,17 @@ public class MainWindow {
 		p1ForwardPrimedTop.remove(idx);
 		p1ForwardFrozen.remove(idx);
 		p1ForwardLabels.remove(idx);
+		p1BlockingIdx = slotAfterRemoval(p1BlockingIdx, idx);
 		// Every combat restriction, attacker- and defender-side, is keyed by card instance and so
 		// needs no renumbering here; clearCombatRestrictionsFor drops them when the card departs.
 		// A Forward leaving can end a can't-lose condition (PR-143 Garnet, or one of the Forwards
 		// she counts), and a player on 7 damage loses the moment it does.
 		refreshCannotLoseTheGame();
+	}
+
+	/** Where the card in {@code slot} of a row stands once {@code removed} has left it; {@code -1} when it was the one. */
+	private static int slotAfterRemoval(int slot, int removed) {
+		return slot == removed ? -1 : slot > removed ? slot - 1 : slot;
 	}
 
 	/**
@@ -5898,6 +5929,7 @@ public class MainWindow {
 		p2ForwardPrimedTop.remove(idx);
 		p2ForwardFrozen.remove(idx);
 		p2ForwardLabels.remove(idx);
+		p2BlockingIdx = slotAfterRemoval(p2BlockingIdx, idx);
 		// See removeP1ForwardSlotState: the combat-restriction sets are keyed by instance, and a
 		// departure can end a can't-lose condition.
 		refreshCannotLoseTheGame();
@@ -7137,30 +7169,6 @@ public class MainWindow {
 	private boolean searchExactCount = false;
 
 	/**
-	 * {@code count} cards from {@code matches} that {@code gate} allows together, or {@code null}
-	 * when no such set exists. Tried in the order given, so a shuffled list gives a random set.
-	 * A depth-first search rather than a greedy pass: a Multi-Element card taken first can block
-	 * two single-Element cards that would together have made the count.
-	 */
-	private static List<CardData> findPickOfN(List<CardData> matches, int count, PickGate gate) {
-		List<CardData> chosen = new ArrayList<>();
-		return extendPick(matches, 0, count, gate, chosen) ? chosen : null;
-	}
-
-	private static boolean extendPick(List<CardData> matches, int from, int count, PickGate gate,
-			List<CardData> chosen) {
-		if (chosen.size() == count) return true;
-		for (int i = from; i < matches.size(); i++) {
-			CardData c = matches.get(i);
-			if (!gate.allows(chosen, c)) continue;
-			chosen.add(c);
-			if (extendPick(matches, i + 1, count, gate, chosen)) return true;
-			chosen.remove(chosen.size() - 1);
-		}
-		return false;
-	}
-
-	/**
 	 * Runs {@code search} with {@link #searchMovedSink} collecting, and returns the cards it moved.
 	 * Empty when the search was blocked, matched nothing, or the player looked and took nothing —
 	 * the three ways {@code searchDeckForCard} comes back false, none of which a caller acting on
@@ -7411,43 +7419,25 @@ public class MainWindow {
 
 	/**
 	 * The AI's picks for a deck search, without touching the deck: at random, but bound by the
-	 * search's pick rider and cost budget as a player would be.
+	 * search's pick rider and cost budget as a player would be, and as many as the rider allows.
 	 */
 	private static List<CardData> cpuDeckSearchPicks(List<CardData> matches, int count,
 			PickGate gate, int budget) {
-		List<CardData> pool   = new ArrayList<>(matches);
+		List<CardData> pool = new ArrayList<>(matches);
+		Collections.shuffle(pool);
+		if (budget < 0) return gate.largestPick(pool, count).stream().map(pool::get).toList();
+		// A shared allowance is spent to buy board rather than count: the dearest card still inside
+		// the remaining budget, since the effect plays what it finds onto the field.
 		List<CardData> chosen = new ArrayList<>();
 		int spent = 0;
-		for (int i = 0; i < count && !pool.isEmpty(); i++) {
-			List<CardData> copy = new ArrayList<>(pool);
-			Collections.shuffle(copy);
-			CardData pick = copy.get(0);
-			// A selection rider ("with different names", "each of a different Element") binds
-			// the AI too: it takes the first card its standing picks still leave legal, and
-			// stops when none do. A hand it could not legally have chosen is not one the rules
-			// let it take.
-			if (gate != PickGate.ANY) {
-				CardData legal = null;
-				for (CardData c : copy) if (gate.allows(chosen, c)) { legal = c; break; }
-				if (legal == null) break;
-				pick = legal;
-			}
-			// A shared allowance binds it the same way, and is spent to buy board rather than
-			// count: the dearest card still inside the remaining budget, since the effect
-			// plays what it finds onto the field.
-			if (budget >= 0) {
-				CardData best = null;
-				for (CardData c : copy) {
-					if (gate != PickGate.ANY && !gate.allows(chosen, c)) continue;
-					if (spent + c.cost() > budget) continue;
-					if (best == null || c.cost() > best.cost()) best = c;
-				}
-				if (best == null) break;
-				pick = best;
-				spent += pick.cost();
-			}
-			pool.remove(pick);
-			chosen.add(pick);
+		while (chosen.size() < count) {
+			CardData best = null;
+			for (CardData c : pool)
+				if (gate.allows(chosen, c) && spent + c.cost() <= budget && (best == null || c.cost() > best.cost())) best = c;
+			if (best == null) break;
+			spent += best.cost();
+			pool.remove(best);
+			chosen.add(best);
 		}
 		return chosen;
 	}
@@ -7463,14 +7453,6 @@ public class MainWindow {
 		if (pool.isEmpty()) return cpuDeckSearchPicks(matches, 1, PickGate.ANY, -1);
 		Collections.shuffle(pool);
 		return List.of(Collections.max(pool, Comparator.comparingInt(CardData::cost)));
-	}
-
-	/** The AI's picks for an exact-count search: a random set of {@code count} the gate allows. */
-	private static List<CardData> cpuExactPick(List<CardData> matches, int count, PickGate gate) {
-		List<CardData> shuffled = new ArrayList<>(matches);
-		Collections.shuffle(shuffled);
-		List<CardData> set = findPickOfN(shuffled, count, gate);
-		return set != null ? set : List.of();
 	}
 
 	/** The cards of {@code deck} named {@code cardName} or of an included type, in deck order. */
@@ -7570,7 +7552,7 @@ public class MainWindow {
 		final boolean  exact  = searchExactCount && count > 1;
 		// "Search for 2 … with different names" with no two that differ finds nothing — checked
 		// before anyone is asked, so nobody picks a hand the search cannot take.
-		if (exact && findPickOfN(matches, count, gate) == null) {
+		if (exact && gate.maxSelectable(matches, count) < count) {
 			shuffleDeck(isP1);
 			logEntry("Search: fewer than " + count + " matching cards that can be taken together — nothing found");
 			return false;
@@ -7580,9 +7562,7 @@ public class MainWindow {
 						? cardPickerDialog.pickMultiFromDeckSearch(matches, count, gate, budget)
 						: java.util.Optional.ofNullable(cardPickerDialog.pickFromDeckSearch(matches))
 								.map(List::of).orElse(List.of()),
-				// A random set that makes the count, rather than random picks that can strand short.
-				() -> exact ? cpuExactPick(matches, count, gate)
-						: count == 1 && gate == PickGate.ANY && budget < 0 && costVal >= 0
+				() -> count == 1 && gate == PickGate.ANY && budget < 0 && costVal >= 0
 								&& "less".equalsIgnoreCase(costCmp) && "field".equals(destination)
 								? cpuDearestToPlay(matches, isP1)
 						: cpuDeckSearchPicks(matches, count, gate, budget),
@@ -11732,8 +11712,9 @@ public class MainWindow {
 		if (ActionResolver.mandatoryCastNeedsOwnDamageZoneCard(effect))
 			return !(isP1 ? gameState.getP1DamageZone() : gameState.getP2DamageZone()).isEmpty();
 
-		TargetSpec spec = ActionResolver.mandatoryChoiceTargetSpec(effect, card);
-		if (spec == null) return true;
+		TwoSetChoice both = ActionResolverChoose.twoSetChoice(effect);
+		TargetSpec   spec = both != null ? null : ActionResolver.mandatoryChoiceTargetSpec(effect, card);
+		if (both == null && spec == null) return true;
 		boolean  savedIsSummon = currentResolutionIsSummon;
 		CardData savedSource   = currentSummonSource;
 		boolean  savedSourceP1 = currentSummonSourceIsP1;
@@ -11742,9 +11723,8 @@ public class MainWindow {
 		currentSummonSourceIsP1   = isP1;
 		try {
 			GameContextImpl ctx = new GameContextImpl(this, isP1, false);
-			return (spec.zone() != null
-					? ctx.eligibleCharactersFromBreakZone(spec)
-					: ctx.eligibleCharacters(spec)).size() >= requiredChoiceCount(spec);
+			return both != null ? canFillBoth(both, ctx::eligibleTargets)
+					: ctx.eligibleTargets(spec).size() >= requiredChoiceCount(spec);
 		} finally {
 			currentResolutionIsSummon = savedIsSummon;
 			currentSummonSource       = savedSource;
@@ -11762,6 +11742,20 @@ public class MainWindow {
 	static int requiredChoiceCount(TargetSpec spec) {
 		if (spec.upTo() || spec.maxCount() == Integer.MAX_VALUE) return 1;
 		return Math.max(1, spec.maxCount());
+	}
+
+	/**
+	 * Whether both sets of {@code choice} can be filled at once, {@code eligible} answering what each
+	 * may choose: enough for each, and enough between them, since a card chosen for one is not the
+	 * "1 other Forward" (8-121C Paladin) of the other.
+	 */
+	static boolean canFillBoth(TwoSetChoice choice, Function<TargetSpec, List<ForwardTarget>> eligible) {
+		Set<ForwardTarget> first  = new HashSet<>(eligible.apply(choice.first()));
+		Set<ForwardTarget> second = new HashSet<>(eligible.apply(choice.second()));
+		int ofFirst = requiredChoiceCount(choice.first()), ofSecond = requiredChoiceCount(choice.second());
+		if (first.size() < ofFirst || second.size() < ofSecond) return false;
+		first.addAll(second);
+		return first.size() >= ofFirst + ofSecond;
 	}
 
 	/**
@@ -11793,10 +11787,7 @@ public class MainWindow {
 		currentAbilitySourceIsP1  = isP1;
 		currentAbilityIsSpecial   = isSpecial;
 		try {
-			GameContextImpl ctx = new GameContextImpl(this, isP1, false);
-			return spec.zone() != null
-					? ctx.eligibleCharactersFromBreakZone(spec)
-					: ctx.eligibleCharacters(spec);
+			return new GameContextImpl(this, isP1, false).eligibleTargets(spec);
 		} finally {
 			currentResolutionIsSummon = savedIsSummon;
 			currentAbilitySource      = savedSource;
@@ -11812,15 +11803,18 @@ public class MainWindow {
 	 * choose, or the player cannot use it".
 	 *
 	 * <p>Only the opening choice, and only a mandatory one, exactly as the Summon rule reads it —
-	 * see {@link ActionResolver#mandatoryChoiceTargetSpec}, which decides that for both. An
-	 * auto-ability is deliberately not asked: it is triggered rather than used, and rule 11.8.19
-	 * cancels it at resolution instead of refusing it up front.
+	 * see {@link ActionResolver#mandatoryChoiceTargetSpec}, which decides that for both, and
+	 * {@link ActionResolverChoose#twoSetChoice} for a choice of two sets. An auto-ability is
+	 * deliberately not asked: it is triggered rather than used, and rule 11.8.19 cancels it at
+	 * resolution instead of refusing it up front.
 	 *
 	 * <p>Anything the choice names that {@code mandatoryChoiceTargetSpec} cannot decode leaves the
 	 * ability usable rather than refused. Reading a card only partly is a reason to claim less, not
 	 * to invent a restriction it does not print.
 	 */
 	boolean abilityHasActivationTarget(ActionAbility ability, CardData source, boolean isP1) {
+		TwoSetChoice both = ActionResolverChoose.twoSetChoice(ability.effectText());
+		if (both != null) return canFillBoth(both, spec -> eligibleAbilityChoiceTargets(spec, ability, source, isP1));
 		TargetSpec spec = ActionResolver.mandatoryChoiceTargetSpec(ability.effectText(), source);
 		return spec == null
 				|| eligibleAbilityChoiceTargets(spec, ability, source, isP1).size() >= requiredChoiceCount(spec);
@@ -17348,7 +17342,7 @@ public class MainWindow {
 	 * Records the P2 Character at {@code blk} as blocking {@code attacker}, and redraws the board so
 	 * it goes down out of its row and glows orange. Call it before the block triggers: a "when this
 	 * blocks" ability may ask what it is in Battle with (17-068R Duke Snakeheart breaks it), and
-	 * {@code combatBattlePartnerOf} reads {@link #p2BlockingIdx} and {@link #p2BlockedByAttacker}.
+	 * {@code combatBattlePartnersOf} reads {@link #p2BlockingIdx} and {@link #p2BlockedByAttacker}.
 	 * {@link #continueAttackPhase} clears it once the battle has dealt its damage.
 	 */
 	private void recordP2Block(ForwardTarget blk, CardData attacker) {
@@ -18159,6 +18153,34 @@ public class MainWindow {
 	// -------------------------------------------------------------------------
 
 	/**
+	 * Whether the Stack holds an entry for {@code ability} to act on, for one that acts on the Stack at
+	 * all: a cancel, a mark, a redirect. Without one, using it only pays the cost.
+	 */
+	boolean stackHoldsWhatItActsOn(ActionAbility ability, CardData source, boolean isP1) {
+		// A cancel has nothing to do without an eligible entry on the stack, and activating it
+		// anyway pays the cost — for most of this family, the source card itself — for no effect.
+		Predicate<StackEntry> cancelFilter = ActionResolver.stackCancelFilter(ability.effectText(), isP1);
+		ActionResolver.ChoosingOnlyOwnForward onlyOwn = ActionResolver.cancelChoosingOnlyOwnForward(ability.effectText());
+		if (cancelFilter != null && onlyOwn != null) cancelFilter = cancelFilter.and(choosingOnlyOwnForward(onlyOwn, isP1));
+		Predicate<CardData> ownMatching = ActionResolver.cancelChoosingOwnMatching(ability.effectText());
+		if (cancelFilter != null && ownMatching != null) cancelFilter = cancelFilter.and(stackEntryChoosingOwn(ownMatching, isP1));
+		if (cancelFilter != null && gameState.getStack().stream().noneMatch(cancelFilter)) return false;
+		// Nor has a mark on a Summon or auto-ability (29-012H Neon, 13-065R Rydia) with none to choose.
+		Predicate<StackEntry> marked = ActionResolver.stackMarkFilter(ability.effectText());
+		if (marked != null && gameState.getStack().stream().noneMatch(marked)) return false;
+		// 30-076L Cloud's Punisher Mode, whose "ability that is choosing Cloud" is read off the board.
+		Predicate<StackEntry> choosingSelf = ActionResolver.opponentAbilityChoosingSelf(ability.effectText(), source, isP1);
+		if (choosingSelf != null
+				&& gameState.getStack().stream().noneMatch(choosingSelf.and(stackEntryChoosing(source))))
+			return false;
+		// Same reasoning for a redirect: with nothing on the stack choosing what the text names,
+		// activating only pays the cost.
+		TargetRedirect redirect = ActionResolver.targetRedirect(ability.effectText(), source);
+		return redirect == null
+				|| gameState.getStack().stream().anyMatch(redirectEligibility(redirect, source, isP1));
+	}
+
+	/**
 	 * Returns {@code true} if {@code ability} can currently be activated by the
 	 * card at the given slot.
 	 *
@@ -18169,6 +18191,7 @@ public class MainWindow {
 	boolean canActivateAbility(ActionAbility ability, boolean isFrozen, CardState state,
 			int playedTurn, CardData source, boolean isP1) {
 		if (ability.breakZoneOnly() != null) return false; // only activatable from the Break Zone
+		if (ability.whileCardInHand()) return false;       // only from the hand: canActivateHandAbility
 		// Sin 14-045H shuts the opposing player's Forwards out of action abilities on that
 		// player's own turn. Special abilities are a separate kind of ability under rule 6-1-1
 		// and are left alone; so is anything the source is using from off the Forward row.
@@ -18204,31 +18227,9 @@ public class MainWindow {
 		if (topDeckNeeded > 0
 				&& (isP1 ? gameState.getP1MainDeck() : gameState.getP2MainDeck()).size() < topDeckNeeded)
 			return false;
-		// A cancel has nothing to do without an eligible entry on the stack, and activating it
-		// anyway pays the cost — for most of this family, the source card itself — for no effect.
-		Predicate<StackEntry> cancelFilter = ActionResolver.stackCancelFilter(ability.effectText(), isP1);
-		ActionResolver.ChoosingOnlyOwnForward onlyOwn = ActionResolver.cancelChoosingOnlyOwnForward(ability.effectText());
-		if (cancelFilter != null && onlyOwn != null) cancelFilter = cancelFilter.and(choosingOnlyOwnForward(onlyOwn, isP1));
-		Predicate<CardData> ownMatching = ActionResolver.cancelChoosingOwnMatching(ability.effectText());
-		if (cancelFilter != null && ownMatching != null) cancelFilter = cancelFilter.and(stackEntryChoosingOwn(ownMatching, isP1));
-		if (cancelFilter != null && gameState.getStack().stream().noneMatch(cancelFilter)) return false;
-		// Nor has a mark on a Summon or auto-ability (29-012H Neon, 13-065R Rydia) with none to choose.
-		Predicate<StackEntry> marked = ActionResolver.stackMarkFilter(ability.effectText());
-		if (marked != null && gameState.getStack().stream().noneMatch(marked)) return false;
-		// 30-076L Cloud's Punisher Mode, whose "ability that is choosing Cloud" is read off the board.
-		Predicate<StackEntry> choosingSelf = ActionResolver.opponentAbilityChoosingSelf(ability.effectText(), source, isP1);
-		if (choosingSelf != null
-				&& gameState.getStack().stream().noneMatch(choosingSelf.and(stackEntryChoosing(source))))
-			return false;
-		// Same reasoning for a redirect: with nothing on the stack choosing what the text names,
-		// activating only pays the cost.
-		TargetRedirect redirect = ActionResolver.targetRedirect(ability.effectText(), source);
-		if (redirect != null
-				&& gameState.getStack().stream().noneMatch(redirectEligibility(redirect, source, isP1)))
-			return false;
-		// And the general form of both: an ability that opens by demanding a choice needs a legal
-		// target for it, or it cannot be used at all (11.6.5). The two gates above are the cases
-		// that rule reaches through the Stack rather than the board, and predate it.
+		if (!stackHoldsWhatItActsOn(ability, source, isP1)) return false;
+		// The general form of the same: an ability that opens by demanding a choice needs a legal target
+		// for it, or it cannot be used at all (11.6.5).
 		if (!abilityHasActivationTarget(ability, source, isP1)) return false;
 		if (ability.mainPhaseOnly()) {
 			GameState.Player activePlayer = isP1 ? GameState.Player.P1 : GameState.Player.P2;
@@ -18251,23 +18252,15 @@ public class MainWindow {
 		}
 		if (ability.whilePartyAttacking() && declaredAttackers(isP1).size() < 2) return false;
 		if (ability.hasBlockingTargetEffect()) {
-			if (gameState.getCurrentPhase() != GameState.GamePhase.ATTACK) return false;
-			if (attackSubStep != 3) return false;
+			if (!blockDeclared()) return false;
 			boolean anyBlocking = (p1BlockingIdx >= 0 && p1BlockingIdx < p1ForwardCards.size())
 					|| (p2BlockingIdx >= 0 && p2BlockingIdx < p2ForwardCards.size());
 			if (!anyBlocking) return false;
 		}
 		if (ability.blockerForAttacker() != null) {
-			if (gameState.getCurrentPhase() != GameState.GamePhase.ATTACK) return false;
-			if (attackSubStep != 3) return false;
+			if (!blockDeclared()) return false;
 			String name = ability.blockerForAttacker();
-			if (isP1) {
-				if (p2BlockingIdx < 0 || p2BlockedByAttacker == null
-						|| !p2BlockedByAttacker.name().equalsIgnoreCase(name)) return false;
-			} else {
-				if (p1BlockingIdx < 0 || p1BlockedByAttacker == null
-						|| !p1BlockedByAttacker.name().equalsIgnoreCase(name)) return false;
-			}
+			if (blockedAttackers(!isP1).stream().noneMatch(a -> a.name().equalsIgnoreCase(name))) return false;
 		}
 		if (ability.requiresDull()) {
 			if (state != CardState.ACTIVE) return false;
@@ -18353,8 +18346,8 @@ public class MainWindow {
 	/**
 	 * The cards the parts of {@code ability}'s cost other than CP would use, so the CP check leaves
 	 * them out: the source for its own 《Dull》, the cards a "dull N other …" cost would dull, the
-	 * hand card an 《S》 is paid with, and the cards a discard cost would discard. A card pays one
-	 * part of a cost, never two.
+	 * hand card an 《S》 is paid with, and the cards a discard cost would discard or a removal take
+	 * from the hand. A card pays one part of a cost, never two.
 	 *
 	 * <p>Where several cards could pay a part, those least useful to the CP are taken: a Forward
 	 * before a Backup, then a card making none of the Elements the CP names before one that does.
@@ -18402,10 +18395,17 @@ public class MainWindow {
 				if (discarded.stream().anyMatch(d -> d == c)) taken.add(i);
 			}
 			List<CardData> payers = new ArrayList<>();
-			for (int i : autoAbilityTriggers.discardCostPayerIdxs(dc, hand, taken)) payers.add(hand.get(i));
+			for (int i : autoAbilityTriggers.discardCostPayerIdxs(ability, source, dc, hand, taken)) payers.add(hand.get(i));
 			// A set of different card types is fixed by its types, not open to reordering.
 			if (!dc.eachDifferentType()) payers.sort(leastUsefulForCp);
 			discarded.addAll(payers.subList(0, Math.min(dc.count(), payers.size())));
+		}
+		// Hand cards removed from the game by the cost.
+		for (RemoveFromGameCost rfg : ability.removeFromGameCosts()) {
+			if (!"HAND".equals(rfg.zone()) || rfg.count() == -1) continue;
+			autoAbilityTriggers.eligibleRfgHandIndices(rfg, source, isP1).stream().map(hand::get)
+					.filter(c -> discarded.stream().noneMatch(d -> d == c)).sorted(leastUsefulForCp).limit(rfg.count())
+					.toList().forEach(discarded::add);
 		}
 		return new CostCalculator.ReservedCards(dulled, discarded);
 	}
@@ -21314,17 +21314,13 @@ public class MainWindow {
 		String lower = condition.toLowerCase();
 		if (lower.startsWith("blocking:")) {
 			String targetName = condition.substring("blocking:".length()).trim();
-			return (cardIsP1  && cardIdx == p1BlockingIdx && p1BlockedByAttacker != null
-					&& p1BlockedByAttacker.name().equalsIgnoreCase(targetName))
-				|| (!cardIsP1 && cardIdx == p2BlockingIdx && p2BlockedByAttacker != null
-					&& p2BlockedByAttacker.name().equalsIgnoreCase(targetName));
+			return isForwardBlocking(cardIsP1, cardIdx)
+					&& blockedAttackers(cardIsP1).stream().anyMatch(a -> a.name().equalsIgnoreCase(targetName));
 		}
 		if (lower.startsWith("blocking-job:")) {
 			String targetJob = condition.substring("blocking-job:".length()).trim();
-			return (cardIsP1  && cardIdx == p1BlockingIdx && p1BlockedByAttacker != null
-					&& p1BlockedByAttacker.hasJob(targetJob))
-				|| (!cardIsP1 && cardIdx == p2BlockingIdx && p2BlockedByAttacker != null
-					&& p2BlockedByAttacker.hasJob(targetJob));
+			return isForwardBlocking(cardIsP1, cardIdx)
+					&& blockedAttackers(cardIsP1).stream().anyMatch(a -> a.hasJob(targetJob));
 		}
 		return false;
 	}

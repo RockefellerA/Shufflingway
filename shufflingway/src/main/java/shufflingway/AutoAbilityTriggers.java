@@ -8830,6 +8830,21 @@ final class AutoAbilityTriggers {
 		return (isP1 ? mw.gameState.getP1MainDeck() : mw.gameState.getP2MainDeck()).size() >= ability.selfMillCost();
 	}
 
+	/**
+	 * Whether the phase lets {@code isP1} use an ability now, from the field, the hand or the Break
+	 * Zone: in a Main Phase, or wherever they hold priority in an Attack Phase (rule 9.3.1.7). P1
+	 * holds it in their own Attack Preparation, at a combat checkpoint, and once they press Respond on
+	 * an entry on the Stack — an entry they are not answering is for the caller to rule out first, by
+	 * {@link MainWindow#stackLetsP1Act}. P2 is only ever asked in a window of its own.
+	 */
+	private boolean abilityPhaseOpen(boolean isP1) {
+		GameState.GamePhase p = mw.gameState.getCurrentPhase();
+		if (p == GameState.GamePhase.MAIN_1 || p == GameState.GamePhase.MAIN_2) return true;
+		return p == GameState.GamePhase.ATTACK
+				&& (!isP1 || mw.p1MayActInAttackPhase() || !mw.gameState.getStack().isEmpty());
+	}
+
+	/** Whether {@code ability}, used from hand ("… if [the card] is in your hand"), can be used and paid for now. */
 	boolean canActivateHandAbility(ActionAbility ability, CardData source, boolean isP1) {
 		// P1's use waits on Respond while the opponent's entry is on the Stack (stackLetsP1Act).
 		if (isP1 && !mw.stackLetsP1Act()) return false;
@@ -8840,11 +8855,9 @@ final class AutoAbilityTriggers {
 		if (ability.oncePerTurn()
 				&& mw.usedOncePerTurnAbilities.getOrDefault(source, Set.of()).contains(ability.effectText()))
 			return false;
-		GameState.GamePhase p = mw.gameState.getCurrentPhase();
-		if (p != GameState.GamePhase.MAIN_1 && p != GameState.GamePhase.MAIN_2
-				&& !(p == GameState.GamePhase.ATTACK && mw.attackSubStep == 0)) return false;
-		// "during your Main Phase" (28-116H Louise) rules out the Attack Phase window above.
-		if (ability.mainPhaseOnly() && p == GameState.GamePhase.ATTACK) return false;
+		if (!abilityPhaseOpen(isP1)) return false;
+		// "during your Main Phase" (28-116H Louise) rules out the Attack Phase.
+		if (ability.mainPhaseOnly() && mw.gameState.getCurrentPhase() == GameState.GamePhase.ATTACK) return false;
 		if (ability.crystalCost() > 0 && mw.playerCrystals(isP1) < ability.crystalCost()) return false;
 		if (!selfMillCostSatisfied(ability, isP1)) return false;
 		for (BreakZoneCost bz : ability.breakZoneCosts())
@@ -8855,8 +8868,9 @@ final class AutoAbilityTriggers {
 		for (CounterCost cc : ability.counterCosts())
 			if (!counterCostSatisfied(cc, source)) return false;
 		if (!UseConditions.met(mw, ability, source, isP1)) return false;
+		if (!mw.stackHoldsWhatItActsOn(ability, source, isP1)) return false;
 		if (!mw.abilityHasActivationTarget(ability, source, isP1)) return false;
-		return mw.canAffordAbilityCost(ability, isP1);
+		return mw.canAffordAbilityCost(ability, isP1, mw.cardsReservedByOtherCosts(ability, source, isP1));
 	}
 
 	/**
@@ -8866,9 +8880,9 @@ final class AutoAbilityTriggers {
 	boolean canActivateBzAbility(ActionAbility ability, CardData source, boolean isP1) {
 		// P1's use waits on Respond while the opponent's entry is on the Stack (stackLetsP1Act).
 		if (isP1 && !mw.stackLetsP1Act()) return false;
-		GameState.GamePhase phase = mw.gameState.getCurrentPhase();
-		if (phase != GameState.GamePhase.MAIN_1 && phase != GameState.GamePhase.MAIN_2
-				&& !(phase == GameState.GamePhase.ATTACK && mw.attackSubStep == 0)) return false;
+		if (!abilityPhaseOpen(isP1)) return false;
+		// "during your Main Phase" (The Emperor 14-027R) rules out the Attack Phase.
+		if (ability.mainPhaseOnly() && mw.gameState.getCurrentPhase() == GameState.GamePhase.ATTACK) return false;
 		if (ability.yourTurnOnly() || ability.mainPhaseOnly()) {
 			GameState.Player activePlayer = isP1 ? GameState.Player.P1 : GameState.Player.P2;
 			if (mw.gameState.getCurrentPlayer() != activePlayer) return false;
@@ -9407,6 +9421,19 @@ final class AutoAbilityTriggers {
 	}
 
 	/**
+	 * {@link #discardCostCandidateIdxs} for {@code ability} of {@code source}'s: a cost naming the card
+	 * itself, on an ability used from hand (18-043C Thief's "discard Thief"), is paid with that card and
+	 * not with another of its name.
+	 */
+	List<Integer> discardCostCandidateIdxs(ActionAbility ability, CardData source, DiscardCost dc,
+			List<CardData> hand, Collection<Integer> excludedIdxs) {
+		if (!ability.whileCardInHand() || dc.cardName() == null || !meetsCardNameFilter(source, dc.cardName()))
+			return discardCostCandidateIdxs(dc, hand, excludedIdxs);
+		int itself = hand.indexOf(source);
+		return itself < 0 || excludedIdxs.contains(itself) ? List.of() : List.of(itself);
+	}
+
+	/**
 	 * {@link #discardCostCandidateIdxs} narrowed to slots P2 may spend <em>together</em>: the same
 	 * list when {@code dc} constrains nothing but the individual card, and one slot per card type
 	 * when it reads "each of a different card type" (Ashe 5-114L). A caller pays {@code dc} when the
@@ -9424,7 +9451,16 @@ final class AutoAbilityTriggers {
 	 */
 	List<Integer> discardCostPayerIdxs(DiscardCost dc, List<CardData> hand,
 			Collection<Integer> excludedIdxs) {
-		List<Integer> eligible = discardCostCandidateIdxs(dc, hand, excludedIdxs);
+		return payersAmong(discardCostCandidateIdxs(dc, hand, excludedIdxs), dc, hand);
+	}
+
+	/** {@link #discardCostPayerIdxs} for {@code ability} of {@code source}'s, whose cost may name the card itself. */
+	List<Integer> discardCostPayerIdxs(ActionAbility ability, CardData source, DiscardCost dc,
+			List<CardData> hand, Collection<Integer> excludedIdxs) {
+		return payersAmong(discardCostCandidateIdxs(ability, source, dc, hand, excludedIdxs), dc, hand);
+	}
+
+	private static List<Integer> payersAmong(List<Integer> eligible, DiscardCost dc, List<CardData> hand) {
 		if (!dc.eachDifferentType()) return eligible;
 		List<Integer> distinct = new ArrayList<>();
 		Set<String> typesTaken = new HashSet<>();
@@ -9580,7 +9616,7 @@ final class AutoAbilityTriggers {
 		if (rfg.count() == -1) return true; // "all" — always payable
 		return switch (rfg.zone()) {
 			case "DECK"       -> (isP1 ? mw.gameState.getP1MainDeck() : mw.gameState.getP2MainDeck()).size() >= rfg.count();
-			case "HAND"       -> eligibleRfgHandIndices(rfg, isP1).size() >= rfg.count();
+			case "HAND"       -> eligibleRfgHandIndices(rfg, null, isP1).size() >= rfg.count();
 			case "BREAK_ZONE" -> eligibleRfgBzIndices(rfg, isP1).size() >= rfg.count();
 			default           -> eligibleRfgFieldTargets(rfg, isP1).size() >= rfg.count();
 		};
@@ -9615,8 +9651,17 @@ final class AutoAbilityTriggers {
 		return true;
 	}
 
-	private List<Integer> eligibleRfgHandIndices(RemoveFromGameCost rfg, boolean isP1) {
+	/**
+	 * Hand slots that can pay {@code rfg} for an ability of {@code source}'s: a cost that names
+	 * {@code source} itself (16-030L's "remove Shantotto in your hand") is paid with it, not with another
+	 * card of its name.
+	 */
+	List<Integer> eligibleRfgHandIndices(RemoveFromGameCost rfg, CardData source, boolean isP1) {
 		List<CardData> hand = mw.playerHand(isP1);
+		if (rfg.bareName() && source != null && meetsCardNameFilter(source, rfg.cardName())) {
+			int itself = hand.indexOf(source);
+			if (itself >= 0) return List.of(itself);
+		}
 		List<Integer> result = new ArrayList<>();
 		for (int i = 0; i < hand.size(); i++) {
 			CardData c = hand.get(i);
@@ -9660,6 +9705,16 @@ final class AutoAbilityTriggers {
 			result.add(i);
 		}
 		return result;
+	}
+
+	/**
+	 * The cards the CPU removes from its own field to pay {@code rfg} for an ability of {@code source}'s:
+	 * its cheapest, and of two as cheap a dull one, which has given this turn's CP already.
+	 */
+	List<ForwardTarget> cpuFieldRemovals(RemoveFromGameCost rfg, CardData source) {
+		List<ForwardTarget> payers = new ArrayList<>(eligibleRfgFieldTargets(rfg, source, false));
+		payers.sort(Comparator.comparing(t -> mw.fieldSlotStateAt(t) != CardState.DULL));
+		return mw.aiCheapestOwnTargets(payers, rfg.count(), source);
 	}
 
 	/** As below, for a cost of {@code source}'s: one that names it is paid with {@code source}, not with another copy. */
@@ -9927,20 +9982,20 @@ final class AutoAbilityTriggers {
 		boolean petrified = groups.petrifyRemoval() != null;
 		if (abilities.isEmpty() && tempAbilities.isEmpty() && !petrified) return;
 
-		GameState.GamePhase phase = mw.gameState.getCurrentPhase();
 		// Every verdict here is for P1's controls, and the opponent's entry on the Stack holds them
 		// all until Respond is pressed in its window.
 		boolean stackOk = mw.stackLetsP1Act();
-		boolean isMainPhase  = phase == GameState.GamePhase.MAIN_1 || phase == GameState.GamePhase.MAIN_2;
-		boolean isAttackPhase = phase == GameState.GamePhase.ATTACK;
+		boolean phaseOpen = abilityPhaseOpen(true);
+		boolean isAttackPhase = mw.gameState.getCurrentPhase() == GameState.GamePhase.ATTACK;
 
 		for (ActionAbility ability : abilities) {
 			if (ability.whileCardInHand()) continue; // only usable from hand, not from the field
 			if (ability.breakZoneOnly() != null) continue; // only usable from Break Zone
+			// "While [card] is attacking" can be lined up on the attackers P1 is still picking, before
+			// any priority round opens.
 			boolean hasAttackRestriction = ability.whileCardAttacking() != null
-					|| ability.whileCardBlocking() != null || ability.whilePartyAttacking()
-					|| ability.hasBlockingTargetEffect() || ability.blockerForAttacker() != null;
-			boolean phaseOk = hasAttackRestriction ? isAttackPhase : (isMainPhase || mw.p1MayActInAttackPhase());
+					|| ability.whileCardBlocking() != null || ability.whilePartyAttacking();
+			boolean phaseOk = hasAttackRestriction ? isAttackPhase : phaseOpen;
 
 			// "Each player can use this ability." — P1 (the human) is always the one driving this
 			// menu, so when the card belongs to P2 (the CPU), let P1 activate it too, paying costs
@@ -9953,12 +10008,12 @@ final class AutoAbilityTriggers {
 
 		for (ActionAbility ability : tempAbilities)
 			visitor.visit(ability, isP1,
-					stackOk && isMainPhase && mw.canActivateAbility(ability, isFrozen, state, playedTurn, card, isP1));
+					stackOk && phaseOpen && mw.canActivateAbility(ability, isFrozen, state, playedTurn, card, isP1));
 
 		ActionAbility petrifyRemoval = groups.petrifyRemoval();
 		if (petrifyRemoval != null)
 			visitor.visit(petrifyRemoval, isP1,
-					stackOk && isMainPhase && mw.canActivateAbility(petrifyRemoval, isFrozen, state, playedTurn, card, isP1));
+					stackOk && phaseOpen && mw.canActivateAbility(petrifyRemoval, isFrozen, state, playedTurn, card, isP1));
 	}
 
 	/** Lazily-parsed "《5》: Remove all Petrification Counters from this Forward." — Medusa's granted ability. */
@@ -10151,7 +10206,7 @@ final class AutoAbilityTriggers {
 			List<Integer> pick = picks.get(d);
 			if (pick.size() != dc.count())
 				return pick.size() + " card(s) for a discard cost of " + dc.count();
-			List<Integer> eligible = discardCostCandidateIdxs(dc, hand, reserved);
+			List<Integer> eligible = discardCostCandidateIdxs(ability, source, dc, hand, reserved);
 			Set<String> types = new HashSet<>();
 			for (int slot : pick) {
 				if (!eligible.contains(slot) || !reserved.add(slot))
@@ -10340,6 +10395,15 @@ final class AutoAbilityTriggers {
 	private boolean executeAbilityPayment(ActionAbility ability, CardData source, Runnable applyDull,
 			AbilityPayment payment, boolean isP1, Consumer<AbilityPayment> onCommit) {
 		if (!selfMillCostSatisfied(ability, isP1)) return false;
+		// A card discarded for CP is not there to be removed from the hand as well.
+		for (RemoveFromGameCost rfg : ability.removeFromGameCosts()) {
+			if (!"HAND".equals(rfg.zone()) || rfg.count() == -1) continue;
+			List<Integer> payers = new ArrayList<>(eligibleRfgHandIndices(rfg, source, isP1));
+			payers.removeAll(payment.discards());
+			if (payers.size() >= rfg.count()) continue;
+			mw.logEntry(source.name() + " — a card discarded for CP cannot also be removed from the game to pay the cost");
+			return false;
+		}
 		List<Integer> discardIndices      = payment.discards();
 		List<Integer> backupDullIndices   = payment.backupDulls();
 		List<ForwardTarget> bzTargets     = payment.bzTargets();
@@ -10440,8 +10504,8 @@ final class AutoAbilityTriggers {
 					// call — but only opened when a completable selection exists, since the picker
 					// enforces "each of a different card type" by refusing clicks and would otherwise
 					// strand the player in a dialog they cannot satisfy.
-					List<Integer> eligibleIdx = discardCostCandidateIdxs(dc, hand, reservedIdxs);
-					if (discardCostPayerIdxs(dc, hand, reservedIdxs).size() < dc.count()) {
+					List<Integer> eligibleIdx = discardCostCandidateIdxs(ability, source, dc, hand, reservedIdxs);
+					if (discardCostPayerIdxs(ability, source, dc, hand, reservedIdxs).size() < dc.count()) {
 						mw.logEntry("[P1] Not enough eligible cards for discard cost.");
 						return false;
 					}
@@ -10597,7 +10661,7 @@ final class AutoAbilityTriggers {
 				// Payers rather than candidates: "each of a different card type" constrains the set,
 				// not the card, and P2 used to take the first N eligible and pay a three-different-
 				// types cost with three Forwards.
-				List<Integer> payerIdx = discardCostPayerIdxs(dc, hand, Set.of());
+				List<Integer> payerIdx = discardCostPayerIdxs(ability, source, dc, hand, Set.of());
 				if (payerIdx.size() < dc.count()) {
 					mw.logEntry("[P2] Not enough eligible cards for discard cost.");
 					return false;
@@ -10914,7 +10978,7 @@ final class AutoAbilityTriggers {
 				if (isP1) mw.refreshP1DeckLabel(); else mw.refreshP2DeckLabel();
 			}
 			case "HAND" -> {
-				List<Integer> eligible = eligibleRfgHandIndices(rfg, isP1);
+				List<Integer> eligible = eligibleRfgHandIndices(rfg, source, isP1);
 				List<CardData> hand = mw.playerHand(isP1);
 				if (eligible.isEmpty()) mw.logEntry("No eligible hand card for remove-from-game cost.");
 				List<Integer> slots = eligible.size() <= rfg.count() ? eligible
@@ -10982,7 +11046,7 @@ final class AutoAbilityTriggers {
 								: mw.selectOwnFieldTargets(isP1, eligible, rfg.count(), false,
 										"Remove from Game (field)",
 										"Waiting for your opponent to choose what to remove from the game...",
-										() -> new ArrayList<>(eligible.subList(0, rfg.count())));
+										() -> cpuFieldRemovals(rfg, source));
 						for (ForwardTarget t : picks) mw.lastRfgCostCards.add(fieldCardData(t));
 						mw.applyTargetsHighestIndexFirst(picks, ctx::removeTargetFromGame);
 					}

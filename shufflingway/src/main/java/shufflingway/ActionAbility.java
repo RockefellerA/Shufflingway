@@ -80,7 +80,7 @@ public record ActionAbility(
         boolean                 requiresSelfReceivedDamageThisTurn,  // true = controller must have received ≥1 point of game damage this turn
         boolean                 requiresForwardPutToBZThisTurn,      // true = a Forward the controller controlled must have been put from the field into the BZ this turn
         String                  requiresJobPutToBZThisTurn,          // null = no restriction; else = job name (lower-case) of which a controlled card must have been put from the field into the BZ this turn
-        String                  blockerForAttacker,           // null = no restriction; non-null = that named attacker must currently have a blocker declared against it (substep 3 only)
+        String                  blockerForAttacker,           // null = no restriction; non-null = that named attacker must currently have a blocker declared against it
         String                  ownBreakZoneNameRequired,     // null = no restriction; non-null = named card must be in the controller's own BZ (ability used from the field)
         String                  counterScaleName,             // null = normal; non-null = counter type name (e.g. "Monster") whose count on the source card becomes xValue at activation, captured before BZ cost is paid
         int                     minCounterRequired,           // 0 = no restriction; >0 = min counter count needed to activate

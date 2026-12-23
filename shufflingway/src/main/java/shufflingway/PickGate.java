@@ -2,7 +2,11 @@ package shufflingway;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.TreeSet;
 
 /**
  * A rule that can refuse a pick because of what has already been picked in the same selection.
@@ -104,20 +108,66 @@ public enum PickGate {
 		};
 	}
 
-	/**
-	 * The largest selection this gate can admit from {@code pool}, which is what an "up to N"
-	 * selection can actually reach. Greedy in pool order, which is exact for the constraints
-	 * here: names and costs each partition the pool, and the element cases are only ever asked
-	 * about small pools. Greedy can undercount for the two element gates, where taking a
-	 * multi-element card early can rule out two later picks; it never overcounts, so an "up to N"
-	 * offer is at worst conservative about how many picks remain reachable.
-	 */
+	/** The most cards of {@code pool} this gate lets a selection of up to {@code cap} hold at once. */
 	public int maxSelectable(List<CardData> pool, int cap) {
-		List<CardData> taken = new ArrayList<>();
-		for (CardData c : pool) {
-			if (taken.size() >= cap) break;
-			if (allows(taken, c)) taken.add(c);
+		return largestPick(pool, cap).size();
+	}
+
+	/**
+	 * A largest selection of up to {@code cap} cards this gate admits from {@code pool}, as ascending
+	 * positions in it. Earlier cards are preferred among equals, so a shuffled pool gives a random one.
+	 *
+	 * <p>Not a pass that takes each card it can: a Fire Summon of cost 2 taken first rules out both the
+	 * Fire one of cost 1 and the Ice one of cost 2, which together would have made one more, and so does
+	 * a Fire/Ice card. The cards one rule lets a selection hold only one of (a name, a cost) are weighed
+	 * together, and for each set of Elements spoken for, the longest selection that speaks for exactly
+	 * those is kept — at most 256 of them.
+	 */
+	List<Integer> largestPick(List<CardData> pool, int cap) {
+		Map<Object, List<Integer>> rivals = new LinkedHashMap<>();
+		for (int i = 0; i < pool.size(); i++)
+			if (pool.get(i) != null) rivals.computeIfAbsent(rivalKey(pool.get(i), i), k -> new ArrayList<>()).add(i);
+		List<String> elements = new ArrayList<>();
+		Map<Integer, List<Integer>> longest = new LinkedHashMap<>();
+		longest.put(0, List.of());
+		for (List<Integer> group : rivals.values()) {
+			Map<Integer, List<Integer>> next = new LinkedHashMap<>(longest);
+			longest.forEach((spoken, picks) -> {
+				for (int i : group) {
+					int mine = elementMask(pool.get(i), elements);
+					if ((spoken & mine) != 0) continue;
+					List<Integer> known = next.get(spoken | mine);
+					if (known != null && known.size() > picks.size()) continue;
+					List<Integer> longer = new ArrayList<>(picks);
+					longer.add(i);
+					next.put(spoken | mine, longer);
+				}
+			});
+			longest = next;
 		}
-		return taken.size();
+		List<Integer> best = List.of();
+		for (List<Integer> picks : longest.values()) if (picks.size() > best.size()) best = picks;
+		return List.copyOf(new TreeSet<>(best.subList(0, Math.min(Math.max(cap, 0), best.size()))));
+	}
+
+	/** What {@code card}, at {@code position}, shares with the cards no selection holds beside it, Elements aside. */
+	private Object rivalKey(CardData card, int position) {
+		return switch (this) {
+			case ANY, DISTINCT_ELEMENTS -> position;
+			case DISTINCT_NAMES -> card.name().toLowerCase(Locale.ROOT);
+			case DISTINCT_COSTS, DISTINCT_ELEMENTS_AND_COSTS -> card.cost();
+		};
+	}
+
+	/** One bit per Element of {@code card}, numbered as {@code known} lists them; none where Elements do not matter. */
+	private int elementMask(CardData card, List<String> known) {
+		if (this != DISTINCT_ELEMENTS && this != DISTINCT_ELEMENTS_AND_COSTS) return 0;
+		int mask = 0;
+		for (String element : elementsOf(card)) {
+			String e = element.toLowerCase(Locale.ROOT);
+			if (!known.contains(e)) known.add(e);
+			mask |= 1 << known.indexOf(e);
+		}
+		return mask;
 	}
 }

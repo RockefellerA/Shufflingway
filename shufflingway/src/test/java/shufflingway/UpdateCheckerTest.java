@@ -25,6 +25,7 @@ import java.nio.file.attribute.FileTime;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
@@ -36,6 +37,7 @@ import java.util.jar.Manifest;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import javax.imageio.ImageIO;
 import javax.tools.ToolProvider;
 
 import org.json.JSONObject;
@@ -179,6 +181,66 @@ class UpdateCheckerTest {
         UpdateChecker.removeStaleFiles(UpdateChecker.installationAt(root.resolve("Shufflingway.exe")));
 
         assertEquals(Set.of(".package", "Shufflingway.cfg", NEW_JAR), names(app));
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // The launch splash, for an installation whose installer had none
+    // ---------------------------------------------------------------------------------------------
+
+    private static final String SPLASH_LINE = "java-options=-splash:$APPDIR/splash.png\r\n";
+
+    @Test
+    void addSplashWritesTheImagesAndTheOption(@TempDir Path root) throws Exception {
+        Installation inst = install(root);
+        Path app = root.resolve("app");
+
+        UpdateChecker.addSplash(inst);
+
+        assertEquals(CFG + SPLASH_LINE, Files.readString(inst.cfg(), ISO_8859_1));
+        Set<String> expected = new HashSet<>(LaunchSplash.IMAGES);
+        expected.addAll(Set.of(".package", "Shufflingway.cfg", "shufflingway.jar"));
+        assertEquals(expected, names(app));
+        assertNotNull(ImageIO.read(app.resolve("splash.png").toFile()));
+    }
+
+    @Test
+    void addSplashLeavesAnInstallationThatHasOneAlone(@TempDir Path root) throws Exception {
+        Installation inst = install(root);
+        String own = CFG + "java-options=-splash:$APPDIR/other.png\r\n";
+        Files.writeString(inst.cfg(), own, ISO_8859_1);
+
+        UpdateChecker.addSplash(inst);
+
+        assertEquals(own, Files.readString(inst.cfg(), ISO_8859_1));
+        assertEquals(Set.of(".package", "Shufflingway.cfg", "shufflingway.jar"), names(root.resolve("app")));
+    }
+
+    @Test
+    void addSplashChangesNoConfigWhenAnImageCantBeWritten(@TempDir Path root) throws Exception {
+        Installation inst = install(root);
+        // A folder with a file in it can't be replaced by the image of that name.
+        Path blocked = Files.createDirectories(root.resolve("app").resolve("splash@150pct.png"));
+        Files.writeString(blocked.resolve("x"), "x");
+
+        UpdateChecker.addSplash(inst);
+
+        assertEquals(CFG, Files.readString(inst.cfg(), ISO_8859_1));
+    }
+
+    @Test
+    void theSplashOptionStaysInTheJvmOptionsSection() {
+        String withArguments = CFG + "\r\n[ArgOptions]\r\narguments=--x\r\n";
+        assertEquals(CFG + SPLASH_LINE + "\r\n[ArgOptions]\r\narguments=--x\r\n",
+                UpdateChecker.cfgWithSplash(withArguments));
+        String noOptions = "[Application]\r\napp.classpath=$APPDIR\\shufflingway.jar\r\n";
+        assertEquals(noOptions, UpdateChecker.cfgWithSplash(noOptions));
+    }
+
+    @Test
+    void anUpdateKeepsTheSplashOption() throws IOException {
+        String updated = UpdateChecker.rewriteCfg(UpdateChecker.cfgWithSplash(CFG), NEW_JAR, "0.2.348");
+        assertTrue(updated.endsWith(SPLASH_LINE));
+        assertEquals(updated, UpdateChecker.cfgWithSplash(updated));
     }
 
     // ---------------------------------------------------------------------------------------------

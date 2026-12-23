@@ -94,12 +94,14 @@ jobs:
       - name: Build fat JAR
         run: mvn package -DskipTests
 
-      # jpackage includes every JAR in --input; keep only the fat JAR
-      - name: Stage fat JAR for jpackage
+      # jpackage includes every JAR in --input; keep only the fat JAR. The launch splash goes in
+      # beside it: the JVM shows it before it opens the jar, so it has to be a file of its own.
+      - name: Stage fat JAR and splash for jpackage
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force jpackage-input | Out-Null
           Copy-Item target\shufflingway.jar jpackage-input\
+          Copy-Item src\main\resources\splash\*.png jpackage-input\
 
       - name: Convert icon PNG to ICO
         shell: pwsh
@@ -128,6 +130,7 @@ jobs:
             --main-jar         shufflingway.jar `
             --main-class       shufflingway.MainWindow `
             --java-options     "--enable-native-access=ALL-UNNAMED" `
+            --java-options     '-splash:$APPDIR/splash.png' `
             --icon             Shufflingway.ico `
             --win-dir-chooser `
             --win-per-user-install `
@@ -186,11 +189,12 @@ jobs:
       - name: Build fat JAR
         run: mvn package -DskipTests
 
-      # jpackage includes every JAR in --input; keep only the fat JAR
-      - name: Stage fat JAR for jpackage
+      # jpackage includes every JAR in --input; keep only the fat JAR, with the launch splash beside it
+      - name: Stage fat JAR and splash for jpackage
         run: |
           mkdir -p jpackage-input
           cp target/shufflingway.jar jpackage-input/
+          cp src/main/resources/splash/*.png jpackage-input/
 
       - name: Compute macOS-compatible app-version
         id: macver
@@ -223,6 +227,7 @@ jobs:
             --main-jar         shufflingway.jar \
             --main-class       shufflingway.MainWindow \
             --java-options     "--enable-native-access=ALL-UNNAMED" \
+            --java-options     '-splash:$APPDIR/splash.png' \
             --icon             Shufflingway.icns \
             --type             pkg \
             --dest             target/dist
@@ -263,10 +268,11 @@ jobs:
       - name: Build fat JAR
         run: mvn package -DskipTests
 
-      - name: Stage fat JAR for jpackage
+      - name: Stage fat JAR and splash for jpackage
         run: |
           mkdir -p jpackage-input
           cp target/shufflingway.jar jpackage-input/
+          cp src/main/resources/splash/*.png jpackage-input/
 
       - name: Run jpackage (DEB)
         run: |
@@ -278,6 +284,7 @@ jobs:
             --main-jar         shufflingway.jar \
             --main-class       shufflingway.MainWindow \
             --java-options     "--enable-native-access=ALL-UNNAMED" \
+            --java-options     '-splash:$APPDIR/splash.png' \
             --icon             src/main/resources/images/shufflingway.png \
             --linux-shortcut \
             --type             deb \

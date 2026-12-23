@@ -588,10 +588,10 @@ public interface GameContext {
     default boolean hasStackChoices() { return false; }
 
     /**
-     * Whether the field holds too few cards for the mandatory choice {@code spec} spells out
-     * ({@link MainWindow#requiredChoiceCount}). A question only: nothing is chosen.
+     * Whether {@code choice} cannot be made: one of its sets, or the two together, has too few cards
+     * to choose from ({@link MainWindow#canFillBoth}). A question only: nothing is chosen.
      */
-    default boolean lacksChoice(TargetSpec spec) { return false; }
+    default boolean lacksChoice(TwoSetChoice choice) { return false; }
 
     /**
      * Runs {@code primitive}, one that chooses and then acts on the choice, for its choice alone:
@@ -2875,21 +2875,22 @@ public interface GameContext {
 
     /**
      * Returns the index of the opponent's forward currently blocking the named card in active
-     * combat.  {@code attackerIsP1} indicates the side of the named attacker.
+     * combat, alone or in a party.  {@code attackerIsP1} indicates the side of the named attacker.
      * Returns {@code -1} if there is no current blocker for that card.
      */
     int combatBlockerIdxForAttacker(String attackerName, boolean attackerIsP1);
 
     /**
-     * Returns the Forward paired with {@code cardName} in the current Battle — the one blocking it
-     * if it is the attacker, or the one it is blocking if it is the blocker — or {@code null} when
-     * the named card is not in a Battle or is unblocked.
+     * The Forwards {@code card} is in Battle with: the one blocking it, alone or in a party, or
+     * those it is blocking — the lone attacker, or every member of a party still on the field, in
+     * party order, since a party attacks and is blocked as one Character (rule 10.1.3.4). Empty when
+     * {@code card} is not in a Battle or is unblocked.
      *
      * <p>Both directions, because 2-114C Ninja's "the Forward that blocks <b>or is blocked by</b>
-     * Ninja" names one Forward through either role, and the ability can be activated from either
-     * side of the pairing. {@link #combatBlockerIdxForAttacker} answers only the attacking half.
+     * Ninja" is one phrase for either role, and the ability can be activated from either side of the
+     * pairing. {@link #combatBlockerIdxForAttacker} answers only the attacking half.
      */
-    ForwardTarget combatBattlePartnerOf(String cardName);
+    List<ForwardTarget> combatBattlePartnersOf(CardData card);
 
     /**
      * Returns the effective power of the Forward that was dulled as a "Dull N active Forward"

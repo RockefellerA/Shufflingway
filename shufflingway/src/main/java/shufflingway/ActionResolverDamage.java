@@ -3,6 +3,7 @@ package shufflingway;
 import static shufflingway.ActionResolverPatterns.*;
 
 import static shufflingway.ActionResolver.*;
+import static shufflingway.ActionResolverChoose.dealDivided;
 
 import java.util.ArrayList;
 import java.util.EnumSet;
@@ -19,6 +20,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+
+import shufflingway.ActionResolverChoose.DamageDivision;
 
 /**
  * Damage parsers split out of {@link ActionResolver}.
@@ -690,6 +693,27 @@ final class ActionResolverDamage {
         int    damage = Integer.parseInt(m.group("amount"));
         String name   = m.group("name").trim();
         return damageCombatBlockerOf(name, damage);
+    }
+    /**
+     * Parses 9-018R Bergan's "deal N damage to the Forward that blocks or is blocked by [Self]."
+     * Against a party it blocks the damage is aimed at the party as one unit, so the ability's
+     * controller splits it among the members, as they would the blocker's battle damage.
+     */
+    static Consumer<GameContext> tryParseDamageToBattlePartner(String text, CardData source) {
+        if (source == null) return null;
+        Matcher m = DAMAGE_TO_BATTLE_PARTNER.matcher(text.trim());
+        if (!m.matches() || !m.group("name").trim().equalsIgnoreCase(source.name())) return null;
+        int damage = Integer.parseInt(m.group("amount"));
+        return ctx -> {
+            List<ForwardTarget> partners = ctx.combatBattlePartnersOf(source);
+            if (partners.isEmpty()) {
+                ctx.logEntry("Effect: " + source.name() + " is not in a Battle — no damage dealt");
+                return;
+            }
+            ctx.logEntry("Effect: Deal " + damage + " damage to the " + (partners.size() == 1 ? "Forward" : "party")
+                    + " in Battle with " + source.name());
+            dealDivided(ctx, partners, new DamageDivision(c -> damage, false).settle(ctx, partners, ctx::targetCard), false);
+        };
     }
     /**
      * Parses 2-013C Ninja's "deal the blocking Forward 2000 damage." — the damage twin of

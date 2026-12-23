@@ -691,6 +691,8 @@ final class ActionResolverBreak {
      * Both halves of the sentence must name the source, which is what keeps this off any text
      * describing some other card's Battle.
      *
+     * <p>A party is one unit, so a card blocking one breaks every member of it.
+     *
      * <p>Ninja breaks whether or not it is in a Battle - "break [Self]" is unconditional, and
      * only the second half depends on there being a partner.
      */
@@ -702,15 +704,16 @@ final class ActionResolverBreak {
         if (!name.equalsIgnoreCase(source.name())) return null;
         if (!m.group("name2").trim().equalsIgnoreCase(source.name())) return null;
         return ctx -> {
-            ForwardTarget partner = ctx.combatBattlePartnerOf(name);
-            if (partner == null) {
+            List<ForwardTarget> partners = ctx.combatBattlePartnersOf(source);
+            if (partners.isEmpty()) {
                 ctx.logEntry("Effect: " + name + " is not in a Battle - only " + name + " breaks");
             } else {
-                ctx.logEntry("Effect: Break " + name + " and the Forward it is in Battle with");
-                ctx.breakTarget(partner);
+                ctx.logEntry("Effect: Break " + name + " and "
+                        + (partners.size() == 1 ? "the Forward" : "the party") + " it is in Battle with");
+                sortedByIdxDesc(partners, partners.get(0).isP1()).forEach(ctx::breakTarget);
             }
-            // After the partner: breaking the source first would shift the indices the partner
-            // target was resolved against when both are on the same side of the field.
+            // After the partners: breaking the source first would shift the indices the partner
+            // targets were resolved against when both are on the same side of the field.
             ctx.breakSourceCard(source);
         };
     }

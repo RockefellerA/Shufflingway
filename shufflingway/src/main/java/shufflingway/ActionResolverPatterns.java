@@ -1722,8 +1722,8 @@ final class ActionResolverPatterns {
      * <p>One pattern because one thing happens. Ninja's is an action ability usable from either
      * side of a Battle, so it names both roles; Duke Snakeheart's fires off "When Duke Snakeheart
      * blocks", where he can only ever be the blocker, so it names the one role he can be in. Either
-     * way the Forward meant is the one the Battle pairs him with, which is what
-     * {@link GameContext#combatBattlePartnerOf} answers.
+     * way the Forwards meant are those the Battle pairs him with, which is what
+     * {@link GameContext#combatBattlePartnersOf} answers.
      *
      * <p>Both names are captured so the parser can check them against the source: the sentence
      * only means the source card, and reading it off a text naming something else would break the
@@ -12204,13 +12204,26 @@ final class ActionResolverPatterns {
     /**
      * Matches "Deal [N] damage to the Forward that blocks [CardName][.]"
      * Used by "is blocked" auto-abilities and action abilities that target the current combat blocker.
+     * "… that blocks or is blocked by [CardName]" is {@link #DAMAGE_TO_BATTLE_PARTNER}'s.
      * <ul>
      *   <li>Group {@code amount} — fixed damage value</li>
      *   <li>Group {@code name}   — name of the card being blocked</li>
      * </ul>
      */
     static final Pattern DAMAGE_TO_COMBAT_BLOCKER = Pattern.compile(
-        "(?i)Deal\\s+(?<amount>\\d+)\\s+damage\\s+to\\s+the\\s+Forward\\s+that\\s+blocks?\\s+(?<name>.+?)[.!]?$"
+        "(?i)Deal\\s+(?<amount>\\d+)\\s+damage\\s+to\\s+the\\s+Forward\\s+that\\s+blocks?\\s+(?!or\\s+is\\s+blocked\\s+by\\b)(?<name>.+?)[.!]?$"
+    );
+    /**
+     * Matches 9-018R Bergan's "deal N damage to the Forward that blocks or is blocked by [Self]." —
+     * the damage twin of {@link #BREAK_SELF_AND_BATTLE_PARTNER}, naming both roles because its
+     * trigger, "When Bergan blocks or is blocked", fires in either.
+     * <ul>
+     *   <li>Group {@code amount} — the damage dealt</li>
+     *   <li>Group {@code name}   — the card in Battle, checked against the source by the parser</li>
+     * </ul>
+     */
+    static final Pattern DAMAGE_TO_BATTLE_PARTNER = Pattern.compile(
+        "(?i)^Deal\\s+(?<amount>\\d+)\\s+damage\\s+to\\s+the\\s+Forward\\s+that\\s+blocks\\s+or\\s+is\\s+blocked\\s+by\\s+(?<name>.+?)[.!]?$"
     );
     /**
      * Matches "Deal each [condition] Forward[s] [opponent controls] damage equal to half of its power

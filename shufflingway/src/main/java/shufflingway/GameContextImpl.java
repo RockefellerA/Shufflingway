@@ -563,8 +563,13 @@ final class GameContextImpl implements GameContext {
 					}
 			}
 
-			@Override public boolean lacksChoice(TargetSpec spec) {
-				return eligibleCharacters(spec).size() < MainWindow.requiredChoiceCount(spec);
+			@Override public boolean lacksChoice(TwoSetChoice choice) {
+				return !MainWindow.canFillBoth(choice, this::eligibleTargets);
+			}
+
+			/** What {@code spec} could choose now, in the zone it names. */
+			List<ForwardTarget> eligibleTargets(TargetSpec spec) {
+				return spec.zone() != null ? eligibleCharactersFromBreakZone(spec) : eligibleCharacters(spec);
 			}
 
 			@Override public boolean hasStackChoices() {
@@ -3767,16 +3772,12 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void breakForwardBlockingAttacker(String attackerName) {
+				int idx = combatBlockerIdxForAttacker(attackerName, isP1);
+				if (idx < 0) return;
 				if (isP1) {
-					if (mw.p2BlockingIdx >= 0 && mw.p2BlockingIdx < mw.p2ForwardCards.size()
-							&& mw.p2BlockedByAttacker != null
-							&& mw.p2BlockedByAttacker.name().equalsIgnoreCase(attackerName))
-						breakP2Forward(mw.p2BlockingIdx);
+					if (idx < mw.p2ForwardCards.size()) breakP2Forward(idx);
 				} else {
-					if (mw.p1BlockingIdx >= 0 && mw.p1BlockingIdx < mw.p1ForwardCards.size()
-							&& mw.p1BlockedByAttacker != null
-							&& mw.p1BlockedByAttacker.name().equalsIgnoreCase(attackerName))
-						breakP1Forward(mw.p1BlockingIdx);
+					if (idx < mw.p1ForwardCards.size()) breakP1Forward(idx);
 				}
 			}
 
@@ -4015,20 +4016,10 @@ final class GameContextImpl implements GameContext {
 								spec.inclSummons(), count)
 						+ formatCostFilterLabel(spec.costVal(), spec.costCmp())
 						+ " in " + (spec.opponentZone() ? "opponent's" : "your") + " Break Zone";
-				// The AI takes the first legal run in zone order, as a Break Zone removal does. The
-				// gate binds it too: a hand it could not legally have chosen is not one it may take.
-				Supplier<List<ForwardTarget>> cpuPick = () -> {
-					List<ForwardTarget> out   = new ArrayList<>();
-					List<CardData>      taken = new ArrayList<>();
-					for (ForwardTarget t : eligible) {
-						if (out.size() >= count) break;
-						CardData c = bz.get(t.idx());
-						if (!g.allows(taken, c)) continue;
-						out.add(t);
-						taken.add(c);
-					}
-					return out;
-				};
+				// The AI takes as many as the gate allows, the first in zone order, as a Break Zone
+				// removal does.
+				Supplier<List<ForwardTarget>> cpuPick = () -> g.largestPick(eligible.stream()
+						.map(t -> bz.get(t.idx())).toList(), count).stream().map(eligible::get).toList();
 				List<ForwardTarget> picked = mw.selectBreakZoneTargets(ChoiceKind.BREAK_ZONE_TARGETS,
 						isP1, eligible, bz, count, spec.upTo(), g, title,
 						"Waiting for your opponent to choose from a Break Zone...", cpuPick);
@@ -9713,43 +9704,27 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public int combatBlockerIdxForAttacker(String attackerName, boolean attackerIsP1) {
-					if (attackerIsP1) {
-						if (mw.p2BlockedByAttacker != null && mw.p2BlockedByAttacker.name().equalsIgnoreCase(attackerName))
-							return mw.p2BlockingIdx;
-					} else {
-						if (mw.p1BlockedByAttacker != null && mw.p1BlockedByAttacker.name().equalsIgnoreCase(attackerName))
-							return mw.p1BlockingIdx;
-					}
-					return -1;
-				}
+				if (mw.blockedAttackers(!attackerIsP1).stream().noneMatch(a -> a.name().equalsIgnoreCase(attackerName))) return -1;
+				return attackerIsP1 ? mw.p2BlockingIdx : mw.p1BlockingIdx;
+			}
 
-			@Override public ForwardTarget combatBattlePartnerOf(String cardName) {
-				// Attacking half: the named card is the attacker one of the blockers points at.
-				if (mw.p2BlockedByAttacker != null
-						&& mw.p2BlockedByAttacker.name().equalsIgnoreCase(cardName)
-						&& mw.p2BlockingIdx >= 0)
-					return new ForwardTarget(false, mw.p2BlockingIdx, ForwardTarget.CardZone.FORWARD);
-				if (mw.p1BlockedByAttacker != null
-						&& mw.p1BlockedByAttacker.name().equalsIgnoreCase(cardName)
-						&& mw.p1BlockingIdx >= 0)
-					return new ForwardTarget(true, mw.p1BlockingIdx, ForwardTarget.CardZone.FORWARD);
-
-				// Blocking half: the named card is the blocker, so the partner is the attacker it
-				// blocks. That attacker is held as a CardData, so its index is looked up on the
-				// side opposite the blocker.
-				if (mw.p1BlockingIdx >= 0 && mw.p1BlockingIdx < mw.p1ForwardCards.size()
-						&& mw.p1ForwardCards.get(mw.p1BlockingIdx).name().equalsIgnoreCase(cardName)
-						&& mw.p1BlockedByAttacker != null) {
-					int idx = mw.p2ForwardCards.indexOf(mw.p1BlockedByAttacker);
-					if (idx >= 0) return new ForwardTarget(false, idx, ForwardTarget.CardZone.FORWARD);
+			@Override public List<ForwardTarget> combatBattlePartnersOf(CardData card) {
+				for (boolean attackerIsP1 : new boolean[] { true, false }) {
+					List<CardData> attackers = mw.blockedAttackers(!attackerIsP1);
+					if (attackers.isEmpty()) continue;
+					ForwardTarget blocker = new ForwardTarget(!attackerIsP1,
+							attackerIsP1 ? mw.p2BlockingIdx : mw.p1BlockingIdx, ForwardTarget.CardZone.FORWARD);
+					if (blocker.equals(mw.currentFieldTargetOf(card, !attackerIsP1, blocker.idx())))
+						return mw.partyCodesNow(attackerIsP1, attackers).stream()
+								.map(code -> mw.partyMember(attackerIsP1, code)).toList();
+					// By slot as well as by card: a primed Forward attacks as its top card, and the
+					// ability may be the card's underneath.
+					ForwardTarget slot = mw.currentFieldTargetOf(card, attackerIsP1, -1);
+					if (attackers.contains(card) || slot != null && attackers.stream()
+							.anyMatch(a -> slot.equals(mw.currentFieldTargetOf(a, attackerIsP1, slot.idx()))))
+						return List.of(blocker);
 				}
-				if (mw.p2BlockingIdx >= 0 && mw.p2BlockingIdx < mw.p2ForwardCards.size()
-						&& mw.p2ForwardCards.get(mw.p2BlockingIdx).name().equalsIgnoreCase(cardName)
-						&& mw.p2BlockedByAttacker != null) {
-					int idx = mw.p1ForwardCards.indexOf(mw.p2BlockedByAttacker);
-					if (idx >= 0) return new ForwardTarget(true, idx, ForwardTarget.CardZone.FORWARD);
-				}
-				return null;
+				return List.of();
 			}
 
 			/**
@@ -10452,13 +10427,9 @@ final class GameContextImpl implements GameContext {
 							return codes;
 						})
 						.byCpu(() -> {
-							// The AI takes the first legal run in zone order. The gate still applies: a
-							// hand it could not legally have chosen is not one the rules let it take.
+							// The AI takes as many as the gate allows, the first in zone order.
 							List<Integer> codes = new ArrayList<>();
-							List<CardData> taken = new ArrayList<>();
-							for (int i = 0; i < eligible.size() && taken.size() < cap; i++) {
-								if (!g.allows(taken, pool.get(i))) continue;
-								taken.add(pool.get(i));
+							for (int i : g.largestPick(pool, cap)) {
 								codes.add(eligible.get(i).choiceCode());
 								logEntry("[AI] removes " + pool.get(i).name() + " from the game");
 							}
@@ -10558,13 +10529,7 @@ final class GameContextImpl implements GameContext {
 					for (ForwardTarget t : eligibleCharactersFromBreakZone(second))
 						if (!pool.contains(t)) pool.add(t);
 				PickGate g = gate == null ? PickGate.ANY : gate;
-				List<CardData> taken = new ArrayList<>();
-				for (ForwardTarget t : pool) {
-					if (taken.size() >= maxCount) break;
-					CardData c = cardAtTarget(t);
-					if (g.allows(taken, c)) taken.add(c);
-				}
-				return taken.size();
+				return g.maxSelectable(pool.stream().map(this::cardAtTarget).toList(), maxCount);
 			}
 
 			@Override public int removeAllOpponentBzFromGame() {

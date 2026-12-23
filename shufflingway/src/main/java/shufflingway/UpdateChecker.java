@@ -74,6 +74,12 @@ public final class UpdateChecker {
     private static final Pattern APP_VERSION_LINE =
             Pattern.compile("(?m)^java-options=-Djpackage\\.app-version=.*$");
 
+    /** Any JVM option in the launcher config. */
+    private static final Pattern JAVA_OPTION_LINE = Pattern.compile("(?m)^java-options=.*$");
+
+    /** The option that shows the launch splash. release.yml gives the installers the same one. */
+    private static final String SPLASH_OPTION = "java-options=-splash:$APPDIR/splash.png";
+
     /** A plain jar file name, with no folder part or classpath separator. */
     private static final Pattern PLAIN_JAR_NAME = Pattern.compile("[^\\\\/:*?\"<>|;]+\\.jar");
 
@@ -365,9 +371,13 @@ public final class UpdateChecker {
         Path part = inst.appDir().resolve(jar.name() + ".part");
         downloadVerified(in, total, part, jar.sha256(), progress);
         Files.move(part, dest, REPLACE_EXISTING);
+        writeCfg(inst, newCfg);
+    }
 
+    /** Replaces the launcher config in one step, so the launcher never reads half of one. */
+    private static void writeCfg(Installation inst, String cfg) throws IOException {
         Path tmp = inst.cfg().resolveSibling(inst.cfg().getFileName() + ".tmp");
-        Files.writeString(tmp, newCfg, ISO_8859_1);
+        Files.writeString(tmp, cfg, ISO_8859_1);
         Files.move(tmp, inst.cfg(), REPLACE_EXISTING, ATOMIC_MOVE);
     }
 
@@ -461,12 +471,53 @@ public final class UpdateChecker {
     /**
      * Runs first in {@code main}. A copy started by {@link #relaunch()} waits for the copy it
      * replaces to exit; then every run on Windows deletes the jars and interrupted downloads in the
-     * app folder that the launcher config no longer names.
+     * app folder that the launcher config no longer names, and adds the launch splash if it is missing.
      */
     public static void finishPendingUpdate(String[] args) {
         waitForReplacedCopy(args);
         Installation inst = isWindows() ? currentInstallation() : null;
-        if (inst != null) removeStaleFiles(inst);
+        if (inst == null) return;
+        removeStaleFiles(inst);
+        addSplash(inst);
+    }
+
+    /**
+     * Gives an installation whose installer had no launch splash one, from its next start: an
+     * in-place update brings a new jar only, and the JVM needs the images as files and an option
+     * naming them. The config changes only once every image is in place. An installation this user
+     * can't write to goes without.
+     */
+    static void addSplash(Installation inst) {
+        try {
+            String cfg = Files.readString(inst.cfg(), ISO_8859_1);
+            String withSplash = cfgWithSplash(cfg);
+            if (withSplash.equals(cfg)) return;
+            for (String image : LaunchSplash.IMAGES) {
+                try (InputStream in = UpdateChecker.class.getResourceAsStream("/splash/" + image)) {
+                    if (in == null) return;
+                    Files.copy(in, inst.appDir().resolve(image), REPLACE_EXISTING);
+                }
+            }
+            writeCfg(inst, withSplash);
+        } catch (IOException e) {
+            // The app starts the same without a splash.
+        }
+    }
+
+    /**
+     * {@code cfg} with {@link #SPLASH_OPTION} after its last JVM option. Unchanged when it already
+     * names a splash, or has no JVM options to add one to.
+     */
+    static String cfgWithSplash(String cfg) {
+        Matcher m = JAVA_OPTION_LINE.matcher(cfg);
+        int end = -1;
+        while (m.find()) {
+            if (m.group().startsWith("java-options=-splash:")) return cfg;
+            end = m.end();
+        }
+        if (end < 0) return cfg;
+        String newline = cfg.contains("\r\n") ? "\r\n" : "\n";
+        return cfg.substring(0, end) + newline + SPLASH_OPTION + cfg.substring(end);
     }
 
     static void waitForReplacedCopy(String[] args) {

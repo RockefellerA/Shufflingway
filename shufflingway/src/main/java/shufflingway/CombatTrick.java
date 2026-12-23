@@ -21,7 +21,7 @@ import java.util.regex.Pattern;
  *                    becomes 0", "it cannot be broken this turn"
  * @param dulls       whether it dulls the Forward too (1-110C Titan), which no Forward that has yet to
  *                    block can afford
- * @param unbreakable whether the shield is "it cannot be broken", which stops a break effect as well as
+ * @param unbreakable whether the shield is "[it] cannot be broken", which stops a break effect as well as
  *                    lethal damage — "the next damage becomes 0" stops only the damage
  * @param turns       whether the next damage dealt to the Forward is dealt to an opposing one instead
  *                    (22-037R Alexander), chosen with {@link #FOE_CHOICE}: in a battle, the one it fights
@@ -73,6 +73,20 @@ record CombatTrick(String subject, int power, boolean firstStrike, boolean shiel
 	private static final Pattern CHOSEN_DULL_UNBREAKABLE = Pattern.compile("(?is)^" + OWN_CHOICE
 			+ "(?<dull>dull\\s+it\\.\\s+)?it\\s+cannot\\s+be\\s+broken\\s+this\\s+turn\\s*\\.(?<rest>.*)$");
 
+	/** "This Forward cannot be broken.", as an effect grants it. */
+	private static final String UNBREAKABLE_GRANT = "[\"']This\\s+(?:Forward|Character)\\s+cannot\\s+be\\s+broken\\.?[\"']";
+
+	/**
+	 * "Choose 1 Forward you control. Dull it. Until the end of the turn, it gains +2000 power and "This
+	 * Forward cannot be broken."" (11-066C Antlion), with or without the dull and the power, and with
+	 * the duration before or after (21-009C Warrior).
+	 */
+	private static final Pattern CHOSEN_GAINS_UNBREAKABLE = Pattern.compile("(?is)^" + OWN_CHOICE
+			+ "(?<dull>dull\\s+it(?:\\.|\\s+and)\\s+)?"
+			+ "(?:until\\s+the\\s+end\\s+of\\s+the\\s+turn,\\s+it\\s+gains\\s+(?<g1>\\+\\d+\\s+power\\s+and\\s+)?" + UNBREAKABLE_GRANT + "\\.?"
+			+ "|it\\s+gains\\s+(?<g2>\\+\\d+\\s+power\\s+and\\s+)?" + UNBREAKABLE_GRANT + "\\s+until\\s+the\\s+end\\s+of\\s+the\\s+turn\\s*\\.)"
+			+ "(?<rest>.*)$");
+
 	/**
 	 * "Choose 1 Forward you control and 1 Forward opponent controls. During this turn, the next damage
 	 * dealt to the former is dealt to the latter instead." (22-037R Alexander)
@@ -83,10 +97,14 @@ record CombatTrick(String subject, int power, boolean firstStrike, boolean shiel
 
 	private static final Pattern PLUS_POWER = Pattern.compile("(?i)\\+(\\d+)\\s+power");
 
-	/** The trick {@code effectText} plays, or {@code null} when it is none this reads. */
+	/**
+	 * The trick {@code effectText} plays, or {@code null} when it is none this reads. "You can only use
+	 * this ability if Antlion is in your hand." says where the ability is used from, not what it does.
+	 */
 	static CombatTrick of(String effectText) {
 		if (effectText == null) return null;
-		String text = EX_BURST.matcher(effectText.trim()).replaceFirst("").trim();
+		String text = EX_BURST.matcher(effectText.trim()).replaceFirst("");
+		text = CardData.WHILE_CARD_IN_HAND_PATTERN.matcher(text).replaceFirst("").trim();
 		Matcher m = CHOSEN_GAINS.matcher(text);
 		if (m.matches() && harmless(m.group("rest"))) {
 			CombatTrick t = gains(m.group("subject"), m.group("g1") != null ? m.group("g1") : m.group("g2"));
@@ -102,6 +120,11 @@ record CombatTrick(String subject, int power, boolean firstStrike, boolean shiel
 		m = CHOSEN_DULL_UNBREAKABLE.matcher(text);
 		if (m.matches() && harmless(m.group("rest")))
 			return new CombatTrick(subject(m), 0, false, true, m.group("dull") != null, true);
+		m = CHOSEN_GAINS_UNBREAKABLE.matcher(text);
+		if (m.matches() && harmless(m.group("rest"))) {
+			Matcher p = PLUS_POWER.matcher(m.group("g1") != null ? m.group("g1") : m.group("g2") != null ? m.group("g2") : "");
+			return new CombatTrick(subject(m), p.find() ? Integer.parseInt(p.group(1)) : 0, false, true, m.group("dull") != null, true);
+		}
 		m = NEXT_DAMAGE_TO_FOE.matcher(text);
 		if (m.matches() && harmless(m.group("rest")))
 			return new CombatTrick(subject(m), 0, false, false, false, false, true);

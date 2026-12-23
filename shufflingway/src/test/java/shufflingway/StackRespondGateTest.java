@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
@@ -66,6 +67,89 @@ class StackRespondGateTest {
 		mw.respondOnStack();
 		assertTrue(t.canActivateHandAbility(fromHand, seer, true));
 		assertTrue(t.canActivateBzAbility(fromBz, ghost, true));
+	}
+
+	@Test
+	void anAbilityIsUsableWhereverThisPlayerHoldsPriorityInAnAttack() {
+		// Rule 9.3.1.7: an action ability, wherever it is used from, in a Main Phase or the Attack Phase.
+		List<String> all = List.of("hand", "Break Zone", "field", "granted", "Petrification removal");
+		for (GameState.Player turn : GameState.Player.values()) {
+			MainWindow mw = inMain1(turn);
+			CardData seer  = forward("Seer", "《1》: Draw 1 card. You can only use this ability if Seer is in your hand.");
+			CardData poet  = forward("Poet", "《1》: Draw 1 card. You can only use this ability during your Main Phase and if Poet is in your hand.");
+			CardData ghost = forward("Ghost", "《1》: Draw 1 card. You can only use this ability if Ghost is in the Break Zone.");
+			CardData shade = forward("Shade", "《1》: Draw 1 card. You can only use this ability during your Main Phase and if Shade is in the Break Zone.");
+			CardData drawer = forward("Drawer", "《Dull》: Draw 1 card.");
+			for (CardData c : List.of(seer, poet, forward("Filler", ""), forward("Filler", ""))) hold(mw, c);
+			for (CardData c : List.of(ghost, shade)) {
+				mw.gameState.getIdentity().put(c, true);
+				mw.gameState.getP1BreakZone().add(c);
+			}
+			mw.placeCardInForwardZone(drawer);
+			mw.p1ForwardPlayedOnTurn.set(0, 0);
+			mw.p1TempGrantedAbilities.put(drawer, CardData.parseActionAbilities("《1》: Draw 1 card."));
+			mw.gameState.placeCounters(drawer, "Petrification", 1);
+			assertEquals(all, usable(mw, seer, ghost), "the control: in a Main Phase");
+			if (turn == GameState.Player.P1) assertEquals(all, usable(mw, poet, shade), "and in this player's own");
+
+			while (mw.gameState.getCurrentPhase() != GameState.GamePhase.ATTACK) mw.gameState.advancePhase();
+			for (int step = 1; step <= 2; step++) {
+				mw.attackSubStep = step;
+				String at = "turn " + turn + ", step " + step;
+				assertEquals(List.of(), usable(mw, seer, ghost), "priority is not theirs, " + at);
+
+				mw.gameState.pushStack(opponentsAbility(mw));
+				assertEquals(List.of(), usable(mw, seer, ghost), "unanswered, " + at);
+				mw.respondOnStack();
+				assertEquals(all, usable(mw, seer, ghost), "answering the opponent's entry, " + at);
+				mw.showStackWindow();   // the next window waits on its own Respond
+				mw.gameState.popStack();
+
+				mw.holdPriorityForPhaseOffer();
+				assertEquals(all, usable(mw, seer, ghost), "holding priority, " + at);
+				assertEquals(List.of("field", "granted", "Petrification removal"), usable(mw, poet, shade),
+						"28-116H Louise's and 14-027R The Emperor's stay in the Main Phase, " + at);
+				mw.onNextPhase();
+				assertEquals(List.of(), usable(mw, seer, ghost), "passed, " + at);
+			}
+		}
+	}
+
+	/** Where P1 has a usable ability: {@code inHand}'s, {@code inBz}'s, and those of its first Forward. */
+	private static List<String> usable(MainWindow mw, CardData inHand, CardData inBz) {
+		List<String> out = new ArrayList<>();
+		if (mw.autoAbilityTriggers.canActivateHandAbility(inHand.actionAbilities().get(0), inHand, true)) out.add("hand");
+		if (mw.autoAbilityTriggers.canActivateBzAbility(inBz.actionAbilities().get(0), inBz, true)) out.add("Break Zone");
+		var onField = mw.autoAbilityTriggers.fieldAbilityChoices(mw.p1ForwardCards.get(0), mw.p1ForwardFrozen.get(0),
+				mw.p1ForwardStates.get(0), mw.p1ForwardPlayedOnTurn.get(0), true);
+		List<String> kinds = List.of("field", "granted", "Petrification removal");
+		assertEquals(kinds.size(), onField.size());
+		for (int i = 0; i < kinds.size(); i++) if (onField.get(i).enabled()) out.add(kinds.get(i));
+		return out;
+	}
+
+	@Test
+	void anEntryInAnAttackWaitsForAFieldOrBreakZoneAbilityThatCouldAnswerIt() {
+		withAuto(true, () -> {
+			for (boolean fromBz : new boolean[] { false, true }) {
+				MainWindow mw = inP2Main1();
+				while (mw.gameState.getCurrentPhase() != GameState.GamePhase.ATTACK) mw.gameState.advancePhase();
+				mw.attackSubStep = 1;
+				mw.gameState.pushStack(opponentsAbility(mw));
+				assertTrue(mw.p1PassesStackByItself(), "the control: nothing to answer with");
+				CardData c = forward("Ghost", fromBz
+						? "Remove Ghost in the Break Zone from the game: Draw 1 card. You can only use this ability if Ghost is in the Break Zone."
+						: "《Dull》: Draw 1 card.");
+				if (fromBz) {
+					mw.gameState.getIdentity().put(c, true);
+					mw.gameState.getP1BreakZone().add(c);
+				} else {
+					mw.placeCardInForwardZone(c);
+					mw.p1ForwardPlayedOnTurn.set(0, 0);
+				}
+				assertFalse(mw.p1PassesStackByItself(), fromBz ? "from the Break Zone" : "from the field");
+			}
+		});
 	}
 
 	@Test

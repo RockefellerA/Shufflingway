@@ -57,6 +57,36 @@ class CombatTrickTest {
 		CombatTrick titan = CombatTrick.of("Choose 1 Forward you control. Dull it. It cannot be broken this turn.");
 		assertTrue(titan.shield());
 		assertTrue(titan.dulls(), "no use to a Forward that has yet to block");
+		assertTrue(titan.unbreakable());
+	}
+
+	@Test
+	void aGrantOfCannotBeBrokenIsAShieldWithWhateverPowerComesWithIt() {
+		// 11-066C Antlion, as his ability is on the Stack: where it is used from is no part of the trick.
+		CombatTrick antlion = CombatTrick.of("Choose 1 Forward you control. Dull it. Until the end of the turn, it gains +2000 power "
+				+ "and \"This Forward cannot be broken.\" You can only use this ability if Antlion is in your hand.");
+		assertEquals(new CombatTrick("Choose 1 Forward you control.", 2000, false, true, true, true), antlion);
+		// 21-009C Warrior, 14-009R Gabranth, 25-056L Wol, 11-139S Aerith's first option.
+		CombatTrick warrior = CombatTrick.of("Choose 1 Job Warrior Forward or Card Name Warrior Forward you control. Dull it and it "
+				+ "gains \"This Forward cannot be broken.\" until the end of the turn.");
+		assertTrue(warrior.unbreakable() && warrior.dulls());
+		CombatTrick gabranth = CombatTrick.of("Choose 1 Forward. It gains \"This Forward cannot be broken.\" until the end of the turn.");
+		assertEquals(new CombatTrick("Choose 1 Forward.", 0, false, true, false, true), gabranth);
+		assertTrue(CombatTrick.of("Choose 1 Earth Forward you control. Dull it. Until the end of the turn, it gains "
+				+ "\"This Forward cannot be broken.\"").unbreakable());
+		assertTrue(CombatTrick.of("Choose 1 Category VII Forward you control. Dull it. It gains 'This Forward cannot be broken' "
+				+ "until the end of the turn.").unbreakable());
+		// 7-081C Flan.
+		assertEquals(1000, CombatTrick.of("Choose 1 blocking Forward. It gains +1000 power until the end of the turn. You can only "
+				+ "use this ability if Flan is in your hand.").power());
+	}
+
+	@Test
+	void aGrantItDoesNotWhollyReadIsNoTrick() {
+		assertNull(CombatTrick.of("Choose 1 Forward you control. Dull it. Until the end of the turn, it gains \"This Forward cannot be "
+				+ "broken.\" and \"This Forward cannot be chosen by your opponent's Summons or abilities.\""));
+		assertNull(CombatTrick.of("Choose 1 Forward. It gains \"This Forward cannot be broken.\" until the end of the turn. Break it at "
+				+ "the end of the turn."));
 	}
 
 	@Test

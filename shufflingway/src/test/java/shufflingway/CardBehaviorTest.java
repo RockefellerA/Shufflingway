@@ -39580,7 +39580,7 @@ public class CardBehaviorTest {
 		CardData ninja = makeForward("Ninja", "Lightning", 3, 7000);
 		ForwardTarget partner = new ForwardTarget(false, 2, ForwardTarget.CardZone.FORWARD);
 		GameContext ctx = mock(GameContext.class);
-		when(ctx.combatBattlePartnerOf("Ninja")).thenReturn(partner);
+		when(ctx.combatBattlePartnersOf(ninja)).thenReturn(List.of(partner));
 
 		Consumer<GameContext> fn = ActionResolver.parse(NINJA_EFFECT, ninja);
 		assertNotNull(fn, "Ninja should parse");
@@ -39599,7 +39599,7 @@ public class CardBehaviorTest {
 		CardData ninja = makeForward("Ninja", "Lightning", 3, 7000);
 		ForwardTarget partner = new ForwardTarget(true, 0, ForwardTarget.CardZone.FORWARD);
 		GameContext ctx = mock(GameContext.class);
-		when(ctx.combatBattlePartnerOf("Ninja")).thenReturn(partner);
+		when(ctx.combatBattlePartnersOf(ninja)).thenReturn(List.of(partner));
 
 		ActionResolver.parse(NINJA_EFFECT, ninja).accept(ctx);
 
@@ -39613,7 +39613,7 @@ public class CardBehaviorTest {
 	void ninjaStillBreaksItselfOutsideABattle() {
 		CardData ninja = makeForward("Ninja", "Lightning", 3, 7000);
 		GameContext ctx = mock(GameContext.class);
-		when(ctx.combatBattlePartnerOf("Ninja")).thenReturn(null);
+		when(ctx.combatBattlePartnersOf(ninja)).thenReturn(List.of());
 
 		ActionResolver.parse(NINJA_EFFECT, ninja).accept(ctx);
 
@@ -39636,7 +39636,7 @@ public class CardBehaviorTest {
 		CardData duke = makeForward("Duke Snakeheart", "Earth", 2, 3000);
 		ForwardTarget attacker = new ForwardTarget(false, 1, ForwardTarget.CardZone.FORWARD);
 		GameContext ctx = mock(GameContext.class);
-		when(ctx.combatBattlePartnerOf("Duke Snakeheart")).thenReturn(attacker);
+		when(ctx.combatBattlePartnersOf(duke)).thenReturn(List.of(attacker));
 
 		Consumer<GameContext> fn = ActionResolver.parse(DUKE_SNAKEHEART_EFFECT, duke);
 		assertNotNull(fn, "Duke Snakeheart should parse");
@@ -46515,6 +46515,207 @@ public class CardBehaviorTest {
         CardData yuffie = makeForward("Yuffie", "Wind", 2, 4000);
         assertNotEquals("DamageBlockingForward", ActionResolver.matchedPatternName(
                 YUFFIE_25_049C_PAYOFF, yuffie));
+    }
+
+    // =========================================================================================
+    // Abilities on "the Forward blocking [card]": 1-112R Delita, 4-020R Marche, 5-112R Naghi by a
+    // choice, 8-148S Yugiri and 9-099R Livia without one. They are used in the priority round after
+    // the block (rule 10.1.3.6), and a blocked party is blocked as one Character (10.1.3.4), so its
+    // blocker is blocking every member.
+    // =========================================================================================
+
+    private static final List<String> ON_THE_BLOCKER = List.of(
+            "《0》: Choose 1 Forward blocking Hero. Break it.",
+            "《0》: Choose 1 Forward blocking a Job Class Zero Cadet. Break it.",
+            "《0》: Break the Forward that blocks Hero.");
+
+    /** {@code isP1}'s Hero, a Class Zero Cadet with {@code text}, beside a Pal who is neither. */
+    private static CardData heroBesidePal(MainWindow mw, boolean isP1, String text) {
+        CardData hero = makeTextCard("Hero", "Fire", "Forward", 3, 5000, "Class Zero Cadet", text);
+        for (CardData c : List.of(hero, makeForward("Pal", "Fire", 3, 5000)))
+            if (isP1) placeP1Forward(mw, c); else placeP2Forward(mw, c);
+        return hero;
+    }
+
+    /** Declares {@code attackers} for {@code isP1}, blocked by the other side's Forward in slot 1. */
+    private static void declareBlocked(MainWindow mw, boolean isP1, CardData... attackers) {
+        for (CardData c : List.of(makeForward("Bystander", "Ice", 3, 7000), makeForward("Blocker", "Ice", 3, 7000)))
+            if (isP1) placeP2Forward(mw, c); else placeP1Forward(mw, c);
+        (isP1 ? mw.p1DeclaredAttackers : mw.p2DeclaredAttackers).addAll(List.of(attackers));
+        CardData one = attackers.length == 1 ? attackers[0] : null;   // a party names no one attacker
+        if (isP1) { mw.p2BlockingIdx = 1; mw.p2BlockedByAttacker = one; }
+        else      { mw.p1BlockingIdx = 1; mw.p1BlockedByAttacker = one; }
+    }
+
+    private static MainWindow inAttackOf(boolean p1) {
+        MainWindow mw = new MainWindow();
+        mw.gameState.startFirstTurn(p1 ? GameState.Player.P1 : GameState.Player.P2);
+        while (mw.gameState.getCurrentPhase() != GameState.GamePhase.ATTACK) mw.gameState.advancePhase();
+        return mw;
+    }
+
+    private static boolean heroCanUseIt(MainWindow mw, CardData hero, boolean isP1) {
+        return mw.canActivateAbility(hero.actionAbilities().get(0), false, CardState.DULL, 0, hero, isP1);
+    }
+
+    @Test
+    void anAbilityOnTheForwardBlockingACardIsUsedOnceItsBlockIsDeclared() {
+        for (boolean isP1 : new boolean[] { true, false }) for (String text : ON_THE_BLOCKER) for (boolean party : new boolean[] { false, true }) {
+            String of = (isP1 ? "P1, " : "P2, ") + text + (party ? " in a party" : "");
+            MainWindow mw = inAttackOf(isP1);
+            CardData hero = heroBesidePal(mw, isP1, text);
+            CardData pal  = (isP1 ? mw.p1ForwardCards : mw.p2ForwardCards).get(1);
+            mw.attackSubStep = 2;
+            assertFalse(heroCanUseIt(mw, hero, isP1), "no Forward is blocking: " + of);
+
+            declareBlocked(mw, isP1, party ? new CardData[] { pal, hero } : new CardData[] { hero });
+            assertTrue(heroCanUseIt(mw, hero, isP1), "the round after the block: " + of);
+
+            GameContext ctx = mw.buildGameContext(isP1);
+            if (isP1) ctx.preloadTargets(List.of(new ForwardTarget(false, 1, ForwardTarget.CardZone.FORWARD)));   // P2 picks its own
+            ActionResolver.parse(hero.actionAbilities().get(0).effectText(), hero).accept(ctx);
+            List<CardData> theirs = isP1 ? mw.p2ForwardCards : mw.p1ForwardCards;
+            assertEquals(List.of("Bystander"), theirs.stream().map(CardData::name).toList(), "the blocker breaks: " + of);
+        }
+    }
+
+    @Test
+    void anEffectOnTheForwardThatBlocksACardReachesTheBlockerOfItsParty() {
+        // 2-013C Ninja, 15-096C Noel, 21-125S Onion Knight and 25-049C Yuffie deal damage; 2-114C Ninja breaks.
+        for (String text : List.of("deal the blocking Forward 2000 damage.", "deal 6000 damage to the Forward that blocks Hero.",
+                "Deal 10000 damage to the Forward that blocks Hero.", "deal 4000 damage for each Shuriken Counter placed on Hero "
+                + "to the blocking Forward. Then, remove all Shuriken Counters from Hero.",
+                "Break Hero as well as the Forward that blocks or is blocked by Hero."))
+            for (boolean isP1 : new boolean[] { true, false }) for (boolean inParty : new boolean[] { true, false }) {
+                MainWindow mw = inAttackOf(isP1);
+                CardData hero = heroBesidePal(mw, isP1, "");
+                List<CardData> ours = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards, theirs = isP1 ? mw.p2ForwardCards : mw.p1ForwardCards;
+                CardData pal = ours.get(1), friend = makeForward("Friend", "Fire", 3, 5000);
+                if (isP1) placeP1Forward(mw, friend); else placeP2Forward(mw, friend);
+                mw.gameState.placeCounters(hero, "Shuriken", 2);
+                declareBlocked(mw, isP1, pal, inParty ? hero : friend);
+                CardData blocker = theirs.get(1);
+
+                ActionResolver.parse(text, hero).accept(mw.buildGameContext(isP1));
+
+                String of = (isP1 ? "P1, " : "P2, ") + text;
+                List<Integer> damage = isP1 ? mw.p2ForwardDamage : mw.p1ForwardDamage;
+                assertEquals(0, damage.get(0), "never the Forward standing beside the blocker: " + of);
+                boolean hit = !theirs.contains(blocker) || damage.get(1) > 0;
+                assertEquals(inParty, hit, (inParty ? "a member of the blocked party: " : "a party Hero is not in: ") + of);
+            }
+    }
+
+    /** 2-114C Ninja and 17-068R Duke Snakeheart, and 9-018R Bergan, for a card named Hero. */
+    private static final List<String> BREAKS_ITS_BATTLE = List.of(
+            "Break Hero as well as the Forward that blocks or is blocked by Hero.",
+            "break Hero and any Forwards that are blocked by Hero.");
+    private static final String BERGAN_9_018R = "deal 7000 damage to the Forward that blocks or is blocked by Hero.";
+
+    /** Hero of {@code isP1}'s, in slot 1, blocking {@code attackers} — and a Forward of the attacker's that stays home. */
+    private static CardData heroBlocks(MainWindow mw, boolean isP1, CardData... attackers) {
+        CardData hero = makeForward("Hero", "Fire", 3, 5000);
+        for (CardData c : List.of(makeForward("Beside", "Fire", 3, 5000), hero))
+            if (isP1) placeP1Forward(mw, c); else placeP2Forward(mw, c);
+        List<CardData> other = new ArrayList<>(List.of(makeForward("Home", "Ice", 3, 9000)));
+        other.addAll(List.of(attackers));
+        for (CardData c : other) if (isP1) placeP2Forward(mw, c); else placeP1Forward(mw, c);
+        (isP1 ? mw.p2DeclaredAttackers : mw.p1DeclaredAttackers).addAll(List.of(attackers));
+        CardData one = attackers.length == 1 ? attackers[0] : null;
+        if (isP1) { mw.p1BlockingIdx = 1; mw.p1BlockedByAttacker = one; }
+        else      { mw.p2BlockingIdx = 1; mw.p2BlockedByAttacker = one; }
+        mw.attackSubStep = 2;
+        return hero;
+    }
+
+    @Test
+    void aCardThatBreaksWhatItBlocksBreaksTheWholeParty() {
+        for (String text : BREAKS_ITS_BATTLE) for (boolean isP1 : new boolean[] { true, false }) for (boolean party : new boolean[] { true, false }) {
+            MainWindow mw = inAttackOf(!isP1);
+            CardData first = makeForward("First", "Ice", 3, 9000), second = makeForward("Second", "Ice", 3, 9000);
+            CardData hero = heroBlocks(mw, isP1, party ? new CardData[] { first, second } : new CardData[] { first });
+
+            ActionResolver.parse(text, hero).accept(mw.buildGameContext(isP1));
+
+            String of = (isP1 ? "P1, " : "P2, ") + text + (party ? " a party" : "");
+            assertEquals(List.of("Home"), (isP1 ? mw.p2ForwardCards : mw.p1ForwardCards).stream().map(CardData::name).toList(), of);
+            assertEquals(List.of("Beside"), (isP1 ? mw.p1ForwardCards : mw.p2ForwardCards).stream().map(CardData::name).toList(), of);
+        }
+    }
+
+    @Test
+    void berganDamagesTheForwardHeIsInBattleWithFromEitherSide() {
+        CardData anyHero = makeForward("Hero", "Fire", 3, 5000);
+        assertEquals("DamageToBattlePartner", ActionResolver.matchedPatternName(BERGAN_9_018R, anyHero));
+        assertNull(ActionResolver.parse(BERGAN_9_018R, makeForward("Other", "Fire", 3, 5000)), "another card's battle");
+        for (boolean isP1 : new boolean[] { true, false }) {
+            MainWindow mw = inAttackOf(!isP1);
+            CardData hero = heroBlocks(mw, isP1, makeForward("First", "Ice", 3, 9000));
+            ActionResolver.parse(BERGAN_9_018R, hero).accept(mw.buildGameContext(isP1));
+            assertEquals(List.of(0, 7000), isP1 ? mw.p2ForwardDamage : mw.p1ForwardDamage, "the attacker he blocks");
+
+            for (boolean party : new boolean[] { false, true }) {
+                mw = inAttackOf(isP1);
+                hero = heroBesidePal(mw, isP1, "");
+                CardData pal = (isP1 ? mw.p1ForwardCards : mw.p2ForwardCards).get(1);
+                declareBlocked(mw, isP1, party ? new CardData[] { hero, pal } : new CardData[] { hero });
+                ActionResolver.parse(BERGAN_9_018R, hero).accept(mw.buildGameContext(isP1));
+                assertEquals(List.of("Bystander"), (isP1 ? mw.p2ForwardCards : mw.p1ForwardCards).stream()
+                        .map(CardData::name).toList(), "7000 breaks the Forward blocking him");
+            }
+        }
+    }
+
+    @Test
+    void bergansControllerSplitsHisDamageAcrossThePartyHeBlocks() {
+        MainWindow mw = new MainWindow() {
+            @Override List<Integer> showDivideDamageDialog(int damage, String prompt, List<CardData> cards) {
+                assertEquals(7000, damage);
+                assertEquals(List.of("First", "Second"), cards.stream().map(CardData::name).toList(), "the party, and no one else");
+                return List.of(3000, 4000);
+            }
+        };
+        CardData hero = heroBlocks(mw, true, makeForward("First", "Ice", 3, 9000), makeForward("Second", "Ice", 3, 9000));
+        ActionResolver.parse(BERGAN_9_018R, hero).accept(mw.buildGameContext(true));
+        assertEquals(List.of(0, 3000, 4000), mw.p2ForwardDamage);
+
+        // The CPU's own: enough to break the member it can.
+        mw = new MainWindow();
+        hero = heroBlocks(mw, false, makeForward("Big", "Ice", 3, 9000), makeForward("Small", "Ice", 3, 6000));
+        ActionResolver.parse(BERGAN_9_018R, hero).accept(mw.buildGameContext(false));
+        assertEquals(List.of("Home", "Big"), mw.p1ForwardCards.stream().map(CardData::name).toList());
+        assertEquals(List.of(0, 1000), mw.p1ForwardDamage);
+    }
+
+    @Test
+    void theBlockerIsStillKnownOnceAnotherForwardHasLeftItsRow() {
+        for (boolean isP1 : new boolean[] { true, false }) for (String text : ON_THE_BLOCKER) {
+            MainWindow mw = inAttackOf(isP1);
+            CardData hero = heroBesidePal(mw, isP1, text);
+            declareBlocked(mw, isP1, hero);
+            mw.attackSubStep = 2;
+            CardData blocker = (isP1 ? mw.p2ForwardCards : mw.p1ForwardCards).get(1);
+
+            if (isP1) mw.breakP2Forward(0); else mw.breakP1Forward(0);
+            assertTrue(mw.isForwardBlocking(!isP1, 0), "the blocker has moved up to the first slot");
+            assertTrue(heroCanUseIt(mw, hero, isP1), text);
+
+            if (isP1) placeP2Forward(mw, makeForward("Late", "Ice", 3, 7000)); else placeP1Forward(mw, makeForward("Late", "Ice", 3, 7000));
+            if (isP1) mw.breakP2Forward(0); else mw.breakP1Forward(0);
+            assertFalse((isP1 ? mw.p2ForwardCards : mw.p1ForwardCards).contains(blocker));
+            assertFalse(heroCanUseIt(mw, hero, isP1), "the blocker has gone, and the Forward in its slot is not blocking");
+        }
+    }
+
+    @Test
+    void theForwardBlockingAnotherAttackerIsNotTheOneBlockingThisCard() {
+        for (boolean isP1 : new boolean[] { true, false }) for (String text : ON_THE_BLOCKER) {
+            MainWindow mw = inAttackOf(isP1);
+            CardData hero = heroBesidePal(mw, isP1, text);
+            declareBlocked(mw, isP1, (isP1 ? mw.p1ForwardCards : mw.p2ForwardCards).get(1));
+            mw.attackSubStep = 2;
+            assertFalse(heroCanUseIt(mw, hero, isP1), "Pal attacked and was blocked, not Hero: " + text);
+        }
     }
 
     // =========================================================================================
@@ -89323,4 +89524,175 @@ public class CardBehaviorTest {
 		p2DeckOf(mw, 9);
 		assertTrue(cpu.p2HoldsAbility(corneo.actionAbilities().get(0), corneo, CardState.ACTIVE, 0));
 	}
+
+	// =========================================================================================
+	// "Choose 1 … and 1 …": both, or it cannot be used (rules 11.3.3 and 11.6.5). (Board behaviour.) The
+	// "former/latter" Summons (15-105C Remora), two states of one side (10-030H Shiva), "1 other
+	// Forward" (8-121C Paladin), a Break Zone half (14-080R Exdeath); an EX Burst that resolves with a
+	// half missing does nothing (6-092C Quezacotl).
+	// =========================================================================================
+
+	private static final String REMORA_15_105C = "Choose 1 Forward you control and 1 Forward opponent controls. Until the end "
+			+ "of the turn, the former gains +7000 power and the latter loses 7000 power.";
+
+	@Test
+	void aSummonThatChoosesOneFromEachSideNeedsBothToBeCast() {
+		CardData remora = dealt("Remora", "Lightning", "Summon", 4, 0, null, "XII", REMORA_15_105C);
+		MainWindow mw = p2MainPhase();
+		placeP2Forward(mw, makeForward("Own", "Fire", 2, 5000));
+		assertTrue(mw.summonCastBlocked(remora, false), "nothing of the opponent's to choose");
+		placeP1Forward(mw, makeForward("Foe", "Fire", 5, 9000));
+		assertFalse(mw.summonCastBlocked(remora, false));
+		mw.breakP2Forward(0);
+		assertTrue(mw.summonCastBlocked(remora, false), "nothing of its own to choose");
+	}
+
+	@Test
+	void aSummonThatChoosesAnActiveAndADullForwardNeedsOneOfEach() {
+		CardData shiva = dealt("Shiva", "Ice", "Summon", 4, 0, null, "III",
+				"Choose 1 active Forward and 1 dull Forward. Dull the former and deal the latter 9000 damage.");
+		MainWindow mw = p2MainPhase();
+		placeP1Forward(mw, makeForward("Foe", "Fire", 5, 9000));
+		placeP1Forward(mw, makeForward("Foe Two", "Fire", 5, 9000));
+		assertTrue(mw.summonCastBlocked(shiva, false), "two active Forwards");
+		mw.p1ForwardStates.set(1, CardState.DULL);
+		assertFalse(mw.summonCastBlocked(shiva, false));
+	}
+
+	@Test
+	void anUpToHalfAsksForNothing() {
+		CardData alexander = dealt("Alexander", "Earth", "Summon", 2, 0, null, null, "Choose 1 Forward you control and up to 1 "
+				+ "Forward opponent controls. Until the end of the turn, the former gains +3000 power. Break the latter.");
+		MainWindow mw = p2MainPhase();
+		assertTrue(mw.summonCastBlocked(alexander, false));
+		placeP2Forward(mw, makeForward("Own", "Fire", 2, 5000));
+		assertFalse(mw.summonCastBlocked(alexander, false));
+	}
+
+	@Test
+	void anAbilityThatChoosesAForwardAndAnotherNeedsTwo() {
+		CardData paladin = dealt("Paladin", "Water", "Backup", 2, 0, "Standard Unit", "III", "《Dull》: Choose 1 Forward you control and "
+				+ "1 other Forward you control. During this turn, the next damage dealt to the former is received by the latter instead.");
+		MainWindow mw = p2MainPhase();
+		placeBackup(mw, paladin, false);
+		placeP2Forward(mw, makeForward("Own", "Fire", 2, 5000));
+		assertFalse(p2CanUse(mw, paladin, 0), "one Forward cannot be both");
+		placeP2Forward(mw, makeForward("Own Two", "Fire", 2, 5000));
+		assertTrue(p2CanUse(mw, paladin, 0));
+	}
+
+	@Test
+	void anAbilityThatChoosesAForwardAndABackupNeedsBoth() {
+		CardData folka = dealt("Folka", "Water", "Forward", 3, 7000, "Sworn Six of Paladia", "FFBE", "Discard 1 Water Summon: Choose 1 "
+				+ "Forward and 1 Backup. Activate them.");
+		MainWindow mw = p2MainPhase();
+		giveP2Hand(mw, makeSummon("Leviathan", "Water", 2, "Draw 1 card."));
+		placeP2Forward(mw, folka);
+		assertFalse(p2CanUse(mw, folka, 0), "Folka is a Forward; there is no Backup");
+		placeBackup(mw, jobCard("Backup", "Fire", "Backup", 1, null), false);
+		assertTrue(p2CanUse(mw, folka, 0));
+	}
+
+	@Test
+	void anAutoAbilityWithNothingToPlayFromTheBreakZoneBreaksNothing() {
+		String exdeath = "Choose 1 Forward opponent controls and 1 Forward of cost 4 or less in your Break Zone. Break the former "
+				+ "and play the latter onto the field.";
+		MainWindow mw = p2MainPhase();
+		placeP1Forward(mw, makeForward("Foe", "Fire", 5, 9000));
+		p2Resolves(mw, exdeath);
+		assertEquals(Set.of("Foe"), namesOf(mw.p1ForwardCards));
+		CardData buried = makeForward("Buried", "Fire", 4, 7000);
+		mw.gameState.getIdentity().put(buried, false);
+		mw.gameState.getP2BreakZone().add(buried);
+		p2Resolves(mw, exdeath);
+		assertEquals(List.of(), mw.p1ForwardCards);
+		assertEquals(Set.of("Buried"), namesOf(mw.p2ForwardCards));
+	}
+
+	/** P2 uses the EX Burst of a Quezacotl it took as damage; Foe stands only {@code withFoe}. */
+	private static MainWindow quezacotlBursts(boolean withFoe) {
+		MainWindow mw = new MainWindow();
+		if (withFoe) placeP1Forward(mw, makeForward("Foe", "Fire", 5, 9000));
+		placeP2Forward(mw, makeForward("Own", "Fire", 2, 5000));
+		mw.autoAbilityTriggers.triggerExBurst(MainWindow.buildCardData(new DeckCardDetail(null, "Quezacotl", "Lightning", 2, 0, "Summon", false, 0, true,
+				"[[ex]]EX BURST[[/]] Choose 1 Forward you control and 1 Forward opponent controls. Until the end of the turn, the "
+				+ "former gains +2000 power and the latter loses 2000 power.", false, null, "VIII", null)), false);
+		resolveStack(mw);
+		return mw;
+	}
+
+	@Test
+	void anExBurstWithHalfItsChoiceMissingDoesNothing() {
+		assertEquals(5000, quezacotlBursts(false).effectiveP2ForwardPower(0));
+		MainWindow mw = quezacotlBursts(true);
+		assertEquals(7000, mw.effectiveP2ForwardPower(0));
+		assertEquals(7000, mw.effectiveP1ForwardPower(0));
+	}
+
+	@Test
+	void aPairThatLosesACardOnTheStackStillActsOnTheOther() {
+		CardData user = dealt("User", "Lightning", "Backup", 2, 0, null, null, "《Dull》: " + REMORA_15_105C);
+		MainWindow mw = p2MainPhase();
+		placeBackup(mw, user, false);
+		placeP2Forward(mw, makeForward("Own", "Fire", 2, 5000));
+		placeP1Forward(mw, makeForward("Foe", "Fire", 5, 9000));
+		assertTrue(mw.autoAbilityTriggers.executeP2AbilityActivation(user.actionAbilities().get(0), user, () -> {},
+				new ArrayList<>(), new ArrayList<>(), 0));
+		assertEquals(1, mw.gameState.getStack().size(), "both chosen, waiting to resolve");
+		mw.breakP2Forward(0);
+		resolveStack(mw);
+		assertEquals(2000, mw.effectiveP1ForwardPower(0));
+	}
+
+	// =========================================================================================
+	// The CPU under a pick rider takes as many as the rider allows (11-061L Yuna, "each of a different
+	// Element and cost"), though a card taken first can rule out two others. (Board behaviour.)
+	// =========================================================================================
+
+	private static CardData summonOf(String name, String element, int cost) {
+		return dealt(name, element, "Summon", cost, 0, null, null, "Draw 1 card.");
+	}
+
+	@Test
+	void theCpusYunaFindsAsManySummonsAsTheRiderAllows() {
+		for (int run = 0; run < 20; run++) {
+			MainWindow mw = p2MainPhase();
+			stackP2Deck(mw, summonOf("Fire One", "Fire", 1), summonOf("Fire Two", "Fire", 2), summonOf("Ice Two", "Ice", 2),
+					summonOf("Wind Three", "Wind", 3), summonOf("Wind Four", "Wind", 4), makeForward("Forward", "Water", 5, 8000));
+			p2Resolves(mw, "Search for up to 6 Summons, each of a different Element and cost, and add them to your hand.");
+			Set<String> found = namesOf(mw.gameState.getP2Hand());
+			assertEquals(3, found.size(), "a Fire, an Ice and a Wind: " + found);
+			assertTrue(found.containsAll(Set.of("Fire One", "Ice Two")), "Fire Two would rule out both: " + found);
+		}
+	}
+
+	@Test
+	void theLargestPickIsNeverStrandedByAnEarlierCard() {
+		CardData fireIce = summonOf("Fire/Ice", "Fire/Ice", 1), fire = summonOf("Fire", "Fire", 2), ice = summonOf("Ice", "Ice", 3);
+		List<CardData> pool = List.of(fireIce, fire, ice);
+		assertEquals(List.of(1, 2), PickGate.DISTINCT_ELEMENTS.largestPick(pool, 3));
+		assertEquals(2, PickGate.DISTINCT_ELEMENTS.maxSelectable(pool, 3));
+		assertEquals(1, PickGate.DISTINCT_ELEMENTS.largestPick(pool, 1).size(), "no more than the count");
+		assertEquals(List.of(0, 1, 2), PickGate.DISTINCT_COSTS.largestPick(pool, 3));
+		assertEquals(List.of(0, 1), PickGate.ANY.largestPick(pool, 2));
+		assertEquals(List.of(0, 2), PickGate.DISTINCT_NAMES.largestPick(List.of(fire, summonOf("FIRE", "Wind", 1), ice), 3));
+	}
+
+	@Test
+	void theCpuRemovesAsManyOfDifferentElementsFromABreakZoneAsItCan() {
+		MainWindow mw = p2MainPhase();
+		for (CardData c : List.of(makeForward("Both", "Fire/Ice", 2, 5000), makeForward("Fire", "Fire", 2, 5000),
+				makeForward("Ice", "Ice", 2, 5000))) {
+			mw.gameState.getIdentity().put(c, false);
+			mw.gameState.getP2BreakZone().add(c);
+		}
+		TargetSpec four = new TargetSpec(4, true, false, false, null, null, 2, null, -1, null, true, false, false,
+				null, null, null, null, false, null, false, null, false, false);
+		assertEquals(List.of(1, 2), mw.buildGameContext(false).selectCharactersFromBreakZone(four, PickGate.DISTINCT_ELEMENTS)
+				.stream().map(ForwardTarget::idx).sorted().toList(), "Both would have ruled the other two out");
+
+		p2Resolves(mw, "Remove 2 Forwards of cost 2, each of a different Element in your Break Zone from the game.");
+		assertEquals(Set.of("Fire", "Ice"), namesOf(mw.gameState.getP2PermanentRfp()));
+	}
+
 }
