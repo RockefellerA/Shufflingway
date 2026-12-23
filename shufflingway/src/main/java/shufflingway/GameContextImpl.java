@@ -62,7 +62,6 @@ import static shufflingway.CardFilters.isMonsterAlsoForwardCondition;
 import static shufflingway.CardFilters.isTraitCondition;
 import static shufflingway.CardFilters.matchesDiscardType;
 import static shufflingway.CardFilters.meetsCardNameFilter;
-import static shufflingway.CardFilters.meetsCategoryFilter;
 import static shufflingway.CardFilters.meetsCostConstraint;
 import static shufflingway.CardFilters.meetsElementExclusion;
 import static shufflingway.CardFilters.meetsElementFilter;
@@ -115,6 +114,8 @@ final class GameContextImpl implements GameContext {
 	private int aiCostCeiling = -1;
 	/** The one printed cost the payoff reaches, or {@code -1} — see {@link GameContext#setAiCostExactly}. */
 	private int aiCostExactly = -1;
+	/** What the picks' powers have to add up to, or {@code -1} — see {@link GameContext#setAiTotalPower}. */
+	private int aiTotalPower = -1;
 	/**
 	 * What the selection about to be made does to a pick of the AI's own, and the card whose
 	 * ability is asking — see {@link GameContext#setAiOwnPick}. Instance fields for the same reason
@@ -489,7 +490,7 @@ final class GameContextImpl implements GameContext {
 					: "Backup".equalsIgnoreCase(type)  ? c.isBackup()
 					: "Monster".equalsIgnoreCase(type) ? c.isMonster()
 					: false;
-			if (typeOk && CardFilters.meetsCategoryFilter(c, category)) count++;
+			if (typeOk && meetsCategoryFilter(c, category)) count++;
 		}
 		return count;
 	}
@@ -3067,6 +3068,17 @@ final class GameContextImpl implements GameContext {
 				}
 				if (silenced == 0) logEntry("No opposing Characters to silence");
 			}
+			@Override public void targetLoseCategoriesUntilEndOfTurn(ForwardTarget t) {
+				CardData card = mw.autoAbilityTriggers.fieldCardData(t);
+				if (card == null) return;
+				if (mw.categoriesLostCards.add(card))
+					mw.endOfTurnEffects.add(ctx -> mw.categoriesLostCards.remove(card));
+				logEntry("Effect: " + card.name() + " loses all its Categories until end of turn");
+			}
+			/** {@link MainWindow#meetsCategoryFilter}: a card on the field may have lost its Categories. */
+			private boolean meetsCategoryFilter(CardData card, String categoryFilter) {
+				return mw.meetsCategoryFilter(card, categoryFilter);
+			}
 			@Override public void targetLoseAllAbilitiesUntilEndOfTurn(ForwardTarget t) {
 				List<CardData> fwds = t.isP1() ? mw.p1ForwardCards : mw.p2ForwardCards;
 				if (t.idx() < 0 || t.idx() >= fwds.size()) return;
@@ -3928,6 +3940,34 @@ final class GameContextImpl implements GameContext {
 						&& (aiCostExactly < 0 || card.cost() == aiCostExactly);
 			}
 
+			/**
+			 * The dearest set of at most {@code left} more cards from {@code eligible}, read from
+			 * {@code from} on, that brings {@code taken} to {@code power} more, or {@code null} when none
+			 * does. Two Forwards of one name are never taken together unless both are Multicards: they
+			 * would not stay on the field side by side.
+			 */
+			private List<ForwardTarget> aiPicksOfTotalPower(List<ForwardTarget> eligible, int from, int left,
+					int power, List<ForwardTarget> taken) {
+				if (power == 0 && !taken.isEmpty()) return taken;
+				if (left == 0 || power <= 0) return null;
+				List<ForwardTarget> best = null;
+				int bestCost = -1;
+				for (int i = from; i < eligible.size(); i++) {
+					CardData c = cardAtTarget(eligible.get(i));
+					if (c == null || c.power() <= 0 || c.power() > power
+							|| !mw.autoAbilityTriggers.couldEnterField(c, isP1)) continue;
+					if (taken.stream().map(t -> cardAtTarget(t)).anyMatch(o ->
+							o.name().equalsIgnoreCase(c.name()) && !(o.multicard() && c.multicard()))) continue;
+					List<ForwardTarget> with = new ArrayList<>(taken);
+					with.add(eligible.get(i));
+					List<ForwardTarget> found = aiPicksOfTotalPower(eligible, i + 1, left - 1, power - c.power(), with);
+					if (found == null) continue;
+					int cost = found.stream().mapToInt(t -> cardAtTarget(t).cost()).sum();
+					if (cost > bestCost) { best = found; bestCost = cost; }
+				}
+				return best;
+			}
+
 			/** The AI's pick among {@code eligible}: up to {@code maxCount}, at random. */
 			private List<ForwardTarget> randomPicks(List<ForwardTarget> eligible, int maxCount) {
 				List<ForwardTarget> copy = new ArrayList<>(eligible);
@@ -3942,9 +3982,15 @@ final class GameContextImpl implements GameContext {
 			 *
 			 * <p>When the payoff is gated on a cost ceiling ({@link GameContext#setAiCostCeiling}) a
 			 * card over it is taken only when nothing is under it, and a payoff that reaches one exact
-			 * cost ({@link GameContext#setAiCostExactly}) is aimed at a card of that cost.
+			 * cost ({@link GameContext#setAiCostExactly}) is aimed at a card of that cost. One gated on
+			 * the picks' total power takes the dearest set that adds up to it
+			 * ({@link GameContext#setAiTotalPower}).
 			 */
 			private List<ForwardTarget> aiBreakZonePicks(List<ForwardTarget> all, int maxCount) {
+				if (aiTotalPower >= 0) {
+					List<ForwardTarget> fitting = aiPicksOfTotalPower(all, 0, maxCount, aiTotalPower, List.of());
+					if (fitting != null) return fitting;
+				}
 				// Not a card another of its abilities on the Stack has already chosen, while there are
 				// others to take: 19-120C Garnet warping in chooses twice, one Summon each time.
 				List<ForwardTarget> unclaimed = all.stream().filter(t -> mw.gameState.getStack().stream()
@@ -4273,7 +4319,7 @@ final class GameContextImpl implements GameContext {
 				int n = 0;
 				for (CardData c : mw.turn(isP1).charactersEnteredThisTurn)
 					if (((inclForwards && c.isForward()) || (inclBackups && c.isBackup()) || (inclMonsters && c.isMonster()))
-							&& CardFilters.meetsCategoryFilter(c, categoryFilter)) n++;
+							&& meetsCategoryFilter(c, categoryFilter)) n++;
 				return n;
 			}
 
@@ -8967,6 +9013,8 @@ final class GameContextImpl implements GameContext {
 
 			@Override public void setAiCostExactly(int cost) { aiCostExactly = cost; }
 
+			@Override public void setAiTotalPower(int total) { aiTotalPower = total; }
+
 			@Override public int aiMostCp() { return mw.autoAbilityTriggers.mostCpFor(isP1); }
 			@Override public void setAiAlreadyRemoving(List<ForwardTarget> targets) { aiAlreadyRemoving = List.copyOf(targets); }
 			@Override public void setAiTargetStateHint(CardState preferred) { aiTargetStateHint = preferred; }
@@ -9169,7 +9217,8 @@ final class GameContextImpl implements GameContext {
 			/**
 			 * Whether {@code option} has the cards it opens by choosing: enough for an exact count, one
 			 * for an "up to". On the field, where either side may be chosen, only the side the effect is
-			 * meant for counts — an own card for one that benefits it, an opposing one for damage. An
+			 * meant for counts — an own card for one that benefits it, an opposing one for damage, a dull,
+			 * a freeze or a break. An
 			 * option that chooses nothing, or whose choice cannot be decoded, is taken to have them.
 			 */
 			boolean aiHasTargetFor(String option, CardData source) {
@@ -9182,7 +9231,8 @@ final class GameContextImpl implements GameContext {
 				if (eligible.size() < needed) return false;
 				if (ActionResolver.chooseEffectBenefitsTarget(option))
 					return eligible.stream().anyMatch(t -> t.isP1() == isP1);
-				return ActionResolver.chooseTargetDamageAmount(option) <= 0
+				return (ActionResolver.chooseTargetDamageAmount(option) <= 0
+							&& (spec.selfOnly() || !ActionResolver.chooseEffectPlainlyHarmsTarget(option)))
 						|| eligible.stream().anyMatch(t -> t.isP1() != isP1);
 			}
 
@@ -9441,7 +9491,7 @@ final class GameContextImpl implements GameContext {
 					// The seat that caused it is the ability's controller, whichever hand this is:
 					// their own discard is still theirs to have caused.
 					(isP1 ? mw.p1Turn : mw.p2Turn).causedOpponentDiscardThisTurn |= victimIsP1 != isP1;
-					if (CardFilters.meetsCategoryFilter(d, category)) earned = true;
+					if (meetsCategoryFilter(d, category)) earned = true;
 				}
 				if (victimIsP1) { mw.refreshP1HandLabel();      mw.refreshP1BreakLabel(); }
 				else            { mw.refreshP2HandCountLabel(); mw.refreshP2BreakLabel(); }
@@ -11820,7 +11870,7 @@ final class GameContextImpl implements GameContext {
 							CardData c = p1Forward(i);
 							if (element != null && !mw.effectiveContainsElement(c, element)) continue;
 							if (!meetsCostConstraint(c.cost(), costVal, costCmp)) continue;
-							if (!CardFilters.meetsCategoryFilter(c, category)) continue;
+							if (!meetsCategoryFilter(c, category)) continue;
 							if (excludeName != null && CardFilters.meetsCardNameFilter(c, excludeName)) continue;
 							if (!forwardHasAnyTrait(true, i, traitFilter)) continue;
 							if (p1BoostSuppressed) { logEntry(c.name() + " — power boost suppressed"); continue; }
@@ -11839,7 +11889,7 @@ final class GameContextImpl implements GameContext {
 							CardData c = mw.p1MonsterCards.get(i);
 							if (element != null && !mw.effectiveContainsElement(c, element)) continue;
 							if (!meetsCostConstraint(c.cost(), costVal, costCmp)) continue;
-							if (!CardFilters.meetsCategoryFilter(c, category)) continue;
+							if (!meetsCategoryFilter(c, category)) continue;
 							if (excludeName != null && CardFilters.meetsCardNameFilter(c, excludeName)) continue;
 							logEntry(c.name() + " gains +" + amount + " power until end of turn");
 						}
@@ -11851,7 +11901,7 @@ final class GameContextImpl implements GameContext {
 							CardData c = mw.p2ForwardCards.get(i);
 							if (element != null && !mw.effectiveContainsElement(c, element)) continue;
 							if (!meetsCostConstraint(c.cost(), costVal, costCmp)) continue;
-							if (!CardFilters.meetsCategoryFilter(c, category)) continue;
+							if (!meetsCategoryFilter(c, category)) continue;
 							if (excludeName != null && CardFilters.meetsCardNameFilter(c, excludeName)) continue;
 							if (!forwardHasAnyTrait(false, i, traitFilter)) continue;
 							if (p2BoostSuppressed) { logEntry("[P2] " + c.name() + " — power boost suppressed"); continue; }
@@ -11870,7 +11920,7 @@ final class GameContextImpl implements GameContext {
 							CardData c = mw.p2MonsterCards.get(i);
 							if (element != null && !mw.effectiveContainsElement(c, element)) continue;
 							if (!meetsCostConstraint(c.cost(), costVal, costCmp)) continue;
-							if (!CardFilters.meetsCategoryFilter(c, category)) continue;
+							if (!meetsCategoryFilter(c, category)) continue;
 							if (excludeName != null && CardFilters.meetsCardNameFilter(c, excludeName)) continue;
 							logEntry("[P2] " + c.name() + " gains +" + amount + " power until end of turn");
 						}
@@ -12017,7 +12067,7 @@ final class GameContextImpl implements GameContext {
 			private boolean matchesElementOrCategory(CardData c, String element, String category) {
 				if (element == null && category == null) return true;
 				return (element  != null && mw.effectiveContainsElement(c, element))
-						|| (category != null && CardFilters.meetsCategoryFilter(c, category));
+						|| (category != null && meetsCategoryFilter(c, category));
 			}
 
 			@Override public void applyMassFieldElementOrCategoryPowerBoost(int amount,
@@ -12127,7 +12177,7 @@ final class GameContextImpl implements GameContext {
 						CardData c = p1Forward(i);
 						if (element != null && !mw.effectiveContainsElement(c, element)) continue;
 						if (!meetsCostConstraint(c.cost(), costVal, costCmp)) continue;
-						if (!CardFilters.meetsCategoryFilter(c, category)) continue;
+						if (!meetsCategoryFilter(c, category)) continue;
 						mw.p1ForwardTempTraits.get(i).addAll(traits);
 						logEntry(c.name() + " gains " + traits + " until end of turn");
 						mw.refreshP1ForwardSlot(i);
@@ -12138,7 +12188,7 @@ final class GameContextImpl implements GameContext {
 						CardData c = mw.p2ForwardCards.get(i);
 						if (element != null && !mw.effectiveContainsElement(c, element)) continue;
 						if (!meetsCostConstraint(c.cost(), costVal, costCmp)) continue;
-						if (!CardFilters.meetsCategoryFilter(c, category)) continue;
+						if (!meetsCategoryFilter(c, category)) continue;
 						mw.p2ForwardTempTraits.get(i).addAll(traits);
 						logEntry("[P2] " + c.name() + " gains " + traits + " until end of turn");
 						mw.refreshP2ForwardSlot(i);
@@ -12207,7 +12257,7 @@ final class GameContextImpl implements GameContext {
 					if (c == null) continue;
 					if (element != null && !mw.effectiveContainsElement(c, element)) continue;
 					if (!meetsCostConstraint(c.cost(), costVal, costCmp)) continue;
-					if (!CardFilters.meetsCategoryFilter(c, category)) continue;
+					if (!meetsCategoryFilter(c, category)) continue;
 					if (excludeName != null && c.name().equalsIgnoreCase(excludeName)) continue;
 					grantMaxAttacksUntilEndOfTurn(c, maxAttacks);
 				}
@@ -13265,7 +13315,7 @@ final class GameContextImpl implements GameContext {
 			@Override public int forwardsAttackingThisTurnCount(String categoryFilter) {
 				int n = 0;
 				for (CardData c : mw.attacksMadeThisTurn.keySet())
-					if (CardFilters.meetsCategoryFilter(c, categoryFilter)) n++;
+					if (meetsCategoryFilter(c, categoryFilter)) n++;
 				return n;
 			}
 

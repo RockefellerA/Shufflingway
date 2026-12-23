@@ -114,7 +114,6 @@ import static shufflingway.CardFilters.cardNamesOverlap;
 import static shufflingway.CardFilters.matchesAltBzType;
 import static shufflingway.CardFilters.matchesDiscardType;
 import static shufflingway.CardFilters.meetsCardNameFilter;
-import static shufflingway.CardFilters.meetsCategoryFilter;
 import static shufflingway.CardFilters.meetsCostConstraint;
 import static shufflingway.CardFilters.meetsElementFilter;
 import static shufflingway.CardFilters.meetsJobFilter;
@@ -8136,7 +8135,7 @@ public class MainWindow {
 		if (lostAbilitiesCards.contains(src)) return base;
 		for (FieldPowerGrant fpg : src.fieldPowerGrants())
 			if (fpg.basePowerSet() > 0 && !fpg.affectsOpponent()
-					&& fpg.appliesToCard(target, src, actsFwd, jobsStripped(target)))
+					&& fpg.appliesToCard(target, src, actsFwd, jobsStripped(target)) && categoryStands(fpg.categoryFilter(), target))
 				return fpg.basePowerSet();
 		if (src == target)
 			for (CounterGrant cg : src.counterGrants())
@@ -8749,20 +8748,20 @@ public class MainWindow {
 		boolean attActsFwd = actsAsForward(attCard, true);
 		for (CardData src : p1ForwardCards)
 			for (IfControlBoost icb : src.ifControlBoosts())
-				if (icb.cannotBeBlockedByCost() != null && icb.appliesToCard(attCard, src, attActsFwd, jobsStripped(attCard))
+				if (icb.cannotBeBlockedByCost() != null && icb.appliesToCard(attCard, src, attActsFwd, jobsStripped(attCard)) && categoryStands(icb, attCard)
 						&& icbConditionsMetFor(icb, true, src)
 						&& blockerCostExcluded(blockerCost, icb.cannotBeBlockedByCost()))
 					return true;
 		for (CardData bkp : p1BackupCards)
 			if (bkp != null)
 				for (IfControlBoost icb : bkp.ifControlBoosts())
-					if (icb.cannotBeBlockedByCost() != null && icb.appliesToCard(attCard, bkp, attActsFwd, jobsStripped(attCard))
+					if (icb.cannotBeBlockedByCost() != null && icb.appliesToCard(attCard, bkp, attActsFwd, jobsStripped(attCard)) && categoryStands(icb, attCard)
 							&& icbConditionsMetFor(icb, true, bkp)
 							&& blockerCostExcluded(blockerCost, icb.cannotBeBlockedByCost()))
 						return true;
 		for (CardData mon : p1MonsterCards)
 			for (IfControlBoost icb : mon.ifControlBoosts())
-				if (icb.cannotBeBlockedByCost() != null && icb.appliesToCard(attCard, mon, attActsFwd, jobsStripped(attCard))
+				if (icb.cannotBeBlockedByCost() != null && icb.appliesToCard(attCard, mon, attActsFwd, jobsStripped(attCard)) && categoryStands(icb, attCard)
 						&& icbConditionsMetFor(icb, true, mon)
 						&& blockerCostExcluded(blockerCost, icb.cannotBeBlockedByCost()))
 					return true;
@@ -12183,7 +12182,7 @@ public class MainWindow {
 			// "Zangan and …" — by identity, since a card naming itself means that copy.
 			if (src == target && g.selfName() != null
 					&& g.selfName().equalsIgnoreCase(src.name())) return true;
-			if (g.coversCard(target, jobsStripped(target))) return true;
+			if (g.coversCard(target, jobsStripped(target)) && categoryStands(g.category(), target)) return true;
 		}
 		return false;
 	}
@@ -16952,7 +16951,7 @@ public class MainWindow {
 			if (c == null || lostAbilitiesCards.contains(c)) continue;
 			for (FieldAbility fa : effectiveFieldAbilities(c)) {
 				String category = CardData.parseCrystalPaysSpecialCostCategory(fa.effectText());
-				if (category != null && CardFilters.meetsCategoryFilter(source, category)) return true;
+				if (category != null && meetsCategoryFilter(source, category)) return true;
 			}
 		}
 		return false;
@@ -17333,7 +17332,7 @@ public class MainWindow {
 			return card != null
 					&& only.isP1() == userIsP1
 					&& only.zone() == ForwardTarget.CardZone.FORWARD
-					&& CardFilters.meetsCategoryFilter(card, spec.category());
+					&& meetsCategoryFilter(card, spec.category());
 		};
 	}
 
@@ -17734,7 +17733,7 @@ public class MainWindow {
 		if (!meetsJobFilterEffective(card, spec.jobFilter(),
 				sideIsP1 ? p1ForwardCards : p2ForwardCards)) return false;
 		if (!CardFilters.meetsCardNameFilter(card, spec.cardNameFilter())) return false;
-		if (!CardFilters.meetsCategoryFilter(card, spec.categoryFilter())) return false;
+		if (!meetsCategoryFilter(card, spec.categoryFilter())) return false;
 		if (spec.excludeName() != null && spec.excludeName().equalsIgnoreCase(card.name())) return false;
 		if (spec.withoutMulticard() && card.multicard()) return false;
 
@@ -18871,6 +18870,31 @@ public class MainWindow {
 	final Set<CardData> jobsLostCards =
 			stayScoped(java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>()));
 
+	/** Cards whose Categories are suppressed for the rest of the turn (15-108C Dancer), held as {@link #jobsLostCards} is. */
+	final Set<CardData> categoriesLostCards =
+			stayScoped(java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>()));
+
+	/**
+	 * {@link CardFilters#meetsCategoryFilter} as the board stands: a card that has lost its
+	 * Categories meets no Category filter. Every read of a Category in play goes through here.
+	 */
+	boolean meetsCategoryFilter(CardData card, String categoryFilter) {
+		return categoryStands(categoryFilter, card) && CardFilters.meetsCategoryFilter(card, categoryFilter);
+	}
+
+	/**
+	 * Whether {@code card} still has the Categories a filter on {@code categoryFilter} would read.
+	 * Asked beside a filter record's own {@code appliesToCard}, which sees only the printed ones.
+	 */
+	boolean categoryStands(String categoryFilter, CardData card) {
+		return categoryFilter == null || !categoriesLostCards.contains(card);
+	}
+
+	/** As {@link #categoryStands(String, CardData)}, for a boost that may aim through a filter. */
+	boolean categoryStands(IfControlBoost icb, CardData card) {
+		return icb.targetFilter() == null || categoryStands(icb.targetFilter().categoryFilter(), card);
+	}
+
 	boolean meetsJobOrCardNameFilter(CardData card, String jobFilter, String cardNameFilter,
 			List<CardData> controlledForwards) {
 		boolean jobOk = controlledForwards != null
@@ -18995,11 +19019,11 @@ public class MainWindow {
 		}
 		FieldPowerGrant filter = icb.targetFilter();
 		for (CardData c : fwds)
-			if (targetName.equalsIgnoreCase(c.name()) && icb.appliesToCard(c, fpgTargetTraits(filter, c, isP1), jobsStripped(c))) return true;
+			if (targetName.equalsIgnoreCase(c.name()) && icb.appliesToCard(c, fpgTargetTraits(filter, c, isP1), jobsStripped(c)) && categoryStands(icb, c)) return true;
 		for (CardData c : mons)
-			if (targetName.equalsIgnoreCase(c.name()) && icb.appliesToCard(c, fpgTargetTraits(filter, c, isP1), jobsStripped(c))) return true;
+			if (targetName.equalsIgnoreCase(c.name()) && icb.appliesToCard(c, fpgTargetTraits(filter, c, isP1), jobsStripped(c)) && categoryStands(icb, c)) return true;
 		for (CardData c : bkps)
-			if (c != null && targetName.equalsIgnoreCase(c.name()) && icb.appliesToCard(c, fpgTargetTraits(filter, c, isP1), jobsStripped(c))) return true;
+			if (c != null && targetName.equalsIgnoreCase(c.name()) && icb.appliesToCard(c, fpgTargetTraits(filter, c, isP1), jobsStripped(c)) && categoryStands(icb, c)) return true;
 		return false;
 	}
 
@@ -19319,7 +19343,7 @@ public class MainWindow {
 			if (lostAbilitiesCards.contains(src)) continue;
 			for (FieldPowerGrant fpg : src.fieldPowerGrants())
 				if (fpg.grantedTraits().contains(shield) && !fpg.affectsOpponent()
-						&& fpg.appliesToCard(target, src, actsFwd, jobsStripped(target))
+						&& fpg.appliesToCard(target, src, actsFwd, jobsStripped(target)) && categoryStands(fpg.categoryFilter(), target)
 						&& fpgBzConditionMet(fpg, isP1) && fpgTurnWindowOpen(fpg, isP1))
 					return true;
 		}
@@ -19464,7 +19488,7 @@ public class MainWindow {
 		for (FieldPowerGrant fpg : src.fieldPowerGrants())
 			// isP1 is the *source's* side here, so the target's traits are read from the other side.
 			if (fpg.affectsOpponent()
-					&& fpg.appliesToCard(target, src, actsFwd, fpgTargetTraits(fpg, target, !isP1), jobsStripped(target))
+					&& fpg.appliesToCard(target, src, actsFwd, fpgTargetTraits(fpg, target, !isP1), jobsStripped(target)) && categoryStands(fpg.categoryFilter(), target)
 					&& fpgBzConditionMet(fpg, isP1)
 					&& (!fpg.attackingOnly() || isDeclaredAttacker(target, !isP1)))
 				sum += fpg.powerBonus();
@@ -19472,7 +19496,7 @@ public class MainWindow {
 		// on the source's side.
 		for (IfControlBoost icb : src.ifControlBoosts())
 			if (icb.powerBonus() != 0 && icb.aimsAtOpponent()
-					&& icb.appliesToCard(target, src, actsFwd, jobsStripped(target))
+					&& icb.appliesToCard(target, src, actsFwd, jobsStripped(target)) && categoryStands(icb, target)
 					&& icbConditionsMetFor(icb, isP1, src))
 				sum += icb.powerBonus();
 		if (target.isForward() || actsFwd)
@@ -19532,6 +19556,14 @@ public class MainWindow {
 		return isDeclaredAttacker(src, isP1) && isDeclaredAttacker(target, isP1);
 	}
 
+	/** How many Forwards of {@code job} that side controls, a card acting as a Forward among them. */
+	private int forwardsOfJob(String job, boolean isP1) {
+		int n = 0;
+		for (CardData c : fieldCardsFor(isP1))
+			if (c != null && (c.isForward() || actsAsForward(c, isP1)) && meetsJobFilterEffective(c, job)) n++;
+		return n;
+	}
+
 	private int fieldBoostContribution(CardData src, CardData target, boolean isP1, boolean actsFwd) {
 		if (lostAbilitiesCards.contains(src)) return 0;
 		int boost = 0;
@@ -19539,7 +19571,7 @@ public class MainWindow {
 		for (int i = 0; i < boosts.size(); i++) {
 			IfControlBoost icb = boosts.get(i);
 			if (icb.powerBonus() == 0 || icb.aimsAtOpponent()
-					|| !icb.appliesToCard(target, src, actsFwd, jobsStripped(target))) continue;
+					|| !icb.appliesToCard(target, src, actsFwd, jobsStripped(target)) || !categoryStands(icb, target)) continue;
 			// A power-gated boost is never read off its own condition here: that condition asks for
 			// powers this very calculation is producing (settledPowerGates).
 			boolean on = icb.readsPower() ? powerGateOn(new PowerGate(src, isP1, i)) : icbConditionsMetFor(icb, isP1, src);
@@ -19547,12 +19579,13 @@ public class MainWindow {
 		}
 		for (FieldPowerGrant fpg : src.fieldPowerGrants())
 			if (!fpg.affectsOpponent()
-					&& fpg.appliesToCard(target, src, actsFwd, fpgTargetTraits(fpg, target, isP1), jobsStripped(target))
+					&& fpg.appliesToCard(target, src, actsFwd, fpgTargetTraits(fpg, target, isP1), jobsStripped(target)) && categoryStands(fpg.categoryFilter(), target)
 					&& fpgBzConditionMet(fpg, isP1)
 					&& (!fpg.attackingOnly() || isDeclaredAttacker(target, isP1))
 					&& fpgPartyConditionMet(fpg, src, target, isP1)
 					&& fpgTurnWindowOpen(fpg, isP1)) {
-				boost += fpg.powerBonus();
+				boost += fpg.perJobForward() == null ? fpg.powerBonus()
+						: fpg.powerBonus() * forwardsOfJob(fpg.perJobForward(), isP1);
 				if (fpg.exBurstDmgPerGroup() > 0) {
 					List<CardData> dmg = isP1 ? gameState.getP1DamageZone() : gameState.getP2DamageZone();
 					int exCount = (int) dmg.stream().filter(CardData::exBurst).count();
@@ -19734,7 +19767,7 @@ public class MainWindow {
 	private boolean matchesScalingFilter(CardData c, String jobFilter, String categoryFilter, String cardNameFilter) {
 		if (jobFilter == null && categoryFilter == null && cardNameFilter == null) return true;
 		if (jobFilter      != null && meetsJobFilterEffective(c, jobFilter))              return true;
-		if (categoryFilter != null && CardFilters.meetsCategoryFilter(c, categoryFilter)) return true;
+		if (categoryFilter != null && meetsCategoryFilter(c, categoryFilter)) return true;
 		if (cardNameFilter != null && CardFilters.meetsCardNameFilter(c, cardNameFilter)) return true;
 		return false;
 	}
@@ -20409,7 +20442,7 @@ public class MainWindow {
 			for (FieldAbility fa : effectiveFieldAbilities(src)) {
 				CardData.FilteredAbilityGrant g =
 						CardData.parseFilteredAbilityGrant(fa.effectText());
-				if (g == null || !g.filter().appliesToCard(card, src, actsAsForward(card, side), jobsStripped(card))) continue;
+				if (g == null || !g.filter().appliesToCard(card, src, actsAsForward(card, side), jobsStripped(card)) || !categoryStands(g.filter().categoryFilter(), card)) continue;
 				if (out == null) out = new ArrayList<>();
 				out.addAll(g.abilities());
 			}
@@ -20535,7 +20568,7 @@ public class MainWindow {
 			for (FieldAbility fa : effectiveFieldAbilities(src)) {
 				CardData.FilteredMaxAttacksGrant g =
 						CardData.parseFilteredMaxAttacksGrant(fa.effectText());
-				if (g != null && g.filter().appliesToCard(card, src, actsAsForward(card, side), jobsStripped(card)))
+				if (g != null && g.filter().appliesToCard(card, src, actsAsForward(card, side), jobsStripped(card)) && categoryStands(g.filter().categoryFilter(), card))
 					best = Math.max(best, g.maxAttacks());
 			}
 		}
@@ -20736,7 +20769,7 @@ public class MainWindow {
 			for (FieldAbility fa : effectiveFieldAbilities(src)) {
 				CardData.DamageRedirectGrant g =
 						CardData.parseDamageRedirectGrant(fa.effectText(), src.name());
-				if (g != null && g.coversCard(damaged)) return src;
+				if (g != null && g.coversCard(damaged) && categoryStands(g.categoryFilter(), damaged)) return src;
 			}
 		}
 		return null;
@@ -22796,7 +22829,7 @@ public class MainWindow {
 		if (fwd.canFormPartyAnyElement()) return true;
 		if (turn(isP1).partyAnyElementThisTurn) return true;
 		for (FieldPartyAnyElement g : partyAnyElementGrants(isP1))
-			if (g.partnerJob() == null && g.appliesToCard(fwd, jobsStripped(fwd))) return true;
+			if (g.partnerJob() == null && g.appliesToCard(fwd, jobsStripped(fwd)) && categoryStands(g.categoryFilter(), fwd)) return true;
 		return false;
 	}
 
@@ -22811,7 +22844,7 @@ public class MainWindow {
 		CardData fwd = partyMemberBaseCard(isP1, code);
 		if (fwd == null) return false;
 		for (FieldPartyAnyElement g : partyAnyElementGrants(isP1)) {
-			if (g.partnerJob() == null || !g.appliesToCard(fwd, jobsStripped(fwd))) continue;
+			if (g.partnerJob() == null || !g.appliesToCard(fwd, jobsStripped(fwd)) || !categoryStands(g.categoryFilter(), fwd)) continue;
 			boolean allPartners = true;
 			for (int other : indices) {
 				if (other == code || canFormPartyWithAnyForward(isP1, other)) continue;
@@ -23280,7 +23313,7 @@ public class MainWindow {
 		boolean actsFwd = actsAsForward(attacker, attackerIsP1);
 		for (CardData src : fieldCardsFor(attackerIsP1))
 			for (IfControlBoost icb : src.ifControlBoosts())
-				if (icb.cannotBeBlocked() && icb.appliesToCard(attacker, src, actsFwd, jobsStripped(attacker))
+				if (icb.cannotBeBlocked() && icb.appliesToCard(attacker, src, actsFwd, jobsStripped(attacker)) && categoryStands(icb, attacker)
 						&& icbConditionsMetFor(icb, attackerIsP1, src))
 					return true;
 		return false;
@@ -23464,7 +23497,7 @@ public class MainWindow {
 			for (CardData src : p2FieldCards())
 				for (IfControlBoost icb : src.ifControlBoosts())
 					if (icb.cannotBeBlockedByCost() != null
-							&& icb.appliesToCard(attacker, src, actsAsForward(attacker, false), jobsStripped(attacker))
+							&& icb.appliesToCard(attacker, src, actsAsForward(attacker, false), jobsStripped(attacker)) && categoryStands(icb, attacker)
 							&& icbConditionsMetFor(icb, false, src)
 							&& blockerCostExcluded(blockerCost, icb.cannotBeBlockedByCost()))
 						return true;

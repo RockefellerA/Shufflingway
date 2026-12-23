@@ -3046,6 +3046,8 @@ public class ActionResolver {
         // prefix — the same order the choose chain dispatches these two in.
         if (FOLLOWUP_ACTIVATE_LOSE_ABILITIES_BECOME_FORWARD_PERMANENT.matcher(followupText).matches())
                                                                                       return "ActivateLoseAbilitiesBecomeForwardPermanent";
+        if (FOLLOWUP_ACTIVATE_AND_GAINS_MUST_BLOCK.matcher(followupText.trim()).find())
+                                                                                      return "ActivateAndMustBlock";
         if (FOLLOWUP_ACTIVATE.matcher(followupText).find())                           return "Activate";
         if (FOLLOWUP_ELEMENT_BECOMES.matcher(followupText).matches())                  return "ElementBecomes";
         if (FOLLOWUP_DULL.matcher(followupText).find()
@@ -3086,6 +3088,8 @@ public class ActionResolver {
             if (wardenM.matches() && wardenM.group("name").trim().equalsIgnoreCase(source.name()))
                 return "LosesAbilitiesWhileSourceOnField";
         }
+        if (FOLLOWUP_LOSE_CATEGORIES_AND_ABILITIES_EOT.matcher(followupText.trim()).matches())
+            return "LoseCategoriesAndAbilitiesEot";
         if (FOLLOWUP_LOSE_ALL_ABILITIES_EOT.matcher(followupText).find())              return "LoseAllAbilitiesEot";
         if (FOLLOWUP_REMOVE_FROM_GAME_AND_NAMED.matcher(followupText).find())          return "RemoveFromGameAndNamed";
         if (FOLLOWUP_REMOVE_FROM_GAME.matcher(followupText).find())                   return "RemoveFromGame";
@@ -3192,6 +3196,8 @@ public class ActionResolver {
         // ActionResolverChoose — "First Strike or Brave" is a choice, not a pair.
         if (FOLLOWUP_KEYWORD_GRANT_CHOICE.matcher(followupText).find())               return "KeywordGrantChoice";
         if (FOLLOWUP_KEYWORD_GRANT.matcher(followupText).find())                      return "KeywordGrant";
+        if (FOLLOWUP_KEYWORDS_AND_ATTACK_TWICE_UNTIL.matcher(followupText.trim()).matches())
+            return "KeywordGrantAndAttackTwice";
         if (FOLLOWUP_KEYWORD_GRANT_UNTIL.matcher(followupText).find())               return "KeywordGrant";
         if (FOLLOWUP_HALVE_POWER.matcher(followupText.trim()).matches())              return "HalvePower";
         {
@@ -5996,6 +6002,11 @@ public class ActionResolver {
         if (effectText == null) return false;
         if (chooseEffectHarmsTarget(effectText)) return false;
         return CHOOSE_FOLLOWUP_BENEFITS_TARGET.matcher(effectText).find();
+    }
+
+    /** True when a "choose …" effect opens by dulling, freezing or breaking its pick ({@link #CHOOSE_FOLLOWUP_PLAINLY_HARMS}). */
+    static boolean chooseEffectPlainlyHarmsTarget(String effectText) {
+        return effectText != null && CHOOSE_FOLLOWUP_PLAINLY_HARMS.matcher(effectText.trim()).find();
     }
 
     /**
@@ -9418,6 +9429,9 @@ public class ActionResolver {
         ctx.setAiCostCeiling(xPaidLater ? ctx.aiMostCp()
                 : ActionResolverChoose.chosenCostCeiling(effectText, source, ctx));
         ctx.setAiCostExactly(costIsX && !xPaidLater ? xValue : -1);
+        // Or the picks together, by the total of their power (15-012H Faris).
+        Matcher totalPowerM = CHOSEN_TOTAL_POWER_IS.matcher(effectText);
+        ctx.setAiTotalPower(totalPowerM.find() ? Integer.parseInt(totalPowerM.group("total")) : -1);
     }
 
     /**

@@ -1473,6 +1473,15 @@ final class ActionResolverPatterns {
         "(?<name>(?-i:[A-Z])(?!(?i:it|they|negate|gain|draw|deal|dull|freeze|return|remove|put|play|choose|select|discard)\\b)[^.!]*?)" +
         "[.!]?$"
     );
+    /**
+     * "Activate it and it gains "If possible, this Forward must block." until the end of the turn."
+     * — 15-010R Vargas. Runs to the end, and is read ahead of {@link #FOLLOWUP_ACTIVATE}, which is its
+     * prefix.
+     */
+    static final Pattern FOLLOWUP_ACTIVATE_AND_GAINS_MUST_BLOCK = Pattern.compile(
+        "(?i)\\bactivate\\s+it\\s+and\\s+it\\s+gains\\s+[\"']If\\s+possible,?\\s+this\\s+Forward\\s+must\\s+block\\.?[\"']" +
+        "\\s+until\\s+the\\s+end\\s+of\\s+(?:the\\s+)?turn[.!]?$"
+    );
     /** Matches "Dull it or activate it." / "Dull them or activate them." — toggle dull/active. */
     static final Pattern FOLLOWUP_DULL_OR_ACTIVATE = Pattern.compile(
         "(?i)Dulls?\\s+(?:it|them)\\s+or\\s+activates?\\s+(?:it|them)[.!]?"
@@ -2244,6 +2253,11 @@ final class ActionResolverPatterns {
     /** Matches "It loses all [its] abilities until the end of the turn." */
     static final Pattern FOLLOWUP_LOSE_ALL_ABILITIES_EOT = Pattern.compile(
         "(?i)It\\s+loses\\s+all\\s+(?:its\\s+)?abilities\\s+until\\s+(?:the\\s+)?end\\s+of\\s+(?:the\\s+)?turn[.!]?"
+    );
+    /** "Until the end of the turn, it loses all its Categories and all its abilities." — 15-108C Dancer. */
+    static final Pattern FOLLOWUP_LOSE_CATEGORIES_AND_ABILITIES_EOT = Pattern.compile(
+        "(?i)^Until\\s+the\\s+end\\s+of\\s+(?:the\\s+)?turn,\\s+it\\s+loses\\s+all\\s+its\\s+Categories\\s+" +
+        "and\\s+all\\s+its\\s+abilities[.!]?$"
     );
     /**
      * Matches both word orders of "it loses all its abilities and its power becomes N until the
@@ -3151,6 +3165,9 @@ final class ActionResolverPatterns {
         "(?i)^If\\s+the\\s+total\\s+of\\s+their\\s+power\\s+is\\s+(?<total>\\d+),\\s*" +
         "play\\s+them\\s+onto\\s+(?:the\\s+)?field(?<dull>\\s+dull)?[.!]?$"
     );
+    /** The condition {@link #FOLLOWUP_IF_TOTAL_POWER_PLAY_ONTO_FIELD} opens with, inside a whole "choose …" text. */
+    static final Pattern CHOSEN_TOTAL_POWER_IS = Pattern.compile(
+        "(?i)\\bif\\s+the\\s+total\\s+of\\s+their\\s+power\\s+is\\s+(?<total>\\d+),");
     /**
      * {@link #FOLLOWUP_PLAY_ONTO_FIELD} as the whole followup, with nothing qualifying it — the one
      * followup a "with different names" choose is read behind (15-140S Rufus).
@@ -9112,6 +9129,16 @@ final class ActionResolverPatterns {
         "((?:\\s*,?\\s*(?:and\\s+)?(?:Haste|First\\s+Strike|Brave))+)" +
         "[.!]?"
     );
+    /**
+     * "Until the end of the turn, it gains Brave and "This Forward can attack twice in the same
+     * turn."" — 15-056R Filo, 11-049R Chelinka. Anchored, and ahead of
+     * {@link #FOLLOWUP_KEYWORD_GRANT_UNTIL}, which is its prefix. Group {@code traits}.
+     */
+    static final Pattern FOLLOWUP_KEYWORDS_AND_ATTACK_TWICE_UNTIL = Pattern.compile(
+        "(?i)^Until\\s+(?:the\\s+)?end\\s+of\\s+(?:the\\s+)?turn\\s*,\\s+it\\s+gains\\s+" +
+        "(?<traits>(?:Haste|First\\s+Strike|Brave)(?:\\s*,\\s*(?:Haste|First\\s+Strike|Brave))*)\\s*,?\\s+and\\s+" +
+        "[\"']This\\s+Forward\\s+can\\s+attack\\s+twice\\s+in\\s+the\\s+same\\s+turn\\.?[\"'][.!]?$"
+    );
 
     // =========================================================================================
     // Standalone power and trait grants
@@ -9622,6 +9649,7 @@ final class ActionResolverPatterns {
      *   <li>Group 1 — optional numeric power amount</li>
      *   <li>Group 2 — optional traits string</li>
      * </ul>
+     * One of the two must be there: a loss of anything else is not this one.
      * A loss "for each" anything is a multiplied one, so the sentence is refused rather than read
      * as its flat N: the counts this engine reads are {@link #FOLLOWUP_POWER_REDUCE_UNTIL_FOR_EACH}
      * and its siblings, all checked first.
@@ -9629,6 +9657,7 @@ final class ActionResolverPatterns {
     static final Pattern FOLLOWUP_POWER_REDUCE_UNTIL = Pattern.compile(
         "(?i)Until\\s+(?:the\\s+)?end\\s+of\\s+(?:the\\s+)?turn\\s*,\\s+" +
         "(?:it|they)\\s+loses?\\s+(?![^.]*\\bfor\\s+each\\b)" +
+        "(?=\\d+\\s+power|Haste|First\\s+Strike|Brave)" +
         "(?:(\\d+)\\s+[Pp]ower)?" +
         "((?:\\s*,?\\s*(?:and\\s+)?(?:Haste|First\\s+Strike|Brave))*)"
     );
@@ -12921,6 +12950,8 @@ final class ActionResolverPatterns {
         + "|becomes?\\s+active)\\b|\\bActivate\\s+(?:it|them)\\b"
         // 13-100R Leviathan: a shield on the chosen card; 24-099C Siren's zeroes it.
         + "|\\bthe\\s+next\\s+damage\\s+dealt\\s+to\\s+(?:it|them)\\s+(?:(?:is|are)\\s+reduced|becomes?\\s+0)\\b"
+        // 15-007C Samurai: the damage the chosen Forward deals goes up.
+        + "|\\bif\\s+(?:it|they)\\s+deals?\\s+damage\\b[^.]*,\\s+the\\s+damage\\s+increases\\s+by\\s+\\d+\\b"
         // 20-081H Fenrir: "It gains "This Forward cannot be chosen by your opponent's Summons.""
         + "|\\b(?:it|they)\\s+gains?\\s+[\"']This\\s+(?:Forward|Character)\\s+cannot\\s+be\\s+chosen\\s+by\\s+"
         + "your\\s+opponent's\\b"
@@ -12941,6 +12972,13 @@ final class ActionResolverPatterns {
         "(?i)\\b(?:deal|break(?!\\s+Zone)|dull|freeze|discard|loses?"
         + "|cannot(?!\\s+be\\s+chosen\\s+by\\s+your\\s+opponent)|removes?\\s+it|return\\s+it"
         + "|power\\s+becomes?|put\\s+it\\s+into)\\b");
+    /**
+     * A "choose …" whose very next sentence is a plain harm to the pick: "Freeze them." (15-036H
+     * Celes), "Dull it.", "Break it." — nothing a player wants for a card of their own. "Dull it or
+     * activate it." offers both.
+     */
+    static final Pattern CHOOSE_FOLLOWUP_PLAINLY_HARMS = Pattern.compile(
+        "(?i)^choose\\s[^.]*\\.\\s+(?:dull|freeze|break)\\s+(?:it|them)\\b(?!\\s+or\\b)");
     /**
      * A "choose …" whose very next sentence spends the pick: "Break it.", "Put it into the Break
      * Zone." or "Remove it from the game.", with or without "You may" in front (Fordola 8-147S).

@@ -7969,6 +7969,14 @@ public record CardData(
         "(?<traitstext>.+?)?[.!]?$"
     );
 
+    /** A {@link #FIELD_GRANT_PATTERN} tail that multiplies the power it follows. */
+    private static final Pattern FIELD_GRANT_FOR_EACH = Pattern.compile("(?i)\\bfor\\s+each\\b");
+
+    /** The one such tail that is counted: "for each Job X Forward you control". Group {@code job}. */
+    private static final Pattern FIELD_GRANT_FOR_EACH_JOB_FORWARD = Pattern.compile(
+        "(?i)^for\\s+each\\s+Job\\s+(?<job>[A-Za-z][A-Za-z\\s'\\-]*?)\\s+Forwards?\\s+you\\s+control$"
+    );
+
     /**
      * A {@link #FIELD_GRANT_PATTERN} Job capture that ran across two Jobs of one type: "Eikon
      * Forwards and Job Dominant", of 24-005L Clive's "The Job Eikon Forwards and Job Dominant
@@ -9156,6 +9164,15 @@ public record CardData(
             int power = powerStr != null ? Integer.parseInt(powerStr) : 0;
 
             String traitsText = m.group("traitstext");
+            // "+1000 power for each Job Rebel Forward you control" (15-057R Maria). A count of
+            // anything else is left unread rather than granted once.
+            String perJobForward = null;
+            if (traitsText != null && FIELD_GRANT_FOR_EACH.matcher(traitsText).find()) {
+                Matcher each = FIELD_GRANT_FOR_EACH_JOB_FORWARD.matcher(traitsText.trim());
+                if (!each.matches()) continue;
+                perJobForward = each.group("job").trim();
+                traitsText = null;
+            }
             EnumSet<Trait> traits = EnumSet.noneOf(Trait.class);
             if (traitsText != null) {
                 if (ICB_EFFECT_HASTE.matcher(traitsText).find())        traits.add(Trait.HASTE);
@@ -9165,8 +9182,9 @@ public record CardData(
             }
 
             if (power == 0 && traits.isEmpty()) continue;
-            result.add(new FieldPowerGrant(job, category, inclForwards, inclBackups, inclMonsters,
-                    except, power, traits, false, -1, null, element));
+            FieldPowerGrant grant = new FieldPowerGrant(job, category, inclForwards, inclBackups, inclMonsters,
+                    except, power, traits, false, -1, null, element);
+            result.add(perJobForward == null ? grant : grant.withPowerPerJobForward(perJobForward));
         }
         return List.copyOf(result);
     }
@@ -9311,7 +9329,9 @@ public record CardData(
      * appropriate Source enum and individual filter fields. Handles the "active" prefix,
      * element prefix, type word ("Forward"/"Character" — picks the Source), bracket forms
      * ({@code [Job (X)]}, {@code [Card Name (X)]}, {@code [Category (X)]}), and written forms
-     * split on "and" ({@code Job X}, {@code Card Name Y}, {@code Category Z}).
+     * split on "and" or "or" ({@code Job X}, {@code Card Name Y}, {@code Category Z}). A type word
+     * repeated on each term — "Job Warrior Forward or Card Name Warrior Forward" (15-005R Guy) —
+     * comes off every one of them, not off the last alone.
      */
     private static ScalingFilterParse parseScalingForEachFilter(String raw) {
         ScalingSelfPowerBoost.Source source = ScalingSelfPowerBoost.Source.OTHER_FORWARDS_YOU_CONTROL;
@@ -9322,8 +9342,10 @@ public record CardData(
         Matcher am = SCALING_FILTER_ACTIVE_PREFIX.matcher(text);
         if (am.matches()) { active = true; text = am.group("rest").trim(); }
 
+        String typeWord = null;
         Matcher tm = SCALING_FILTER_TYPE_WORD.matcher(text);
         if (tm.matches()) {
+            typeWord = tm.group("type");
             String t = tm.group("type").toLowerCase(Locale.ROOT);
             if      (t.startsWith("character")) source = ScalingSelfPowerBoost.Source.OTHER_CHARACTERS_YOU_CONTROL;
             else if (t.startsWith("backup"))    source = ScalingSelfPowerBoost.Source.OTHER_BACKUPS_YOU_CONTROL;
@@ -9355,8 +9377,13 @@ public record CardData(
         if (em.matches()) { appendScalingTerm(elements, em.group("elem")); text = em.group("rest").trim(); }
 
         if (!text.isEmpty()) {
-            for (String term : text.split("(?i)\\s+and\\s+")) {
+            for (String term : text.split("(?i)\\s+(?:and|or(?=\\s+(?:Job|Card\\s+Name|Category)\\s))\\s+")) {
                 String t = term.trim();
+                if (typeWord != null) {
+                    Matcher repeated = SCALING_FILTER_TYPE_WORD.matcher(t);
+                    if (repeated.matches() && repeated.group("type").equalsIgnoreCase(typeWord))
+                        t = repeated.group("rest").trim();
+                }
                 if (t.isEmpty()) continue;
                 Matcher wj = SCALING_FILTER_WRITTEN_JOB_TERM.matcher(t);
                 Matcher wn = SCALING_FILTER_WRITTEN_NAME_TERM.matcher(t);

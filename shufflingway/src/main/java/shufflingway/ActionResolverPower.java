@@ -573,7 +573,9 @@ final class ActionResolverPower {
     }
     /**
      * Parses "[CardName]'s power becomes the same as that Forward's power until the end of the turn."
-     * Sets the source card's power to the power of the Forward most recently removed from the game.
+     * "That Forward" is the one whose arrival set the ability off (15-039C Mime), at its power now or,
+     * once it has left the field, its printed power; with no such arrival it is the Forward the same
+     * effect has just removed from the game (17-106C Blue Mage).
      */
     static Consumer<GameContext> tryParseSourcePowerBecomesRemovedForwardPower(
             String text, CardData source) {
@@ -582,8 +584,12 @@ final class ActionResolverPower {
         if (!m.matches()) return null;
         if (!m.group("name").trim().equalsIgnoreCase(source.name())) return null;
         return ctx -> {
-            int power = ctx.lastRemovedFromGameCardPower();
-            ctx.logEntry(source.name() + " — base power becomes " + power + " (removed Forward's power) until end of turn");
+            CardData entered = ctx.triggeringEnteredCard();
+            boolean byArrival = entered != null && entered != source;
+            int onField = byArrival ? ctx.triggeringEnteredCardPower() : 0;
+            int power = !byArrival ? ctx.lastRemovedFromGameCardPower() : onField > 0 ? onField : entered.power();
+            ctx.logEntry(source.name() + " — base power becomes " + power + " ("
+                    + (byArrival ? entered.name() : "removed Forward") + "'s power) until end of turn");
             ctx.setSourceForwardBasePower(source, power, EnumSet.noneOf(CardData.Trait.class));
         };
     }

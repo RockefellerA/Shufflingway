@@ -6111,6 +6111,23 @@ final class ActionResolverChoose {
             };
         }
 
+        // --- "Activate it and it gains "If possible, this Forward must block."" (15-010R Vargas) ---
+        if (FOLLOWUP_ACTIVATE_AND_GAINS_MUST_BLOCK.matcher(primaryFollowup.trim()).matches()) {
+            return ctx -> {
+                ctx.logChooseHeader(choosePrefix + " — Activate, and must block if possible this turn");
+                List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
+                        opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
+                        costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
+                for (ForwardTarget t : ts) {
+                    ctx.activateTarget(t);
+                    if (t.zone() != ForwardTarget.CardZone.FORWARD) continue;
+                    if (t.isP1()) ctx.setP1ForwardMustBlock(t.idx());
+                    else          ctx.setP2ForwardMustBlock(t.idx());
+                }
+                if (secondary != null) secondary.accept(ctx);
+            };
+        }
+
         // --- Activate followup ---
         if (FOLLOWUP_ACTIVATE.matcher(primaryFollowup).find()) {
             // Detect "It gains +N power [traits] until end of turn" secondary and apply inline.
@@ -6671,6 +6688,21 @@ final class ActionResolverChoose {
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
                 ts.forEach(t -> ctx.targetLoseAllAbilitiesWhileWardenOnField(t, source));
+                if (secondary != null) secondary.accept(ctx);
+            };
+        }
+
+        // --- "Until the end of the turn, it loses all its Categories and all its abilities." (15-108C Dancer) ---
+        if (FOLLOWUP_LOSE_CATEGORIES_AND_ABILITIES_EOT.matcher(primaryFollowup.trim()).matches()) {
+            return ctx -> {
+                ctx.logChooseHeader(choosePrefix + " — Lose all Categories and all abilities until end of turn");
+                List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
+                        opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
+                        costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
+                ts.forEach(t -> {
+                    ctx.targetLoseCategoriesUntilEndOfTurn(t);
+                    ctx.targetLoseAllAbilitiesUntilEndOfTurn(t);
+                });
                 if (secondary != null) secondary.accept(ctx);
             };
         }
@@ -8129,6 +8161,25 @@ final class ActionResolverChoose {
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
                 sortedByIdxDesc(ts, true) .forEach(t -> ctx.boostTarget(t, 0, traits));
                 sortedByIdxDesc(ts, false).forEach(t -> ctx.boostTarget(t, 0, traits));
+                if (secondary != null) secondary.accept(ctx);
+            };
+        }
+
+        // --- Keywords and "This Forward can attack twice in the same turn." (15-056R Filo) ---
+        Matcher keywordsTwiceM = FOLLOWUP_KEYWORDS_AND_ATTACK_TWICE_UNTIL.matcher(primaryFollowup.trim());
+        if (keywordsTwiceM.matches()) {
+            EnumSet<CardData.Trait> traits = parseTraits(keywordsTwiceM.group("traits"));
+            String logSuffix = boostLogSuffix(0, traits);
+            return ctx -> {
+                ctx.logChooseHeader(choosePrefix + logSuffix + ", and can attack twice this turn");
+                List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
+                        opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
+                        costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
+                for (ForwardTarget t : ts) {
+                    ctx.boostTarget(t, 0, traits);
+                    CardData chosen = ctx.targetCard(t);
+                    if (chosen != null) ctx.grantMaxAttacksUntilEndOfTurn(chosen, 2);
+                }
                 if (secondary != null) secondary.accept(ctx);
             };
         }

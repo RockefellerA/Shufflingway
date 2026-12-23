@@ -679,7 +679,7 @@ class DamageResolver {
 			String element  = m.group("element");
 			String costStr  = m.group("cost");
 			String except   = m.group("except1") != null ? m.group("except1") : m.group("except2");
-			if (category != null && !CardFilters.meetsCategoryFilter(damaged, category)) continue;
+			if (category != null && !mw.meetsCategoryFilter(damaged, category)) continue;
 			if (job      != null && !mw.meetsJobFilterEffective(damaged, job))            continue;
 			if (!CardFilters.meetsCardNameFilter(damaged, m.group("cardname")))           continue;
 			if (element  != null && !mw.effectiveElements(damaged).contains(element))     continue;
@@ -711,7 +711,7 @@ class DamageResolver {
 					String rj = red.group("job");
 					String re = red.group("element");
 					String rt = red.group("types");
-					if (rc != null && !CardFilters.meetsCategoryFilter(damaged, rc)) continue;
+					if (rc != null && !mw.meetsCategoryFilter(damaged, rc)) continue;
 					if (rj != null && !mw.meetsJobFilterEffective(damaged, rj))      continue;
 					if (re != null && !mw.effectiveElements(damaged).contains(re))   continue;
 					if (rt != null && rt.toLowerCase().startsWith("forward") && !damaged.isForward()) continue;
@@ -997,7 +997,7 @@ class DamageResolver {
 					String rj = red.group("job");
 					String re = red.group("element");
 					String rt = red.group("types");
-					if (rc != null && !CardFilters.meetsCategoryFilter(damaged, rc)) continue;
+					if (rc != null && !mw.meetsCategoryFilter(damaged, rc)) continue;
 					if (rj != null && !mw.meetsJobFilterEffective(damaged, rj))      continue;
 					if (re != null && !mw.effectiveElements(damaged).contains(re))   continue;
 					// "Forwards" binds the type; "Characters" and the bare form do not, and the

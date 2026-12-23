@@ -61,7 +61,6 @@ import static shufflingway.graphics.CardAnimation.CARD_W;
 import static shufflingway.CardFilters.matchesDiscardType;
 import static shufflingway.CardFilters.meetsCardNameFilter;
 import static shufflingway.CardFilters.discardTypeKey;
-import static shufflingway.CardFilters.meetsCategoryFilter;
 import static shufflingway.CardFilters.meetsDiscardCost;
 import static shufflingway.CpPaymentUtils.contributingElement;
 import static shufflingway.CpPaymentUtils.matchesAnyElement;
@@ -744,7 +743,7 @@ final class AutoAbilityTriggers {
 		String element = m.group("element");
 		if (element != null && mw.effectiveContainsElement(dealer, element)) return true;
 		String category = m.group("category");
-		if (category != null && CardFilters.meetsCategoryFilter(dealer, category)) return true;
+		if (category != null && mw.meetsCategoryFilter(dealer, category)) return true;
 		String job = m.group("job");
 		return job != null && mw.meetsJobFilterEffective(dealer, job.trim());
 	}
@@ -833,7 +832,7 @@ final class AutoAbilityTriggers {
 		String element = characterArmElement(m);
 		if (element != null && mw.effectiveContainsElement(dealer, element)) return true;
 		String category = m.group("category");
-		if (category != null && CardFilters.meetsCategoryFilter(dealer, category)) return true;
+		if (category != null && mw.meetsCategoryFilter(dealer, category)) return true;
 		String job = m.group("job");
 		if (job != null && mw.meetsJobFilterEffective(dealer, job.trim())) return true;
 		String cardname = m.group("cardname");
@@ -2831,7 +2830,7 @@ final class AutoAbilityTriggers {
 	/** {@code card} against one "Job X", "Card Name X" or "Category X" filter of an attack subject. */
 	private boolean meetsSubjectFilter(CardData card, String type, String value) {
 		if (type.equalsIgnoreCase("Job"))      return mw.meetsJobFilterEffective(card, value);
-		if (type.equalsIgnoreCase("Category")) return meetsCategoryFilter(card, value);
+		if (type.equalsIgnoreCase("Category")) return mw.meetsCategoryFilter(card, value);
 		return CardFilters.meetsCardNameFilter(card, value);
 	}
 
@@ -3203,7 +3202,8 @@ final class AutoAbilityTriggers {
 				if (mw.lostAbilitiesCards.contains(owner)) continue;
 				for (IfControlBoost icb : owner.ifControlBoosts()) {
 					if (icb.specialText().isEmpty()) continue;
-					if (!icb.appliesToCard(card, owner, mw.actsAsForward(card, isP1), mw.jobsStripped(card))) continue;
+					if (!icb.appliesToCard(card, owner, mw.actsAsForward(card, isP1), mw.jobsStripped(card))
+							|| !mw.categoryStands(icb, card)) continue;
 					if (!mw.icbConditionsMetFor(icb, isP1, owner)) continue;
 					String special = icb.specialText().trim();
 					if (!ICB_WHEN_ATTACKS.matcher(special).find()) continue;
@@ -3317,8 +3317,7 @@ final class AutoAbilityTriggers {
 	private boolean partyMemberMatchesCountFilter(CardData member, AutoAbility fa) {
 		if (fa.partyCategory() != null) {
 			boolean hasCategory =
-					(member.category1() != null && member.category1().equalsIgnoreCase(fa.partyCategory())) ||
-					(member.category2() != null && member.category2().equalsIgnoreCase(fa.partyCategory()));
+					mw.meetsCategoryFilter(member, fa.partyCategory());
 			if (!hasCategory) return false;
 		}
 		if (fa.partyJob() != null) {
@@ -9417,8 +9416,7 @@ final class AutoAbilityTriggers {
 			if (!jobMatch && !orNameMatch) return false;
 		}
 		if (dfc.category() != null) {
-			String cat = dfc.category();
-			if (!cat.equalsIgnoreCase(card.category1()) && !cat.equalsIgnoreCase(card.category2())) return false;
+			if (!mw.meetsCategoryFilter(card, dfc.category())) return false;
 		}
 		if (dfc.maxCost() >= 0 && card.cost() > dfc.maxCost()) return false;
 		return true;
@@ -9517,7 +9515,7 @@ final class AutoAbilityTriggers {
 		boolean single   = m.group("single") != null;
 		boolean borrowed = m.group("borrowed") != null;
 		boolean any      = type.equals("character");
-		Predicate<CardData> fits = c -> CardFilters.meetsCategoryFilter(c, category)
+		Predicate<CardData> fits = c -> mw.meetsCategoryFilter(c, category)
 				&& (element == null || mw.effectiveContainsElement(c, element))
 				&& (except == null || !meetsCardNameFilter(c, except.trim()))
 				&& (!single || !c.multicard())
@@ -9664,7 +9662,7 @@ final class AutoAbilityTriggers {
 	private boolean matchesRfthFilter(CardData c, ReturnToHandCost rth) {
 		if (rth.cardName()    != null && !meetsCardNameFilter(c, rth.cardName()))       return false;
 		if (rth.cardType()    != null && !matchesDiscardType(c, rth.cardType()))        return false;
-		if (rth.category()    != null && !meetsCategoryFilter(c, rth.category()))       return false;
+		if (rth.category()    != null && !mw.meetsCategoryFilter(c, rth.category()))    return false;
 		if (rth.excludeName() != null &&  c.name().equalsIgnoreCase(rth.excludeName())) return false;
 		return true;
 	}

@@ -136,7 +136,7 @@ class CostCalculator {
 			case EACH_FORWARD_WITH_CATEGORY -> {
 				String cat = mod.param1();
 				yield (int) fwds.stream()
-						.filter(f -> cat.equalsIgnoreCase(f.category1()) || cat.equalsIgnoreCase(f.category2()))
+						.filter(f -> mw.meetsCategoryFilter(f, cat))
 						.count();
 			}
 			case EACH_FORWARD_WITH_JOB -> {
@@ -179,7 +179,7 @@ class CostCalculator {
 				long fwdCount = 0, bkpCount = 0;
 				if ("Forward".equalsIgnoreCase(type) || "Character".equalsIgnoreCase(type))
 					fwdCount = fwds.stream()
-							.filter(f -> cat.equalsIgnoreCase(f.category1()) || cat.equalsIgnoreCase(f.category2()))
+							.filter(f -> mw.meetsCategoryFilter(f, cat))
 							.count();
 				if ("Backup".equalsIgnoreCase(type) || "Character".equalsIgnoreCase(type))
 					bkpCount = Arrays.stream(bkps)
@@ -191,7 +191,7 @@ class CostCalculator {
 				String cat  = mod.param1();
 				String type = mod.param2() == null || mod.param2().isBlank() ? "Forward" : mod.param2();
 				long fwdCount = fwds.stream()
-						.filter(f -> cat.equalsIgnoreCase(f.category1()) || cat.equalsIgnoreCase(f.category2()))
+						.filter(f -> mw.meetsCategoryFilter(f, cat))
 						.count();
 				long bkpCount = 0;
 				if ("Character".equalsIgnoreCase(type)) {
@@ -309,7 +309,7 @@ class CostCalculator {
 				String type     = catType.length > 1 ? catType[1] : "Forward";
 				String excluded = mod.param2();
 				Predicate<CardData> matches = c ->
-						(cat.equalsIgnoreCase(c.category1()) || cat.equalsIgnoreCase(c.category2()))
+						mw.meetsCategoryFilter(c, cat)
 						&& !mw.effectiveContainsElement(c, excluded);
 				boolean found = false;
 				if ("Forward".equalsIgnoreCase(type) || "Character".equalsIgnoreCase(type))

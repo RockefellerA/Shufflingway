@@ -87601,4 +87601,171 @@ public class CardBehaviorTest {
 			}
 		}
 	}
+
+	// =========================================================================================
+	// Opus 15 sweep. (Board behaviour.) Power counted once or not at all (15-005R Guy, 15-039C Mime,
+	// 15-057R Maria), the second half of a grant the resolver dropped (15-010R Vargas, 15-056R Filo,
+	// 11-049R Chelinka), a loss of Categories (15-108C Dancer), and what the CPU aims and chooses
+	// (15-007C Samurai, 15-012H Faris, 15-036H Celes).
+	// =========================================================================================
+
+	@Test
+	void guyCountsAWarriorForwardByJobOrByName() {
+		MainWindow mw = p2MainPhase();
+		placeP2Forward(mw, dealt("Guy", "Fire", "Forward", 5, 6000, "Warrior/Rebel", "II", "For each Job Warrior Forward or "
+				+ "Card Name Warrior Forward other than Guy you control, Guy gains +2000 power."));
+		assertEquals(6000, mw.effectiveP2ForwardPower(0), "not himself");
+		p2ForwardOf(mw, "Soldier", "Ice", "Warrior");
+		assertEquals(8000, mw.effectiveP2ForwardPower(0), "by Job");
+		p2ForwardOf(mw, "Warrior", "Ice", "Standard Unit");
+		assertEquals(10000, mw.effectiveP2ForwardPower(0), "by name");
+		p2ForwardOf(mw, "Outsider", "Ice", "Dancer");
+		placeBackup(mw, jobCard("Trainer", "Fire", "Backup", 1, "Warrior"), false);
+		assertEquals(10000, mw.effectiveP2ForwardPower(0), "Forwards, and of those only");
+	}
+
+	@Test
+	void mimeTakesThePowerOfTheForwardThatEntered() {
+		for (int power : new int[] {9000, 1000}) {
+			MainWindow mw = p2MainPhase();
+			placeP2Forward(mw, dealt("Mime", "Ice", "Forward", 2, 5000, "Standard Unit", "V", "When a Forward other than Mime "
+					+ "enters your field, Mime's power becomes the same as that Forward's power until the end of the turn."));
+			p2Enters(mw, makeForward("Newcomer", "Fire", 1, power));
+			assertEquals(Set.of("Mime", "Newcomer"), namesOf(mw.p2ForwardCards));
+			assertEquals(power, mw.effectiveP2ForwardPower(0));
+		}
+	}
+
+	@Test
+	void mariaGivesHerPowerOnceForEachRebelForward() {
+		MainWindow mw = p2MainPhase();
+		placeP2Forward(mw, dealt("Maria", "Wind", "Forward", 2, 5000, "Rebel", "II",
+				"The Job Rebel Forwards you control gain +1000 power for each Job Rebel Forward you control."));
+		assertEquals(6000, mw.effectiveP2ForwardPower(0));
+		p2ForwardOf(mw, "Firion", "Fire", "Rebel");
+		p2ForwardOf(mw, "Outsider", "Fire", "Dancer");
+		placeBackup(mw, jobCard("Hilda", "Fire", "Backup", 1, "Rebel"), false);
+		assertEquals(7000, mw.effectiveP2ForwardPower(0));
+		assertEquals(9000, mw.effectiveP2ForwardPower(1));
+		assertEquals(7000, mw.effectiveP2ForwardPower(2), "no Rebel");
+		p2ForwardOf(mw, "Guy", "Fire", "Rebel");
+		assertEquals(8000, mw.effectiveP2ForwardPower(0));
+	}
+
+	@Test
+	void aFieldGrantForEachOfSomethingUncountedIsLeftUnread() {
+		assertEquals(List.of(), dealt("Maria", "Wind", "Forward", 2, 5000, "Rebel", "II", "The Job Rebel Forwards you control "
+				+ "gain +1000 power for each card in your hand.").fieldPowerGrants());
+	}
+
+	@Test
+	void vargasReadiesAForwardAndMakesItBlock() {
+		for (int power : new int[] {7000, 10000}) {
+			MainWindow mw = p2MainPhase();
+			CardData foe = makeForward("Foe", "Fire", 5, 20000);
+			placeP1Forward(mw, foe);
+			mw.p1ForwardStates.set(0, CardState.DULL);
+			CardData vargas = dealt("Vargas", "Fire", "Forward", 3, power, "Monk", "VI", "When Vargas attacks, choose up to 1 "
+					+ "Forward opponent controls. If Vargas has 10000 power or more, activate it and it gains \"If possible, this "
+					+ "Forward must block.\" until the end of the turn.");
+			placeP2Forward(mw, vargas);
+			mw.autoAbilityTriggers.triggerAutoAbilitiesForAttack(vargas, false);
+			resolveStack(mw);
+			assertEquals(power == 10000 ? CardState.ACTIVE : CardState.DULL, mw.p1ForwardStates.get(0));
+			assertEquals(power == 10000, mw.p1MustBlock.contains(foe));
+		}
+	}
+
+	@Test
+	void aForwardGivenBraveAndASecondAttackGetsBoth() {
+		String grant = "Until the end of the turn, it gains Brave and \"This Forward can attack twice in the same turn.\"";
+		MainWindow mw = p2MainPhase();
+		CardData pirate = p2ForwardOf(mw, "Vaan", "Wind", "Sky Pirate");
+		p2Enters(mw, dealt("Chelinka", "Wind", "Backup", 3, 0, "Lay Crystal User", "FFCC",
+				"When Chelinka enters the field, choose 1 Forward. " + grant));
+		assertTrue(mw.effectiveP2HasTrait(0, CardData.Trait.BRAVE));
+		assertEquals(2, mw.grantedMaxAttacks.get(pirate));
+		assertEquals("ChooseCharacter / KeywordGrantAndAttackTwice",
+				ActionResolver.fullDescription("Choose 1 Job Sky Pirate Forward. " + grant, pirate));
+		mw.fireEndOfTurnEffects(false);
+		assertNull(mw.grantedMaxAttacks.get(pirate));
+	}
+
+	@Test
+	void dancerTakesAwayAForwardsCategoriesAndAbilities() {
+		MainWindow mw = p2MainPhase();
+		CardData foe = dealt("Foe", "Water", "Forward", 1, 5000, null, "X", "Haste[[br]]Foe gains +2000 power.");
+		placeP1Forward(mw, foe);
+		CardData leader = dealt("Leader", "Water", "Backup", 4, 0, null, "X",
+				"The Category X Forwards you control gain +1000 power.");
+		placeBackup(mw, leader, true);
+		assertEquals(8000, mw.effectiveP1ForwardPower(0));
+		CardData dancer = dealt("Dancer", "Water", "Backup", 2, 0, "Standard Unit", "XI", "《Dull》, put Dancer into the Break "
+				+ "Zone: Choose 1 Forward opponent controls. Until the end of the turn, it loses all its Categories and all its "
+				+ "abilities.");
+		placeBackup(mw, dancer, false);
+		assertTrue(p2Uses(mw, dancer, 0));
+		assertEquals(5000, mw.effectiveP1ForwardPower(0), "neither its own boost nor the Category's");
+		assertFalse(mw.effectiveP1HasTrait(0, CardData.Trait.HASTE));
+		assertEquals(0, mw.buildGameContext(true).countSelfFieldCards(true, false, false, null, null, "X", null));
+		assertFalse(mw.meetsCategoryFilter(foe, "X"));
+		mw.fireEndOfTurnEffects(false);
+		assertTrue(mw.meetsCategoryFilter(foe, "X"));
+		assertEquals(8000, mw.effectiveP1ForwardPower(0));
+	}
+
+	@Test
+	void theCpuGivesSamuraisDamageToItsOwnForward() {
+		for (int run = 0; run < 6; run++) {
+			MainWindow mw = p2MainPhase();
+			placeP1Forward(mw, makeForward("Foe", "Fire", 5, 20000));
+			CardData own = makeForward("Own", "Fire", 1, 5000);
+			placeP2Forward(mw, own);
+			CardData samurai = dealt("Samurai", "Fire", "Backup", 2, 0, "Standard Unit", "V", "《Dull》, put Samurai into the Break "
+					+ "Zone: Choose 1 Forward. If it deals damage to a Forward this turn, the damage increases by 1000 instead. You "
+					+ "can only use this ability during your turn.");
+			placeBackup(mw, samurai, false);
+			assertTrue(p2Uses(mw, samurai, 0));
+			mw.resolveCombat(own, false, 0, mw.p1ForwardCards.get(0), true, 0);
+			assertEquals(List.of(6000), mw.p1ForwardDamage);
+		}
+	}
+
+	@Test
+	void theCpuChoosesForwardsWhosePowerTotalsWhatFarisAsks() {
+		String text = "When Faris enters the field, choose up to 2 Forwards in your Break Zone. If the total of their power is "
+				+ "3000, play them onto the field.";
+		for (int run = 0; run < 6; run++) {
+			MainWindow mw = p2MainPhase();
+			buryP2(mw, makeForward("Dear", "Fire", 9, 9000), makeForward("One", "Fire", 1, 1000),
+					makeForward("Same", "Fire", 1, 1000), makeForward("Two", "Fire", 2, 2000));
+			p2Enters(mw, dealt("Faris", "Fire", "Forward", 6, 8000, "Pirate", "V", text));
+			assertEquals(3, mw.p2ForwardCards.size());
+			assertTrue(namesOf(mw.p2ForwardCards).containsAll(Set.of("Faris", "Two")));
+		}
+		MainWindow mw = p2MainPhase();
+		buryP2(mw, makeForward("Dear", "Fire", 9, 9000), makeForward("One", "Fire", 1, 1000));
+		p2Enters(mw, dealt("Faris", "Fire", "Forward", 6, 8000, "Pirate", "V", text));
+		assertEquals(Set.of("Faris"), namesOf(mw.p2ForwardCards), "nothing adds up to 3000");
+	}
+
+	@Test
+	void theCpuFreezesWithCelesOnlyWhenTheOpponentHasSomethingToFreeze() {
+		for (boolean opposed : new boolean[] {true, false, true, false}) {
+			MainWindow mw = p2MainPhase();
+			if (opposed) placeP1Forward(mw, makeForward("Foe", "Fire", 5, 20000));
+			CardData celes = dealt("Celes", "Ice", "Forward", 4, 7000, "Rune Knight", "VI", "When 1 or more Category VI Forwards "
+					+ "you control form a party and attack, select 1 of the 2 following actions.[[br]]   \"Choose up to 2 "
+					+ "Characters. Freeze them.\" \"Choose 1 Category VI Character in your Break Zone. Add it to your hand.\"");
+			CardData ally = makeForward("Ally", "Ice", 1, 5000);
+			placeP2Forward(mw, celes);
+			placeP2Forward(mw, ally);
+			if (!opposed) buryP2(mw, dealt("Locke", "Fire", "Forward", 1, 1000, null, "VI", ""));
+			mw.autoAbilityTriggers.triggerAutoAbilitiesForPartyAttack(false, List.of(celes, ally));
+			resolveStack(mw);
+			assertEquals(List.of(false, false), mw.p2ForwardFrozen);
+			if (opposed) assertEquals(List.of(true), mw.p1ForwardFrozen);
+			else         assertEquals(Set.of("Locke"), namesOf(mw.gameState.getP2Hand()));
+		}
+	}
 }

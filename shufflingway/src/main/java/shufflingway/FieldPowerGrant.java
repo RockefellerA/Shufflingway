@@ -44,7 +44,8 @@ public record FieldPowerGrant(
         int     basePowerSet,        // 0 = unused; >0 = the target's base power becomes this instead of its printed value
         String  excludeElement,      // null = no exclusion; non-null = skip cards carrying this element
         String  partyWithCardName,   // null = no party condition; else the card the target must be partied with
-        boolean oppTurnOnly          // true = trait/power grant applies only during the opposing player's turns
+        boolean oppTurnOnly,         // true = trait/power grant applies only during the opposing player's turns
+        String  perJobForward        // null = powerBonus once; else once per Forward of this Job its controller has
 ) {
     public FieldPowerGrant {
         // EnumSet, not Set.copyOf: the latter randomises iteration order per JVM run
@@ -74,7 +75,7 @@ public record FieldPowerGrant(
                 elementFilter, inclCardName, minBzSize, minBzFilterCount, bzFilterJob,
                 bzFilterCardName, bzFilterFwds, yourTurnOnly, minDistinctElements, exBurstDmgPerGroup,
                 exBurstDmgGroupSize, threshold, maxDamageThreshold, traitFilter, attackingOnly,
-                basePowerSet, excludeElement, partyWithCardName, oppTurnOnly);
+                basePowerSet, excludeElement, partyWithCardName, oppTurnOnly, perJobForward);
     }
 
     /**
@@ -89,7 +90,7 @@ public record FieldPowerGrant(
                 elementFilter, inclCardName, minBzSize, minBzFilterCount, bzFilterJob,
                 bzFilterCardName, bzFilterFwds, yourTurnOnly, minDistinctElements, exBurstDmgPerGroup,
                 exBurstDmgGroupSize, minDamageThreshold, maxDamageThreshold, traitFilter, attackingOnly,
-                basePowerSet, excludeElement, partyWithCardName, oppTurnOnly);
+                basePowerSet, excludeElement, partyWithCardName, oppTurnOnly, perJobForward);
     }
 
     /**
@@ -110,7 +111,20 @@ public record FieldPowerGrant(
                 bzFilterCardName, bzFilterFwds, !opponentsTurn, minDistinctElements,
                 exBurstDmgPerGroup, exBurstDmgGroupSize, minDamageThreshold, maxDamageThreshold,
                 traitFilter, attackingOnly, basePowerSet, excludeElement, partyWithCardName,
-                opponentsTurn);
+                opponentsTurn, perJobForward);
+    }
+
+    /**
+     * This grant with its power given once for each Forward of {@code job} its controller has —
+     * 15-057R Maria. The count is board state, so {@code MainWindow} makes it as it sums the grants.
+     */
+    FieldPowerGrant withPowerPerJobForward(String job) {
+        return new FieldPowerGrant(jobFilter, categoryFilter, inclForwards, inclBackups, inclMonsters,
+                exceptCardName, powerBonus, grantedTraits, affectsOpponent, costFilter, costCmp,
+                elementFilter, inclCardName, minBzSize, minBzFilterCount, bzFilterJob,
+                bzFilterCardName, bzFilterFwds, yourTurnOnly, minDistinctElements, exBurstDmgPerGroup,
+                exBurstDmgGroupSize, minDamageThreshold, maxDamageThreshold, traitFilter, attackingOnly,
+                basePowerSet, excludeElement, partyWithCardName, oppTurnOnly, job);
     }
 
     /**
@@ -173,7 +187,7 @@ public record FieldPowerGrant(
 
     /**
      * Compatibility constructor preserving the prior 29-arg canonical form; defaults
-     * {@code oppTurnOnly} to false.
+     * {@code oppTurnOnly} to false and {@code perJobForward} to {@code null}.
      *
      * <p>A real component rather than a sentinel on an existing field, unlike {@link #ANY_PARTY}:
      * {@link #yourTurnOnly} is a boolean with no spare value to overload, and the two are read
@@ -195,7 +209,27 @@ public record FieldPowerGrant(
                 elementFilter, inclCardName, minBzSize, minBzFilterCount, bzFilterJob,
                 bzFilterCardName, bzFilterFwds, yourTurnOnly, minDistinctElements,
                 exBurstDmgPerGroup, exBurstDmgGroupSize, minDamageThreshold, maxDamageThreshold,
-                traitFilter, attackingOnly, basePowerSet, excludeElement, partyWithCardName, false);
+                traitFilter, attackingOnly, basePowerSet, excludeElement, partyWithCardName, false, null);
+    }
+
+    /** Compatibility constructor preserving the prior 30-arg canonical form; defaults {@code perJobForward} to {@code null}. */
+    public FieldPowerGrant(String jobFilter, String categoryFilter,
+            boolean inclForwards, boolean inclBackups, boolean inclMonsters,
+            String exceptCardName, int powerBonus, Set<CardData.Trait> grantedTraits,
+            boolean affectsOpponent, int costFilter, String costCmp, String elementFilter,
+            String inclCardName, int minBzSize, int minBzFilterCount, String bzFilterJob,
+            String bzFilterCardName, boolean bzFilterFwds, boolean yourTurnOnly,
+            int minDistinctElements, int exBurstDmgPerGroup, int exBurstDmgGroupSize,
+            int minDamageThreshold, int maxDamageThreshold, Set<CardData.Trait> traitFilter,
+            boolean attackingOnly, int basePowerSet, String excludeElement,
+            String partyWithCardName, boolean oppTurnOnly) {
+        this(jobFilter, categoryFilter, inclForwards, inclBackups, inclMonsters,
+                exceptCardName, powerBonus, grantedTraits, affectsOpponent, costFilter, costCmp,
+                elementFilter, inclCardName, minBzSize, minBzFilterCount, bzFilterJob,
+                bzFilterCardName, bzFilterFwds, yourTurnOnly, minDistinctElements,
+                exBurstDmgPerGroup, exBurstDmgGroupSize, minDamageThreshold, maxDamageThreshold,
+                traitFilter, attackingOnly, basePowerSet, excludeElement, partyWithCardName,
+                oppTurnOnly, null);
     }
 
     /** Compatibility constructor preserving the prior 27-arg canonical form; defaults {@code excludeElement/partyWithSource} to null/false. */

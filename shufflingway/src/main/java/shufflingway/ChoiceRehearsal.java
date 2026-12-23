@@ -55,7 +55,7 @@ final class ChoiceRehearsal {
             "countSelfPutFromFieldToBzThisTurn", "lastRemovedFromGameCardCost", "namedJob", "controlConditionMet",
             "recordChosenTargets", "lastChosenTargets", "setSelectionExclusions", "clearSelectionExclusions",
             "setAiDamageTargetHint", "setAiPowerLossTargetHint", "setAiPrefersOwnTargets", "setAiOwnPick", "setAiTargetStateHint", "setAiCostCeiling",
-            "setAiCostExactly", "aiMostCp", "adviseDoSoPayoff", "hasStackChoices", "choosingOnlyOwnForward", "stackEntryChoosingOwn", "stackEntryChoosing");
+            "setAiCostExactly", "setAiTotalPower", "aiMostCp", "adviseDoSoPayoff", "hasStackChoices", "choosingOnlyOwnForward", "stackEntryChoosingOwn", "stackEntryChoosing");
 
     /** What belongs to the resolution, not to the choice: skipped, and the run goes on. */
     private static final Set<String> SKIPPED = Set.of("logEntry", "logChooseHeader", "markEffectFizzled",

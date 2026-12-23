@@ -2995,6 +2995,13 @@ public interface GameContext {
      */
     default void setAiCostExactly(int cost) {}
 
+    /**
+     * As {@link #setAiCostCeiling}, for a payoff gated on the picks' printed powers adding up to
+     * {@code total} — "If the total of their power is 3000, play them onto the field." (15-012H
+     * Faris). {@code -1} clears it.
+     */
+    default void setAiTotalPower(int total) {}
+
     /** The most CP the controller could produce now, for an AI hint; {@code -1} when not known. */
     default int aiMostCp() { return -1; }
 
@@ -4575,6 +4582,12 @@ public interface GameContext {
      */
     void opponentCharactersLoseAllAbilitiesUntilEndOfTurn(boolean inclForwards, boolean inclBackups,
             boolean inclMonsters, Set<String> excludedElements);
+
+    /**
+     * The chosen target loses all its Categories until end of turn (15-108C Dancer): nothing that
+     * asks for a Category counts, reaches or chooses it.
+     */
+    void targetLoseCategoriesUntilEndOfTurn(ForwardTarget t);
 
     /** Causes the chosen target Forward to lose all abilities until end of turn. */
     void targetLoseAllAbilitiesUntilEndOfTurn(ForwardTarget t);
