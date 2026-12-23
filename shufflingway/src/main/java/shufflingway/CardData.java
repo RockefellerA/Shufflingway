@@ -2500,6 +2500,9 @@ public record CardData(
             // reads the turn-held form (Folka 22-104R's "During your turn, …").
             if (selfCannotBeChosenByOppScope(clause, cardName) != null
                     || selfCannotBeChosenByOppInTurn(clause, cardName) != null) { passives.add(clause); continue; }
+            // "[Self] cannot be broken by … that don't deal damage." — 14-059R Wol. The shield itself is
+            // read off the whole sentence by selfNonDmgBreakShieldTrait.
+            if (parseSelfNonDmgBreakShieldDirect(clause, cardName)) { passives.add(clause); continue; }
             // "[Self] cannot become dull by your opponent's Summons or abilities." — 17-066C Cardian,
             // 11-011R Dadaluma. ActionResolver.hasCannotBeDulledByOppFieldAbility finds the sentence
             // inside the quotes of the printed text.
@@ -3680,12 +3683,13 @@ public record CardData(
 
     /**
      * "N or more Job X and/or Card Name Y" — a count over cards that are either (23-109C Dancer,
-     * 26-099C, 27-025C Klara, 29-056R). Checked ahead of named-card mode, whose find() took the
-     * "Card Name Y" out of the middle and read the whole as one card by that name, count and Job
+     * 26-099C, 27-025C Klara, 29-056R); 8-106C Dragoon and the Samurai (12-009C, 14-014C) print a
+     * plain "or" for the same count. Checked ahead of named-card mode, whose find() takes the
+     * "Card Name Y" out of the middle and reads the whole as one card by that name, count and Job
      * dropped.
      */
     private static final Pattern CONTROL_COUNT_JOB_AND_OR_NAME = Pattern.compile(
-        "(?i)^\\d+\\s+or\\s+more\\s+Job\\s+.+?\\s+and/or\\s+Card\\s+Name\\s+.+$"
+        "(?i)^\\d+\\s+or\\s+more\\s+Job\\s+.+?\\s+(?:and/)?or\\s+Card\\s+Name\\s+.+$"
     );
 
     /** "a Card Name X or a Job Y" (2-091C Yang). Groups: {@code name}, {@code job}. */
@@ -6072,6 +6076,59 @@ public record CardData(
     );
 
     /**
+     * "you have 2 or more Lightning Summons in your Break Zone" — 14-090R Ramuh, Lord of Levin,
+     * 12-014R Bahamut. Groups {@code n}, {@code elem} (optional), {@code type} ("cards" for any).
+     */
+    private static final Pattern ZONE_COND_OWN_BREAK_ZONE = Pattern.compile(
+        "(?i)^you\\s+have\\s+(?<n>\\d+)\\s+or\\s+more\\s+" +
+        "(?:(?<elem>Fire|Ice|Wind|Earth|Lightning|Water|Light|Dark)\\s+)?" +
+        "(?<type>cards|Summons|Forwards|Backups|Monsters)\\s+in\\s+your\\s+Break\\s+Zone$"
+    );
+
+    /** "you have 3 or more different Elements among cards in your Break Zone" — 14-023L Gilgamesh (FFBE). Group {@code n}. */
+    private static final Pattern ZONE_COND_OWN_BREAK_ZONE_ELEMENTS = Pattern.compile(
+        "(?i)^you\\s+have\\s+(?<n>\\d+)\\s+or\\s+more\\s+different\\s+Elements\\s+among\\s+cards\\s+in\\s+" +
+        "your\\s+Break\\s+Zone$"
+    );
+
+    /**
+     * "If you have N or more [what], [target] gains [effects] and if you have M or more, [target] also
+     * gains [effects]." — one count with a second step (14-023L Gilgamesh (FFBE), 12-014R Bahamut).
+     * Groups {@code n}, {@code what}, {@code target}, {@code effects}, {@code n2}, {@code effects2}.
+     */
+    private static final Pattern IF_ZONE_COUNT_TWO_STEP_BOOST = Pattern.compile(
+        "(?i)^If\\s+you\\s+have\\s+(?<n>\\d+)(?<what>\\s+or\\s+more\\s+[^,]+),\\s+(?<target>.+?)\\s+gains?\\s+" +
+        "(?<effects>[^\"]+?),?\\s+and\\s+if\\s+you\\s+have\\s+(?<n2>\\d+)\\s+or\\s+more,\\s+\\k<target>\\s+" +
+        "also\\s+gains?\\s+(?<effects2>.+?)\\.?\\s*$"
+    );
+
+    /** An effects clause as what it grants outside quotation marks and the one ability it quotes, either absent. */
+    private static final Pattern EFFECTS_THEN_QUOTE = Pattern.compile(
+        "^(?<plain>[^\"]*?)(?:(?:^|,?\\s+and\\s+)\"(?<quote>[^\"]+)\")?$"
+    );
+
+    /**
+     * What one step of a zone-count boost grants {@code target}, or {@code null} unless every part of
+     * {@code effects} is read: power and keywords ({@link #ZONE_COUNT_BOOST_EFFECTS}), and a quoted
+     * trigger or "can attack N times" permission.
+     */
+    private static IfControlBoost zoneCountStep(String target, String effects, ControlCondition condition) {
+        Matcher m = EFFECTS_THEN_QUOTE.matcher(effects.trim());
+        if (condition == null || !m.matches()) return null;
+        String plain = m.group("plain").trim();
+        String quote = m.group("quote");
+        if (!ZONE_COUNT_BOOST_EFFECTS.matcher(plain).matches()) return null;
+        if (quote != null && parseMaxAttacksPerTurn(quote, target) == 1 && parseAutoAbilities(quote).isEmpty()) return null;
+        IfControlBoost grant = icbSelfGrant(target, plain);
+        if (grant == null) {
+            if (quote == null) return null;
+            grant = new IfControlBoost(List.of(), "", target, parseIcbTargetFilter(target), 0,
+                    EnumSet.noneOf(Trait.class), "", false, false);
+        }
+        return (quote == null ? grant : grant.withSpecialText(quote.trim())).withCondition(condition);
+    }
+
+    /**
      * The condition of an "If [condition], …" passive when it is a count read off a zone rather
      * than off the field ({@link ControlCondition#isZoneCountMode}), or {@code null} for any other
      * condition.
@@ -6088,6 +6145,14 @@ public record CardData(
         }
         Matcher dmg = ZONE_COND_EITHER_DAMAGE.matcher(cond);
         if (dmg.matches()) return ControlCondition.forEitherPlayerDamage(Integer.parseInt(dmg.group("n")));
+        Matcher bz = ZONE_COND_OWN_BREAK_ZONE.matcher(cond);
+        if (bz.matches()) {
+            String type = bz.group("type").replaceFirst("(?i)s$", "");
+            return ControlCondition.forOwnBreakZone(Integer.parseInt(bz.group("n")), bz.group("elem"),
+                    type.equalsIgnoreCase("card") ? null : type);
+        }
+        Matcher elems = ZONE_COND_OWN_BREAK_ZONE_ELEMENTS.matcher(cond);
+        if (elems.matches()) return ControlCondition.forOwnBreakZoneElements(Integer.parseInt(elems.group("n")));
         return null;
     }
 
@@ -7106,6 +7171,21 @@ public record CardData(
             // "If [zone count], [target] gains [effects]." — 30-052R Ardbert's own removed cards,
             // 24-006C Clive's removed Eikons and Dominants. Claimed only when the condition is a
             // zone count and the effects are power and keywords alone.
+            // Two steps over one count are two boosts, claimed only when both read.
+            Matcher stepsM = IF_ZONE_COUNT_TWO_STEP_BOOST.matcher(seg);
+            if (stepsM.matches()) {
+                String target = stepsM.group("target").trim();
+                IfControlBoost first  = zoneCountStep(target, stepsM.group("effects"),
+                        parseZoneCountCondition("you have " + stepsM.group("n") + stepsM.group("what")));
+                IfControlBoost second = zoneCountStep(target, stepsM.group("effects2"),
+                        parseZoneCountCondition("you have " + stepsM.group("n2") + stepsM.group("what")));
+                if (first != null && second != null) {
+                    result.add(first);
+                    result.add(second);
+                    continue;
+                }
+            }
+
             Matcher zoneM = IF_ZONE_COUNT_BOOST.matcher(seg);
             if (zoneM.matches()) {
                 ControlCondition zoneCond = parseZoneCountCondition(zoneM.group("cond"));

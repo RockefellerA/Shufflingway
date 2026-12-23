@@ -11,9 +11,14 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.IntPredicate;
 import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
+import java.util.regex.MatchResult;
 import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Damage parsers split out of {@link ActionResolver}.
@@ -172,6 +177,12 @@ final class ActionResolverDamage {
         String costStr       = m.group("cost");
         int    costVal       = costStr != null ? Integer.parseInt(costStr) : -1;
         String costCmp       = m.group("costcmp");
+        // "cost 3, 6 and 9" (14-115L Shinryu): any one of them.
+        String costList      = m.group("costlist");
+        Set<Integer> costs   = costList == null ? Set.of() : Stream.concat(Stream.of(costStr),
+                        Pattern.compile("\\d+").matcher(costList).results().map(MatchResult::group))
+                .map(Integer::valueOf).collect(Collectors.toSet());
+        IntPredicate costOk  = costList == null ? c -> meetsCostFilter(c, costVal, costCmp) : costs::contains;
         String excludeJob    = m.group("excludejob") != null ? m.group("excludejob").trim() : null;
         // Exclusion by card name, not by Job — 14-011H Susano, Lord of the Revel spares itself and
         // 4-083L Shantotto spares herself. Matched by name, so a second copy is spared too, which
@@ -186,7 +197,8 @@ final class ActionResolverDamage {
 
         return ctx -> {
             String condLabel   = condition  != null ? (condition + " ")   : "";
-            String costLabel   = costVal >= 0 ? " of cost " + costVal + (costCmp != null ? " or " + costCmp : "") : "";
+            String costLabel   = costVal < 0 ? "" : " of cost " + costVal
+                    + (costList != null ? costList : costCmp != null ? " or " + costCmp : "");
             String exclLabel   = excludeJob != null ? " [not Job " + excludeJob + "]"
                     : excludeName != null ? " [not " + excludeName + "]" : "";
             boolean oppIsP2    = opponentOnly && ctx.isP1();   // ability owner is P1 → opponent is P2
@@ -197,7 +209,7 @@ final class ActionResolverDamage {
                     + scopeLabel + condLabel + "Forwards" + costLabel + exclLabel + unredLabel);
             // The Forward row's filters, for the Monsters and Backups acting as Forwards.
             Predicate<GameContext.ActingForward> acting = meeting(condition).and(af ->
-                    meetsCostFilter(af.card().cost(), costVal, costCmp)
+                    costOk.test(af.card().cost())
                     && !(excludeJob != null && ctx.effectiveHasJob(af.card(), excludeJob))
                     && !(excludeName != null && excludeName.equalsIgnoreCase(af.card().name())));
 
@@ -207,7 +219,7 @@ final class ActionResolverDamage {
                 for (int i = 0; i < ctx.p2ForwardCount(); i++) {
                     CardData c = ctx.p2Forward(i);
                     if (c == null) continue;
-                    if (!meetsCostFilter(c.cost(), costVal, costCmp)) continue;
+                    if (!costOk.test(c.cost())) continue;
                     if (excludeJob != null && ctx.effectiveHasJob(c, excludeJob)) continue;
                     if (excludeName != null && excludeName.equalsIgnoreCase(c.name())) continue;
                     if (meetsCondition(ctx.p2ForwardState(i), ctx.p2ForwardCurrentDamage(i),
@@ -230,7 +242,7 @@ final class ActionResolverDamage {
                 for (int i = 0; i < ctx.p1ForwardCount(); i++) {
                     CardData c = ctx.p1Forward(i);
                     if (c == null) continue;
-                    if (!meetsCostFilter(c.cost(), costVal, costCmp)) continue;
+                    if (!costOk.test(c.cost())) continue;
                     if (excludeJob != null && ctx.effectiveHasJob(c, excludeJob)) continue;
                     if (excludeName != null && excludeName.equalsIgnoreCase(c.name())) continue;
                     if (meetsCondition(ctx.p1ForwardState(i), ctx.p1ForwardCurrentDamage(i),

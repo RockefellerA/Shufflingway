@@ -136,6 +136,32 @@ class RemoteLobbyExchangeTest {
     }
 
     @Test
+    void aGameMarkedAsMismatchedCannotBeJoinedWhateverTheMark() {
+        GameAction list = GameAction.of(ActionType.LOBBY_LIST, new JSONObject().put("lobbies", new JSONArray()
+                .put(new JSONObject().put("name", "Den").put("state", "open").put("mismatch", "version").put("version", "0.2.9"))
+                .put(new JSONObject().put("name", "Nook").put("state", "open").put("mismatch", "cards"))
+                .put(new JSONObject().put("name", "Loft").put("state", "open").put("mismatch", "something newer"))));
+        List<RemoteLobbyExchange.LobbyInfo> lobbies = RemoteLobbyExchange.lobbiesOf(list);
+
+        assertEquals(RemoteLobbyExchange.Mismatch.VERSION, lobbies.get(0).mismatch());
+        assertEquals("0.2.9", lobbies.get(0).version());
+        assertEquals(RemoteLobbyExchange.Mismatch.CARDS, lobbies.get(1).mismatch());
+        assertTrue(lobbies.stream().noneMatch(RemoteLobbyExchange.LobbyInfo::joinable));
+    }
+
+    @Test
+    void theMismatchNoteSaysWhoNeedsToUpdate() {
+        assertTrue(LobbyTable.mismatchNote(onVersion("0.2.10"), "0.2.9").contains("Update Shufflingway to play in it"));
+        assertTrue(LobbyTable.mismatchNote(onVersion("0.2.9"), "0.2.10").contains("Its players need to update"));
+        assertNull(LobbyTable.mismatchNote(new RemoteLobbyExchange.LobbyInfo("Den", "Vivi", false, false, false), "0.2.9"));
+    }
+
+    private static RemoteLobbyExchange.LobbyInfo onVersion(String version) {
+        return new RemoteLobbyExchange.LobbyInfo("Den", "Vivi", false, false, false, DeckFormat.STANDARD,
+                RemoteLobbyExchange.LobbyState.OPEN, "", false, RemoteLobbyExchange.Mismatch.VERSION, version);
+    }
+
+    @Test
     void leavingIsHandedToTheListenerAndTheWaitGoesOn() throws IOException {
         Recorder rec = new Recorder();
         server.send(LobbyExchange.lobbySettingsAction(new LobbyExchange.LobbySettings(false, false, 0)));

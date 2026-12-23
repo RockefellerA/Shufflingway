@@ -60,6 +60,7 @@ public final class RemoteLobbyExchange {
 				.put("username", AppSettings.getUsername())
 				.put(LOBBY_NOTICES, true)
 				.put(LOBBY_BROWSER, true)
+				.put(LIST_MISMATCHED, true)
 				.put(HEARTBEAT, true)
 				.put(REJOIN, true));
 	}
@@ -80,6 +81,13 @@ public final class RemoteLobbyExchange {
 	 * side without it hangs up on a LOBBY_LEAVE, so neither sends one to the other.
 	 */
 	public static final String LOBBY_BROWSER = "lobbyBrowser";
+
+	/**
+	 * The HELLO field a browser client sets to be listed the games it cannot play in too, those on
+	 * another version or card database, each marked with its {@link Mismatch}. A client that does
+	 * not say so would offer to join them, so it is not sent them.
+	 */
+	public static final String LIST_MISMATCHED = "listMismatched";
 
 	/** Client → server: leave the lobby this client is in, and go back to the list. */
 	public static GameAction leaveAction() {
@@ -168,15 +176,40 @@ public final class RemoteLobbyExchange {
 		}
 	}
 
+	/** Why this client cannot play in a listed game, whoever sits in it: the client is not the same as its creator's. */
+	public enum Mismatch {
+		NONE(""), VERSION("version"), CARDS("cards");
+
+		private final String id;
+
+		Mismatch(String id) { this.id = id; }
+
+		public String id() { return id; }
+
+		/** The mismatch {@code id} names; none if blank, and a version one if this client does not know it. */
+		public static Mismatch of(String id) {
+			for (Mismatch m : values()) if (m.id.equals(id)) return m;
+			return VERSION;
+		}
+	}
+
 	/**
 	 * One listed lobby. An older server lists only open lobbies, with no {@code state}, {@code
-	 * opponent} or {@code yours}, and sends no format for Standard.
+	 * opponent} or {@code yours}, and sends no format for Standard; one that predates {@link
+	 * #LIST_MISMATCHED} lists only games this client could play in.
 	 *
 	 * @param opponent who holds the second seat, blank if no one does (or they set no name)
 	 * @param yours    whether this client sits in it
+	 * @param mismatch why this client cannot play in it, or {@link Mismatch#NONE}
+	 * @param version  the client version it is on; sent only with a mismatch, else blank
 	 */
 	public record LobbyInfo(String name, String creator, boolean hasPassword, boolean banlist, boolean debug,
-			DeckFormat format, LobbyState state, String opponent, boolean yours) {
+			DeckFormat format, LobbyState state, String opponent, boolean yours, Mismatch mismatch, String version) {
+
+		public LobbyInfo(String name, String creator, boolean hasPassword, boolean banlist, boolean debug,
+				DeckFormat format, LobbyState state, String opponent, boolean yours) {
+			this(name, creator, hasPassword, banlist, debug, format, state, opponent, yours, Mismatch.NONE, "");
+		}
 
 		public LobbyInfo(String name, String creator, boolean hasPassword, boolean banlist, boolean debug,
 				DeckFormat format) {
@@ -189,7 +222,7 @@ public final class RemoteLobbyExchange {
 
 		/** Whether this client could ask to take its open seat. */
 		public boolean joinable() {
-			return state == LobbyState.OPEN && !yours;
+			return state == LobbyState.OPEN && !yours && mismatch == Mismatch.NONE;
 		}
 	}
 
@@ -203,7 +236,8 @@ public final class RemoteLobbyExchange {
 			out.add(new LobbyInfo(o.optString("name"), o.optString("creator"),
 					o.optBoolean("password"), o.optBoolean("banlist"), o.optBoolean("debug"),
 					LobbyExchange.formatOf(o), LobbyState.of(o.optString("state")),
-					o.optString("opponent"), o.optBoolean("yours")));
+					o.optString("opponent"), o.optBoolean("yours"),
+					Mismatch.of(o.optString("mismatch")), o.optString("version")));
 		}
 		return out;
 	}

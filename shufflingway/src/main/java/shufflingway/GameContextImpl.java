@@ -129,6 +129,8 @@ final class GameContextImpl implements GameContext {
 	 * reason as {@link #aiDamageTargetHint}.
 	 */
 	private CardState aiTargetStateHint = null;
+	/** Whether the selection about to be made acts on Counters its pick carries — see {@link GameContext#setAiPicksCounters}. */
+	private boolean aiPicksCounters = false;
 	/**
 	 * The hand card the AI's next discard leads with, chosen for a payoff that turns on it — see
 	 * {@link GameContext#planAiDiscard}. Taken, and cleared, by the next {@link #worstHandCards}.
@@ -460,7 +462,7 @@ final class GameContextImpl implements GameContext {
 	 * ones: nothing on the board reaches into a Break Zone to change a card's Element, so the two
 	 * are the same answer and the printed one needs no board to ask.
 	 */
-	private static int breakZoneDistinctElementCount(List<CardData> breakZone) {
+	static int breakZoneDistinctElementCount(List<CardData> breakZone) {
 		Set<String> elems = new HashSet<>();
 		for (CardData c : breakZone) {
 			if (c == null) continue;
@@ -2315,6 +2317,11 @@ final class GameContextImpl implements GameContext {
 				};
 			}
 
+			/** How many Counters, of every type, the card at {@code t} carries. */
+			private int countersAt(ForwardTarget t) {
+				return mw.gameState.getCountersMap(cardAtTarget(t)).values().stream().mapToInt(Integer::intValue).sum();
+			}
+
 			private List<ForwardTarget> aiSelectCharacters(List<ForwardTarget> eligible, int maxCount,
 					boolean upTo, boolean opponentOnly, boolean selfOnly) {
 				if (eligible.isEmpty()) return List.of();
@@ -2356,6 +2363,17 @@ final class GameContextImpl implements GameContext {
 						logEntry("[AI] chose nothing — no " + (preferOwn ? "card of its own" : "opposing card")
 								+ " for the effect to reach");
 						return List.of();
+					}
+				}
+				// An effect on Counters goes to the card carrying the most of them; with none in the
+				// pool the pick is as good anywhere.
+				if (aiPicksCounters) {
+					List<ForwardTarget> carriers = pool.stream().filter(t -> countersAt(t) > 0)
+							.sorted(Comparator.comparingInt(this::countersAt).reversed())
+							.limit(maxCount).toList();
+					if (!carriers.isEmpty()) {
+						carriers.forEach(t -> logEntry("[AI] chose " + cardAtTarget(t).name()));
+						return carriers;
 					}
 				}
 				// One card is not taken off the field twice (setAiAlreadyRemoving).
@@ -9018,6 +9036,7 @@ final class GameContextImpl implements GameContext {
 			@Override public int aiMostCp() { return mw.autoAbilityTriggers.mostCpFor(isP1); }
 			@Override public void setAiAlreadyRemoving(List<ForwardTarget> targets) { aiAlreadyRemoving = List.copyOf(targets); }
 			@Override public void setAiTargetStateHint(CardState preferred) { aiTargetStateHint = preferred; }
+			@Override public void setAiPicksCounters(boolean onCounters) { aiPicksCounters = onCounters; }
 			@Override public void planAiDiscard(String effectText, CardData source) {
 				aiDiscardPick = mw.autoAbilityTriggers.discardPlan(effectText, source, isP1).pick();
 			}
@@ -10444,26 +10463,35 @@ final class GameContextImpl implements GameContext {
 					mw.pendingSummonReturnToP1Hand = mw.currentSummonSourceIsP1;
 					return;
 				}
-				for (int i = 0; i < mw.p1ForwardCards.size(); i++) {
-					if (mw.p1ForwardCards.get(i).name().equalsIgnoreCase(cardName)) { returnP1ForwardToHand(i); return; }
+				List<CardData> forwards = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
+				for (int i = 0; i < forwards.size(); i++) {
+					if (!forwards.get(i).name().equalsIgnoreCase(cardName)) continue;
+					if (isP1) returnP1ForwardToHand(i); else returnP2ForwardToHand(i);
+					return;
 				}
-				for (int i = 0; i < mw.p1BackupCards.length; i++) {
-					if (mw.p1BackupCards[i] != null && mw.p1BackupCards[i].name().equalsIgnoreCase(cardName)) { returnP1BackupToHand(i); return; }
+				CardData[] backups = isP1 ? mw.p1BackupCards : mw.p2BackupCards;
+				for (int i = 0; i < backups.length; i++) {
+					if (backups[i] == null || !backups[i].name().equalsIgnoreCase(cardName)) continue;
+					if (isP1) returnP1BackupToHand(i); else returnP2BackupToHand(i);
+					return;
 				}
-				for (int i = 0; i < mw.p1MonsterCards.size(); i++) {
-					if (mw.p1MonsterCards.get(i).name().equalsIgnoreCase(cardName)) { returnP1MonsterToHand(i); return; }
+				List<CardData> monsters = isP1 ? mw.p1MonsterCards : mw.p2MonsterCards;
+				for (int i = 0; i < monsters.size(); i++) {
+					if (!monsters.get(i).name().equalsIgnoreCase(cardName)) continue;
+					if (isP1) returnP1MonsterToHand(i); else returnP2MonsterToHand(i);
+					return;
 				}
-				// Fallback: search P1's Break Zone (for break-zone-origin abilities)
-				List<CardData> bz = mw.gameState.getP1BreakZone();
+				// Fallback: search the Break Zone (for break-zone-origin abilities)
+				List<CardData> bz = isP1 ? mw.gameState.getP1BreakZone() : mw.gameState.getP2BreakZone();
 				for (int i = bz.size() - 1; i >= 0; i--) {
 					if (bz.get(i).name().equalsIgnoreCase(cardName)) {
 						CardData c = bz.remove(i);
-						mw.gameState.getP1Hand().add(c);
-						logEntry(cardName + " Break Zone → P1's hand");
-						mw.refreshP1BreakLabel();
-						mw.refreshP1HandLabel();
-						mw.notifyCardsAddedToHandFromBreakZone(true);
-						mw.noteAddedToHand(c, true, true);
+						(isP1 ? mw.gameState.getP1Hand() : mw.gameState.getP2Hand()).add(c);
+						logEntry(cardName + " Break Zone → " + (isP1 ? "P1's" : "P2's") + " hand");
+						if (isP1) { mw.refreshP1BreakLabel(); mw.refreshP1HandLabel(); }
+						else      { mw.refreshP2BreakLabel(); mw.refreshP2HandCountLabel(); }
+						mw.notifyCardsAddedToHandFromBreakZone(isP1);
+						mw.noteAddedToHand(c, isP1, true);
 						return;
 					}
 				}

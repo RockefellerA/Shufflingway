@@ -54,7 +54,7 @@ final class ChoiceRehearsal {
             "countSelfBreakZoneCards", "countSelfBreakZoneAndRfgCards", "countSelfBreakZoneMatching",
             "countSelfPutFromFieldToBzThisTurn", "lastRemovedFromGameCardCost", "namedJob", "controlConditionMet",
             "recordChosenTargets", "lastChosenTargets", "setSelectionExclusions", "clearSelectionExclusions",
-            "setAiDamageTargetHint", "setAiPowerLossTargetHint", "setAiPrefersOwnTargets", "setAiOwnPick", "setAiTargetStateHint", "setAiCostCeiling",
+            "setAiDamageTargetHint", "setAiPowerLossTargetHint", "setAiPrefersOwnTargets", "setAiOwnPick", "setAiTargetStateHint", "setAiPicksCounters", "setAiCostCeiling",
             "setAiCostExactly", "setAiTotalPower", "aiMostCp", "adviseDoSoPayoff", "hasStackChoices", "choosingOnlyOwnForward", "stackEntryChoosingOwn", "stackEntryChoosing");
 
     /** What belongs to the resolution, not to the choice: skipped, and the run goes on. */

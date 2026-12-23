@@ -74,6 +74,8 @@ final class ClientSession implements Runnable {
     private boolean wantsLobbyNotices;
     /** Whether the client's HELLO asked for the lobby browser ({@link RemoteLobbyExchange#LOBBY_BROWSER}). */
     private boolean browses;
+    /** Whether the client's HELLO asked for the games it cannot play in too ({@link RemoteLobbyExchange#LIST_MISMATCHED}). */
+    private boolean listsMismatched;
     /**
      * Whether the client's HELLO said it beats in a match ({@link RemoteLobbyExchange#HEARTBEAT}):
      * it is sent its opponent's PINGs, and its own silence in a match means it is gone.
@@ -144,6 +146,9 @@ final class ClientSession implements Runnable {
      * a lobby, and put back to browsing rather than hung up when its lobby closes.
      */
     boolean browses()     { return browses; }
+
+    /** Whether this client is also listed the games on another version or card database, marked as such. */
+    boolean listsMismatched() { return listsMismatched; }
 
     /** Whether this client beats in a match, and so takes its opponent's PINGs. */
     boolean beats()       { return beats; }
@@ -396,6 +401,7 @@ final class ClientSession implements Runnable {
         username     = clean(p.optString("username"), 8);
         wantsLobbyNotices = p.optBoolean(RemoteLobbyExchange.LOBBY_NOTICES, false);
         browses      = p.optBoolean(RemoteLobbyExchange.LOBBY_BROWSER, false);
+        listsMismatched = p.optBoolean(RemoteLobbyExchange.LIST_MISMATCHED, false);
         beats        = p.optBoolean(RemoteLobbyExchange.HEARTBEAT, false);
         rejoins      = p.optBoolean(RemoteLobbyExchange.REJOIN, false);
         if (version.isEmpty() || cardChecksum.isEmpty()) {

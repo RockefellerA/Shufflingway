@@ -715,7 +715,8 @@ public final class UpdateChecker {
     // Versions
     // ---------------------------------------------------------------------------------------------
 
-    private static boolean isNewer(String candidate, String current) {
+    /** Whether version {@code candidate} is later than {@code current}. */
+    public static boolean isNewer(String candidate, String current) {
         int[] a = parseVer(candidate);
         int[] b = parseVer(current);
         for (int i = 0; i < Math.max(a.length, b.length); i++) {

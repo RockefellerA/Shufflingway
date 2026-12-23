@@ -65,16 +65,25 @@ public record ControlCondition(
         /** The cards the controlling player owns that are removed from the game, Warp zone included. */
         OWN_REMOVED_FROM_GAME,
         /** The points of damage received by whichever player has received more. */
-        EITHER_PLAYER_DAMAGE
+        EITHER_PLAYER_DAMAGE,
+        /** The cards in the controlling player's Break Zone. */
+        OWN_BREAK_ZONE,
+        /** The different Elements among the cards in the controlling player's Break Zone. */
+        OWN_BREAK_ZONE_ELEMENTS
     }
 
     /**
      * A condition met when the count of {@code zone} is at least {@code min}.
      *
-     * @param job a bar-separated Job filter the counted cards must meet ("Eikon|Dominant"), or
-     *            {@code null}; read only for a zone of cards
+     * @param job     a bar-separated Job filter the counted cards must meet ("Eikon|Dominant"), or
+     *                {@code null}; read only for the cards removed from the game
+     * @param element the Element the counted cards must be, or {@code null}; read only for the cards
+     *                in the Break Zone, as is {@code type}
+     * @param type    the card type they must be ("Summon"), or {@code null} for any card
      */
-    public record ZoneCount(Zone zone, int min, String job) {}
+    public record ZoneCount(Zone zone, int min, String job, String element, String type) {
+        public ZoneCount(Zone zone, int min, String job) { this(zone, min, job, null, null); }
+    }
 
     public ControlCondition {
         requiredCardNames   = List.copyOf(requiredCardNames);
@@ -143,6 +152,19 @@ public record ControlCondition(
     /** "If either player has received N points of damage or more" — 30-020R Omega. */
     public static ControlCondition forEitherPlayerDamage(int min) {
         return forZoneCount(new ZoneCount(Zone.EITHER_PLAYER_DAMAGE, min, null));
+    }
+
+    /**
+     * "If you have N or more [Element] [type]s in your Break Zone" — 14-090R Ramuh, Lord of Levin's
+     * Lightning Summons, 12-014R Bahamut's Fire ones. {@code null} for an Element or type not named.
+     */
+    public static ControlCondition forOwnBreakZone(int min, String element, String type) {
+        return forZoneCount(new ZoneCount(Zone.OWN_BREAK_ZONE, min, null, element, type));
+    }
+
+    /** "If you have N or more different Elements among cards in your Break Zone" — 14-023L Gilgamesh (FFBE). */
+    public static ControlCondition forOwnBreakZoneElements(int min) {
+        return forZoneCount(new ZoneCount(Zone.OWN_BREAK_ZONE_ELEMENTS, min, null));
     }
 
     private static ControlCondition forZoneCount(ZoneCount zoneCount) {
@@ -358,6 +380,10 @@ public record ControlCondition(
                 case OWN_REMOVED_FROM_GAME -> "ownRfg>=" + zoneCount.min()
                         + (zoneCount.job() != null ? " job=" + zoneCount.job() : "");
                 case EITHER_PLAYER_DAMAGE  -> "eitherDmg>=" + zoneCount.min();
+                case OWN_BREAK_ZONE        -> "ownBz>=" + zoneCount.min()
+                        + (zoneCount.element() != null ? " " + zoneCount.element() : "")
+                        + (zoneCount.type() != null ? " " + zoneCount.type() : "");
+                case OWN_BREAK_ZONE_ELEMENTS -> "ownBzElems>=" + zoneCount.min();
             };
         if (!andConditions.isEmpty())
             return andConditions.stream().map(ControlCondition::toString)

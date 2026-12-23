@@ -282,8 +282,12 @@ public class RemoteLobbyDialog extends JDialog {
         lobbyTable.setLobbies(lobbies);
         lobbyTable.setEmptyText("No games on this server yet.");
         if (statusLabel.getText().startsWith("Connected")) {
-            statusLabel.setText(lobbies.stream().anyMatch(RemoteLobbyExchange.LobbyInfo::joinable)
-                    ? "Connected. Join a game, or create your own lobby."
+            boolean joinable = lobbies.stream().anyMatch(RemoteLobbyExchange.LobbyInfo::joinable);
+            boolean otherVersion = lobbies.stream().anyMatch(l -> l.state() == RemoteLobbyExchange.LobbyState.OPEN
+                    && l.mismatch() == RemoteLobbyExchange.Mismatch.VERSION);
+            statusLabel.setText(joinable ? "Connected. Join a game, or create your own lobby."
+                    : otherVersion ? "Connected. The open games are on another version; yours is "
+                            + UpdateChecker.currentVersion() + "."
                     : "Connected. Nothing to join yet: create a lobby, or wait for one to open.");
         }
         refreshControls();

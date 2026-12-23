@@ -332,6 +332,17 @@ public record IfControlBoost(
                 chosenImmunitySourceType, chosenImmunitySourceCost);
     }
 
+    /** A copy that also hands its target the quoted ability {@code text} (14-023L Gilgamesh (FFBE), 12-014R Bahamut). */
+    public IfControlBoost withSpecialText(String text) {
+        return new IfControlBoost(conditions, exceptCardName, targetCardName, targetFilter,
+                powerBonus, grantedTraits, text, cannotBeChosenBySummons,
+                cannotBeChosenByAbilities, cannotBeBlocked, cannotBeBlockedByCost,
+                minRemovedFromGame, minDamageReceived, instead, maxOpponentHandSize,
+                minOpponentForwards, maxOwnHandSize, allBackupsDifferentElements,
+                chosenImmunityOpponentOnly, minOwnHandSize, minDifferentElementBackups,
+                chosenImmunitySourceType, chosenImmunitySourceCost);
+    }
+
     @Override
     public String toString() {
         StringBuilder sb = new StringBuilder("ICB[");

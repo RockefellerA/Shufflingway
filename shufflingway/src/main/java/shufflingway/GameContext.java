@@ -3073,6 +3073,13 @@ public interface GameContext {
     void setAiTargetStateHint(CardState preferred);
 
     /**
+     * Tells this context that the selection it is about to make acts on Counters already on its pick
+     * ("Select 1 Counter placed on it." — 14-050R Naja Salaheem), so a card with none is a wasted
+     * one. Advisory, and scoped to this context instance: no effect on a human's choice.
+     */
+    default void setAiPicksCounters(boolean onCounters) {}
+
+    /**
      * Tells this context that the discard it is about to make pays for {@code effectText}, whose
      * payoff turns on the discarded card — 27-067C Pictomancer's "of the same cost as the discarded
      * card", 18-057C Kolka's "damage equal to the discarded Forward's power" — so an AI controller
@@ -3726,7 +3733,8 @@ public interface GameContext {
     boolean returnCardToOwnersHandIfOnField(CardData card);
 
     /**
-     * Searches the field for a card matching {@code cardName} and returns it to your (P1's) hand.
+     * Searches this player's field, then their Break Zone, for a card matching {@code cardName} and
+     * returns it to their hand.
      * If the card is the currently resolving Summon, it returns to hand instead of the Break Zone.
      */
     void returnNamedCardToYourHand(String cardName);

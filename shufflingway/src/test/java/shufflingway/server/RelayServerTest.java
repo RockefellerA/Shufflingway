@@ -388,8 +388,59 @@ class RelayServerTest {
         assertEquals(List.of(new RemoteLobbyExchange.LobbyInfo("Attic", "Carol", false, false, false)), list(connect("Old")));
     }
 
+    /** A browser on {@code version} and {@code checksum} that asks, as the app does, for the games it cannot play in too. */
+    private GameConnection connectListingMismatched(String username, String version, String checksum) throws IOException {
+        GameConnection c = rawConnect();
+        c.send(GameAction.of(ActionType.HELLO, new JSONObject()
+                .put("version", version).put("cardChecksum", checksum).put("username", username)
+                .put(RemoteLobbyExchange.LOBBY_BROWSER, true)
+                .put(RemoteLobbyExchange.LIST_MISMATCHED, true)));
+        RemoteLobbyExchange.awaitWelcome(c);
+        return c;
+    }
+
+    private static RemoteLobbyExchange.LobbyInfo mismatched(String name, String creator,
+            RemoteLobbyExchange.LobbyState state, String opponent, RemoteLobbyExchange.Mismatch mismatch) {
+        return new RemoteLobbyExchange.LobbyInfo(name, creator, false, false, false, DeckFormat.STANDARD,
+                state, opponent, false, mismatch, VERSION);
+    }
+
     @Test
-    void aBrowserOnAnotherCardDatabaseIsListedNothing() throws IOException {
+    void aBrowserThatAsksIsListedTheGamesOnAnotherVersionMarkedButStillCannotJoinThem() throws IOException {
+        GameConnection alice = connectBrowsing("Alice");
+        alice.send(RemoteLobbyExchange.createAction("Den", "", false, false));
+        alice.receiveSync();
+        pair("Hall");
+
+        GameConnection eve = connectListingMismatched("Eve", "9.9.9", CHECKSUM);
+        List<RemoteLobbyExchange.LobbyInfo> seen = list(eve);
+        assertEquals(List.of(
+                mismatched("Den", "Alice", RemoteLobbyExchange.LobbyState.OPEN, "", RemoteLobbyExchange.Mismatch.VERSION),
+                mismatched("Hall", "A-Hall", RemoteLobbyExchange.LobbyState.PLAYING, "B-Hall",
+                        RemoteLobbyExchange.Mismatch.VERSION)), seen);
+        assertFalse(seen.get(0).joinable(), "an open seat, but not for this client");
+
+        eve.send(RemoteLobbyExchange.joinAction("Den", ""));
+        GameAction refused = eve.receiveSync();
+        assertEquals(ActionType.LOBBY_ERROR, refused.type());
+        assertTrue(refused.payload().getString("reason").contains("Version mismatch"));
+    }
+
+    @Test
+    void aBrowserThatAsksIsToldWhenItIsTheCardDatabaseThatDiffers() throws IOException {
+        GameConnection alice = connectBrowsing("Alice");
+        alice.send(RemoteLobbyExchange.createAction("Den", "", false, false));
+        alice.receiveSync();
+
+        assertEquals(List.of(mismatched("Den", "Alice", RemoteLobbyExchange.LobbyState.OPEN, "",
+                RemoteLobbyExchange.Mismatch.CARDS)), list(connectListingMismatched("Eve", VERSION, "different")));
+        assertEquals(List.of(listed("Den", "Alice", RemoteLobbyExchange.LobbyState.OPEN, "", false)),
+                list(connectListingMismatched("Bob", VERSION, CHECKSUM)), "nothing marked for one that matches");
+    }
+
+    // A client that does not ask would offer to join them.
+    @Test
+    void aBrowserThatDoesNotAskIsListedNoGameOnAnotherCardDatabase() throws IOException {
         GameConnection alice = connectBrowsing("Alice");
         alice.send(RemoteLobbyExchange.createAction("Den", "", false, false));
         alice.receiveSync();

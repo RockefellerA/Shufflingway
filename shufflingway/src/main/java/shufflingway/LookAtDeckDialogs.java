@@ -1782,14 +1782,24 @@ class LookAtDeckDialogs {
      *
      * <p>The sibling of {@link #revealAddUpToExcludingNameRestBz}: same take-up-to-M-then-bin-the-
      * rest shape, but the cards it will let you take are named by what they <em>are</em> rather
-     * than by what they are not. Eligibility comes from {@link #eligibleForReveal}, the same test
-     * the rest-to-bottom arm uses, so a filter means the same thing whichever way the leftovers go.
+     * than by what they are not. Eligibility is {@link #restBzFilter}.
      */
     void revealAddUpToMatchingRestBz(List<CardData> cards, Deque<CardData> deck, boolean isP1,
             int maxAdd, String categoryFilter, String typeFilter) {
         revealAddUpToRestBz(cards, deck, isP1, maxAdd,
-                c -> eligibleForReveal(c, null, categoryFilter, null, typeFilter, -1, -1, null, null),
+                restBzFilter(categoryFilter, typeFilter),
                 restBzFilterNote(categoryFilter, typeFilter));
+    }
+
+    /**
+     * Eligibility for the reveal above. "Category XIV Forwards" (14-015R Zenos) asks for both halves,
+     * where {@link #eligibleForReveal} treats its filters as alternatives; a lone filter is that
+     * method's to read.
+     */
+    private static Predicate<CardData> restBzFilter(String categoryFilter, String typeFilter) {
+        if (categoryFilter != null && typeFilter != null)
+            return shuffledBottomFilter(null, categoryFilter, typeFilter, null);
+        return c -> eligibleForReveal(c, null, categoryFilter, null, typeFilter, -1, -1, null, null);
     }
 
     /** The instruction line's description of what may be taken; empty when anything may be. */
@@ -1912,8 +1922,7 @@ class LookAtDeckDialogs {
     /** As above, for a reveal whose take is restricted by category and/or type rather than name. */
     static DeckLookDecision cpuRevealAddUpToMatchingRestBz(List<CardData> cards, int maxAdd,
             String categoryFilter, String typeFilter) {
-        return cpuRevealAddUpToRestBz(cards, maxAdd,
-                c -> eligibleForReveal(c, null, categoryFilter, null, typeFilter, -1, -1, null, null),
+        return cpuRevealAddUpToRestBz(cards, maxAdd, restBzFilter(categoryFilter, typeFilter),
                 RestGoes.BREAK_ZONE);
     }
 

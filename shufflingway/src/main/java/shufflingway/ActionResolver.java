@@ -9420,6 +9420,8 @@ public class ActionResolver {
         // And the state an opposing pick should be in for the effect to change it: Yazoo 11-040C's
         // "Dull it." dulled an already-dull Forward beside an active one.
         ctx.setAiTargetStateHint(aiTargetStateOf(effectText));
+        // And whether it acts on Counters the pick has to be carrying.
+        ctx.setAiPicksCounters(SELECTS_COUNTER_ON_CHOSEN.matcher(effectText).find());
         // And whether the payoff reaches only a pick within a cost ceiling: 11-107C Izayoi's bounce
         // skips a Forward dearer than his Ninja count, so a pick over it wastes the ability.
         // Or one exact cost: the X already paid (20-067R Ifalna), or an X still to be paid, which the
@@ -9571,6 +9573,9 @@ public class ActionResolver {
         if (!own.regionMatches(true, 0, "choose ", 0, 7)) return false;
         if (CHOOSE_COMPOUND_SET.matcher(own).find() || CHOOSE_TIERED_DAMAGE.matcher(own).matches()
                 || CHOOSE_ANY_NUMBER_RETURN_TO_HAND.matcher(own).matches()) return true;
+        // Entries on the Stack. A list that opens on "Summons" (14-108H Jecht) also spells a
+        // TargetSpec, one that reaches no card.
+        if (cancelAnyNumberFilter(own) != null) return true;
         TargetSpec spec = targetSpec(own, source);
         if (spec == null) return ActionResolverChoose.asManyAsFieldCount(own) == null;
         return spec.zone() != null && !breakZonePickIsMadeOnStack(own, source);

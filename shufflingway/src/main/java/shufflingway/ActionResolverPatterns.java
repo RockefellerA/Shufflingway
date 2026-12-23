@@ -4048,11 +4048,11 @@ final class ActionResolverPatterns {
         "(?i)^reveal\\s+any\\s+number\\s+of\\s+[^.]+?\\s+from\\s+your\\s+hand[.!]\\s+When\\s+you\\s+reveal\\b"
     );
     /**
-     * A search or a reveal earlier in the text, which makes a following "play it onto the field"
-     * refer to the found card rather than to the ability's source.
+     * A search, a reveal or a selection by name (14-101R Ultros) earlier in the text, which makes a
+     * following "play it onto the field" refer to the found card rather than to the ability's source.
      */
     static final Pattern SEARCHED_OR_REVEALED_CARD = Pattern.compile(
-        "(?i)\\b(?:search\\s+for|reveal)\\b"
+        "(?i)\\b(?:search\\s+for|reveal|select\\s+\\d+\\s+Card\\s+Name)\\b"
     );
     /**
      * A "play it onto the field" whose "it" is a card under test ("If it is a Fire Forward …") or
@@ -11894,6 +11894,7 @@ final class ActionResolverPatterns {
      *   <li>Group {@code amount}     — numeric damage value</li>
      *   <li>Group {@code condition}  — optional "damaged", "dull", "attacking", or "blocking"</li>
      *   <li>Group {@code cost}       — optional cost filter value</li>
+     *   <li>Group {@code costlist}   — the costs after the first of "cost 3, 6 and 9" (14-115L Shinryu)</li>
      *   <li>Group {@code costcmp}    — optional comparison: "less" or "more"</li>
      *   <li>Group {@code excludejob} — optional job name to exclude, from "other than Job Y"</li>
      *   <li>Group {@code opponent}   — present when "opponent controls" appears</li>
@@ -11903,7 +11904,8 @@ final class ActionResolverPatterns {
         "(?i)Deal\\s+(?<amount>\\d+)\\s+damage\\s+to\\s+all(?:\\s+the)?\\s+" +
         "(?:(?<condition>damaged|dull|attacking|blocking|active)\\s+)?" +
         "Forwards?" +
-        "(?:\\s+of\\s+cost\\s+(?<cost>\\d+)(?:\\s+or\\s+(?<costcmp>less|more))?)?" +
+        "(?:\\s+of\\s+cost\\s+(?<cost>\\d+)" +
+        "(?:(?<costlist>(?:\\s*,\\s*\\d+)*,?\\s+(?:and|or)\\s+\\d+)|\\s+or\\s+(?<costcmp>less|more))?)?" +
         "(?:\\s+other\\s+than\\s+Job\\s+(?<excludejob>.+?)(?=\\s+(?:your\\s+)?opponent\\s+controls\\b|[.!]?$))?" +
         // Exclusion by card name, read after the Job arm so "other than Job X" still prefers it.
         // Without it find() ended at "Forwards" and dropped the clause, and 14-011H Susano, Lord of
@@ -12003,7 +12005,8 @@ final class ActionResolverPatterns {
         "(?i)Deal\\s+all(?:\\s+the)?\\s+" +
         "(?:(?<condition>damaged|dull|attacking|blocking|active)\\s+)?" +
         "Forwards?" +
-        "(?:\\s+of\\s+cost\\s+(?<cost>\\d+)(?:\\s+or\\s+(?<costcmp>less|more))?)?" +
+        "(?:\\s+of\\s+cost\\s+(?<cost>\\d+)" +
+        "(?:(?<costlist>(?:\\s*,\\s*\\d+)*,?\\s+(?:and|or)\\s+\\d+)|\\s+or\\s+(?<costcmp>less|more))?)?" +
         "(?:\\s+other\\s+than\\s+Job\\s+(?<excludejob>.+?)(?=\\s+(?:your\\s+)?opponent\\s+controls\\b|\\s+\\d+\\s+damage))?" +
         // Carried alongside its sibling's arm so the two patterns expose the same group set: the
         // parser reads whichever one matched, and a group missing from this one is not an absent
@@ -12957,7 +12960,12 @@ final class ActionResolverPatterns {
         + "your\\s+opponent's\\b"
         // 30-057H Kimahri, which prints no side: the turn-long shield goes on the AI's own Forward.
         + "|\\bif\\s+(?:it|they)\\s+(?:is|are)\\s+dealt\\s+damage(?:\\s+by\\s+abilities)?,\\s+"
-        + "the\\s+damage\\s+becomes\\s+0\\b");
+        + "the\\s+damage\\s+becomes\\s+0\\b"
+        // 14-050R Naja Salaheem: more of the Counters the chosen Character already has.
+        + "|\\bDouble\\s+all\\s+Counters\\b");
+    /** "Select 1 Counter placed on it" — what is chosen has to carry one (14-050R, 11-026H, 12-079C). */
+    static final Pattern SELECTS_COUNTER_ON_CHOSEN = Pattern.compile(
+        "(?i)\\bSelect\\s+1\\s+Counter\\s+placed\\s+on\\s+it\\b");
     /** 17-002L Edgar's waiver, inside the whole "choose …" text: what it chooses needs a special ability. */
     static final Pattern CHOOSE_FOLLOWUP_FREES_SPECIAL = Pattern.compile(
         "(?i)\\bThe\\s+next\\s+time\\s+you\\s+use\\s+its\\s+special\\s+ability\\s+this\\s+turn\\b");

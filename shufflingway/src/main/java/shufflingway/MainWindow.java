@@ -18376,8 +18376,8 @@ public class MainWindow {
 
 	/**
 	 * Whether a {@link ControlCondition.ZoneCount} holds for {@code isP1}: the cards {@code isP1}
-	 * owns removed from the game (the Warp zone included), or the damage of whichever player has
-	 * received more, reaching its minimum.
+	 * owns removed from the game (the Warp zone included), the damage of whichever player has
+	 * received more, or the cards in {@code isP1}'s Break Zone or their Elements, reaching its minimum.
 	 */
 	boolean zoneCountMet(ControlCondition.ZoneCount count, boolean isP1) {
 		return switch (count.zone()) {
@@ -18389,6 +18389,12 @@ public class MainWindow {
 			}
 			case EITHER_PLAYER_DAMAGE -> Math.max(gameState.getP1DamageZone().size(),
 					gameState.getP2DamageZone().size()) >= count.min();
+			case OWN_BREAK_ZONE -> (isP1 ? gameState.getP1BreakZone() : gameState.getP2BreakZone()).stream()
+					.filter(c -> count.element() == null || CardFilters.meetsElementFilter(c, count.element()))
+					.filter(c -> count.type() == null || CardFilters.matchesDiscardType(c, count.type()))
+					.count() >= count.min();
+			case OWN_BREAK_ZONE_ELEMENTS -> GameContextImpl.breakZoneDistinctElementCount(
+					isP1 ? gameState.getP1BreakZone() : gameState.getP2BreakZone()) >= count.min();
 		};
 	}
 
@@ -20136,9 +20142,11 @@ public class MainWindow {
 				// The Character-scoped form, Lehftia 21-020C and Iroha 8-004R by Element, Chelinka
 				// 7-054L by Category, Rapha 13-082C and Papalymo 5-159S by Card Name. Its Summon arm
 				// is meaningless in combat and is simply absent from the match here; the attacker is a
-				// combatant and so is a Character for this purpose whatever row it came from.
+				// combatant and so is a Character for this purpose whatever row it came from. "An ability
+				// of a Character you control" (Ifrit, Lord of the Inferno 14-006R) says nothing of the
+				// damage that Character deals in combat.
 				Matcher chr = AutoAbilityTriggers.FA_ELEMENT_SUMMON_OR_CHARACTER_DAMAGE_BOOST.matcher(fa.effectText());
-				if (chr.matches() && AutoAbilityTriggers.characterArmCovers(chr, attacker, this)) {
+				if (chr.matches() && chr.group("abilityof") == null && AutoAbilityTriggers.characterArmCovers(chr, attacker, this)) {
 					int amount = Integer.parseInt(chr.group("amount"));
 					boost += amount;
 					logEntry(source.name() + " — " + AutoAbilityTriggers.characterArmLabel(chr)
@@ -20546,7 +20554,22 @@ public class MainWindow {
 		max = Math.max(max, attacksFromOppDullCharsGrant(card));
 		max = Math.max(max, attacksFromNamedGrant(card));
 		max = Math.max(max, attacksFromFilteredGrant(card));
+		max = Math.max(max, attacksFromControlGatedGrant(card));
 		return max;
+	}
+
+	/**
+	 * Gilgamesh (FFBE) 14-023L: "if you have 7 or more, Gilgamesh (FFBE) also gains Brave and
+	 * \"Gilgamesh (FFBE) can attack 3 times in the same turn.\"" — the permission quoted by an
+	 * {@link IfControlBoost} whose condition holds now. Returns 0 when there is none.
+	 */
+	private int attacksFromControlGatedGrant(CardData card) {
+		int best = 0;
+		for (FieldAbility fa : controlGatedFieldAbilities(card)) {
+			int n = CardData.parseMaxAttacksPerTurn(fa.effectText(), card.name());
+			if (n > 1) best = Math.max(best, n);
+		}
+		return best;
 	}
 
 	/**

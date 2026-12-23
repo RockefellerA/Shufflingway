@@ -87768,4 +87768,274 @@ public class CardBehaviorTest {
 			else         assertEquals(Set.of("Locke"), namesOf(mw.gameState.getP2Hand()));
 		}
 	}
+
+	// =========================================================================================
+	// Opus 14 sweep. (Board behaviour.) Abilities that never took hold: the beast-tribe Backups
+	// (14-001C Amalj'aa), boosts counted off the Break Zone (14-023L Gilgamesh (FFBE), 14-090R
+	// Ramuh, 12-014R Bahamut), "3 or more Job X or Card Name X" (14-014C Samurai), 14-101R Ultros,
+	// 14-108H Jecht Block, and 14-031R Good King Moggle Mog XII on P2's side. Abilities that reached
+	// too far: 14-006R Ifrit in combat, 14-015R Zenos, 14-115L Shinryu; half of 14-059R Wol's and
+	// 14-036L Shiva's; and what the CPU pays with (14-079R Aphmau) and aims at (14-050R Naja Salaheem).
+	// =========================================================================================
+
+	/** Puts {@code cards} in P2's hand. */
+	private static void p2Holds(MainWindow mw, CardData... cards) {
+		for (CardData c : cards) {
+			mw.gameState.getIdentity().put(c, false);
+			mw.gameState.getP2Hand().add(c);
+		}
+	}
+
+	/** Resolves {@code text} as an effect of P2's. */
+	private static void p2Resolves(MainWindow mw, String text) {
+		ActionResolver.parse(text, makeForward("Source", "Fire", 1, 1000)).accept(mw.buildGameContext(false));
+		resolveStack(mw);
+	}
+
+	@Test
+	void amaljaaIsActivatedByAPrimalOfItsElementAlone() {
+		MainWindow mw = p2MainPhase();
+		placeBackup(mw, dealt("Amalj'aa", "Fire", "Backup", 2, 0, "Beast Tribe", "XIV",
+				"When a Fire Job Primal enters your field, activate Amalj'aa."), false);
+		mw.p2BackupStates[0] = CardState.DULL;
+		p2Enters(mw, jobCard("Shiva", "Ice", "Forward", 1, "Primal"));
+		p2Enters(mw, jobCard("Soldier", "Fire", "Forward", 1, "Standard Unit"));
+		assertEquals(CardState.DULL, mw.p2BackupStates[0]);
+		p2Enters(mw, jobCard("Ifrit", "Fire", "Forward", 1, "Primal"));
+		assertEquals(CardState.ACTIVE, mw.p2BackupStates[0]);
+	}
+
+	@Test
+	void ifritRaisesAbilityAndSummonDamageButNotCombatDamage() {
+		MainWindow mw = p2MainPhase();
+		CardData ifrit = dealt("Ifrit, Lord of the Inferno", "Fire", "Forward", 5, 8000, "Primal", "XIV", "If your Summon or an "
+				+ "ability of a Character you control deals damage to a Forward, the damage increases by 1000 instead.");
+		placeP2Forward(mw, ifrit);
+		CardData foe = makeForward("Foe", "Fire", 5, 20000);
+		placeP1Forward(mw, foe);
+		CardData mage = dealt("Mage", "Fire", "Backup", 2, 0, null, null, "《Dull》: Choose 1 Forward. Deal it 3000 damage.");
+		placeBackup(mw, mage, false);
+		assertTrue(p2Uses(mw, mage, 0));
+		assertEquals(List.of(4000), mw.p1ForwardDamage);
+		mw.resolveCombat(ifrit, false, 0, foe, true, 0);
+		assertEquals(List.of(12000), mw.p1ForwardDamage, "8000 in combat");
+	}
+
+	@Test
+	void aBoostForThreeOfAJobOrANameCountsThem() {
+		for (String name : List.of("Samurai", "Dragoon")) {
+			MainWindow mw = p2MainPhase();
+			placeP2Forward(mw, dealt(name, "Fire", "Forward", 3, 7000, "Standard Unit", "XIV", "If you control 3 or more Job "
+					+ name + " or Card Name " + name + ", " + name + " gains +2000 power."));
+			assertEquals(7000, mw.effectiveP2ForwardPower(0));
+			placeBackup(mw, jobCard("Teacher", "Fire", "Backup", 1, name), false);
+			assertEquals(7000, mw.effectiveP2ForwardPower(0), "two of them");
+			p2ForwardOf(mw, "Student", "Ice", name);
+			assertEquals(9000, mw.effectiveP2ForwardPower(0));
+		}
+	}
+
+	@Test
+	void zenosTakesOnlyForwardsOfTheCategory() {
+		CardData forward = dealt("Fourteen", "Fire", "Forward", 1, 5000, null, "XIV", "");
+		CardData backup  = dealt("Fourteen's Backup", "Fire", "Backup", 5, 0, null, "XIV", "");
+		CardData other   = dealt("Fifteen", "Fire", "Forward", 7, 5000, null, "XV", "");
+		List<CardData> revealed = List.of(backup, forward, other);
+		assertEquals(List.of(1), LookAtDeckDialogs.cpuRevealAddUpToMatchingRestBz(revealed, 2, "XIV", "Forward").toHand());
+		assertEquals(Set.of(0, 1), Set.copyOf(
+				LookAtDeckDialogs.cpuRevealAddUpToMatchingRestBz(revealed, 2, "XIV", null).toHand()));
+	}
+
+	@Test
+	void gilgameshGrowsWithTheElementsInTheBreakZone() {
+		String[] elements = {"Fire", "Ice", "Wind", "Earth", "Lightning", "Water", "Light"};
+		for (int n : new int[] {2, 3, 6, 7}) {
+			MainWindow mw = p2MainPhase();
+			for (int i = 0; i < n; i++) buryP2(mw, makeForward("Buried " + i, elements[i], 1, 1000));
+			buryP2(mw, makeForward("Same", "Fire", 1, 1000));
+			CardData gilgamesh = dealt("Gilgamesh (FFBE)", "Ice", "Forward", 5, 9000, "Swordsman", "FFBE", "If you have 3 or more "
+					+ "different Elements among cards in your Break Zone, Gilgamesh (FFBE) gains +1000 power, Haste and First "
+					+ "Strike, and if you have 7 or more, Gilgamesh (FFBE) also gains Brave and \"Gilgamesh (FFBE) can attack 3 "
+					+ "times in the same turn.\"");
+			placeP2Forward(mw, gilgamesh);
+			assertEquals(n >= 3 ? 10000 : 9000, mw.effectiveP2ForwardPower(0));
+			assertEquals(n >= 3, mw.effectiveP2HasTrait(0, CardData.Trait.HASTE));
+			assertEquals(n >= 3, mw.effectiveP2HasTrait(0, CardData.Trait.FIRST_STRIKE));
+			assertEquals(n >= 7, mw.effectiveP2HasTrait(0, CardData.Trait.BRAVE));
+			assertEquals(n >= 7 ? 3 : 1, mw.maxAttacksPerTurn(gilgamesh));
+			mw.lostAbilitiesCards.add(gilgamesh);
+			assertEquals(1, mw.maxAttacksPerTurn(gilgamesh));
+		}
+	}
+
+	@Test
+	void ramuhAndBahamutCountTheSummonsOfTheirElementInTheBreakZone() {
+		MainWindow mw = p2MainPhase();
+		placeP2Forward(mw, dealt("Ramuh, Lord of Levin", "Lightning", "Forward", 4, 8000, "Primal", "XIV", "If you have 2 or more "
+				+ "Lightning Summons in your Break Zone, Ramuh, Lord of Levin gains Haste."));
+		buryP2(mw, dealt("Bolt", "Lightning", "Summon", 1, 0, null, null, ""), dealt("Flame", "Fire", "Summon", 1, 0, null, null, ""),
+				makeForward("Buried", "Lightning", 1, 1000));
+		assertFalse(mw.effectiveP2HasTrait(0, CardData.Trait.HASTE));
+		buryP2(mw, dealt("Bolt", "Lightning", "Summon", 1, 0, null, null, ""));
+		assertTrue(mw.effectiveP2HasTrait(0, CardData.Trait.HASTE));
+
+		for (int n : new int[] {2, 3, 7}) {
+			mw = p2MainPhase();
+			placeP1Forward(mw, makeForward("Foe", "Fire", 5, 20000));
+			CardData bahamut = dealt("Bahamut", "Fire", "Forward", 5, 8000, "Eidolon", null, "If you have 3 or more Fire Summons in "
+					+ "your Break Zone, Bahamut gains +2000 power and if you have 7 or more, Bahamut also gains \"When Bahamut "
+					+ "attacks, deal 5000 damage to all the Forwards opponent controls.\"");
+			placeP2Forward(mw, bahamut);
+			for (int i = 0; i < n; i++) buryP2(mw, dealt("Flame", "Fire", "Summon", 1, 0, null, null, ""));
+			assertEquals(n >= 3 ? 10000 : 8000, mw.effectiveP2ForwardPower(0));
+			mw.autoAbilityTriggers.triggerAutoAbilitiesForAttack(bahamut, false);
+			resolveStack(mw);
+			assertEquals(List.of(n == 7 ? 5000 : 0), mw.p1ForwardDamage);
+		}
+	}
+
+	@Test
+	void aTwoStepBoostWithAStepNobodyReadsIsLeftUnread() {
+		assertEquals(List.of(), dealt("Bahamut", "Fire", "Forward", 5, 8000, null, null, "If you have 3 or more Fire Summons in your "
+				+ "Break Zone, Bahamut gains +2000 power and if you have 7 or more, Bahamut also gains \"Bahamut hums a tune.\"")
+				.ifControlBoosts());
+	}
+
+	@Test
+	void goodKingMoggleReturnsToP2sHandForTwoDiscards() {
+		MainWindow mw = p2MainPhase();
+		CardData theirs = makeForward("Good King Moggle Mog XII", "Ice", 1, 5000);
+		placeP1Forward(mw, theirs);
+		CardData king = dealt("Good King Moggle Mog XII", "Ice", "Forward", 5, 9000, "Primal", "XIV", "When Good King Moggle Mog XII "
+				+ "is put from the field into the Break Zone, you may discard 2 cards. If you do so, return Good King Moggle Mog "
+				+ "XII to your hand.");
+		placeP2Forward(mw, king);
+		p2Holds(mw, makeForward("One", "Fire", 1, 1000), makeForward("Two", "Fire", 1, 1000));
+		mw.breakP2Forward(0);
+		resolveStack(mw);
+		assertEquals(List.of(king), mw.gameState.getP2Hand());
+		assertEquals(List.of(theirs), mw.p1ForwardCards, "nor is P1's of the name taken in its place");
+	}
+
+	@Test
+	void shivaBarsTheOtherNameWhileSheIsControlled() {
+		CardData shiva = dealt("Shiva, Lady of Frost", "Ice", "Forward", 5, 9000, "Primal", "XIV", "You cannot play Shiva, Lady of "
+				+ "Frost or Card Name Ysayle while already in control of either Character.");
+		CardData ysayle = makeForward("Ysayle", "Ice", 2, 5000);
+		MainWindow mw = p2MainPhase();
+		assertTrue(mw.castRestrictionMet(ysayle, false));
+		placeP2Forward(mw, shiva);
+		assertFalse(mw.castRestrictionMet(ysayle, false));
+		assertTrue(mw.castRestrictionMet(ysayle, true), "her opponent's is another matter");
+		assertTrue(mw.castRestrictionMet(makeForward("Estinien", "Ice", 2, 5000), false));
+		mw.lostAbilitiesCards.add(shiva);
+		assertTrue(mw.castRestrictionMet(ysayle, false));
+	}
+
+	@Test
+	void wolGainsBraveWithTheRestOfHisDamageThree() {
+		for (int damage : new int[] {2, 3}) {
+			MainWindow mw = p2MainPhase();
+			for (int i = 0; i < damage; i++) mw.gameState.getP2DamageZone().add(makeForward("Damage " + i, "Fire", 1, 1000));
+			placeP2Forward(mw, dealt("Wol", "Earth", "Forward", 4, 8000, "Warrior of Light", "MOBIUS", "Damage 3 -- Wol gains +1000 "
+					+ "power, Brave and \"Wol cannot be broken by opposing Summons or abilities that don't deal damage.\""));
+			assertEquals(damage == 3 ? 9000 : 8000, mw.effectiveP2ForwardPower(0));
+			assertEquals(damage == 3, mw.effectiveP2HasTrait(0, CardData.Trait.BRAVE));
+			assertEquals(damage == 3, mw.effectiveP2HasTrait(0, CardData.Trait.CANNOT_BE_BROKEN_BY_NON_DMG));
+		}
+	}
+
+	@Test
+	void ultrosMillsFiveAndBringsBackTheOtherUltros() {
+		String text = "When Ultros is put from the field into the Break Zone, you may remove Ultros from the game. If you do so, put "
+				+ "the top 5 cards of your deck into the Break Zone. Then, select 1 Card Name Ultros in your Break Zone and play it "
+				+ "onto the field.";
+		MainWindow mw = p2MainPhase();
+		CardData first  = dealt("Ultros", "Water", "Forward", 4, 8000, "Octopus", "VI", text);
+		CardData second = dealt("Ultros", "Water", "Forward", 4, 8000, "Octopus", "VI", text);
+		mw.gameState.getP2MainDeck().clear();
+		for (int i = 0; i < 12; i++) {
+			CardData c = i == 2 ? second : makeForward("Card " + i, "Fire", 1, 1000);
+			mw.gameState.getIdentity().put(c, false);
+			mw.gameState.getP2MainDeck().addLast(c);
+		}
+		placeP2Forward(mw, first);
+		mw.breakP2Forward(0);
+		resolveStack(mw);
+		assertEquals(7, mw.gameState.getP2MainDeck().size());
+		assertEquals(List.of(second), mw.p2ForwardCards);
+		assertEquals(4, mw.gameState.getP2BreakZone().size());
+	}
+
+	@Test
+	void shinryuDamagesTheOpponentsForwardsOfTheThreeCosts() {
+		MainWindow mw = p2MainPhase();
+		for (int cost : new int[] {3, 4, 6, 9}) placeP1Forward(mw, makeForward("Cost " + cost, "Fire", cost, 9000));
+		p2ForwardOf(mw, "Ally", "Fire", "Dancer");
+		CardData own = makeForward("Own", "Fire", 3, 9000);
+		placeP2Forward(mw, own);
+		p2Enters(mw, dealt("Shinryu", "Light", "Forward", 9, 10000, null, "V", "When Shinryu enters the field, deal 10000 damage to "
+				+ "all the Forwards of cost 3, 6 and 9 opponent controls."));
+		assertEquals(Set.of("Cost 4"), namesOf(mw.p1ForwardCards));
+		assertEquals(List.of(0, 0, 0), mw.p2ForwardDamage);
+	}
+
+	@Test
+	void jechtBlockCancelsEverythingChosenOnTheStack() {
+		MainWindow mw = p2MainPhase();
+		CardData jecht = dealt("Jecht", "Water", "Forward", 5, 9000, "Guardian", "X", "[[s]]Jecht Block [[/]]《S》: Choose any number "
+				+ "of Summons, auto-abilities, action abilities or special abilities. Cancel their effects.");
+		placeP2Forward(mw, jecht);
+		CardData kept = makeForward("Kept", "Fire", 1, 1000);
+		p2Holds(mw, kept, dealt("Jecht", "Water", "Forward", 5, 9000, "Guardian", "X", ""));
+		CardData watcher = dealt("Watcher", "Fire", "Forward", 1, 5000, null, null,
+				"When Watcher enters the field, your opponent discards 1 card.");
+		CardData summon = dealt("Mindflayer", "Fire", "Summon", 1, 0, null, null, "Your opponent discards 1 card.");
+		mw.gameState.getIdentity().put(watcher, true);
+		mw.gameState.getIdentity().put(summon, true);
+		mw.gameState.pushStack(new StackEntry(watcher, null, watcher.autoAbilities().get(0), true, 0, false, null, false,
+				false, 0, 0));
+		mw.gameState.pushStack(new StackEntry(summon, null, true));
+		assertTrue(p2Uses(mw, jecht, 0));
+		assertEquals(0, mw.gameState.stackSize());
+		assertEquals(List.of(kept), mw.gameState.getP2Hand(), "neither discard happened");
+	}
+
+	@Test
+	void theCpuDoesNotPayForAphmauWithAphmau() {
+		String text = "When Aphmau is added to your hand from the Break Zone, you may pay 《Lightning》. If you do so, play 1 Card Name "
+				+ "Aphmau from your hand onto the field.";
+		for (boolean backed : new boolean[] {false, true}) {
+			MainWindow mw = p2MainPhase();
+			CardData aphmau = dealt("Aphmau", "Lightning", "Forward", 4, 7000, "Empress", "XI", text);
+			buryP2(mw, aphmau);
+			if (backed) placeBackup(mw, jobCard("Amnaf", "Lightning", "Backup", 1, "Scientist"), false);
+			p2Resolves(mw, "Choose 1 Forward in your Break Zone. Add it to your hand.");
+			assertEquals(backed ? List.of(aphmau) : List.of(), mw.p2ForwardCards);
+			assertEquals(backed ? List.of() : List.of(aphmau), mw.gameState.getP2Hand());
+			assertEquals(List.of(), mw.gameState.getP2BreakZone());
+		}
+	}
+
+	@Test
+	void theCpuDoublesCountersWhereThereAreSome() {
+		for (int run = 0; run < 6; run++) {
+			MainWindow mw = p2MainPhase();
+			CardData foe = makeForward("Foe", "Fire", 5, 20000);
+			placeP1Forward(mw, foe);
+			CardData naja = dealt("Naja Salaheem", "Wind", "Forward", 3, 7000, "President", "XI", "When Naja Salaheem deals damage to "
+					+ "your opponent, choose 1 Character. Select 1 Counter placed on it. Double all Counters of the same type as the "
+					+ "selected Counter on that Character.");
+			placeP2Forward(mw, naja);
+			CardData few = p2ForwardOf(mw, "Few", "Fire", "Dancer"), many = p2ForwardOf(mw, "Many", "Fire", "Dancer");
+			mw.gameState.placeCounters(foe, "Monster", 5);
+			mw.gameState.placeCounters(few, "Monster", 1);
+			mw.gameState.placeCounters(many, "Monster", 3);
+			mw.autoAbilityTriggers.triggerAutoAbilitiesForDealsDamageToOpponent(naja, false);
+			resolveStack(mw);
+			assertEquals(6, mw.gameState.getCounters(many, "Monster"));
+			assertEquals(1, mw.gameState.getCounters(few, "Monster"));
+			assertEquals(5, mw.gameState.getCounters(foe, "Monster"));
+		}
+	}
 }

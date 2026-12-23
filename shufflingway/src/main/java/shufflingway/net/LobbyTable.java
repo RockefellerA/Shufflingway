@@ -44,14 +44,17 @@ import javax.swing.table.TableCellRenderer;
 import javax.swing.table.TableColumn;
 
 import shufflingway.ThemeColors;
+import shufflingway.UpdateChecker;
 import shufflingway.net.RemoteLobbyExchange.LobbyInfo;
 import shufflingway.net.RemoteLobbyExchange.LobbyState;
+import shufflingway.net.RemoteLobbyExchange.Mismatch;
 
 /**
  * The Remote Multiplayer dialog's list of what is on the server, one row a game: a key if it
  * needs a password, its name, who sits in it, its deck rules, and on a lobby with a seat open a
  * Join button. Full lobbies and matches under way are listed without one, and the player's own lobby
- * comes first, in bold.
+ * comes first, in bold. A game on another version or card database is listed last and greyed, with
+ * what differs where its Join button would be and, on hover, what to do about it.
  *
  * <p>The Join buttons are drawn by a cell renderer and pressed through the table's own mouse
  * events, so a list refreshed every few seconds never rebuilds a live button under the pointer.
@@ -61,12 +64,16 @@ final class LobbyTable extends JScrollPane {
 
     private static final int KEY = 0, NAME = 1, PLAYERS = 2, RULES = 3, ACTION = 4;
     private static final String[] HEADERS = { "", "Lobby", "Players", "Rules", "" };
-    private static final int[] WIDTHS = { 26, 170, 150, 150, 86 };
+    private static final int[] WIDTHS = { 26, 170, 150, 150, 112 };
     private static final int VISIBLE_ROWS = 6;
 
-    /** The player's own lobby, then open lobbies, full ones and matches under way; by name within each. */
+    /**
+     * The player's own lobby, then open lobbies, full ones and matches under way, then the same of
+     * the games they cannot play in; by name within each.
+     */
     private static final Comparator<LobbyInfo> ORDER = Comparator
             .comparing((LobbyInfo l) -> !l.yours())
+            .thenComparing(l -> l.mismatch() != Mismatch.NONE)
             .thenComparing(LobbyInfo::state)
             .thenComparing(LobbyInfo::name, String.CASE_INSENSITIVE_ORDER);
 
@@ -326,7 +333,26 @@ final class LobbyTable extends JScrollPane {
         return switch (l.state()) {
             case FULL -> "Full";
             case PLAYING -> "Playing";
-            case OPEN -> "";
+            case OPEN -> switch (l.mismatch()) {
+                case VERSION -> l.version().isEmpty() ? "Other version" : "Version " + l.version();
+                case CARDS -> "Other card data";
+                case NONE -> "";
+            };
+        };
+    }
+
+    /**
+     * Why a player on {@code ownVersion} cannot play in {@code l}, and what would let them;
+     * {@code null} if nothing about their client stops them.
+     */
+    static String mismatchNote(LobbyInfo l, String ownVersion) {
+        return switch (l.mismatch()) {
+            case NONE -> null;
+            case CARDS -> "This game uses different card data from yours. Both players need to sync their cards to play together.";
+            case VERSION -> l.version().isEmpty() ? "This game is on a different version of Shufflingway from yours."
+                    : "This game is on version " + l.version() + "; yours is " + ownVersion + ". "
+                    + (UpdateChecker.isNewer(l.version(), ownVersion) ? "Update Shufflingway to play in it."
+                            : "Its players need to update Shufflingway to play with you.");
         };
     }
 
@@ -342,7 +368,7 @@ final class LobbyTable extends JScrollPane {
             super.getTableCellRendererComponent(t, "", selected, false, row, column);
             LobbyInfo l = (LobbyInfo) value;
             setIcon(null);
-            setToolTipText(null);
+            setToolTipText(mismatchNote(l, UpdateChecker.currentVersion()));
             setHorizontalAlignment(SwingConstants.LEADING);
             setFont(t.getFont().deriveFont(l.yours() ? Font.BOLD : Font.PLAIN));
             // A game the player cannot join is greyed, unless it is their own.
@@ -352,7 +378,7 @@ final class LobbyTable extends JScrollPane {
                     setHorizontalAlignment(SwingConstants.CENTER);
                     if (l.hasPassword()) {
                         setIcon(KEY_ICON);
-                        setToolTipText("Needs a password");
+                        if (l.mismatch() == Mismatch.NONE) setToolTipText("Needs a password");
                     }
                 }
                 case NAME -> setText(l.name());

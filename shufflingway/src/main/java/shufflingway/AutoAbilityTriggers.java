@@ -774,7 +774,8 @@ final class AutoAbilityTriggers {
 	 * by Category cannot be silently read as one that filters by nothing.
 	 * Groups: {@code summonelement} (optional), {@code element} / {@code element2} (optional, see
 	 * {@link #characterArmElement}), {@code category} (optional), {@code cardname} (optional),
-	 * {@code amount}.
+	 * {@code abilityof} (present when the Character arm covers only its abilities, not its combat
+	 * damage), {@code amount}.
 	 */
 	static final Pattern FA_ELEMENT_SUMMON_OR_CHARACTER_DAMAGE_BOOST = Pattern.compile(
 		"(?i)^If\\s+" +
@@ -783,7 +784,7 @@ final class AutoAbilityTriggers {
 		// Summon its controller casts and every ability their Characters use. summonarm is what
 		// tells a reader the Summon half is present at all, now that its Element no longer does.
 		"(?:your\\s+(?:(?<summonelement>Fire|Ice|Wind|Earth|Lightning|Water|Light|Dark)\\s+)?(?<summonarm>Summon)" +
-		"(?:\\s+or\\s+(?:an?\\s+ability\\s+of\\s+)?an?\\s+" +
+		"(?:\\s+or\\s+(?<abilityof>an?\\s+ability\\s+of\\s+)?an?\\s+" +
 		"(?:(?<element>Fire|Ice|Wind|Earth|Lightning|Water|Light|Dark)\\s+)?(?<anycharacter>Character)\\s+you\\s+control)?" +
 		"|(?:an?|the)\\s+(?:" +
 			"(?<element2>Fire|Ice|Wind|Earth|Lightning|Water|Light|Dark)\\s+Character" +
@@ -2719,6 +2720,13 @@ final class AutoAbilityTriggers {
 		if (elemTypeM.matches())
 			return mw.effectiveContainsElement(enteringCard, elemTypeM.group("elem"))
 				&& meetsSubjectTypeFilter(enteringCard, elemTypeM.group("type"));
+		// "a Fire Job Primal" — element + job, any type (the beast-tribe Backups, 14-001C Amalj'aa and
+		// its five siblings).
+		Matcher elemJobM = java.util.regex.Pattern.compile(
+				"(?i)^an?\\s+(?<elem>Fire|Ice|Wind|Earth|Lightning|Water|Light|Dark)\\s+Job\\s+(?<job>.+)$").matcher(subject);
+		if (elemJobM.matches())
+			return mw.effectiveContainsElement(enteringCard, elemJobM.group("elem"))
+				&& mw.meetsJobFilterEffective(enteringCard, elemJobM.group("job").trim());
 		// "a Job X" / "an Job X" — match by job (any type)
 		Matcher jobM = java.util.regex.Pattern.compile(
 				"(?i)^an?\\s+Job\\s+(?<job>.+)$").matcher(subject);
@@ -7731,6 +7739,17 @@ final class AutoAbilityTriggers {
 			"(?i)\\s*You\\s+can\\s+only\\s+pay\\s+《X》\\s+with\\s+CP\\s+produced\\s+by\\s+Job\\s+(?<job>.+?)"
 			+ "\\s+Backups\\s+and/or\\s+discarding\\s+Job\\s+(?<job2>.+?)\\s+cards[.!]?");
 
+	/** The card the AI would play from {@code isP1}'s hand with {@code payoff}, or {@code null} when it plays none. */
+	private CardData aiHandPlayOf(String payoff, boolean isP1) {
+		for (String part : payoffParts(payoff)) {
+			String play = part.replaceFirst("(?i)^you\\s+may\\s+", "");
+			if (!PAYOFF_PLAYS_FROM_HAND.matcher(play).find()) continue;
+			Function<GameContext, CardData> pick = ActionResolverHand.bestPlayableFromHand(play, 0);
+			if (pick != null) return pick.apply(new GameContextImpl(mw, isP1, false));
+		}
+		return null;
+	}
+
 	private void executePayWhenDoSoAutoAbility(AutoAbility fa, CardData source, boolean isP1,
 			boolean effectIsP1, Matcher payM) {
 		executePayWhenDoSoAutoAbility(fa, source, isP1, effectIsP1, payM, null);
@@ -7811,6 +7830,10 @@ final class AutoAbilityTriggers {
 		List<Integer> crystalBackups = aiCrystalBackupsForX(effectIsP1, subEffect, fixedCost, xPerUnit, maxCp,
 				elementNeeds, cpSource);
 		boolean noBackupToSpare = crystalBackups != null && crystalBackups.isEmpty();
+		// The AI does not discard for the price the card the payoff plays from its hand (14-079R Aphmau).
+		CardData aiPlays = aiHandPlayOf(subEffect, effectIsP1);
+		Predicate<CardData> aiSource = aiPlays == null ? cpSource
+				: cpSource == null ? c -> c != aiPlays : cpSource.and(c -> c != aiPlays);
 
 		// The payer is asked, then pays. A CPU payer turns down a payoff with nothing to act on
 		// (CPUOptional, from nothingToActOn), nothing the 《X》 it can pay reaches, or Crystals it has
@@ -7818,6 +7841,9 @@ final class AutoAbilityTriggers {
 		String finalSubEffect = subEffect;
 		if (!acceptsOptional(fa, isP1, source, source.name() + " — " + optionalPrompt(fa, fa.effectText()),
 				() -> nothingInReach ? aiDeclines("optional ability", "nothing the 《X》 it can pay reaches")
+						: aiPlays != null && fixedCost > 0
+								&& aiPlanCp(effectIsP1, fixedCost, elementNeeds, aiSource, true) == null
+								? aiDeclines("optional ability", "paying would spend " + aiPlays.name() + ", the card it plays")
 						: noBackupToSpare ? aiDeclines("optional ability", "no Backup to spare for 《X》")
 						: aiAccepts("optional ability"))) {
 			mw.logEntry("[AutoAbility] " + source.name() + " — optional effect declined");
@@ -7832,7 +7858,7 @@ final class AutoAbilityTriggers {
 		payCpAtResolution(source.name(), fixedCost, maxCp, effectIsP1, 0, elementNeeds, cpSource,
 				() -> {
 					if (crystalBackups != null) return CpPlan.of(crystalBackups, List.of());
-					CpPlan plan = aiPlanCp(effectIsP1, aiTarget, elementNeeds, cpSource, false);
+					CpPlan plan = aiPlanCp(effectIsP1, aiTarget, elementNeeds, aiSource, false);
 					if (plan == null || plan.produced() < fixedCost) {
 						mw.logEntry("[AutoAbility] " + source.name() + " — [AI] could not pay " + costRun);
 						return null;

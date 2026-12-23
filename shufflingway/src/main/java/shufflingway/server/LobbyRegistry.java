@@ -7,11 +7,13 @@ import shufflingway.net.ActionType;
 import shufflingway.net.GameAction;
 import shufflingway.net.LobbyExchange;
 import shufflingway.net.RemoteLobbyExchange;
+import shufflingway.net.RemoteLobbyExchange.Mismatch;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.Iterator;
@@ -150,18 +152,23 @@ final class LobbyRegistry {
     }
 
     /**
-     * Why {@code joiner} cannot play {@code creator}, or {@code null} if they can. The same rule a
-     * LAN host applies: matching versions (unless either is a dev build) and card databases.
+     * What keeps {@code joiner} from playing {@code creator}, if anything. The same rule a LAN host
+     * applies: matching versions (unless either is a dev build) and card databases.
      */
-    static String incompatibility(ClientSession creator, ClientSession joiner) {
+    private static Mismatch mismatch(ClientSession creator, ClientSession joiner) {
         boolean dev = "dev".equals(creator.version()) || "dev".equals(joiner.version());
-        if (!dev && !creator.version().equals(joiner.version())) {
-            return "Version mismatch (lobby: " + creator.version() + ", you: " + joiner.version() + ")";
-        }
-        if (!creator.cardChecksum().equals(joiner.cardChecksum())) {
-            return "Card database mismatch — re-sync card data and try again";
-        }
-        return null;
+        if (!dev && !creator.version().equals(joiner.version())) return Mismatch.VERSION;
+        if (!creator.cardChecksum().equals(joiner.cardChecksum())) return Mismatch.CARDS;
+        return Mismatch.NONE;
+    }
+
+    /** Why {@code joiner} cannot play {@code creator}, as they are told it, or {@code null} if they can. */
+    static String incompatibility(ClientSession creator, ClientSession joiner) {
+        return switch (mismatch(creator, joiner)) {
+            case NONE -> null;
+            case VERSION -> "Version mismatch (lobby: " + creator.version() + ", you: " + joiner.version() + ")";
+            case CARDS -> "Card database mismatch — re-sync card data and try again";
+        };
     }
 
     private static GameAction error(String reason) {
@@ -175,8 +182,9 @@ final class LobbyRegistry {
     /**
      * The lobbies {@code s} could join: waiting for a second player, and compatible with it. A
      * browser ({@link ClientSession#browses()}) is also listed the full lobbies, its own, and up to
-     * {@link #MAX_LISTED_MATCHES} matches under way, each with its state; still only those on its
-     * version and card database.
+     * {@link #MAX_LISTED_MATCHES} matches under way, each with its state. Those on another version
+     * or card database are listed only to a client that asked for them
+     * ({@link ClientSession#listsMismatched()}), marked with what differs.
      */
     GameAction listFor(ClientSession s) {
         List<JSONObject> rows = new ArrayList<>();
@@ -188,20 +196,27 @@ final class LobbyRegistry {
             } else {
                 Lobby mine = lobbyOf.get(s);
                 for (Lobby l : lobbies.values()) {
-                    if (incompatibility(l.creator, s) != null) continue;
+                    if (!listed(l, s)) continue;
                     rows.add(entry(l, l.joiner == null ? RemoteLobbyExchange.LobbyState.OPEN
-                            : RemoteLobbyExchange.LobbyState.FULL, l.joiner, l == mine));
+                            : RemoteLobbyExchange.LobbyState.FULL, l.joiner, l == mine, s));
                 }
                 // Named after the lobby's sessions, which keep their names and versions after they
-                // end, so that a match goes on being listed while a player is away.
+                // end, so that a match goes on being listed while a player is away. Those on the
+                // client's own version come first, so that the others never crowd them out.
                 matches.values().stream()
-                        .filter(m -> m.lobby != null && incompatibility(m.lobby.creator, s) == null)
+                        .filter(m -> m.lobby != null && listed(m.lobby, s))
+                        .sorted(Comparator.comparing((Match m) -> mismatch(m.lobby.creator, s) != Mismatch.NONE))
                         .limit(MAX_LISTED_MATCHES)
-                        .forEach(m -> rows.add(entry(m.lobby, RemoteLobbyExchange.LobbyState.PLAYING, m.lobby.joiner, false)));
+                        .forEach(m -> rows.add(entry(m.lobby, RemoteLobbyExchange.LobbyState.PLAYING, m.lobby.joiner, false, s)));
             }
         }
         rows.sort((a, b) -> a.getString("name").compareToIgnoreCase(b.getString("name")));
         return GameAction.of(ActionType.LOBBY_LIST, new JSONObject().put("lobbies", new JSONArray(rows)));
+    }
+
+    /** Whether browser {@code s} is listed {@code l}: it could play in it, or asked for the ones it could not. */
+    private static boolean listed(Lobby l, ClientSession s) {
+        return s.listsMismatched() || mismatch(l.creator, s) == Mismatch.NONE;
     }
 
     /** {@code l} as an older client is listed it. */
@@ -215,12 +230,19 @@ final class LobbyRegistry {
                 .put("format", l.format.id());
     }
 
-    /** {@code l} as a browser is listed it: with its state, who holds its second seat, and whether it is the browser's. */
-    private static JSONObject entry(Lobby l, RemoteLobbyExchange.LobbyState state, ClientSession second, boolean yours) {
-        return entry(l)
+    /**
+     * {@code l} as browser {@code s} is listed it: with its state, who holds its second seat, whether
+     * it is the browser's, and if the browser cannot play in it, what differs and the version it is on.
+     */
+    private static JSONObject entry(Lobby l, RemoteLobbyExchange.LobbyState state, ClientSession second, boolean yours,
+                                    ClientSession s) {
+        JSONObject row = entry(l)
                 .put("state", state.id())
                 .put("opponent", second == null ? "" : second.username())
                 .put("yours", yours);
+        Mismatch mismatch = mismatch(l.creator, s);
+        if (mismatch != Mismatch.NONE) row.put("mismatch", mismatch.id()).put("version", l.creator.version());
+        return row;
     }
 
     synchronized boolean inLobby(ClientSession s) {
