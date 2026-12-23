@@ -20,6 +20,18 @@ class RemovalTest {
 	}
 
 	@Test
+	void aBreakGatedOnTheChosenForwardIsRead() {
+		// 27-031H Moomba, 12-049H Diabolos, 30-058C Gladiator.
+		Removal breaks = new Removal(Removal.Kind.BREAK, 0);
+		assertEquals(breaks, Removal.of("Choose 1 Forward. If it is dull or has received damage, break it."));
+		assertEquals(breaks, Removal.of("Choose 1 Forward. If its power has been increased or decreased, break it."));
+		assertEquals(breaks, Removal.of("Choose 1 Forward. If it blocked a Forward this turn, break it."));
+		assertNull(Removal.of("Choose 1 Forward you control. If it is dull or has received damage, break it."), "its own Forward");
+		assertNull(Removal.of("Choose 1 Forward. If it is on fire, break it."), "a condition nothing reads");
+		assertNull(Removal.of("Choose 1 Forward. If it is dull or has received damage, dull it."), "no break");
+	}
+
+	@Test
 	void aForwardKeptFromBlockingIsRead() {
 		// 2-008C, 2-011L, and the dulls of the attack triggers.
 		assertTrue(Removal.deniesBlock("choose 1 Forward of cost 3 or less opponent controls. It cannot block this turn."));

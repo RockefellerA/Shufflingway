@@ -945,7 +945,7 @@ final class ActionResolverSearch {
             ctx.logEntry("Named " + choice[0] + ": " + choice[1]);
             String jobFilter = "job".equalsIgnoreCase(choice[0]) ? choice[1] : null;
             String catFilter = "category".equalsIgnoreCase(choice[0]) ? choice[1] : null;
-            ctx.revealTopAddUpToMatchingRestBottom(reveal, maxAdd, jobFilter, catFilter, null, null);
+            ctx.revealTopAddUpToMatchingRestBottom(reveal, maxAdd, jobFilter, catFilter, null, "Character");
         };
     }
     static Consumer<GameContext> tryParseRevealTopNCategoryToHand(String text) {
@@ -955,12 +955,13 @@ final class ActionResolverSearch {
         int n = Integer.parseInt(m.group("n"));
         int max = Integer.parseInt(m.group("max"));
         String cat = m.group("cat");
+        String type = m.group("type");
         // "Add up to 2 Category X cards" is an offer; "Add 1 Category VI Character" is not.
         boolean mustAdd = m.group("upto") == null;
         return ctx -> {
             ctx.logEntry("Effect: Reveal top " + n + " — add " + (mustAdd ? "" : "up to ") + max
-                    + " Category " + cat + " to hand, rest to bottom");
-            ctx.revealTopAddUpToMatchingRestBottom(n, max, null, cat, null, null, -1, null, null, mustAdd);
+                    + " Category " + cat + (type != null ? " " + type : "") + " to hand, rest to bottom");
+            ctx.revealTopAddUpToMatchingRestBottom(n, max, null, cat, null, type, -1, null, null, mustAdd);
         };
     }
     /**

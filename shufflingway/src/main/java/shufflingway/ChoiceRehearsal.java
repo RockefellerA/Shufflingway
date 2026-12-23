@@ -55,9 +55,9 @@ final class ChoiceRehearsal {
             "countSelfBreakZoneCards", "countSelfBreakZoneAndRfgCards", "countSelfBreakZoneMatching",
             "countSelfPutFromFieldToBzThisTurn", "lastRemovedFromGameCardCost", "cardsRemovedByThisAbilitysCost", "namedJob", "controlConditionMet",
             "recordChosenTargets", "lastChosenTargets", "setSelectionExclusions", "clearSelectionExclusions",
-            "setAiDamageTargetHint", "setAiPowerLossTargetHint", "setAiPrefersOwnTargets", "setAiOwnPick", "setAiTargetStateHint", "setAiTargetOrder", "setAiPicksCounters", "setAiGivesElement",
+            "setAiDamageTargetHint", "setAiPowerLossTargetHint", "setAiPrefersOwnTargets", "setAiOwnPick", "setAiTargetStateHint", "setAiTargetOrder", "setAiPickCondition", "setAiPicksCounters", "setAiGivesElement",
             "setAiMostPicks", "aiLeastBackupsToBreak", "setAiCostCeiling",
-            "setAiCostExactly", "setAiPowerCeiling", "setAiTotalPower", "aiMostCp", "adviseDoSoPayoff", "hasStackChoices", "lacksChoice", "choosingOnlyOwnForward", "stackEntryChoosingOwn", "stackEntryChoosing");
+            "setAiCostExactly", "setAiPowerCeiling", "setAiTotalPower", "aiMostCp", "adviseDoSoPayoff", "hasStackChoices", "lacksChoice", "choosingOnlyOwnForward", "stackEntryChoosingOwn", "stackEntryChoosingOwnType", "stackEntryChoosing");
 
     /** What belongs to the resolution, not to the choice: skipped, and the run goes on. */
     private static final Set<String> SKIPPED = Set.of("logEntry", "logChooseHeader", "markEffectFizzled",

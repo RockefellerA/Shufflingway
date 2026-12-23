@@ -44,6 +44,15 @@ record Removal(Kind kind, int amount) {
 			+ "If\\s+its\\s+cost\\s+is\\s+equal\\s+to\\s+or\\s+less\\s+than\\s+the\\s+number\\s+of\\s+[^,.]+?"
 			+ "\\s+you\\s+control,\\s+break\\s+it\\s*\\.(?<rest>.*)$");
 
+	/**
+	 * A break gated on what the chosen Forward is or did: "… If it is dull or has received damage, break
+	 * it." (27-031H Moomba). Read only when the resolver reads the condition ({@link
+	 * ActionResolverChoose#pickConditionOf}); which Forwards meet it is {@code ComputerPlayer.choiceReaches}'s
+	 * to ask, as for the gate on cost.
+	 */
+	private static final Pattern CONDITIONAL_BREAK = Pattern.compile("(?is)^" + CHOICE
+			+ "(?<followup>If\\s+its?\\s+[^.]+,\\s+break\\s+it\\s*\\.)$");
+
 	private static final Pattern POWER_LOSS = Pattern.compile("(?is)^" + CHOICE
 			+ "(?:until\\s+the\\s+end\\s+of\\s+the\\s+turn,\\s+it\\s+loses\\s+(?<n1>\\d+)\\s+power"
 			+ "|it\\s+loses\\s+(?<n2>\\d+)\\s+power\\s+until\\s+the\\s+end\\s+of\\s+the\\s+turn)\\s*\\.(?<rest>.*)$");
@@ -96,6 +105,8 @@ record Removal(Kind kind, int amount) {
 		m = COST_GATED_BREAK.matcher(text);
 		if (m.matches() && harmless(m.group("rest")) && ActionResolverChoose.chosenCostGate(text, null) != null)
 			return new Removal(Kind.BREAK, 0);
+		m = CONDITIONAL_BREAK.matcher(text);
+		if (m.matches() && ActionResolverChoose.pickConditionOf(m.group("followup"), null) != null) return new Removal(Kind.BREAK, 0);
 		m = POWER_LOSS.matcher(text);
 		if (m.matches() && harmless(m.group("rest")))
 			return new Removal(Kind.POWER_LOSS, Integer.parseInt(m.group("n1") != null ? m.group("n1") : m.group("n2")));

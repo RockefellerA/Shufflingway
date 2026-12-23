@@ -210,7 +210,7 @@ final class ActionResolverCost {
         };
     }
     /** Parses "select 1 [type] of cost N or less other than [name] you control. Put it into the Break Zone." */
-    static Consumer<GameContext> tryParseSelectCharCostLeExclToBz(String text) {
+    static Consumer<GameContext> tryParseSelectCharCostLeExclToBz(String text, CardData source) {
         Matcher m = SELECT_1_CHAR_COST_LE_EXCL_TO_BZ.matcher(text.trim());
         if (!m.matches()) return null;
         String type        = m.group("type");
@@ -221,11 +221,12 @@ final class ActionResolverCost {
         boolean inclMon = type.matches("(?i)Monster|Character");
         return ctx -> {
             ctx.logEntry("Effect: select 1 " + type + " of cost ≤ " + costVal + " other than " + excludeName + " you control → Break Zone");
+            ctx.setAiOwnPick(GameContext.AiOwnPick.SPEND, source);
             List<ForwardTarget> targets = ctx.selectCharacters(1, false, false, true,
                     null, null, costVal, "less", -1, null,
                     inclFwd, inclBkp, inclMon,
                     null, null, null, excludeName, false, null, false);
-            for (ForwardTarget t : targets) ctx.breakTarget(t);
+            for (ForwardTarget t : targets) ctx.forceTargetToBreakZone(t);
         };
     }
     /**

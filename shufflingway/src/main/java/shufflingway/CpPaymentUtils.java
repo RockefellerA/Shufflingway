@@ -2,7 +2,9 @@ package shufflingway;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -57,6 +59,11 @@ public class CpPaymentUtils {
 		for (String e : baseElems) need.put(e, 1);
 		if (extraElems != null) for (String e : extraElems) need.merge(e, 1, Integer::sum);
 		return need;
+	}
+
+	/** How many Elements {@code paid} holds any CP of. */
+	public static long elementsPaid(Map<String, Integer> paid) {
+		return paid.values().stream().filter(n -> n > 0).count();
 	}
 
 	/** Whether {@code paid} has at least the CP of every Element {@code need} asks for. */
@@ -125,6 +132,36 @@ public class CpPaymentUtils {
 		for (int e = 0; e < needed.size(); e++)
 			if (!assignSource(e, needed, sources, paying, new boolean[sources.size()])) return false;
 		return true;
+	}
+
+	/** Every way to take {@code size} of {@code from}, the ones that take its earlier entries first. */
+	public static List<Set<Integer>> choicesOf(List<Integer> from, int size) {
+		if (size == 0) return List.of(Set.of());
+		List<Set<Integer>> out = new ArrayList<>();
+		for (int first = 0; first + size <= from.size(); first++)
+			for (Set<Integer> rest : choicesOf(from.subList(first + 1, from.size()), size - 1)) {
+				Set<Integer> choice = new LinkedHashSet<>();
+				choice.add(from.get(first));
+				choice.addAll(rest);
+				out.add(choice);
+			}
+		return out;
+	}
+
+	/**
+	 * How many different Elements of {@code elems} a payment can include, when CP of {@code banked}
+	 * is already there and every one of {@code sources} pays a single Element of those it could
+	 * produce — what Wol 9-121L's "you must use CP of 2 or more different Elements" is held to.
+	 */
+	public static int mostElementsPaid(List<String> elems, Collection<String> banked, List<Set<String>> sources) {
+		List<String> open = new ArrayList<>(elems);
+		open.removeAll(banked);
+		int paid = elems.size() - open.size();
+		int[] paying = new int[sources.size()];
+		Arrays.fill(paying, -1);
+		for (int e = 0; e < open.size(); e++)
+			if (assignSource(e, open, sources, paying, new boolean[sources.size()])) paid++;
+		return paid;
 	}
 
 	/** Finds element {@code e} a source, moving an earlier element to another source if that frees one. */

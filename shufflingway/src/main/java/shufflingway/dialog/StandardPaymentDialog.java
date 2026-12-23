@@ -40,6 +40,7 @@ import static shufflingway.graphics.CardAnimation.CARD_W;
 import static shufflingway.CpPaymentUtils.contributingElement;
 import static shufflingway.CpPaymentUtils.matchesAnyElement;
 import static shufflingway.CpPaymentUtils.requiredCpByElement;
+import static shufflingway.CpPaymentUtils.elementsPaid;
 import static shufflingway.CpPaymentUtils.requiredCpMet;
 
 /** CP payment dialog for a standard (non-LB, non-alt-cost) card play. */
@@ -135,9 +136,13 @@ public class StandardPaymentDialog {
 
         // "You can only pay with [Element] CP to cast [Name]" — overrides element and disables wildcards.
         final String castElemOnly = card.castElementOnly();
-        final String   elem  = castElemOnly != null ? castElemOnly : card.element();
-        final String[] elems = castElemOnly != null ? new String[]{ castElemOnly } : mergeExtraElements(card.elements());
-        final boolean  isLD  = castElemOnly == null && (card.isLightOrDark() || anyElementCast);
+        // The Elements such a line allows: that one, or the four of Wol 9-121L, who wants 2 of them used.
+        final List<String> castElems = card.castElementsAllowed();
+        final int castMinElems = card.castMinPaidElements();
+        final String   elem  = castElemOnly != null ? castElemOnly : castElems.isEmpty() ? card.element()
+                : String.join("/", castElems);
+        final String[] elems = !castElems.isEmpty() ? castElems.toArray(String[]::new) : mergeExtraElements(card.elements());
+        final boolean  isLD  = castElems.isEmpty() && (card.isLightOrDark() || anyElementCast);
 
         Map<String, Integer> bankCpByElem = new LinkedHashMap<>();
         if (isLD) bankCpByElem.put(elem, 0);
@@ -161,12 +166,12 @@ public class StandardPaymentDialog {
                 if (backupElemOnly != null && !backupElemOnly.isEmpty()
                         && !cpElements.apply(backupCards[i]).contains(backupElemOnly))
                     continue;
-                if (castElemOnly == null || cpElements.apply(backupCards[i]).contains(castElemOnly))
+                if (castElems.isEmpty() || !java.util.Collections.disjoint(cpElements.apply(backupCards[i]), castElems))
                     eligibleBackupSlots.add(i);
             }
         }
 
-        Map<String, Integer> costByElem = isLD ? new LinkedHashMap<>()
+        Map<String, Integer> costByElem = isLD || castElems.size() > 1 ? new LinkedHashMap<>()
                 : castElemOnly != null ? requiredCpByElement(elems, null)
                 : requiredCpByElement(card.elements(), extraRequiredElements);
 
@@ -232,7 +237,7 @@ public class StandardPaymentDialog {
             // minimums below constrain the payment.  CP produced beyond the cost is wasted.
             boolean canAddBkp  = true;
             canAddDiscard[0]   = !backupCpOnly;
-            boolean allElems   = isLD || requiredCpMet(cpByElem, costByElem);
+            boolean allElems   = isLD || requiredCpMet(cpByElem, costByElem) && elementsPaid(cpByElem) >= castMinElems;
             confirmBtn.setEnabled(total >= cost && allElems);
             cpBar.update(paid, total >= cost && allElems);
             if (elems.length == 1) {
@@ -284,7 +289,9 @@ public class StandardPaymentDialog {
                             return;
                         }
                         CardData bkp = backupCards[slot];
-                        chooseElement(lbl, e, bkp, cpElements.apply(bkp), castElemOnly, picked -> {
+                        List<String> makes = new ArrayList<>(cpElements.apply(bkp));
+                        if (!castElems.isEmpty()) makes.retainAll(castElems);
+                        chooseElement(lbl, e, bkp, makes, castElemOnly, picked -> {
                             if (picked != null) backupElementOverrides.put(slot, picked);
                             selectedBackups.add(slot);
                             updateAll.run();
@@ -296,7 +303,7 @@ public class StandardPaymentDialog {
                 loadImage(lbl, url, false);
                 backupLbls.add(lbl); backupSlots.add(slot); bp.add(lbl);
             }
-            breaks.addTo(bp, castElemOnly, updateAll);
+            breaks.addTo(bp, castElems.isEmpty() ? ALL_ELEMENTS : elems, updateAll);
             centerPanel.add(hdr); centerPanel.add(bp);
         }
 
@@ -308,7 +315,7 @@ public class StandardPaymentDialog {
                 if (i == handIdx) continue;
                 final int hi = i; CardData hc = hand.get(i);
                 boolean payable = CpPaymentUtils.canDiscardForCp(hc, ldDiscardGrants)
-                        && (castElemOnly == null || hc.containsElement(castElemOnly));
+                        && (castElems.isEmpty() || castElems.stream().anyMatch(hc::containsElement));
                 JLabel lbl = makeCardLabel();
                 lbl.setBackground(payable ? Color.DARK_GRAY : new Color(50, 50, 50));
                 lbl.setBorder(BorderFactory.createLineBorder(payable ? Color.GRAY : new Color(80, 80, 80), 1));
@@ -342,12 +349,13 @@ public class StandardPaymentDialog {
                 ? "<html><center>" + (backupElemOnly.isEmpty() ? "Backups" : backupElemOnly + " Backups")
                         + " only: dull for 1 CP each.<br>Hand discards are not allowed for this card.</center></html>"
                 : "<html><center>Backups: dull for 1 CP. Hand cards ("
-                        + CpPaymentUtils.discardEligibility(elem, isLD, castElemOnly != null, ldDiscardGrants)
-                        + "): discard for 2 CP.</center></html>",
+                        + CpPaymentUtils.discardEligibility(elem, isLD, !castElems.isEmpty(), ldDiscardGrants)
+                        + "): discard for 2 CP." + (castMinElems > 1 ? "<br>Use CP of " + castMinElems
+                                + " or more different Elements." : "") + "</center></html>",
                 SwingConstants.CENTER);
         hint.setFont(FontLoader.loadPixelFont(9));
 
-        boolean showMultiElemNote = !isLD && elems.length > 1 && cost < elems.length;
+        boolean showMultiElemNote = !isLD && castElems.isEmpty() && elems.length > 1 && cost < elems.length;
         JLabel multiElemNote = null;
         if (showMultiElemNote) {
             multiElemNote = new JLabel(

@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Graphics2D;
 import java.awt.Rectangle;
 import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
@@ -222,6 +223,60 @@ class TraitTabTest {
 		for (int y = 0; y < canvas.getHeight(); y++)
 			for (int x = 0; x < canvas.getWidth(); x++)
 				assertEquals(0, canvas.getRGB(x, y) >>> 24, "WARP has no glyph — nothing to draw");
+	}
+
+	// ---- the Haste clock ------------------------------------------------------------------
+
+	// The ring is some 14 pixels across, so a nudge of half a pixel to one side of it shows as an oval.
+	// A circle looks the same mirrored and turned a quarter, whatever size or offset it is drawn at.
+	// The allowance is for antialiasing's own coarseness: a round ring measures up to 26 here, and one
+	// drawn without STROKE_PURE and the snapped centre 44 at the very least.
+	@Test
+	void theHasteClockIsAPerfectCircle() {
+		for (float size = 14f; size <= 42f; size += 0.7f)
+			for (float offset = 0f; offset < 1f; offset += 0.3f) {
+				float x = 4 + offset, y = 5 + offset / 2;
+				BufferedImage img = new BufferedImage(56, 56, BufferedImage.TYPE_INT_ARGB);
+				Graphics2D g = img.createGraphics();
+				TraitTab.drawHasteIcon(g, x, y, size);
+				g.dispose();
+
+				int worst = ringAsymmetry(img, x + size / 2, y + size / 2, size / 24f);
+				assertTrue(worst <= 32,"ring is out of round by " + worst + "/255 at size " + size + ", offset " + offset);
+			}
+	}
+
+	/**
+	 * How far the ring's alpha differs, at worst, between a pixel up and right of the clock's centre
+	 * and its images left of, below and across the diagonal from it. The centre may be snapped to the
+	 * pixel grid, so every half-pixel position within reach of {@code (cx, cy)} is tried and the best
+	 * one counts. The arrow's quarter, lower left, is left out.
+	 */
+	private static int ringAsymmetry(BufferedImage img, float cx, float cy, float unit) {
+		int best = 255;
+		for (int tx = (int) Math.ceil(2 * cx - 1.01); tx <= 2 * cx + 1.01; tx++)       // twice the centre, so whole
+			for (int ty = (int) Math.ceil(2 * cy - 1.01); ty <= 2 * cy + 1.01; ty++) {
+				if (((tx ^ ty) & 1) != 0) continue;   // no quarter turn maps pixels to pixels there
+				int worst = 0;
+				for (int px = tx / 2; px < img.getWidth(); px++)
+					for (int py = 0; 2 * py + 1 <= ty; py++) {
+						int dx = 2 * px + 1 - tx, dy = ty - (2 * py + 1);     // twice the offset, right and up
+						double r = Math.hypot(dx, dy) / 2 / unit;
+						if (dx < 0 || r < 7 || r > 10.5) continue;            // past the hands, up to the ring's rim
+						int a = alphaAt(img, tx + dx, ty - dy);
+						worst = Math.max(worst, Math.abs(a - alphaAt(img, tx + dx, ty + dy)));
+						worst = Math.max(worst, Math.abs(a - alphaAt(img, tx + dy, ty - dx)));
+						if (dy > dx) worst = Math.max(worst, Math.abs(a - alphaAt(img, tx - dx, ty - dy)));
+					}
+				best = Math.min(best, worst);
+			}
+		return best;
+	}
+
+	/** The alpha of the pixel whose centre is at {@code (twiceX / 2, twiceY / 2)}. */
+	private static int alphaAt(BufferedImage img, int twiceX, int twiceY) {
+		int x = (twiceX - 1) / 2, y = (twiceY - 1) / 2;
+		return x < 0 || y < 0 || x >= img.getWidth() || y >= img.getHeight() ? 0 : img.getRGB(x, y) >>> 24;
 	}
 
 	// ---- the attack/block status faces ----------------------------------------------------

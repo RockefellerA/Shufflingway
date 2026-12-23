@@ -255,7 +255,7 @@ public class WarpPaymentDialog {
                 backupLbls.add(lbl); backupSlots.add(slot); bp.add(lbl);
             }
             // A Warp cost names its own Elements, so the break copy still offers the picker.
-            breaks.addTo(bp, null, updateAll);
+            breaks.addTo(bp, updateAll);
             centerPanel.add(hdr); centerPanel.add(bp);
         }
 

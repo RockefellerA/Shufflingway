@@ -691,6 +691,16 @@ final class AutoAbilityTriggers {
 	);
 
 	/**
+	 * "If a Forward is dealt damage, the damage increases by N instead." (Palom 3-016H): every
+	 * Forward on either side, whatever deals the damage. Read from the whole field by
+	 * {@link DamageResolver#modifyIncomingDamage}.
+	 */
+	static final Pattern FA_ANY_FORWARD_DAMAGE_INCREASE = Pattern.compile(
+		"(?i)^If\\s+a\\s+Forward\\s+(?:is\\s+dealt|receives)\\s+damage,\\s+" +
+		"the\\s+damage\\s+increases\\s+by\\s+(?<amount>\\d+)\\s+instead[.!]?$"
+	);
+
+	/**
 	 * Outgoing combat damage boost from a friendly Forward to an opposing Forward.
 	 * "If a Fire Forward [or a Category SOPFFO Forward] you control deals damage to a Forward, the
 	 * damage increases by N instead." — and the Job-filtered spelling of the same sentence,
@@ -859,7 +869,7 @@ final class AutoAbilityTriggers {
 	}
 
 	/**
-	 * Field-wide incoming-damage modifier: "If a [Category X | Job Y | Element] Forward
+	 * Field-wide incoming-damage modifier: "If a(n) [Category X | Job Y | Element] Forward
 	 * [of cost N or less/more] [other than Z] you control [other than Z] is dealt damage
 	 * [less than its power | by a Backup | by [your opponent's] Summons/abilities],
 	 * [reduce the damage by N | the damage becomes N] instead."
@@ -875,7 +885,7 @@ final class AutoAbilityTriggers {
 	 * ({@link CardData#fieldDamageAlternatives}).
 	 */
 	static final Pattern FA_FIELD_DAMAGE_MODIFIER = Pattern.compile(
-		"(?i)^If\\s+a\\s+" +
+		"(?i)^If\\s+an?\\s+" +
 		"(?:" +
 			"(?:Category\\s+(?<category>\\S+)\\s+" +
 				"|Job\\s+(?<job>.+?)\\s+(?=Forward)" +
@@ -3224,6 +3234,7 @@ final class AutoAbilityTriggers {
 	}
 
 	void triggerAutoAbilitiesForBlock(CardData card, boolean isP1) {
+		mw.blockedThisTurn.add(card);
 		withBatch(() -> {
 			for (AutoAbility fa : mw.effectiveAutoAbilities(card)) {
 				if (!fa.triggerCard().equalsIgnoreCase(card.name())) continue;
@@ -4200,7 +4211,8 @@ final class AutoAbilityTriggers {
 	/**
 	 * Whether {@code card}'s own enters-the-field ability is a removal of an opposing Forward, by its
 	 * wording alone: a lone break of a chosen one (18-116L Sephiroth), damage to a chosen one (8-100R
-	 * Jinnai, 28-041C Edge), damage to all of them (9-048C Seven). The arrival use a Back Attack
+	 * Jinnai, 28-041C Edge), damage to all of them (9-048C Seven), power taken from the second of two
+	 * chosen (18-123L Sonon). The arrival use a Back Attack
 	 * Character is kept in hand for (HANDOFF-cpu-opponents-turn decision 4); {@link #arrivalRemoves}
 	 * says whether it would land now.
 	 */
@@ -4208,7 +4220,8 @@ final class AutoAbilityTriggers {
 		for (String e : ownArrivalEffects(card)) {
 			Matcher breaks = PAYOFF_BREAKS_ONE.matcher(e);
 			if (breaks.matches() && breaks.group("choice") != null) return true;
-			if (PAYOFF_DAMAGES_ONE.matcher(e).matches() || EFFECT_DAMAGES_ALL_OPPOSING.matcher(e).matches()) return true;
+			if (PAYOFF_DAMAGES_ONE.matcher(e).matches() || EFFECT_DAMAGES_ALL_OPPOSING.matcher(e).matches()
+					|| ARRIVAL_LATTER_LOSES.matcher(e).find()) return true;
 		}
 		return false;
 	}
@@ -4243,7 +4256,32 @@ final class AutoAbilityTriggers {
 					return "its arrival's " + n + " damage to every opposing Forward breaks one";
 			}
 		}
-		return null;
+		int taken = costTakenByArrivalPowerLoss(card, isP1);
+		return taken < 0 ? null : "its arrival leaves a cost-" + taken + " Forward no power";
+	}
+
+	/** "…, the former gains +5000 power and the latter loses 5000 power." — 18-123L Sonon's arrival. */
+	private static final Pattern ARRIVAL_LATTER_LOSES = Pattern.compile(
+			"(?i)\\bchoose\\s+1\\s+Forward\\s+and\\s+up\\s+to\\s+1\\s+other\\s+Forward\\.[^.]*\\bthe\\s+latter\\s+loses\\s+(?<n>\\d+)\\s+power\\b");
+
+	/**
+	 * The printed cost of the cheapest opposing Forward that {@code card}'s own arrival, on {@code isP1}'s
+	 * side now, would leave with no power ({@link #ARRIVAL_LATTER_LOSES}), or {@code -1} when there is none.
+	 */
+	int costTakenByArrivalPowerLoss(CardData card, boolean isP1) {
+		int cheapest = -1;
+		for (String e : ownArrivalEffects(card)) {
+			Matcher m = ARRIVAL_LATTER_LOSES.matcher(e);
+			if (!m.find()) continue;
+			int n = Integer.parseInt(m.group("n"));
+			for (ForwardTarget t : forwardSlots(!isP1, null)) {
+				CardData c = fieldCardData(t);
+				if (mw.isProtectedFromChoice(c, t.isP1(), false, false, card)
+						|| mw.fieldForwardPower(t.isP1(), t.zone(), t.idx()) - mw.fieldCombatDamage(t.isP1(), t.zone(), t.idx()) > n) continue;
+				if (cheapest < 0 || c.cost() < cheapest) cheapest = c.cost();
+			}
+		}
+		return cheapest;
 	}
 
 	/** "discard N &lt;what&gt;" — a discard price, as {@link CPUOptional#priceOf} reads it. */
@@ -4614,10 +4652,11 @@ final class AutoAbilityTriggers {
 	 * A payoff that reaches the opponent's Forwards without choosing among them: "your opponent
 	 * selects 1 Forward they control" (23-117L) and a sweep of "all the Forwards opponent controls"
 	 * (21-086C). The selection is read only where nothing else is selected beside the Forward —
-	 * 27-101L's "… and up to 1 Backup they control" is not.
+	 * 27-101L's "… and up to 1 Backup they control" is not. Group {@code dull}: only a dull one will
+	 * do (10-028L Cloud of Darkness).
 	 */
 	private static final Pattern PAYOFF_OPPOSING_FORWARDS = Pattern.compile(
-			"(?i)^(?:your\\s+opponent\\s+selects\\s+(?:up\\s+to\\s+)?\\d+\\s+(?:dull\\s+)?Forwards?\\s+"
+			"(?i)^(?:your\\s+opponent\\s+selects\\s+(?:up\\s+to\\s+)?\\d+\\s+(?<dull>dull\\s+)?Forwards?\\s+"
 			+ "(?:they|he/she)\\s+controls?(?=\\s*[.!]|\\s+for\\s+each\\b)"
 			+ "|[^.]*\\ball\\s+the\\s+Forwards\\s+opponent\\s+controls\\b)");
 
@@ -4717,8 +4756,13 @@ final class AutoAbilityTriggers {
 	private String partActsOnNothing(String part, CardData source, boolean isP1) {
 		if (PAYOFF_OPPONENT_DISCARDS.matcher(part).find())
 			return mw.playerHand(!isP1).isEmpty() ? "no card in the opponent's hand to take" : null;
-		if (PAYOFF_OPPOSING_FORWARDS.matcher(part).find())
+		Matcher opposing = PAYOFF_OPPOSING_FORWARDS.matcher(part);
+		if (opposing.find()) {
+			if (opposing.group("dull") != null)
+				return (isP1 ? mw.p2ForwardStates : mw.p1ForwardStates).contains(CardState.DULL)
+						? null : "no dull opposing Forward to reach";
 			return mw.playerForwardCards(!isP1).isEmpty() ? "no opposing Forward to reach" : null;
+		}
 		if (PAYOFF_OWN_FORWARDS.matcher(part).find())
 			return mw.playerForwardCards(isP1).isEmpty() ? "no Forward of its own to reach" : null;
 		if (PAYOFF_GAINS_CRYSTALS.matcher(part).find())
@@ -4826,6 +4870,27 @@ final class AutoAbilityTriggers {
 	 */
 	private static String withCostXAtMost(String part, int n) {
 		return PAYOFF_COST_X.matcher(part).replaceFirst("of cost " + Math.max(0, n) + " or less");
+	}
+
+	/**
+	 * Whether the AI on {@code isP1}'s side would get something out of a menu option reading "You may
+	 * pay 《…》. When you do so, …" (10-131S Ace): it can pay the run now, in CP or Crystals, and the
+	 * payoff has something to act on. {@code true} of any other option.
+	 */
+	boolean aiCouldTakePaidOption(String option, CardData source, boolean isP1) {
+		Matcher m = ActionResolverPatterns.YOU_MAY_PAY_CP_RUN_THEN_EFFECT.matcher(option.trim());
+		if (!m.matches()) return true;
+		String costs = m.group("costs");
+		int crystals = (int) ActionResolverPatterns.COST_TOKEN.matcher(costs).results()
+				.filter(t -> t.group(1).trim().equalsIgnoreCase("C")).count();
+		if (crystals > 0) {
+			if (mw.playerCrystals(isP1) < crystals) return false;
+		} else {
+			int[] tally = tallyPayRun(costs);
+			if (tally != null && tally[0] > 0
+					&& aiPlanCp(isP1, tally[0], payRunElementNeeds(costs), null, true) == null) return false;
+		}
+		return nothingToActOn(m.group("effect").trim(), source, isP1) == null;
 	}
 
 	/** The most CP {@code isP1} could produce now — every active Backup, and 2 for every card in hand. */
@@ -6117,8 +6182,7 @@ final class AutoAbilityTriggers {
 		// A conditional auto-ability whose condition fails as it triggers does not trigger (rule
 		// 11.8.13): 17-022H Umaro's discard with 5 or more Category VI Characters. A plain context,
 		// not buildGameContext, which resets per-ability flags a resolution in progress may hold.
-		if (Boolean.FALSE.equals(ActionResolverGate.triggerConditionHolds(
-				fa.effectText(), new GameContextImpl(mw, isP1, false)))) {
+		if (Boolean.FALSE.equals(triggerConditionHolds(fa, source, isP1))) {
 			mw.logEntry("[AutoAbility] " + source.name() + " — its condition is not met, so it does not trigger");
 			return;
 		}
@@ -6128,6 +6192,24 @@ final class AutoAbilityTriggers {
 			return;
 		}
 		executeAutoAbilityImpl(fa, source, isP1, paidExtraCost, triggerCard);
+	}
+
+	/**
+	 * {@link ActionResolverGate#triggerConditionHolds} for {@code fa} of {@code source}'s. The
+	 * condition is the source's own text, so the resolution fields name it for the length of the
+	 * question: "other than [its own name]" leaves out that card alone, not a second copy.
+	 */
+	private Boolean triggerConditionHolds(AutoAbility fa, CardData source, boolean isP1) {
+		boolean  savedIsSummon = mw.currentResolutionIsSummon;
+		CardData savedSource   = mw.currentAbilitySource;
+		mw.currentResolutionIsSummon = false;
+		mw.currentAbilitySource      = source;
+		try {
+			return ActionResolverGate.triggerConditionHolds(fa.effectText(), new GameContextImpl(mw, isP1, false));
+		} finally {
+			mw.currentResolutionIsSummon = savedIsSummon;
+			mw.currentAbilitySource      = savedSource;
+		}
 	}
 
 	private void executeAutoAbilityImpl(AutoAbility fa, CardData source, boolean isP1) {

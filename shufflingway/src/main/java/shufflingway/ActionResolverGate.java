@@ -1036,7 +1036,7 @@ final class ActionResolverGate {
      * resolution, which is the rule's second check.
      *
      * <p>Read for the gate shapes that can be decided off the board alone — "if you control N or
-     * less …", "if you control [condition]" and "if [you have | your opponent has] received N
+     * less …", "if you control [condition] [other than X]" and "if [you have | your opponent has] received N
      * points of damage or [less | more]" (16-020L Luso, 25-005H Ace, 29-013H Bahamut's delayed
      * ping) — and {@code null} for anything else, which triggers as it always has and is decided
      * when it resolves.
@@ -1053,6 +1053,15 @@ final class ActionResolverGate {
         if (atMost.matches()) {
             Predicate<GameContext> holds = atMostHolds(atMost);
             return holds == null ? null : holds.test(ctx);
+        }
+        // Must precede the plain gate, as it does in the chain: read there, "a Job Sky Pirate Forward
+        // other than Elza" (10-109C) is one Job name that nobody has.
+        Matcher otherThan = IF_CONTROL_COND_OTHER_THAN.matcher(t);
+        if (otherThan.matches()) {
+            ControlCondition cc = CardData.parseControlCondition(otherThan.group("cond").trim());
+            if (cc != null)
+                return ctx.controlConditionMetExcluding(cc, otherThan.group("exclude").trim())
+                        != (otherThan.group("neg") != null);
         }
         Matcher gate = CONTROL_CONDITION_GATE.matcher(t);
         if (gate.matches()) {

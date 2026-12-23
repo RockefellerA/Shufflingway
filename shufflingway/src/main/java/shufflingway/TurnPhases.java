@@ -51,6 +51,7 @@ class TurnPhases {
 		mw.p2Turn.putToBzFromFieldArrivals.clear();
 		mw.dealtDamageToForwardThisTurn.clear();
 		mw.enteredOtherThanFromHandThisTurn.clear();
+		mw.blockedThisTurn.clear();
 		mw.leftHandAwaitingArrival.clear();
 		// An "until the end of the turn" grant that was holding a can't-lose condition up ends here.
 		mw.refreshCannotLoseTheGame();
@@ -149,6 +150,7 @@ class TurnPhases {
 		mw.p2Turn.putToBzFromFieldArrivals.clear();
 		mw.dealtDamageToForwardThisTurn.clear();
 		mw.enteredOtherThanFromHandThisTurn.clear();
+		mw.blockedThisTurn.clear();
 		mw.leftHandAwaitingArrival.clear();
 		mw.refreshCannotLoseTheGame();   // as at the other turn boundary above
 		mw.p1Turn.castRemovedUsedThisTurn.clear();
@@ -318,7 +320,7 @@ class TurnPhases {
 		// one; this side had not, so a grant made on P2's turn outlived it.
 		mw.breaktouchBattleSet.clear();      mw.breakWhenDealtDamageSet.clear();
 		mw.nextOutgoingDmgZeroSet.clear();    mw.allOutgoingDmgZeroThisTurnSet.clear();    mw.abilityDmgToForwardZeroedThisTurnSet.clear();    mw.outgoingDmgMultiplierMap.clear();
-		mw.nextOutgoingDmgDoublerSet.clear(); mw.outgoingDmgFlatBoostMap.clear();
+		mw.nextOutgoingDmgDoublerSet.clear(); mw.outgoingDmgFlatBoostMap.clear(); mw.outgoingDmgToOpposingBoostMap.clear();
 		mw.perCardIncomingDmgMultiplierMap.clear();
 		mw.p1Turn.forwardIncomingDmgMult = 1;      mw.p2Turn.forwardIncomingDmgMult = 1;
 		mw.p1Turn.abilityOutgoingDmgMult = 1;      mw.p2Turn.abilityOutgoingDmgMult = 1;

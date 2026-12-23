@@ -6249,8 +6249,9 @@ class SummonBehaviorTest {
 	 */
 	private static void assertCrystalReducesByTwo(CardData summon, String element) {
 		assertEquals(1, summon.altCrystalCost(), summon.name() + ": one Crystal");
-		assertEquals(Collections.nCopies(summon.cost() - 2, element), summon.altCpElements(),
-				summon.name() + ": the cost less two");
+		List<String> owed = new ArrayList<>(Collections.nCopies(summon.cost() - 2, ""));
+		owed.set(0, element);
+		assertEquals(owed, summon.altCpElements(), summon.name() + ": the cost less two, 1 CP of it its own Element");
 		assertFalse(summon.summonEffect().contains("Before paying"), "the cost sentence is not the effect");
 	}
 
@@ -9644,7 +9645,7 @@ class SummonBehaviorTest {
 		assertEquals("Fire", removal.element());
 		assertEquals("Backup", removal.type());
 		assertEquals(0, ifrit.altCrystalCost(), "this cost is paid with a Backup, not Crystals");
-		assertEquals(List.of("Fire", "Fire"), ifrit.altCpElements(), "cost 4 reduced by 2");
+		assertEquals(List.of("Fire", ""), ifrit.altCpElements(), "cost 4 reduced by 2");
 	}
 
 	// A name containing a comma is why this pattern cannot reuse the Crystal variant's [^,]+.
@@ -9656,7 +9657,7 @@ class SummonBehaviorTest {
 		CardData mateus = makeSummon("Mateus, the Corrupt", "Ice", 4, text);
 		assertNotNull(mateus.altFieldRemoval(), "a comma in the card name must not break the match");
 		assertEquals("Ice", mateus.altFieldRemoval().element());
-		assertEquals(List.of("Ice", "Ice"), mateus.altCpElements());
+		assertEquals(List.of("Ice", ""), mateus.altCpElements());
 	}
 
 	@Test
@@ -9743,7 +9744,7 @@ class SummonBehaviorTest {
 		mw.p1BackupCards[1] = makeBackup("Ice Guy", "Ice", 2);
 		mw.p1BackupCards[2] = makeBackup("Other Fire Guy", "Fire", 3);
 
-		assertEquals(List.of(0, 2), mw.altFieldRemovalCandidates(ifrit.altFieldRemoval()),
+		assertEquals(List.of(0, 2), mw.altFieldRemovalCandidates(ifrit.altFieldRemoval(), true),
 				"only Fire Backups can pay this cost");
 	}
 

@@ -1837,6 +1837,12 @@ final class ActionResolverChoose {
         return Math.max(0, m.group("orequal") != null ? own : own - 1);
     }
 
+    /** The damage standing on the Forward at {@code t}, which it received this turn; 0 for a card in another row. */
+    private static int damageOn(GameContext ctx, ForwardTarget t) {
+        if (t.zone() != ForwardTarget.CardZone.FORWARD) return 0;
+        return t.isP1() ? ctx.p1ForwardCurrentDamage(t.idx()) : ctx.p2ForwardCurrentDamage(t.idx());
+    }
+
     /**
      * The order the AI takes the opponent's cards in for {@code effectText}
      * ({@link GameContext#setAiTargetOrder}), or {@code null} when it has none of its own.
@@ -1853,9 +1859,7 @@ final class ActionResolverChoose {
             int subtract = exprM.group("minus") != null ? Integer.parseInt(exprM.group("minus")) : 0;
             return (c, t) -> {
                 int power = c.effectiveTargetPower(t);
-                int taken = t.zone() != ForwardTarget.CardZone.FORWARD ? 0
-                        : t.isP1() ? c.p1ForwardCurrentDamage(t.idx()) : c.p2ForwardCurrentDamage(t.idx());
-                return power + (power > subtract && taken >= subtract ? 1_000_000 : 0);
+                return power + (power > subtract && damageOn(c, t) >= subtract ? 1_000_000 : 0);
             };
         }
         Matcher placeM = CHOSEN_PLACE_COUNTERS.matcher(effectText);
@@ -1865,6 +1869,61 @@ final class ActionResolverChoose {
                     + (t.zone() == ForwardTarget.CardZone.FORWARD ? c.effectiveTargetPower(t) : 0);
         }
         return null;
+    }
+
+    /** What a chosen card has to be, or to have done, for the followup to reach it; {@code label} puts it in words. */
+    record PickCondition(String label, BiPredicate<GameContext, ForwardTarget> met) {}
+
+    /**
+     * The condition {@code followup} — everything after the "Choose …" — sets on the chosen card
+     * itself: "If it is dull or has received damage, break it." (27-031H Moomba). {@code null} when it
+     * sets none this reads. The choice happens whether or not the pick meets it.
+     */
+    static PickCondition pickConditionOf(String followup, CardData source) {
+        String text = followup.trim();
+        if (FOLLOWUP_DAMAGE_IF_DULL.matcher(text).matches())
+            return new PickCondition("it is dull", ActionResolverChoose::isDullForward);
+        if (FOLLOWUP_DULL_FREEZE_IF_DAMAGED.matcher(text).matches())
+            return new PickCondition("it has received damage this turn", (ctx, t) -> damageOn(ctx, t) > 0);
+        if (FOLLOWUP_BREAK_IF_POWER_CHANGED.matcher(text).matches())
+            return new PickCondition("its power has been changed", GameContext::targetPowerHasChanged);
+        return breakConditionOf(text, source);
+    }
+
+    /** The part of {@link #pickConditionOf} whose followup is "…, break it." */
+    static PickCondition breakConditionOf(String text, CardData source) {
+        if (FOLLOWUP_BREAK_IF_DULL_OR_DAMAGED.matcher(text).matches())
+            return new PickCondition("it is dull or has received damage",
+                    (ctx, t) -> isDullForward(ctx, t) || damageOn(ctx, t) > 0);
+        if (FOLLOWUP_BREAK_IF_DEALT_DAMAGE_TO_FORWARD.matcher(text).matches())
+            return new PickCondition("it has dealt damage to a Forward this turn",
+                    GameContext::targetHasDealtDamageToForwardThisTurn);
+        if (FOLLOWUP_BREAK_IF_BLOCKED_FORWARD.matcher(text).matches())
+            return new PickCondition("it blocked a Forward this turn", GameContext::targetBlockedForwardThisTurn);
+        if (FOLLOWUP_BREAK_IF_ENTERED_NOT_FROM_HAND.matcher(text).matches())
+            return new PickCondition("it has entered the field other than from any player's hand this turn",
+                    GameContext::targetEnteredOtherThanFromHandThisTurn);
+        if (source == null) return null;
+        Matcher below = FOLLOWUP_BREAK_IF_POWER_BELOW_SOURCE.matcher(text);
+        if (!below.matches() || !below.group("name").trim().equalsIgnoreCase(source.name())) return null;
+        boolean orEqual = below.group("orequal") != null;
+        return new PickCondition("its power is " + (orEqual ? "equal to or " : "") + "less than " + source.name() + "'s power",
+                (ctx, t) -> {
+                    int own = ctx.powerOf(source), its = ctx.effectiveTargetPower(t);
+                    return orEqual ? its <= own : its < own;
+                });
+    }
+
+    private static boolean isDullForward(GameContext ctx, ForwardTarget t) {
+        return t.zone() == ForwardTarget.CardZone.FORWARD
+                && (t.isP1() ? ctx.p1ForwardState(t.idx()) : ctx.p2ForwardState(t.idx())) == CardState.DULL;
+    }
+
+    /** {@link #pickConditionOf} the followup of the "choose …" in {@code effectText}; {@code null} when there is none. */
+    static PickCondition chosenConditionOf(String effectText, CardData source) {
+        if (effectText == null) return null;
+        Matcher m = CHOOSE_FOLLOWUP_IF_IT.matcher(effectText);
+        return m.find() ? pickConditionOf(m.group("followup"), source) : null;
     }
 
     /**
@@ -2499,11 +2558,12 @@ final class ActionResolverChoose {
                 if (card != null && gate.test(card)) matching.add(t);
             }
             if (matching.isEmpty()) {
-                ctx.logEntry("Effect: the chosen card is not a " + condLabel
+                ctx.logEntry("Effect: the chosen card is not " + (condLabel.matches("(?i)an?\\s.*") ? "" : "a ") + condLabel
                         + " — it gains no " + payload);
                 return;
             }
-            ctx.logEntry("Effect: the chosen card is a " + condLabel + " — it also gains " + payload);
+            ctx.logEntry("Effect: the chosen card is " + (condLabel.matches("(?i)an?\\s.*") ? "" : "a ") + condLabel
+                    + " — it also gains " + payload);
             grant.accept(ctx, matching);
         };
     }
@@ -5647,8 +5707,8 @@ final class ActionResolverChoose {
                 sortedByIdxDesc(ts, true) .forEach(t -> ctx.damageTarget(t, damage));
                 sortedByIdxDesc(ts, false).forEach(t -> ctx.damageTarget(t, damage));
                 for (ForwardTarget t : ts) {
-                    if (t.isP1()) ctx.dealDamageToSelf(controllerDmg);
-                    else          ctx.dealDamageToOpponent(controllerDmg);
+                    if (t.isP1() == ctx.isP1()) ctx.dealDamageToSelf(controllerDmg);
+                    else                        ctx.dealDamageToOpponent(controllerDmg);
                 }
                 if (secondary != null) secondary.accept(ctx);
             };
@@ -5765,7 +5825,57 @@ final class ActionResolverChoose {
             };
         }
 
-        // --- Damage followup (fixed amount) ---
+        // --- End-of-turn conditional damage followup ---
+        // "At the end of this turn, if you control Rhitahtyn, deal it 10000 damage." (9-020R)
+        // Must precede the plain damage followup, which finds "deal it 10000 damage" inside this one.
+        Matcher eotDmgM = FOLLOWUP_END_OF_TURN_COND_DAMAGE.matcher(primaryFollowup);
+        if (eotDmgM.find()) {
+            String condCard = eotDmgM.group("cardName").trim();
+            int damage      = Integer.parseInt(eotDmgM.group("damage"));
+            return ctx -> {
+                ctx.logChooseHeader(choosePrefix + " — End of turn: if you control " + condCard + ", deal " + damage + " damage");
+                List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
+                        opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
+                        costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
+                if (!ts.isEmpty()) {
+                    // By the card, not the slot: by the end of the turn the row may have closed up.
+                    List<CardRef> held = ctx.holdForLater(ts);
+                    ctx.addEndOfTurnEffect(endCtx -> {
+                        if (endCtx.abilityUserControlsCard(condCard)) {
+                            List<ForwardTarget> now = endCtx.slotsNowOf(held);
+                            sortedByIdxDesc(now, true) .forEach(t -> endCtx.damageTarget(t, damage));
+                            sortedByIdxDesc(now, false).forEach(t -> endCtx.damageTarget(t, damage));
+                        } else {
+                            endCtx.logEntry("End-of-turn damage skipped: " + condCard + " not on field");
+                        }
+                    });
+                }
+                if (secondary != null) secondary.accept(ctx);
+            };
+        }
+
+        // --- "If it is dull, deal it 8000 damage." (10-033L Squall, PR-155 Laguna) ---
+        // Must precede the plain damage followup, which finds its words inside this sentence and
+        // would damage whatever was chosen. The choose happens either way.
+        Matcher ifDullM = FOLLOWUP_DAMAGE_IF_DULL.matcher(primaryFollowup.trim());
+        if (ifDullM.matches()) {
+            final int damage = Integer.parseInt(ifDullM.group("amount"));
+            return ctx -> {
+                ctx.logChooseHeader(choosePrefix + " — Deal " + damage + " damage if it is dull");
+                List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
+                        opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
+                        costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
+                List<ForwardTarget> hit = new ArrayList<>();
+                for (ForwardTarget t : ts) {
+                    if (isDullForward(ctx, t)) hit.add(t);
+                    else ctx.logEntry("Effect: it is not dull — not damaged");
+                }
+                sortedByIdxDesc(hit, true) .forEach(t -> ctx.damageTarget(t, damage));
+                sortedByIdxDesc(hit, false).forEach(t -> ctx.damageTarget(t, damage));
+                if (secondary != null) secondary.accept(ctx);
+            };
+        }
+
         // --- Damage followup (fixed amount) ---
         Matcher dmgM = FOLLOWUP_DAMAGE.matcher(strippedPrimaryFollowup);
         if (dmgM.find()) {
@@ -6489,6 +6599,23 @@ final class ActionResolverChoose {
             };
         }
 
+        // --- "If it has received damage this turn, dull it and Freeze it." (8-043H Lasswell) ---
+        // Must precede the dull followups below, which find their words inside this sentence and
+        // would act on whatever was chosen. The choose happens either way.
+        if (FOLLOWUP_DULL_FREEZE_IF_DAMAGED.matcher(primaryFollowup.trim()).matches()) {
+            return ctx -> {
+                ctx.logChooseHeader(choosePrefix + " — Dull & Freeze if it has received damage this turn");
+                List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
+                        opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
+                        costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
+                for (ForwardTarget t : ts) {
+                    if (damageOn(ctx, t) > 0) ctx.dullAndFreezeTarget(t);
+                    else ctx.logEntry("Effect: it has received no damage this turn — not dulled");
+                }
+                if (secondary != null) secondary.accept(ctx);
+            };
+        }
+
         // --- Dull followup ---
         if (FOLLOWUP_DULL.matcher(primaryFollowup).find()
                 && !FOLLOWUP_DULL_AND_FREEZE.matcher(primaryFollowup).find()
@@ -6612,47 +6739,21 @@ final class ActionResolverChoose {
         }
 
         // --- "If it <is in some state / has done something this turn>, break it." ---
-        // 27-031H Moomba, 28-028H Shiva, 28-064H Cactuar. Ahead of the plain break below for the
-        // reason the Diabolos branch above is. As there, the choose happens either way and only the
-        // break is conditional; every condition is tested before anything is broken, since a break
-        // shifts the slots behind it.
-        String gateText = primaryFollowup.trim();
-        String gateLabel = null;
-        BiPredicate<GameContext, ForwardTarget> breakGate = null;
-        if (FOLLOWUP_BREAK_IF_DULL_OR_DAMAGED.matcher(gateText).matches()) {
-            gateLabel = "it is dull or has received damage";
-            breakGate = (ctx, t) -> t.zone() == ForwardTarget.CardZone.FORWARD
-                    && ((t.isP1() ? ctx.p1ForwardState(t.idx()) : ctx.p2ForwardState(t.idx())) == CardState.DULL
-                        || (t.isP1() ? ctx.p1ForwardCurrentDamage(t.idx()) : ctx.p2ForwardCurrentDamage(t.idx())) > 0);
-        } else if (FOLLOWUP_BREAK_IF_DEALT_DAMAGE_TO_FORWARD.matcher(gateText).matches()) {
-            gateLabel = "it has dealt damage to a Forward this turn";
-            breakGate = GameContext::targetHasDealtDamageToForwardThisTurn;
-        } else if (FOLLOWUP_BREAK_IF_ENTERED_NOT_FROM_HAND.matcher(gateText).matches()) {
-            gateLabel = "it has entered the field other than from any player's hand this turn";
-            breakGate = GameContext::targetEnteredOtherThanFromHandThisTurn;
-        } else if (source != null) {
-            Matcher below = FOLLOWUP_BREAK_IF_POWER_BELOW_SOURCE.matcher(gateText);
-            if (below.matches() && below.group("name").trim().equalsIgnoreCase(source.name())) {
-                boolean orEqual = below.group("orequal") != null;
-                gateLabel = "its power is " + (orEqual ? "equal to or " : "") + "less than " + source.name() + "'s power";
-                breakGate = (ctx, t) -> {
-                    int own = ctx.powerOf(source), its = ctx.effectiveTargetPower(t);
-                    return orEqual ? its <= own : its < own;
-                };
-            }
-        }
+        // 27-031H Moomba, 28-028H Shiva, 28-064H Cactuar, 30-058C Gladiator. Ahead of the plain break
+        // below for the reason the Diabolos branch above is. As there, the choose happens either way
+        // and only the break is conditional; every condition is tested before anything is broken,
+        // since a break shifts the slots behind it.
+        PickCondition breakGate = breakConditionOf(primaryFollowup.trim(), source);
         if (breakGate != null) {
-            final String fGateLabel = gateLabel;
-            final BiPredicate<GameContext, ForwardTarget> fBreakGate = breakGate;
             return ctx -> {
-                ctx.logChooseHeader(choosePrefix + " — Break if " + fGateLabel);
+                ctx.logChooseHeader(choosePrefix + " — Break if " + breakGate.label());
                 List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
                 List<ForwardTarget> hit = new ArrayList<>();
                 for (ForwardTarget t : ts) {
-                    if (fBreakGate.test(ctx, t)) hit.add(t);
-                    else ctx.logEntry("Effect: condition not met (" + fGateLabel + ") — not broken");
+                    if (breakGate.met().test(ctx, t)) hit.add(t);
+                    else ctx.logEntry("Effect: condition not met (" + breakGate.label() + ") — not broken");
                 }
                 sortedByIdxDesc(hit, true) .forEach(ctx::breakTarget);
                 sortedByIdxDesc(hit, false).forEach(ctx::breakTarget);
@@ -8912,34 +9013,6 @@ final class ActionResolverChoose {
             };
         }
 
-        // --- End-of-turn conditional damage followup ---
-        // e.g. "At the end of this turn, if you control <name>, deal it N damage."
-        Matcher eotDmgM = FOLLOWUP_END_OF_TURN_COND_DAMAGE.matcher(primaryFollowup);
-        if (eotDmgM.find()) {
-            String condCard = eotDmgM.group("cardName").trim();
-            int damage      = Integer.parseInt(eotDmgM.group("damage"));
-            return ctx -> {
-                ctx.logChooseHeader(choosePrefix + " — End of turn: if you control " + condCard + ", deal " + damage + " damage");
-                List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
-                        opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
-                        costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
-                if (!ts.isEmpty()) {
-                    // By the card, not the slot: by the end of the turn the row may have closed up.
-                    List<CardRef> held = ctx.holdForLater(ts);
-                    ctx.addEndOfTurnEffect(endCtx -> {
-                        if (endCtx.abilityUserControlsCard(condCard)) {
-                            List<ForwardTarget> now = endCtx.slotsNowOf(held);
-                            sortedByIdxDesc(now, true) .forEach(t -> endCtx.damageTarget(t, damage));
-                            sortedByIdxDesc(now, false).forEach(t -> endCtx.damageTarget(t, damage));
-                        } else {
-                            endCtx.logEntry("End-of-turn damage skipped: " + condCard + " not on field");
-                        }
-                    });
-                }
-                if (secondary != null) secondary.accept(ctx);
-            };
-        }
-
         // --- "Select a Job. It gains that Job until the end of the turn." ---
         // Checked against the full followup (before dot-split) so both sentences are seen together.
         if (FOLLOWUP_SELECT_JOB_GRANT.matcher(followup).find()) {
@@ -8960,12 +9033,17 @@ final class ActionResolverChoose {
         Matcher outBoostM = FOLLOWUP_OUTGOING_DMG_BOOST_THIS_TURN.matcher(primaryFollowup);
         if (outBoostM.find()) {
             int amount = Integer.parseInt(outBoostM.group("amount"));
+            boolean oppOnly = outBoostM.group("opp") != null;
             return ctx -> {
-                ctx.logChooseHeader(choosePrefix + " — Outgoing damage +" + amount + " to Forwards this turn");
+                ctx.logChooseHeader(choosePrefix + " — Outgoing damage +" + amount + " to "
+                        + (oppOnly ? "the opponent's " : "") + "Forwards this turn");
                 List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
-                ts.forEach(t -> ctx.boostForwardOutgoingDamageThisTurn(t, amount));
+                ts.forEach(t -> {
+                    if (oppOnly) ctx.boostOutgoingDamageToOpposingForwardsThisTurn(t, amount);
+                    else         ctx.boostForwardOutgoingDamageThisTurn(t, amount);
+                });
                 if (secondary != null) secondary.accept(ctx);
             };
         }

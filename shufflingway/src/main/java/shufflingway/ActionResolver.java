@@ -1880,7 +1880,7 @@ public class ActionResolver {
         result = tryParseBothPlayersSelectForwardToBreakZone(effectText);
         if (result != null) return claim("BothPlayersSelectForwardToBreakZone", result);
 
-        result = tryParseSelectCharCostLeExclToBz(effectText);
+        result = tryParseSelectCharCostLeExclToBz(effectText, source);
         if (result != null) return claim("SelectCharCostLeExclToBz", result);
 
         result = tryParseSelectControlledCharacterToBz(effectText);
@@ -3000,6 +3000,8 @@ public class ActionResolver {
         Matcher selfCondDamageM = FOLLOWUP_IF_SELF_CONTROLS_N_ELEMENT_TYPE_DAMAGE.matcher(followupText);
         if (selfCondDamageM.matches() && selfControlsGate(selfCondDamageM) != null)
                                                                                       return "IfSelfControlsNElementTypeDamage";
+        if (FOLLOWUP_END_OF_TURN_COND_DAMAGE.matcher(followupText).find())            return "EndOfTurnIfControlDamage";
+        if (FOLLOWUP_DAMAGE_IF_DULL.matcher(followupText.trim()).matches())           return "DamageIfDull";
         if (FOLLOWUP_DAMAGE.matcher(followupText).find())                             return "Damage";
         if (FOLLOWUP_DAMAGE_EXPR.matcher(followupText).find())                        return "DamageExpr";
         if (FOLLOWUP_DIVIDE_DAMAGE_AMONG_CHOSEN.matcher(followupText).find())         return "DivideDamageAmongChosen";
@@ -3071,6 +3073,7 @@ public class ActionResolver {
                                                                                       return "ActivateAndMustBlock";
         if (FOLLOWUP_ACTIVATE.matcher(followupText).find())                           return "Activate";
         if (FOLLOWUP_ELEMENT_BECOMES.matcher(followupText).matches())                  return "ElementBecomes";
+        if (FOLLOWUP_DULL_FREEZE_IF_DAMAGED.matcher(followupText.trim()).matches())    return "DullAndFreezeIfDamaged";
         if (FOLLOWUP_DULL.matcher(followupText).find()
                 && !FOLLOWUP_DULL_AND_FREEZE.matcher(followupText).find()
                 && !FOLLOWUP_DULL_OR_FREEZE.matcher(followupText).find())             return "Dull";
@@ -3088,6 +3091,8 @@ public class ActionResolver {
         // this sentence and would report an unconditional one.
         if (FOLLOWUP_BREAK_IF_POWER_CHANGED.matcher(followupText.trim()).matches())
             return "BreakIfPowerChanged";
+        PickCondition breakGate = breakConditionOf(followupText.trim(), source);
+        if (breakGate != null)                                                         return "BreakIf(" + breakGate.label() + ")";
         if (FOLLOWUP_BREAK.matcher(followupText).find())                              return "Break";
         if (FOLLOWUP_LOSE_ABILITIES_AND_POWER_BECOMES.matcher(followupText).find())    return "LoseAllAbilitiesAndPowerBecomes";
         if (FOLLOWUP_LOSE_ABILITIES_AND_POWER_REDUCE.matcher(followupText.trim()).matches())
@@ -6136,11 +6141,13 @@ public class ActionResolver {
         GameContext.AiOwnPick ownPick = aiOwnPickOf(effectText);
         CardState wantedState = aiTargetStateOf(effectText);
         ToIntBiFunction<GameContext, ForwardTarget> order = aiTargetOrderOf(effectText);
+        PickCondition wanted = chosenConditionOf(effectText, source);
         return ctx -> {
             ctx.setAiPrefersOwnTargets(benefits);
             ctx.setAiOwnPick(ownPick, source);
             ctx.setAiTargetStateHint(wantedState);
             ctx.setAiTargetOrder(order);
+            ctx.setAiPickCondition(wanted == null ? null : wanted.met());
             fn.accept(ctx);
         };
     }
@@ -7626,11 +7633,13 @@ public class ActionResolver {
         // A card filter that does not read would leave only "something you control" behind it.
         if (ownMatching == null && tgtFilterText != null
                 && CHOOSING_OWN_MATCHING.matcher(tgtFilterText.trim()).matches()) return null;
+        String ownType = choosingOwnType(tgtFilterText);
         String prompt = "Choose 1 " + types + " to cancel:";
         return ctx -> {
             ctx.logEntry("Effect: Cancel " + types + " on stack");
             Predicate<StackEntry> narrowed = onlyOwn != null ? ctx.choosingOnlyOwnForward(onlyOwn)
-                    : ownMatching != null ? ctx.stackEntryChoosingOwn(ownMatching) : null;
+                    : ownMatching != null ? ctx.stackEntryChoosingOwn(ownMatching)
+                    : ownType != null ? ctx.stackEntryChoosingOwnType(ownType) : null;
             ctx.cancelFilteredAbilityOnStack(narrowed == null ? filter : filter.and(narrowed),
                     prompt, requiresControllerTarget);
         };
@@ -7719,6 +7728,26 @@ public class ActionResolver {
         if (tgtFilter == null) return null;
         Matcher m = CHOOSING_OWN_MATCHING.matcher(tgtFilter.trim());
         return m.matches() ? ownForwardUnionFilter(m.group("filter")) : null;
+    }
+
+    /**
+     * The card type a cancel's "[that is] choosing a [type] you control" asks one of the entry's
+     * targets to be — "Backup" for 10-063C Y'shtola, "Forward" for 17-123L Minwu, "Character" for
+     * 2-080C Carbuncle — or {@code null} for any other text. {@link MainWindow#stackEntryChoosingOwnType}
+     * builds the Stack predicate from it.
+     */
+    static String cancelChoosingOwnType(String effectText) {
+        if (effectText == null) return null;
+        Matcher summon = CANCEL_SUMMON_TARGETING_MY_CHARACTER.matcher(effectText.trim());
+        if (summon.find()) return summon.group("type");
+        Matcher m = CANCEL_ABILITY_ON_STACK.matcher(effectText.trim());
+        return m.find() ? choosingOwnType(m.group("tgtFilter")) : null;
+    }
+
+    private static String choosingOwnType(String tgtFilter) {
+        if (tgtFilter == null) return null;
+        Matcher m = CHOOSING_OWN_TYPE.matcher(tgtFilter.trim());
+        return m.matches() ? m.group("type") : null;
     }
 
     /**
@@ -7867,9 +7896,13 @@ public class ActionResolver {
      *
      * <p>Each branch returns the filter its own resolution path applies, so the gate and the
      * resolution can never disagree about what is eligible. Branch order mirrors {@code parse()}'s
-     * among these parsers; the final branch is the choose-chain's "Cancel its effect." followup,
-     * which resolves through {@link GameContext#cancelStackEntry()} and is therefore always
-     * Summons and auto-abilities regardless of any cost or element wording in the choose clause.
+     * among these parsers; the last two are the choose-chain's "Cancel its effect." followup, which
+     * resolves through {@link GameContext#cancelChosenSummonOnStack} for "Choose 1 Summon [of cost
+     * N or less]" and through {@link GameContext#cancelStackEntry()} — Summons and auto-abilities —
+     * for the rest.
+     *
+     * <p>What a "that is choosing …" clause asks is read off the board as well:
+     * {@link MainWindow#cancelChoiceClause}.
      */
     /**
      * The redirect criteria of {@code effectText}, or {@code null} when it is not one of the
@@ -7952,8 +7985,15 @@ public class ActionResolver {
                     : StackEntry::isSummon;
             return withControllerTargetRequirement(filter, cancellerIsP1);
         }
-        if (STANDALONE_CANCEL_STACK_ENTRY_PATTERN.matcher(text).find()
-                || FOLLOWUP_CANCEL_EFFECT.matcher(text).find())
+        boolean cancelsIt = FOLLOWUP_CANCEL_EFFECT.matcher(text).find();
+        Matcher summon = CHOOSE_STACK_SUMMON.matcher(text);
+        if (cancelsIt && summon.find()) {
+            if (summon.group("cost") == null) return StackEntry::isSummon;
+            int     bound  = Integer.parseInt(summon.group("cost"));
+            boolean atMost = summon.group("cmp").equalsIgnoreCase("less");
+            return e -> e.isSummon() && (atMost ? e.source().cost() <= bound : e.source().cost() >= bound);
+        }
+        if (cancelsIt || STANDALONE_CANCEL_STACK_ENTRY_PATTERN.matcher(text).find())
             return e -> e.isSummon() || e.isAutoAbility();
         return null;
     }
@@ -9500,6 +9540,9 @@ public class ActionResolver {
         ctx.setAiTargetStateHint(aiTargetStateOf(effectText));
         // And the order opposing picks are worth taking in.
         ctx.setAiTargetOrder(aiTargetOrderOf(effectText));
+        // And what the pick has to be for the effect to reach it (10-033L Squall's "If it is dull, …").
+        PickCondition wanted = chosenConditionOf(effectText, source);
+        ctx.setAiPickCondition(wanted == null ? null : wanted.met());
         // And whether it acts on Counters the pick has to be carrying.
         ctx.setAiPicksCounters(SELECTS_COUNTER_ON_CHOSEN.matcher(effectText).find());
         // And the Element it is given, which a card of that Element already gains nothing by.
@@ -9911,6 +9954,10 @@ public class ActionResolver {
         if ("X".equalsIgnoreCase(m.group("count")) || "X".equalsIgnoreCase(m.group("cost"))) return null;
         TargetSpec spec = readChoiceHeader(m, source, 0);
         if (spec == null) return null;
+        // "Choose 1 Summon." (1-053C Summoner) with no zone is one on the Stack, where no spec reaches:
+        // read as a card on the field, where no Summon ever is, it could never be chosen.
+        if (spec.zone() == null && spec.inclSummons()
+                && !spec.inclForwards() && !spec.inclBackups() && !spec.inclMonsters()) return null;
         // "Choose 1 Forward and 1 Backup opponent controls." (1-052R) and "up to 1 Fire Forward of cost
         // 1 and up to 1 Fire Forward of cost 3 in your Break Zone" (10-008L): the words after the second
         // set speak of both, and the header above stops at the first.

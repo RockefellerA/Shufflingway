@@ -339,7 +339,7 @@ public class AbilityPaymentDialog {
                 loadCardImage(lbl, url, false);
                 backupLbls.add(lbl); backupSlots.add(slot); bp.add(lbl);
             }
-            breaks.addTo(bp, null, updateAll);
+            breaks.addTo(bp, updateAll);
             center.add(hdr); center.add(bp);
         }
 

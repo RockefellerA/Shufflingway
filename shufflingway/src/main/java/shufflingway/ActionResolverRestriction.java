@@ -296,6 +296,7 @@ final class ActionResolverRestriction {
             String nm = heinM.group("name").trim();
             if (nm.equalsIgnoreCase(source.name()))
                 return ctx -> {
+                    ctx.adviseElementToShieldFrom();
                     String elem = ctx.selectElement("Name 1 Element (" + nm + " full protection):");
                     if (elem != null) {
                         ctx.logEntry("Effect: " + nm + " cannot be chosen by " + elem + " Summons/abilities; damage from them → 0 this turn");
@@ -313,6 +314,7 @@ final class ActionResolverRestriction {
             String nm = rubiM.group("name").trim();
             if (nm.equalsIgnoreCase(source.name()))
                 return ctx -> {
+                    ctx.adviseElementToShieldFrom();
                     String elem = ctx.selectElement("Name 1 Element (" + nm + " damage nullification):");
                     if (elem != null) {
                         ctx.logEntry("Effect: " + nm + " — damage from " + elem + " abilities becomes 0 this turn");
@@ -327,6 +329,7 @@ final class ActionResolverRestriction {
             String nm = elemM.group("name").trim();
             if (nm.equalsIgnoreCase(source.name()))
                 return ctx -> {
+                    ctx.adviseElementToShieldFrom();
                     String elem = ctx.selectElement("Name 1 Element (" + nm + " immunity):");
                     if (elem != null) {
                         ctx.logEntry("Effect: " + nm + " cannot be chosen by " + elem + " Summons/abilities this turn");

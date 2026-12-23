@@ -155,6 +155,22 @@ class DamageResolver {
 		return false;
 	}
 
+	/** What the cards on either field add to damage dealt to any Forward: Palom 3-016H's 1000. */
+	private int standingForwardDamageIncrease() {
+		int more = 0;
+		for (boolean side : new boolean[] {true, false})
+			for (CardData c : mw.fieldCards(side)) {
+				if (mw.lostAbilitiesCards.contains(c)) continue;
+				for (FieldAbility fa : mw.effectiveFieldAbilities(c)) {
+					Matcher m = AutoAbilityTriggers.FA_ANY_FORWARD_DAMAGE_INCREASE.matcher(fa.effectText().trim());
+					if (!m.matches()) continue;
+					more += Integer.parseInt(m.group("amount"));
+					mw.logEntry(c.name() + " — damage to a Forward increased by " + m.group("amount"));
+				}
+			}
+		return more;
+	}
+
 	/**
 	 * Zone-aware variant: applies incoming-damage modifiers to a card acting as a Forward from any
 	 * zone (a real Forward, or a Monster/Backup temporarily a Forward). A card acting as a Forward
@@ -187,18 +203,19 @@ class DamageResolver {
 			amount += mw.incomingDmgIncreaseMap.get(card);
 		if (mw.globalForwardIncomingDmgIncrease > 0)
 			amount += mw.globalForwardIncomingDmgIncrease;
+		if (rawAmount > 0) amount += standingForwardDamageIncrease();
 
 		// A Summon chosen for more damage this turn (Rydia 13-065R), whoever's Forward it hits
 		if (fromAbility && mw.currentResolutionIsSummon && mw.currentSummonSource != null)
 			amount += mw.summonDmgToForwardBoostThisTurn.getOrDefault(mw.currentSummonSource, 0);
 
 		// Outgoing damage boost from caster's side field cards (e.g. Caetuna — Fire Summon +1000)
-		if (fromAbility) amount = applyCasterSideElementSummonDamageBoosts(amount, isP1);
+		if (fromAbility) amount = applyCasterSideElementSummonDamageBoosts(amount);
 		// Outgoing damage boost from caster's side field cards when source is an Element Forward
-		if (fromAbility) amount = applyCasterSideElementForwardDamageBoosts(amount, isP1);
+		if (fromAbility) amount = applyCasterSideElementForwardDamageBoosts(amount);
 
-		// Outgoing damage doubler from the source card's own field ability (ability damage to opponent's Forward)
-		if (fromAbility && mw.currentAbilitySource != null && mw.currentAbilitySourceIsP1 != isP1
+		// Outgoing damage doubler from the source card's own field ability (ability damage to a Forward)
+		if (fromAbility && mw.currentAbilitySource != null
 				&& !mw.lostAbilitiesCards.contains(mw.currentAbilitySource)) {
 			int doublerDmg = (mw.currentAbilitySourceIsP1
 					? mw.gameState.getP1DamageZone() : mw.gameState.getP2DamageZone()).size();
@@ -226,9 +243,11 @@ class DamageResolver {
 
 		// Self unconditional outgoing flat boost from the source card's own field ability
 		// (ability damage to a Forward), e.g. Foulander's attack-trigger damage.
-		if (fromAbility && card.isForward() && mw.currentAbilitySource != null
-				&& mw.currentAbilitySourceIsP1 != isP1) {
-			int boost = mw.selfOutgoingFlatBoostVsForward(mw.currentAbilitySource, mw.currentAbilitySourceIsP1);
+		if (fromAbility && card.isForward() && mw.currentAbilitySource != null) {
+			int boost = mw.selfOutgoingFlatBoostVsForward(mw.currentAbilitySource, mw.currentAbilitySourceIsP1)
+					+ mw.costBasedOutgoingBoost(mw.currentAbilitySource, card);
+			if (mw.currentAbilitySourceIsP1 != isP1)
+				boost += mw.outgoingDmgToOpposingBoostMap.getOrDefault(mw.currentAbilitySource, 0);
 			if (boost > 0) {
 				int before = amount;
 				amount += boost;
@@ -1077,12 +1096,12 @@ class DamageResolver {
 	/**
 	 * Scans the CASTER's side field cards for {@link AutoAbilityTriggers#FA_ELEMENT_SUMMON_DAMAGE_BOOST}
 	 * abilities (e.g. Caetuna: "Fire Summon damage +1000") and applies any that match the current
-	 * resolving Summon's element.  {@code targetIsP1} is the owner of the Forward being damaged.
+	 * resolving Summon's element. "If a Forward is dealt damage by your Summon" names no side, so
+	 * the caster's own Forwards take the raised damage as the opponent's do.
 	 */
-	int applyCasterSideElementSummonDamageBoosts(int amount, boolean targetIsP1) {
+	int applyCasterSideElementSummonDamageBoosts(int amount) {
 		if (!mw.currentResolutionIsSummon || mw.currentSummonSource == null) return amount;
 		boolean casterIsP1 = mw.currentSummonSourceIsP1;
-		if (casterIsP1 == targetIsP1) return amount;  // Only boosts damage to the opposing side
 		for (CardData booster : mw.fieldCards(casterIsP1)) {
 			// A card stripped of its abilities prints nothing, so it boosts nothing.
 			if (mw.lostAbilitiesCards.contains(booster)) continue;
@@ -1135,7 +1154,7 @@ class DamageResolver {
 	/**
 	 * Scans the caster's side field cards for {@link AutoAbilityTriggers#FA_ELEMENT_FORWARD_DAMAGE_BOOST}
 	 * abilities and applies any that match when the resolving ability source is an Element Forward
-	 * dealing damage to a Forward on the opposing side.
+	 * dealing damage to a Forward, whoever controls it: the printed lines say "to a Forward".
 	 *
 	 * <p>Also applies the Character arm of
 	 * {@link AutoAbilityTriggers#FA_ELEMENT_SUMMON_OR_CHARACTER_DAMAGE_BOOST}, which reaches wider:
@@ -1149,9 +1168,8 @@ class DamageResolver {
 	 * field. Building the scan from the Forward and Backup rows alone is what left Djinn 16-010H,
 	 * a Monster, unable to boost anything.
 	 */
-	int applyCasterSideElementForwardDamageBoosts(int amount, boolean targetIsP1) {
+	int applyCasterSideElementForwardDamageBoosts(int amount) {
 		if (mw.currentAbilitySource == null) return amount;
-		if (mw.currentAbilitySourceIsP1 == targetIsP1) return amount;
 		boolean sourceIsForward = mw.currentAbilitySource.isForward();
 		boolean casterIsP1 = mw.currentAbilitySourceIsP1;
 		for (CardData booster : mw.fieldCards(casterIsP1)) {
@@ -1254,7 +1272,9 @@ class DamageResolver {
 	int boostOutgoingCombatDamage(CardData card, boolean isP1, int rawAmount, int blowMult, CardData target) {
 		int mult = mw.outgoingDmgMultiplierMap.getOrDefault(card, 1) * blowMult;
 		if (target != null) mult *= mw.fieldAbilityCombatOutgoingMult(card, target);
-		int flat = (target != null) ? mw.outgoingDmgFlatBoostMap.getOrDefault(card, 0) : 0;
+		// Battle damage to a Forward is always to the opponent's.
+		int flat = (target != null) ? mw.outgoingDmgFlatBoostMap.getOrDefault(card, 0)
+				+ mw.outgoingDmgToOpposingBoostMap.getOrDefault(card, 0) : 0;
 
 		if (target != null) {
 			flat += mw.friendlyElementForwardCombatBoost(card, isP1);

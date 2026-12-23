@@ -256,7 +256,7 @@ final class ActionResolverPlay {
     }
     /**
      * Parses "Choose 1 Summon [or ability] targeting/choosing a Character/Forward/Backup you
-     * control. Cancel its effect." Only entries whose pre-selected targets include a card the
+     * control. Cancel its effect." Only entries one of whose targets is a card of that type the
      * canceler controls are eligible.
      */
     static Consumer<GameContext> tryParseCancelSummonTargetingMyCharacter(String text) {
@@ -268,10 +268,13 @@ final class ActionResolverPlay {
         Predicate<StackEntry> filter = orAbility
                 ? e -> !e.isExBurstEntry()
                 : StackEntry::isSummon;
-        String what = orAbility ? "Summon or ability" : "Summon";
+        String type = m.group("type");
+        String what = (orAbility ? "Summon or ability" : "Summon") + " choosing your " + type;
         return ctx -> {
-            ctx.logEntry("Effect: Choose 1 " + what + " choosing your Character — cancel its effect");
-            ctx.cancelFilteredAbilityOnStack(filter, "Choose 1 " + what + " choosing your Character to cancel:", true);
+            ctx.logEntry("Effect: Choose 1 " + what + " — cancel its effect");
+            Predicate<StackEntry> choosing = ctx.stackEntryChoosingOwnType(type);
+            ctx.cancelFilteredAbilityOnStack(choosing == null ? filter : filter.and(choosing),
+                    "Choose 1 " + what + " to cancel:", true);
         };
     }
     /**

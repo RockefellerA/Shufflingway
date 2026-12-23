@@ -94,13 +94,16 @@ final class BreakForCpEntries {
     }
 
     /**
-     * Adds one break copy per eligible slot to {@code row}.
-     *
-     * @param lockedElement the only Element the cost will accept, or {@code null} when the player
-     *                      picks; a locked cost skips the picker, since there is nothing to choose
-     * @param updateAll     the window's recalculation, run after every selection change
+     * Adds one break copy per eligible slot to {@code row}, each producing CP of whichever Element
+     * the player picks. {@code updateAll} is the window's recalculation, run after every selection
+     * change.
      */
-    void addTo(JPanel row, String lockedElement, Runnable updateAll) {
+    void addTo(JPanel row, Runnable updateAll) {
+        addTo(row, StandardPaymentDialog.ALL_ELEMENTS, updateAll);
+    }
+
+    /** As above, for a cost that accepts only the {@code offered} Elements: a lone one is taken without asking. */
+    void addTo(JPanel row, String[] offered, Runnable updateAll) {
         for (Map.Entry<Integer, Integer> e : slots.entrySet()) {
             final int slot = e.getKey();
             if (slot < 0 || slot >= backupCards.length) continue;
@@ -113,13 +116,13 @@ final class BreakForCpEntries {
             lbl.addMouseListener(new MouseAdapter() {
                 @Override public void mousePressed(MouseEvent ev) {
                     if (chosen.remove(slot) != null) { updateAll.run(); return; }
-                    if (lockedElement != null) {
-                        chosen.put(slot, lockedElement);
+                    if (offered.length == 1) {
+                        chosen.put(slot, offered[0]);
                         updateAll.run();
                         return;
                     }
                     StandardPaymentDialog.showElementPicker(lbl, ev, "Break " + bkp.name(),
-                            StandardPaymentDialog.ALL_ELEMENTS, picked -> {
+                            offered, picked -> {
                                 chosen.put(slot, picked);
                                 updateAll.run();
                             });

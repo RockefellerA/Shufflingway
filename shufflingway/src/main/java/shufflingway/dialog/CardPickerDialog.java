@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
+import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import java.util.function.IntFunction;
 import java.util.function.ToIntFunction;
@@ -181,6 +182,15 @@ public class CardPickerDialog {
      */
     public List<CardData> pickMultiFromDeckSearch(List<CardData> matches, int maxCount,
             PickGate gate, int maxTotalCost) {
+        return pickMultiFromDeckSearch(matches, maxCount, gate, maxTotalCost, (picked, c) -> true);
+    }
+
+    /**
+     * As above, for picks that go onto the field together: a card {@code together} refuses beside
+     * the ones already picked will not select.
+     */
+    public List<CardData> pickMultiFromDeckSearch(List<CardData> matches, int maxCount,
+            PickGate gate, int maxTotalCost, BiPredicate<List<CardData>, CardData> together) {
         JDialog dlg = new JDialog(owner,
                 "Search — choose up to " + maxCount + " cards (" + matches.size() + " found)", true);
         dlg.setResizable(false);
@@ -249,7 +259,8 @@ public class CardPickerDialog {
                         selected.remove(Integer.valueOf(cardIdx));
                     } else if (selected.size() < maxCount
                             && gateAllows(gate, matches, selected, cardIdx)
-                            && budgetAllows(maxTotalCost, matches, selected, cardIdx)) {
+                            && budgetAllows(maxTotalCost, matches, selected, cardIdx)
+                            && together.test(selected.stream().map(matches::get).toList(), candidate)) {
                         selected.add(cardIdx);
                     }
                     refresh.run();

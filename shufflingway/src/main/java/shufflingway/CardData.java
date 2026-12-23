@@ -563,49 +563,49 @@ public record CardData(
      * element(s) and the cost reduction; for non-summons it is taken directly from the
      * cost token string.  Returns an empty list when no alternate cost exists.
      */
-    public List<String> altCpElements() {
-        int[] crystals = {0};
-        Matcher m = ALT_COST_SUMMON.matcher(textEn);
-        if (m.find()) {
-            parseCostTokens(m.group("costs"), crystals);
-            return reducedCastCpElements(Integer.parseInt(m.group("reduction")));
-        }
-        m = ALT_COST_SUMMON_REMOVE_FIELD.matcher(textEn);
-        if (m.find()) return reducedCastCpElements(Integer.parseInt(m.group("reduction")));
-        m = ALT_COST_PUT_TO_BZ_REDUCE.matcher(textEn);
-        if (m.find()) return reducedCastCpElements(Integer.parseInt(m.group("reduction")));
-        m = ALT_COST_SELF_REDUCE.matcher(textEn);
-        if (m.find()) return reducedCastCpElements(Integer.parseInt(m.group("reduction")));
-        AltChosenTargetReduction chosenReduce = altChosenTargetReduction();
-        if (chosenReduce != null) return reducedCastCpElements(chosenReduce.reduction());
-        AltBzRemovalReduction bzReduce = altBzRemovalReduction();
-        if (bzReduce != null) return reducedCastCpElements(bzReduce.reduction());
-        m = ALT_COST_NONSUMMON.matcher(textEn);
-        if (m.find()) return List.copyOf(parseCostTokens(m.group("costs"), crystals));
+    public List<String> altCpElements() { return altCpElements(cost); }
+
+    /**
+     * {@link #altCpElements()} while this card costs {@code castCost} to cast: a reduction comes off
+     * what the card costs at the moment, other discounts included.
+     */
+    public List<String> altCpElements(int castCost) {
+        Integer reduction = altReduction();
+        if (reduction != null) return castCpElements(castCost - reduction);
+        Matcher m = ALT_COST_NONSUMMON.matcher(textEn);
+        if (m.find()) return List.copyOf(parseCostTokens(m.group("costs"), new int[1]));
         return List.of();
     }
 
     /**
-     * The CP still owed after a cast cost reduction of {@code reduction}, expressed as one
-     * element string per CP and drawn from the card's own elements (multi-element cards
-     * alternate). Shared by the Crystal and field-removal alternate costs, which differ only in
-     * what is handed over to earn the reduction.
-     *
-     * <p>A Light or Dark card owes that CP as <b>generic</b>, because the rules let any Element's
-     * CP pay for one — there is no way to produce Light or Dark CP to pay with. Read off the card
-     * elements like everything else, 17-140S Golbez's discounted cast asked for four <em>Dark</em>
-     * CP, which is a cost no board can meet, so the option never became selectable.
-     * {@code canAffordCard} already had this right for the full-price cast; only the discounted
-     * path disagreed with it.
+     * How much this card's alternate cost takes off its cast cost, or {@code null} when it prints
+     * none, one that replaces the CP cost outright, or 15-088H Vayne's, whose size is the caster's
+     * choice ({@link #altFieldRemovalPerCard}).
      */
-    private List<String> reducedCastCpElements(int reduction) {
-        int altCp = Math.max(0, cost - reduction);
-        List<String> elems = new ArrayList<>();
-        String[] cardElems = elements();
-        boolean anyElement = isLightOrDark();
-        for (int i = 0; i < altCp; i++)
-            elems.add(anyElement || cardElems.length == 0 ? "" : cardElems[i % cardElems.length]);
-        return List.copyOf(elems);
+    public Integer altReduction() {
+        for (Pattern p : List.of(ALT_COST_SUMMON, ALT_COST_SUMMON_REMOVE_FIELD, ALT_COST_PUT_TO_BZ_REDUCE,
+                ALT_COST_SELF_REDUCE)) {
+            Matcher m = p.matcher(textEn);
+            if (m.find()) return Integer.valueOf(m.group("reduction"));
+        }
+        AltChosenTargetReduction chosenReduce = altChosenTargetReduction();
+        if (chosenReduce != null) return chosenReduce.reduction();
+        AltBzRemovalReduction bzReduce = altBzRemovalReduction();
+        return bzReduce != null && ALT_COST_BZ_REMOVE_REDUCE.matcher(textEn).find() ? bzReduce.reduction() : null;
+    }
+
+    /**
+     * The CP owed for casting this card at {@code cp}, one entry per CP: one of each of the card's
+     * Elements, and the rest generic (empty strings). All of it is generic for a Light or Dark card,
+     * which CP of any Element pays for. Nothing at all once the cost is 0.
+     */
+    public List<String> castCpElements(int cp) {
+        if (cp <= 0) return List.of();
+        List<String> owed = new ArrayList<>();
+        if (!isLightOrDark())
+            for (String e : elements()) if (!e.isEmpty()) owed.add(e);
+        while (owed.size() < cp) owed.add("");
+        return List.copyOf(owed);
     }
 
     /**
@@ -724,6 +724,18 @@ public record CardData(
             List<CardData> eligible = new ArrayList<>();
             for (CardData c : zone) if (admits(c)) eligible.add(c);
             return distinctElements ? distinctElementMatching(eligible) >= count : eligible.size() >= count;
+        }
+
+        /** The {@code count} cards of {@code cards} that pay it, each as early in the list as it can be, or {@code null}. */
+        public List<CardData> firstPaying(List<CardData> cards) {
+            List<CardData> picks = new ArrayList<>();
+            for (CardData c : cards) {
+                if (picks.size() == count) break;
+                if (!admits(c)) continue;
+                picks.add(c);
+                if (distinctElements && distinctElementMatching(picks) < picks.size()) picks.remove(picks.size() - 1);
+            }
+            return picks.size() == count ? picks : null;
         }
 
         /**
@@ -848,10 +860,6 @@ public record CardData(
         return List.copyOf(out);
     }
 
-    /** The CP owed to cast this card with its cost reduced by {@code reduction}, floored at 0. */
-    public List<String> cpElementsReducedBy(int reduction) {
-        return reducedCastCpElements(reduction);
-    }
 
     /** Convenience: total CP to pay for the alternate cast ({@code altCpElements().size()}). */
     public int altCpCost() { return altCpElements().size(); }
@@ -928,11 +936,18 @@ public record CardData(
      * cannot read still reaches the player here rather than falling between the two.
      */
     public String altFollowupText() {
+        String f = altDrawbackText();
+        return f.isEmpty() || !parseAutoAbilities(f).isEmpty() ? "" : f;
+    }
+
+    /**
+     * What the "If you do so, …" sentence after the alternate cost says, as printed — 20-075L Cecil's
+     * "when Cecil enters the field, Cecil deals you 1 point of damage" — or an empty string.
+     */
+    public String altDrawbackText() {
         Matcher m = ALT_COST_NONSUMMON.matcher(textEn);
-        if (!m.find()) return "";
-        String f = m.group("followup");
-        if (f == null || f.isBlank()) return "";
-        return parseAutoAbilities(f.trim()).isEmpty() ? f.trim() : "";
+        String f = m.find() ? m.group("followup") : null;
+        return f == null ? "" : f.trim();
     }
 
     /**
@@ -1016,6 +1031,29 @@ public record CardData(
     public String castElementOnly() {
         Matcher m = CAST_ELEMENT_ONLY.matcher(textEn);
         return m.find() ? m.group("element") : null;
+    }
+
+    /**
+     * The Elements whose CP alone may pay for casting this card: the one {@link #castElementOnly}
+     * names, the four Wol 9-121L lists, or none when the card prints no such restriction.
+     * {@link #castMinPaidElements} says how many of them have to be used.
+     */
+    public List<String> castElementsAllowed() {
+        String only = castElementOnly();
+        if (only != null) return List.of(only);
+        Matcher m = CAST_ELEMENTS_AMONG.matcher(textEn);
+        return m.find() ? List.of(m.group("elems").trim().split("(?i)\\s+CP\\b(?:\\s*,)?(?:\\s*or\\b)?\\s*")) : List.of();
+    }
+
+    /**
+     * How many different Elements of {@link #castElementsAllowed} the payment has to include: Wol
+     * 9-121L's "you must use CP of 2 or more different Elements", 1 for a card held to a single
+     * Element, 0 when the card prints no restriction.
+     */
+    public int castMinPaidElements() {
+        if (castElementOnly() != null) return 1;
+        Matcher m = CAST_ELEMENTS_AMONG.matcher(textEn);
+        return m.find() ? Integer.parseInt(m.group("min")) : 0;
     }
 
     // "While paying the cost to cast a Category X card, if Rikku is on the field, Rikku can produce CP of any Element."
@@ -3763,7 +3801,7 @@ public record CardData(
         // leaving job="Class Zero Cadet Forward" and type=null: a Job no card has, on 36 printings
         // of "if you control a Job X Forward", none of which could ever be satisfied.
         "\\s*(?<type>Forwards?|Monsters?|Backups?|Characters?)?" +
-        "(?:\\s+of\\s+an?\\s+Element\\s+other\\s+than\\s+(?<excludeelem>Fire|Ice|Wind|Earth|Lightning|Water|Light|Dark))?" +
+        "(?:\\s+of\\s+(?:an?|any)\\s+Element\\s+other\\s+than\\s+(?<excludeelem>Fire|Ice|Wind|Earth|Lightning|Water|Light|Dark))?" +
         "(?:\\s+of\\s+power\\s+(?<power>\\d+)\\s+or\\s+more)?" +
         // Garland 17-004C's "a Forward of cost 2 or less". Without it the pattern matched "a
         // Forward" and then failed on the anchor, so the whole condition — and the boost hanging
@@ -10510,6 +10548,16 @@ public record CardData(
     );
 
     /**
+     * "You can only pay with Fire CP, Wind CP, Earth CP or Water CP and you must use CP of 2 or more
+     * different Elements to play Wol onto the field." — Wol 9-121L. Groups: {@code elems}, {@code min}.
+     */
+    private static final Pattern CAST_ELEMENTS_AMONG = Pattern.compile(
+        "(?i)You\\s+can\\s+only\\s+pay\\s+with\\s+(?<elems>(?:(?:Fire|Ice|Wind|Earth|Lightning|Water|Light|Dark)"
+        + "\\s+CP(?:\\s*,\\s*(?:or\\s+)?|\\s+or\\s+|\\s+)){2,})and\\s+you\\s+must\\s+use\\s+CP\\s+of\\s+"
+        + "(?<min>\\d+)\\s+or\\s+more\\s+different\\s+Elements\\s+to\\s+(?:cast|play)\\b"
+    );
+
+    /**
      * Matches "You can only pay with CP produced by [Element] Backups to use this ability"
      * capturing the optional {@code element} group.
      */
@@ -12518,6 +12566,10 @@ public record CardData(
     private static final Pattern SELF_COND_OWN_FORWARD_ATTACKED = Pattern.compile(
         "(?i)^a\\s+Forward\\s+you\\s+controlled\\s+attacked\\s+this\\s+turn$"
     );
+    /** 10-137S Lightning, behind "During this turn,". */
+    private static final Pattern SELF_COND_ATTACKED_WITH_N_FORWARDS = Pattern.compile(
+        "(?i)^you\\s+attacked\\s+with\\s+(?<n>\\d+)\\s+or\\s+more\\s+Forwards\\s+you\\s+controlled$"
+    );
     /** 16-030L Shantotto ("their hand") and 6-029C Doomtrain, printed before the wording changed ("his/her hand"). */
     private static final Pattern SELF_COND_OPPONENT_HAND_N_OR_LESS = Pattern.compile(
         "(?i)^your\\s+opponent\\s+has\\s+(?<n>\\d+)\\s+cards?\\s+or\\s+less\\s+in\\s+(?:their|his/her)\\s+hand$"
@@ -12918,6 +12970,14 @@ public record CardData(
                         mod = new SelfCostModifier(amount, minCost, isIncrease,
                                 SelfCostModifier.ScalingType.IF_OWN_FORWARD_ATTACKED_THIS_TURN,
                                 null, null);
+                    }
+                }
+                if (mod == null) {
+                    cm = SELF_COND_ATTACKED_WITH_N_FORWARDS.matcher(condRaw.trim());
+                    if (cm.find()) {
+                        mod = new SelfCostModifier(amount, minCost, isIncrease,
+                                SelfCostModifier.ScalingType.IF_ATTACKED_WITH_N_OR_MORE_FORWARDS_THIS_TURN,
+                                cm.group("n"), null);
                     }
                 }
                 if (mod == null) {

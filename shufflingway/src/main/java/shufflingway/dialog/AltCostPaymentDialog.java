@@ -164,12 +164,16 @@ public class AltCostPaymentDialog {
 
             StringBuilder sb = new StringBuilder("CP: " + total + " / " + altCp + "  (");
             boolean first = true;
+            // CP of one of the card's Elements past what that Element is owed pays the generic part.
+            int any = total;
             for (String en : elems) {
                 if (!first) sb.append(", ");
-                sb.append(en).append(": ").append(cp.getOrDefault(en, 0)).append("/").append(costByElem.get(en));
+                int paid = Math.min(cp.getOrDefault(en, 0), costByElem.get(en));
+                any -= paid;
+                sb.append(en).append(": ").append(paid).append("/").append(costByElem.get(en));
                 first = false;
             }
-            if (genericNeeded > 0) { if (!first) sb.append(", "); sb.append("any: ").append(Math.min(extra, (int) genericNeeded)).append("/").append((int) genericNeeded); }
+            if (genericNeeded > 0) { if (!first) sb.append(", "); sb.append("any: ").append(Math.min(any, (int) genericNeeded)).append("/").append((int) genericNeeded); }
             if (first) sb.append("free");
             cpLabel.setText(sb.append(")").toString());
 
@@ -215,7 +219,7 @@ public class AltCostPaymentDialog {
                 loadCardImage(lbl, url);
                 backupLbls.add(lbl); backupSlots.add(slot); bp.add(lbl);
             }
-            breaks.addTo(bp, null, updateAll);
+            breaks.addTo(bp, updateAll);
             center.add(hdr); center.add(bp);
         }
 

@@ -134,6 +134,12 @@ public record SelfCostModifier(
          * reads it: only the turn player declares attacks, so off-turn the answer is no.
          */
         IF_OWN_FORWARD_ATTACKED_THIS_TURN,
+        /**
+         * Flat delta (×1) if ≥ {@code Integer.parseInt(param1)} different Forwards the controller
+         * controlled declared an attack this turn, in a party or one after another; 0 otherwise
+         * (10-137S Lightning). Off the controller's own turn the answer is no, as above.
+         */
+        IF_ATTACKED_WITH_N_OR_MORE_FORWARDS_THIS_TURN,
         /** Flat delta (×1) if the opponent's hand size is ≤ {@code Integer.parseInt(param1)}; 0 otherwise. */
         IF_OPPONENT_HAND_N_OR_LESS,
         /** Flat delta (×1) if ≥ {@code Integer.parseInt(param1)} Forwards (either side) left the field this turn; 0 otherwise. */

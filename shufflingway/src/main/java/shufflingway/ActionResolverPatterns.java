@@ -587,24 +587,23 @@ final class ActionResolverPatterns {
      * Matches "Choose 1 Summon [or ability] targeting/choosing a Character/Forward/Backup you
      * control. Cancel its effect."
      *
-     * <p>The zone/type noun is captured but not enforced in code — like the ability-on-stack
-     * family, {@link GameContext#cancelFilteredAbilityOnStack}'s {@code requiresControllerTarget}
-     * flag only restricts to entries whose stored targets include a card the canceller controls.
-     * Group {@code orability} is present when non-Summon abilities are eligible too
-     * (Y'shtola 10-063C); absent, only Summons are.
+     * <p>Group {@code type} is what one of the entry's targets has to be
+     * ({@link ActionResolver#cancelChoosingOwnType}). Group {@code orability} is present when
+     * non-Summon abilities are eligible too (Y'shtola 10-063C); absent, only Summons are.
      */
     static final Pattern CANCEL_SUMMON_TARGETING_MY_CHARACTER = Pattern.compile(
         "(?i)Choose\\s+1\\s+Summon(?<orability>\\s+or\\s+ability)?\\s+(?:targeting|choosing)\\s+an?\\s+" +
-        "(?:Character|Forward|Backup)\\s+you\\s+control\\.\\s+Cancel\\s+its\\s+effect\\.?"
+        "(?<type>Character|Forward|Backup)\\s+you\\s+control\\.\\s+Cancel\\s+its\\s+effect\\.?"
     );
     /**
      * Matches the general "Choose 1 [ability type(s)] [optional target filter]. Cancel its effect."
      * family.  Handles any combination of auto-ability / action ability / special ability / ability
      * (two types joined by " or " also accepted).  An optional "that is choosing [filter]" clause is
-     * captured as group {@code tgtFilter}. Its "only 1 [Category N] Forward you control" form is
-     * enforced in full ({@link #CHOOSING_ONLY_ONE_OWN_FORWARD}); any other wording only narrows the
-     * cancel to entries choosing something of the canceller's, and "that has only one target" not at
-     * all.
+     * captured as group {@code tgtFilter}. Its "only 1 [Category N] Forward you control"
+     * ({@link #CHOOSING_ONLY_ONE_OWN_FORWARD}), "a [Card Name|Job|Category …] you control"
+     * ({@link #CHOOSING_OWN_MATCHING}) and "a Forward you control" ({@link #CHOOSING_OWN_TYPE})
+     * forms are enforced in full; any other wording only narrows the cancel to entries choosing
+     * something of the canceller's, and "that has only one target" not at all.
      * Group {@code types} — the raw ability-type string (e.g. "auto-ability", "special ability or auto ability").
      */
     static final Pattern CANCEL_ABILITY_ON_STACK = Pattern.compile(
@@ -645,10 +644,22 @@ final class ActionResolverPatterns {
      * The {@code tgtFilter} of {@link #CANCEL_ABILITY_ON_STACK} when it names cards rather than a
      * card type: "a Card Name Noctis or Job Retainer you control" (27-055R Ignis). Group
      * {@code filter} is read by {@code ownForwardUnionFilter}. "a Forward you control" (17-123L
-     * Minwu) is not this shape.
+     * Minwu) is not this shape but {@link #CHOOSING_OWN_TYPE}'s.
      */
     static final Pattern CHOOSING_OWN_MATCHING = Pattern.compile(
         "(?i)^an?\\s+(?<filter>(?:Card\\s+Name|Job|Category)\\s+.+?)\\s+you\\s+control$"
+    );
+    /** The {@code tgtFilter} of {@link #CANCEL_ABILITY_ON_STACK} when it names only a card type: "a Forward you control". */
+    static final Pattern CHOOSING_OWN_TYPE = Pattern.compile(
+        "(?i)^an?\\s+(?<type>Character|Forward|Backup|Monster)\\s+you\\s+control$"
+    );
+    /**
+     * The opening choice of a Summon waiting on the Stack that a "Cancel its effect." follows: any
+     * Summon (1-053C Summoner), or one within {@code cost} {@code cmp} (4-136C Summoner, 8-088C
+     * Layle).
+     */
+    static final Pattern CHOOSE_STACK_SUMMON = Pattern.compile(
+        "(?i)^Choose\\s+1\\s+Summon(?:\\s+of\\s+cost\\s+(?<cost>\\d+)\\s+or\\s+(?<cmp>less|more))?\\."
     );
     /**
      * Matches "choose 1 auto-ability triggered from [your opponent's] [type] [of cost N or
@@ -5415,7 +5426,8 @@ final class ActionResolverPatterns {
     /**
      * Matches "reveal the top N cards of your deck. Add 1 Category X [Type] among them to your hand
      * and return the other cards to the bottom of your deck in any order."
-     * Groups: {@code n} (card count), {@code cat} (category identifier, e.g. "MBM").
+     * Groups: {@code n} (card count), {@code cat} (category identifier, e.g. "MBM"), {@code type}
+     * (the card type, or {@code null} for "cards").
      */
     static final Pattern REVEAL_TOP_N_CATEGORY_TO_HAND = Pattern.compile(
         "(?i)^\\s*(?:you\\s+may\\s+)?reveal\\s+the\\s+top\\s+(?<n>\\d+)\\s+cards?\\s+of\\s+your\\s+deck[.!]?\\s+" +
@@ -5425,7 +5437,7 @@ final class ActionResolverPatterns {
         // Captured rather than discarded: "up to" is the whole difference between an offer the
         // player may decline and an instruction they must carry out, and the dialog needs to know
         // which it is. 23 printings here say "Add N" and 2 say "Add up to N".
-        "Add\\s+(?<upto>up\\s+to\\s+)?(?<max>\\d+)\\s+Category\\s+(?<cat>\\S+)(?:\\s+(?:Forwards?|Backups?|Characters?|Monsters?|cards?))?\\s+among\\s+them\\s+to\\s+your\\s+hand\\s+" +
+        "Add\\s+(?<upto>up\\s+to\\s+)?(?<max>\\d+)\\s+Category\\s+(?<cat>\\S+)(?:\\s+(?:(?<type>Forward|Backup|Character|Monster|Summon)s?|cards?))?\\s+among\\s+them\\s+to\\s+your\\s+hand\\s+" +
         "and\\s+return\\s+the\\s+other\\s+cards?\\s+to\\s+the\\s+bottom\\s+of\\s+(?:your|the)\\s+deck(?:\\s+in\\s+any\\s+order)?[.!]?\\s*$"
     );
     /**
@@ -5992,9 +6004,13 @@ final class ActionResolverPatterns {
         "(?i)During\\s+this\\s+turn,\\s+if\\s+it\\s+is\\s+dealt\\s+damage,\\s+" +
         "double\\s+the\\s+damage\\s+instead[.!]?"
     );
-    /** Matches "If it deals damage to a Forward [opponent controls] this turn, the damage increases by N instead." */
+    /**
+     * Matches "If it deals damage to a Forward [opponent controls] this turn, the damage increases by
+     * N instead." Group {@code opp} is present when only the opponent's Forwards take the raised
+     * damage (Illusionist 20-091C).
+     */
     static final Pattern FOLLOWUP_OUTGOING_DMG_BOOST_THIS_TURN = Pattern.compile(
-        "(?i)If\\s+it\\s+deals\\s+damage\\s+to\\s+a\\s+Forward(?:\\s+opponent\\s+controls?)?\\s+this\\s+turn,?\\s+" +
+        "(?i)If\\s+it\\s+deals\\s+damage\\s+to\\s+a\\s+Forward(?<opp>\\s+opponent\\s+controls?)?\\s+this\\s+turn,?\\s+" +
         "(?:the\\s+damage\\s+increases?|increase\\s+the\\s+damage)\\s+by\\s+(?<amount>\\d+)(?:\\s+instead)?[.!]?"
     );
     /** Matches "If [CardName] deals damage to a Forward this turn, the damage increases by N instead." */
@@ -8872,13 +8888,15 @@ final class ActionResolverPatterns {
      * a choice of Forwards onto the Stack.
      *
      * <p>Group {@code types} is filled for the ability spellings and feeds
-     * {@link ActionResolver#parseAbilityTypeFilter}. The Summon alternative leaves it null: what
+     * {@link ActionResolver#parseAbilityTypeFilter}. The Summon alternatives leave it null: what
      * that choice can point at depends on the qualifier after it, which
-     * {@link ActionResolver#stackCancelFilter} already reads.
+     * {@link ActionResolver#stackCancelFilter} already reads. A Summon with no zone named is one on
+     * the Stack ("Choose 1 Summon.", "Choose 1 Summon of cost 3 or less."); one in a Break Zone says so.
      */
     static final Pattern OPENING_CHOICE_ON_STACK = Pattern.compile(
         "(?i)^(?:(?<types>auto[- ]ability|action\\s+ability|special\\s+ability|ability)\\b"
-        + "|Summon\\s+(?:targeting|choosing)\\b)");
+        + "|Summon\\s+(?:targeting|choosing)\\b"
+        + "|Summon(?:\\s+of\\s+cost\\s+\\d+\\s+or\\s+(?:less|more))?$)");
 
     /**
      * "Choose 1 card in your Damage Zone." (Ark 23-113R) — the one printing whose mandatory
@@ -9655,6 +9673,13 @@ final class ActionResolverPatterns {
         "(?i)^If\\s+it\\s+is\\s+dull\\s+or\\s+has\\s+received\\s+damage,\\s+break\\s+it[.!]?$"
     );
     /**
+     * "If it has received damage this turn, dull it and Freeze it." — 8-043H Lasswell. Anchored and
+     * read ahead of the plain dull followups, which find their words inside this sentence.
+     */
+    static final Pattern FOLLOWUP_DULL_FREEZE_IF_DAMAGED = Pattern.compile(
+        "(?i)^If\\s+it\\s+has\\s+received\\s+damage\\s+this\\s+turn,\\s+dull\\s+it\\s+and\\s+Freeze\\s+it[.!]?$"
+    );
+    /**
      * "If it has dealt damage to a Forward this turn, break it." — 28-028H Shiva. Anchored and read
      * ahead of the plain break for the reason {@link #FOLLOWUP_BREAK_IF_POWER_CHANGED} is.
      */
@@ -9668,6 +9693,24 @@ final class ActionResolverPatterns {
     static final Pattern FOLLOWUP_BREAK_IF_ENTERED_NOT_FROM_HAND = Pattern.compile(
         "(?i)^If\\s+it\\s+has\\s+entered\\s+the\\s+field\\s+other\\s+than\\s+from\\s+any\\s+player's\\s+hand"
         + "\\s+this\\s+turn,\\s+break\\s+it[.!]?$"
+    );
+    /**
+     * "If it blocked a Forward this turn, break it." — 30-058C Gladiator. Anchored and read ahead of
+     * the plain break for the same reason.
+     */
+    static final Pattern FOLLOWUP_BREAK_IF_BLOCKED_FORWARD = Pattern.compile(
+        "(?i)^If\\s+it\\s+(?:has\\s+)?blocked\\s+a\\s+Forward\\s+this\\s+turn,\\s+break\\s+it[.!]?$"
+    );
+    /**
+     * "If it is dull, deal it 8000 damage." — 10-033L Squall, PR-155 Laguna. Anchored and read ahead
+     * of the plain damage followup, which finds its words inside this sentence.
+     */
+    static final Pattern FOLLOWUP_DAMAGE_IF_DULL = Pattern.compile(
+        "(?i)^If\\s+it\\s+is\\s+dull,\\s+deal\\s+it\\s+(?<amount>\\d+)\\s+damage[.!]?$"
+    );
+    /** A "choose …" whose followup is conditional on the pick: group {@code followup} is all that follows the choice. */
+    static final Pattern CHOOSE_FOLLOWUP_IF_IT = Pattern.compile(
+        "(?is)\\bchoose\\s[^.]*\\.\\s+(?<followup>If\\s+its?\\s.*)$"
     );
     /**
      * "If its power is [equal to or] less than [Name]'s power, break it." — 12-055C Dark Knight,
@@ -13059,7 +13102,7 @@ final class ActionResolverPatterns {
      * granted ability does to some other card can be set aside.
      */
     static final Pattern CHOOSE_FOLLOWUP_GRANTS_ABILITY = Pattern.compile(
-        "(?i)\\b(?:it|they)\\s+gains?\\s+(?<grantquote>[\"'])(?:"
+        "(?i)\\b(?:it|they)\\s+(?:also\\s+)?gains?\\s+(?<grantquote>[\"'])(?:"
         + "When\\s+this\\s+Forward\\s+(?:attacks|deals)\\b"
         + "|When\\s+this\\s+Forward\\s+is\\s+put\\s+from\\s+the\\s+field\\s+into\\s+the\\s+Break\\s+Zone,\\s+play\\s+this\\b"
         + "|《"
@@ -13078,8 +13121,9 @@ final class ActionResolverPatterns {
         + "|becomes?\\s+active)\\b|\\bActivate\\s+(?:it|them)\\b"
         // 13-100R Leviathan: a shield on the chosen card; 24-099C Siren's zeroes it.
         + "|\\bthe\\s+next\\s+damage\\s+dealt\\s+to\\s+(?:it|them)\\s+(?:(?:is|are)\\s+reduced|becomes?\\s+0)\\b"
-        // 15-007C Samurai: the damage the chosen Forward deals goes up.
-        + "|\\bif\\s+(?:it|they)\\s+deals?\\s+damage\\b[^.]*,\\s+the\\s+damage\\s+increases\\s+by\\s+\\d+\\b"
+        // 15-007C Samurai, 5-010C Manasvin Warmech: the damage the chosen card deals goes up.
+        + "|\\bif\\s+(?:it|they)\\s+deals?\\s+damage\\b[^.]*,\\s+"
+        + "(?:the\\s+damage\\s+increases|increase\\s+the\\s+damage)\\s+by\\s+\\d+\\b"
         // 20-081H Fenrir: "It gains "This Forward cannot be chosen by your opponent's Summons.""
         + "|\\b(?:it|they)\\s+gains?\\s+[\"']This\\s+(?:Forward|Character)\\s+cannot\\s+be\\s+chosen\\s+by\\s+"
         + "your\\s+opponent's\\b"
@@ -13164,13 +13208,15 @@ final class ActionResolverPatterns {
         "(?i)\\bchoose\\s[^.]*\\.\\s+activate\\s+(?:it|them)\\b");
     /**
      * A "choose …" whose next sentence dulls the pick: "Dull it.", "Dull them.", "Dull it and Freeze
-     * it." (Yazoo 11-040C). See {@code ActionResolver.aiTargetStateOf}.
+     * it." (Yazoo 11-040C), with or without a condition in front: "If the number of Forwards your
+     * opponent controls is greater than the number of Forwards you control, dull it." (Ravus 9-100R).
+     * See {@code ActionResolver.aiTargetStateOf}.
      */
     static final Pattern CHOOSE_FOLLOWUP_DULLS_TARGET = Pattern.compile(
-        "(?i)\\bchoose\\s[^.]*\\.\\s+(?:you\\s+may\\s+)?dull\\s+(?:it|them)\\b");
-    /** A "choose …" whose next sentence freezes the pick: "Freeze it." (Kadaj 11-027R). */
+        "(?i)\\bchoose\\s[^.]*\\.\\s+(?:you\\s+may\\s+|if\\s[^.]*,\\s+)?dull\\s+(?:it|them)\\b");
+    /** A "choose …" whose next sentence freezes the pick: "Freeze it." (Kadaj 11-027R), or "If …, Freeze it." */
     static final Pattern CHOOSE_FOLLOWUP_FREEZES_TARGET = Pattern.compile(
-        "(?i)\\bchoose\\s[^.]*\\.\\s+(?:you\\s+may\\s+)?freeze\\s+(?:it|them)\\b");
+        "(?i)\\bchoose\\s[^.]*\\.\\s+(?:you\\s+may\\s+|if\\s[^.]*,\\s+)?freeze\\s+(?:it|them)\\b");
     /**
      * An auto ability whose whole effect is a price its controller pays and nothing more, read end
      * to end with {@code matches()}: "choose 1 Character you control. Break it." (Delita 1-112R),

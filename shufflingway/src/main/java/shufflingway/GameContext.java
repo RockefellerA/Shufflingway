@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.OptionalInt;
 import java.util.Set;
+import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.ToIntBiFunction;
@@ -402,6 +403,14 @@ public interface GameContext {
     Predicate<StackEntry> stackEntryChoosingOwn(Predicate<CardData> filter);
 
     /**
+     * The Stack entries choosing at least one {@code type} — Forward, Backup, Monster or Character —
+     * this context's player controls: what a "choosing a [type] you control" cancel may take (10-063C
+     * Y'shtola, 17-123L Minwu, 2-080C Carbuncle). The same predicate the activation and cast gates
+     * apply, from {@link MainWindow#stackEntryChoosingOwnType}.
+     */
+    Predicate<StackEntry> stackEntryChoosingOwnType(String type);
+
+    /**
      * The Stack entries one of whose targets is {@code card}, as they stand now — what 30-076L
      * Cloud's "ability that is choosing Cloud" may take. The same predicate the activation gate
      * applies, from {@link MainWindow#stackEntryChoosing}.
@@ -700,8 +709,8 @@ public interface GameContext {
 
     /**
      * Each player reveals the top card of their deck. Each player whose revealed card satisfies
-     * {@code eligibleCondition} may play it onto the field; otherwise it is returned to the top
-     * of their deck. P1 gets a Decline/OK dialog; P2 auto-accepts.
+     * {@code eligibleCondition} and may enter their field may play it there; otherwise it stays on
+     * top of their deck. Both cards are revealed before either player decides.
      */
     void revealEachPlayerTopDeckMayPlay(Predicate<CardData> eligibleCondition);
 
@@ -3123,6 +3132,13 @@ public interface GameContext {
     default void setAiTargetOrder(ToIntBiFunction<GameContext, ForwardTarget> rank) {}
 
     /**
+     * Tells this context what a card has to be for the selection it is about to make to do anything to
+     * it: dull, for 10-033L Squall's "If it is dull, deal it 8000 damage." {@code met} is handed the
+     * context that picks. {@code null} clears it. Advisory: no effect on a human's choice.
+     */
+    default void setAiPickCondition(BiPredicate<GameContext, ForwardTarget> met) {}
+
+    /**
      * Tells this context that the selection it is about to make acts on Counters already on its pick
      * ("Select 1 Counter placed on it." — 14-050R Naja Salaheem), so a card with none is a wasted
      * one. Advisory, and scoped to this context instance: no effect on a human's choice.
@@ -3397,6 +3413,13 @@ public interface GameContext {
      * card, by identity: one that left the field and came back is a new object with no history.
      */
     boolean targetHasDealtDamageToForwardThisTurn(ForwardTarget t);
+
+    /**
+     * Whether the card at {@code t} has blocked this turn — 30-058C Gladiator's "If it blocked a Forward
+     * this turn, break it." This very card, by identity, as for
+     * {@link #targetHasDealtDamageToForwardThisTurn}.
+     */
+    boolean targetBlockedForwardThisTurn(ForwardTarget t);
 
     /**
      * Whether the card at {@code t} entered the field this turn other than from a player's hand —
@@ -5024,6 +5047,14 @@ public interface GameContext {
     default void adviseElementOfOpposingForwards() {}
 
     /**
+     * Tells this context that the next named Element is one its card is kept safe from this turn
+     * (10-129L Hein, Rubicante), so the CPU names that of the opponent's newest entry on the Stack,
+     * or failing one, what most of their Forwards have. Spent and advisory as
+     * {@link #adviseElementHurtsForwards} is.
+     */
+    default void adviseElementToShieldFrom() {}
+
+    /**
      * Tells this context that the next named Element is the one the CPU's own Forwards are to share
      * with {@code source} (11-128H Princess Sarah lifts the Forwards of her Element), so the CPU names
      * the one most of its other Forwards have. Spent and advisory as {@link #adviseElementHurtsForwards} is.
@@ -6345,6 +6376,12 @@ public interface GameContext {
      * against Forwards for the rest of this turn.
      */
     void boostForwardOutgoingDamageThisTurn(ForwardTarget t, int amount);
+
+    /**
+     * {@link #boostForwardOutgoingDamageThisTurn} for damage to the opponent's Forwards alone: "If it
+     * deals damage to a Forward opponent controls this turn, …" (Illusionist 20-091C).
+     */
+    void boostOutgoingDamageToOpposingForwardsThisTurn(ForwardTarget t, int amount);
 
     /** Grants {@code source} a flat +{@code amount} bonus to outgoing combat damage vs Forwards this turn. */
     void boostSelfOutgoingDamageThisTurn(CardData source, int amount);

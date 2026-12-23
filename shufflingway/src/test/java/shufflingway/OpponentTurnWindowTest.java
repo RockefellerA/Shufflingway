@@ -1030,6 +1030,23 @@ class OpponentTurnWindowTest {
 	}
 
 	@Test
+	void theCpuCancelsYourSummonWithAnAbilityOnItsField() throws Exception {
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.MAIN_1);
+		CardData guard = p2Forward(mw, "Guard", 7000);
+		// 1-053C Summoner's wording, without the Ice CP.
+		CardData summoner = dealt("Summoner", "Ice", "Backup", 2, 0,
+				"Put Summoner into the Break Zone: Choose 1 Summon. Cancel its effect.");
+		placeP2Backup(mw, summoner);
+		mw.opponent = new ScriptedCpu(mw);
+
+		p1CastsAt(mw, p1Bolt(), p2Slot(mw, guard));
+		playOut(mw, () -> mw.gameState.getStack().isEmpty(), "the Stack to empty");
+
+		assertTrue(mw.p2ForwardCards.contains(guard), "Thunder was cancelled");
+		assertTrue(mw.gameState.getP2BreakZone().contains(summoner));
+	}
+
+	@Test
 	void theCpuLetsAnEntryThatTakesNothingOfItsOwnResolve() throws Exception {
 		MainWindow mw = p1sTurnAt(GameState.GamePhase.MAIN_1);
 		CardData top = makeForward("Top", "Water", 1, 1000);
@@ -3017,5 +3034,59 @@ class OpponentTurnWindowTest {
 		assertNull(holdOfTheFirst(mw), "unseen, it is not known");
 		mw.noteShownInHand(true, List.of(alexander));
 		assertEquals("Striker: Blocker would block and break it with Alexander", holdOfTheFirst(mw));
+	}
+
+	// ---- Forwards that blocked (30-058C Gladiator) --------------------------------------------
+
+	private static boolean blockedThisTurn(MainWindow mw, boolean isP1, CardData card) {
+		int at = (isP1 ? mw.p1ForwardCards : mw.p2ForwardCards).indexOf(card);
+		return mw.buildGameContext(false).targetBlockedForwardThisTurn(new ForwardTarget(isP1, at, ForwardTarget.CardZone.FORWARD));
+	}
+
+	@Test
+	void yourForwardThatBlockedIsKnownToHaveUntilTheTurnEnds() throws Exception {
+		MainWindow mw = p2sAttackPhase();
+		CardData striker = p2Forward(mw, "Striker", 1000);
+		CardData bystander = p1Blocker(mw, "Bystander", 9000), blocker = p1Blocker(mw, "Blocker", 9000);
+
+		p1BlocksTheCpusAttack(mw, striker, blocker);
+
+		assertTrue(blockedThisTurn(mw, true, blocker));
+		assertFalse(blockedThisTurn(mw, true, bystander));
+		onEdt(mw.turnPhases()::runP1TurnStart);
+		assertFalse(blockedThisTurn(mw, true, blocker), "P1's turn now");
+	}
+
+	@Test
+	void theCpuBreaksYourBlockerWithGladiator() throws Exception {
+		MainWindow mw = p2sAttackPhase();
+		CardData striker = p2Forward(mw, "Striker", 1000);
+		CardData bystander = p1Blocker(mw, "Bystander", 9000), blocker = p1Blocker(mw, "Blocker", 9000);
+		placeP2Backup(mw, dealt("Gladiator", "Earth", "Backup", 2, 0, "《Earth》《Dull》, put Gladiator into the Break Zone: Choose 1 Forward. "
+				+ "If it blocked a Forward this turn, break it."));
+		placeP2Backup(mw, makeBackup("Aide", "Earth", 1));
+		Arrays.fill(mw.p2BackupPlayedOnTurn, 0);
+
+		p1BlocksTheCpusAttack(mw, striker, blocker);
+
+		assertTrue(mw.gameState.getP1BreakZone().contains(blocker));
+		assertTrue(mw.p1ForwardCards.contains(bystander));
+		assertTrue(mw.p2ForwardCards.contains(striker));
+	}
+
+	@Test
+	void theCpusForwardThatBlockedIsKnownToHave() throws Exception {
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.ATTACK);
+		p1Blocker(mw, "Striker", 1000);
+		CardData blocker = p2Forward(mw, "Blocker", 9000);
+		mw.p1ForwardPlayedOnTurn.set(0, 0);
+		mw.opponent = new ScriptedCpu(mw);
+		mw.attackSubStep = 1;
+
+		onEdt(() -> mw.executeP1Attack(List.of(0)));
+		playOut(mw, mw.p1DeclaredAttackers::isEmpty, "the battle to end");
+
+		assertTrue(mw.gameLogText().contains("[P2] Blocker blocks!"));
+		assertTrue(blockedThisTurn(mw, false, blocker));
 	}
 }

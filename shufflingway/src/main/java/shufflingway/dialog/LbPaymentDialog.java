@@ -234,7 +234,7 @@ public class LbPaymentDialog {
                 loadCardImage(lbl, url);
                 backupLbls.add(lbl); backupSlots.add(slot); bp.add(lbl);
             }
-            breaks.addTo(bp, null, updateAll);
+            breaks.addTo(bp, updateAll);
             centerPanel.add(hdr); centerPanel.add(bp);
         }
 

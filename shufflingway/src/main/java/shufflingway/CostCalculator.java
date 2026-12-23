@@ -1,7 +1,6 @@
 package shufflingway;
 
-import static shufflingway.CardFilters.matchesAltBzType;
-import static shufflingway.CpPaymentUtils.matchesAnyElement;
+
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -230,6 +229,9 @@ class CostCalculator {
 		case IF_OWN_FORWARD_ATTACKED_THIS_TURN ->
 				isP1 == (mw.gameState.getCurrentPlayer() == GameState.Player.P1)
 						&& !mw.attacksMadeThisTurn.isEmpty() ? 1 : 0;
+		case IF_ATTACKED_WITH_N_OR_MORE_FORWARDS_THIS_TURN ->
+				isP1 == (mw.gameState.getCurrentPlayer() == GameState.Player.P1)
+						&& mw.attacksMadeThisTurn.size() >= Integer.parseInt(mod.param1()) ? 1 : 0;
 		case IF_OPPONENT_HAND_N_OR_LESS -> {
 				int n = Integer.parseInt(mod.param1());
 				yield (isP1 ? mw.gameState.getP2Hand() : mw.gameState.getP1Hand()).size() <= n ? 1 : 0;
@@ -541,16 +543,17 @@ class CostCalculator {
 	 * dialog agree: every active Backup and every discardable card, the off-Element ones towards
 	 * the generic part of the cost only. Two printed restrictions narrow that, as the dialog does —
 	 * "You can only pay with [Element] CP to cast …" (13-075R Sakura) admits only sources of that
-	 * Element, and "… only pay with CP produced by [Element] Backups …" (8-015H Bahamut, 24-083H
-	 * Firion) admits no discards, and only Backups of that Element when one is named.
+	 * Element — of the several Wol 9-121L lists, at least 2 of them used — and "… only pay with CP
+	 * produced by [Element] Backups …" (8-015H Bahamut, 24-083H Firion) admits no discards, and
+	 * only Backups of that Element when one is named.
 	 */
 	boolean canAffordCard(CardData card, int excludeHandIdx, String[] extraRequiredElems, int extraGenericCost) {
-		String   elemOnly = card.castElementOnly();
-		String[] base     = elemOnly != null ? new String[]{ elemOnly } : card.elements();
+		List<String> allowed = card.castElementsAllowed();
+		String[] base        = allowed.isEmpty() ? card.elements() : allowed.toArray(String[]::new);
 		String[] elems = (extraRequiredElems == null || extraRequiredElems.length == 0) ? base
 				: java.util.stream.Stream.concat(Arrays.stream(base), Arrays.stream(extraRequiredElems))
 						.distinct().toArray(String[]::new);
-		boolean offElementPays = elemOnly == null;
+		boolean offElementPays = allowed.isEmpty();
 		// Non-null when only Backups may pay; non-empty when they must also be of that Element.
 		String  backupElemOnly = card.cpBackupElement();
 		boolean discardsPay    = backupElemOnly == null;
@@ -620,7 +623,11 @@ class CostCalculator {
 				}
 			}
 		}
-		if (!CpPaymentUtils.distinctSourcesCover(unbanked, sources)) return false;
+		// A list to pay from asks for so many of its Elements, not for each of them.
+		boolean eachElement = allowed.size() <= 1;
+		if (eachElement ? !CpPaymentUtils.distinctSourcesCover(unbanked, sources)
+				: CpPaymentUtils.mostElementsPaid(List.of(elems), Arrays.stream(elems)
+						.filter(e -> !unbanked.contains(e)).toList(), sources) < card.castMinPaidElements()) return false;
 		// An Element owed more than 1 CP — only an extra cost's tokens make one — needs that much
 		// from what is banked in it and the sources able to make it.
 		for (Map.Entry<String, Integer> need
@@ -670,13 +677,33 @@ class CostCalculator {
 	}
 
 	/**
+	 * What {@code card} costs {@code isP1} in CP once its alternate cost is paid: a reduction comes off
+	 * the cost as it stands now, field discounts included. {@code cardsRemoved} is how many cards
+	 * bought 15-088H Vayne's, which is priced by the card; no other card reads it.
+	 */
+	int altReducedCost(CardData card, boolean isP1, int cardsRemoved) {
+		CardData.AltFieldRemovalPerCard perCard = card.altFieldRemovalPerCard();
+		Integer reduction = perCard != null ? Integer.valueOf(perCard.reductionEach() * cardsRemoved) : card.altReduction();
+		if (reduction == null) return card.altCpCost();
+		return Math.max(0, (isP1 ? effectiveCastCost(card) : castCostFor(card, false)) - reduction);
+	}
+
+	/**
+	 * The CP {@code isP1} owes for {@link #altReducedCost}, one entry per CP as {@link CardData#altCpElements()}
+	 * lists it. All of it is generic when a field ability lets the card be paid with CP of any Element.
+	 */
+	List<String> altCpOwed(CardData card, boolean isP1, int cardsRemoved) {
+		if (card.altFieldRemovalPerCard() == null && card.altReduction() == null) return card.altCpElements();
+		int cp = altReducedCost(card, isP1, cardsRemoved);
+		return mw.isAnyElementCast(card, isP1) ? Collections.nCopies(cp, "") : card.castCpElements(cp);
+	}
+
+	/**
 	 * Returns true when the player can pay the alternate cast cost for {@code card},
 	 * including satisfying any field-presence condition.
 	 */
 	boolean canAffordAltCost(CardData card, int handIdx) {
-		// Condition check: "If you control a Card Name X or a Card Name Y"
-		List<String> condNames = card.altConditionCardNames();
-		if (!condNames.isEmpty() && condNames.stream().noneMatch(mw::hasCharacterNameOnField)) return false;
+		if (!mw.altConditionMet(card, true)) return false;
 
 		if (mw.playerCrystals(true) < card.altCrystalCost()) return false;
 
@@ -705,63 +732,70 @@ class CostCalculator {
 		// CP this menu item quotes is only owed once the price is paid.
 		CardData.AltPutToBzReduction putToBzReduce = card.altPutToBzReduction();
 		if (putToBzReduce != null
-				&& mw.altPutToBzReductionCandidates(putToBzReduce).size() < putToBzReduce.count())
+				&& mw.altPutToBzReductionCandidates(putToBzReduce, true).size() < putToBzReduce.count())
 			return false;
 
 		// Break Zone removal check
-		List<String> bzReqs = card.altBzRemovals();
-		if (!bzReqs.isEmpty()) {
-			List<CardData> available = new ArrayList<>(mw.gameState.getP1BreakZone());
-			for (String req : bzReqs) {
-				String[] parts = req.split(" ", 2);
-				String elem = parts[0], type = parts.length > 1 ? parts[1] : "";
-				boolean found = false;
-				for (int i = 0; i < available.size(); i++) {
-					CardData c = available.get(i);
-					if (c.containsElement(elem) && matchesAltBzType(c, type)) {
-						available.remove(i); found = true; break;
-					}
-				}
-				if (!found) return false;
-			}
-		}
+		if (mw.selectAltBzRemovals(true, card.altBzRemovals()) == null) return false;
 
-		List<String> altElems = card.altCpElements();
 		// Per-card removal (15-088H Vayne): priced at its best, every eligible Backup removed —
 		// each is worth its reduction there and only 1 CP dulled, so no split does better. Those
 		// Backups are then reserved, and cannot also be counted as CP below.
 		CardData.AltFieldRemovalPerCard perCard = card.altFieldRemovalPerCard();
-		Set<Integer> reserved = Set.of();
 		if (perCard != null) {
-			List<Integer> candidates = mw.altFieldRemovalPerCardCandidates(perCard);
-			if (candidates.isEmpty()) return false;
-			reserved = Set.copyOf(candidates);
-			altElems = card.cpElementsReducedBy(perCard.reductionEach() * candidates.size());
+			List<Integer> candidates = mw.altFieldRemovalPerCardCandidates(perCard, true);
+			return !candidates.isEmpty()
+					&& canRaiseAltCp(card, handIdx, altCpOwed(card, true, candidates.size()), Set.copyOf(candidates));
 		}
-		if (altElems.isEmpty()) return true;
+		List<String> owed = altCpOwed(card, true, 0);
+		if (owed.isEmpty()) return true;
 
-		// Count available CP sources (backup-only restriction respected)
-		LinkedHashMap<String, Integer> needed = new LinkedHashMap<>();
-		long genericNeeded = 0;
-		for (String e : altElems) { if (e.isEmpty()) genericNeeded++; else needed.merge(e, 1, Integer::sum); }
-		String[] elems = needed.keySet().toArray(String[]::new);
+		// A Backup handed over pays for nothing, so a removal or a put into the Break Zone is
+		// affordable only when some choice of it leaves the CP to pay.
+		List<Set<Integer>> handedOver = new ArrayList<>();
+		CardData.AltFieldRemoval removal = card.altFieldRemoval();
+		if (removal != null) handedOver = CpPaymentUtils.choicesOf(mw.altFieldRemovalCandidates(removal, true), removal.count());
+		else if (putToBzReduce != null)
+			handedOver = CpPaymentUtils.choicesOf(mw.altPutToBzReductionCandidates(putToBzReduce, true).stream()
+					.filter(t -> t.zone() == ForwardTarget.CardZone.BACKUP).map(ForwardTarget::idx).toList(), putToBzReduce.count());
+		if (handedOver.isEmpty()) return canRaiseAltCp(card, handIdx, owed, Set.of());
+		for (Set<Integer> slots : handedOver) if (canRaiseAltCp(card, handIdx, owed, slots)) return true;
+		return false;
+	}
 
-		int totalSources = 0;
-		for (String e : elems) totalSources += mw.gameState.getP1CpForElement(e);
-		for (int i = 0; i < mw.p1BackupCards.length && !mw.backupCpSuppressed(true); i++)
-			if (mw.p1BackupCards[i] != null && mw.p1BackupStates[i] == CardState.ACTIVE && !reserved.contains(i)
-					&& (genericNeeded > 0
-							|| matchesAnyElement(mw.cpElementsOf(mw.p1BackupCards[i], true, card)::contains, elems))) totalSources++;
-		if (!card.altBackupOnlyCp()) {
-			Set<String> ldGrants = mw.lightDarkDiscardGrants(true);
-			for (int i = 0; i < mw.gameState.getP1Hand().size(); i++) {
-				if (i == handIdx) continue;
-				CardData h = mw.gameState.getP1Hand().get(i);
-				if (CpPaymentUtils.canDiscardForCp(h, ldGrants)
-						&& (genericNeeded > 0 || matchesAnyElement(h, elems))) totalSources += 2;
-			}
+	/**
+	 * Whether P1 can raise {@code owed} — one entry per CP, an empty one generic — for {@code card}'s
+	 * alternate cost, counted as {@code AltCostPaymentDialog} accepts it. The Backup slots
+	 * {@code handedOver} pay another part of the cost, so none of them is dulled for CP too.
+	 */
+	private boolean canRaiseAltCp(CardData card, int handIdx, List<String> owed, Set<Integer> handedOver) {
+		String[] elems  = owed.stream().filter(e -> !e.isEmpty()).distinct().toArray(String[]::new);
+		boolean generic = owed.contains("");
+		int total = 0;
+		List<String> unbanked = new ArrayList<>();
+		for (String e : elems) {
+			int banked = mw.gameState.getP1CpForElement(e);
+			total += banked;
+			if (banked == 0) unbanked.add(e);
 		}
-		return totalSources >= altElems.size();
+		List<Set<String>> sources = new ArrayList<>();
+		for (int i = 0; i < mw.p1BackupCards.length && !mw.backupCpSuppressed(true); i++) {
+			if (mw.p1BackupCards[i] == null || mw.p1BackupStates[i] != CardState.ACTIVE || handedOver.contains(i)) continue;
+			Set<String> makes = elementsProducible(elems, mw.cpElementsOf(mw.p1BackupCards[i], true, card)::contains);
+			if (makes.isEmpty() && !generic) continue;
+			sources.add(makes);
+			total += 1;
+		}
+		List<CardData> hand  = mw.gameState.getP1Hand();
+		Set<String> ldGrants = mw.lightDarkDiscardGrants(true);
+		for (int i = 0; i < hand.size() && !card.altBackupOnlyCp(); i++) {
+			if (i == handIdx || !CpPaymentUtils.canDiscardForCp(hand.get(i), ldGrants)) continue;
+			Set<String> makes = elementsProducible(elems, hand.get(i)::containsElement);
+			if (makes.isEmpty() && !generic) continue;
+			sources.add(makes);
+			total += 2;
+		}
+		return total >= owed.size() && CpPaymentUtils.distinctSourcesCover(unbanked, sources);
 	}
 
 	/**

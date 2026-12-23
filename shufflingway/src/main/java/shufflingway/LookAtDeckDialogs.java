@@ -1466,9 +1466,10 @@ class LookAtDeckDialogs {
     /**
      * Whether {@code c} is one of the cards this reveal lets a player take.
      *
-     * <p>{@code elementFilter} and {@code maxCost} gate every card; the rest are alternatives, and
-     * with none of them given every card qualifies. Shared so the AI takes exactly what the dialog
-     * would have offered a human — they used to disagree, and only the human was ever restricted.
+     * <p>{@code elementFilter}, {@code typeFilter} and the costs gate every card — "Add 1 Category
+     * VIII Forward" (9-023R Quistis) asks for both halves, and "Category XV card" (8-079H Noctis),
+     * with no type, takes a Summon too. The rest are alternatives, and with none of them given every
+     * card qualifies. Shared so the AI takes exactly what the dialog would have offered a human.
      */
     private static boolean eligibleForReveal(CardData c, String jobFilter, String categoryFilter,
             String cardNameFilter, String typeFilter, int maxCost, int minCost,
@@ -1476,40 +1477,14 @@ class LookAtDeckDialogs {
         if (maxCost >= 0 && c.cost() > maxCost) return false;
         if (minCost >= 0 && c.cost() < minCost) return false;
         if (elementFilter != null && !CardFilters.meetsElementFilter(c, elementFilter)) return false;
-        if (needsCharacter(jobFilter, categoryFilter, cardNameFilter, typeFilter, orElementFilter)
-                && !(c.isForward() || c.isBackup() || c.isMonster())) return false;
+        if (typeFilter != null && !meetsRevealTypeFilter(c, typeFilter)) return false;
         boolean noFilters = jobFilter == null && categoryFilter == null
-                && cardNameFilter == null && typeFilter == null && orElementFilter == null;
+                && cardNameFilter == null && orElementFilter == null;
         return noFilters
                 || (jobFilter       != null && CardFilters.meetsJobFilter(c, jobFilter))
                 || (categoryFilter  != null && CardFilters.meetsCategoryFilter(c, categoryFilter))
                 || (cardNameFilter  != null && CardFilters.meetsCardNameFilter(c, cardNameFilter))
-                || (typeFilter      != null && meetsRevealTypeFilter(c, typeFilter))
                 || (orElementFilter != null && CardFilters.meetsElementFilter(c, orElementFilter));
-    }
-
-    /**
-     * Whether this reveal is one that only a Character satisfies.
-     *
-     * <p>It has to be inferred, because the card text says so in a word the parser drops. All three
-     * of "Add 1 Category VII <b>Forward</b>", "…VII <b>card</b>" and a bare "…VII" reach here as
-     * the same category filter, so the noun is gone by the time anyone asks. Selecting by Job or
-     * Category and nothing else is the case where it was reliably a Character noun — the effect's
-     * own log line calls them "matching Characters" — so the gate stays there and nowhere else.
-     *
-     * <p>What it must <em>not</em> do is override a filter that speaks for itself. This gate used
-     * to be unconditional on the dialog side, which meant a reveal that explicitly said "Summon",
-     * or one restricted by cost alone ("add up to 1 card of cost 2 or less"), offered a human
-     * nothing it turned up. Closing that off is why the AI and the dialog can now share one filter.
-     *
-     * <p>The real repair is upstream: capture the noun and pass it as a type filter. That needs the
-     * alternatives above to become a proper AND-gate first, since a type would otherwise widen the
-     * selection rather than narrow it.
-     */
-    private static boolean needsCharacter(String jobFilter, String categoryFilter,
-            String cardNameFilter, String typeFilter, String orElementFilter) {
-        return typeFilter == null && cardNameFilter == null && orElementFilter == null
-                && (jobFilter != null || categoryFilter != null);
     }
 
     /**
@@ -1792,14 +1767,8 @@ class LookAtDeckDialogs {
                 restBzFilterNote(categoryFilter, typeFilter));
     }
 
-    /**
-     * Eligibility for the reveal above. "Category XIV Forwards" (14-015R Zenos) asks for both halves,
-     * where {@link #eligibleForReveal} treats its filters as alternatives; a lone filter is that
-     * method's to read.
-     */
+    /** Eligibility for the reveal above: {@link #eligibleForReveal} on its two filters. */
     private static Predicate<CardData> restBzFilter(String categoryFilter, String typeFilter) {
-        if (categoryFilter != null && typeFilter != null)
-            return shuffledBottomFilter(null, categoryFilter, typeFilter, null);
         return c -> eligibleForReveal(c, null, categoryFilter, null, typeFilter, -1, -1, null, null);
     }
 
@@ -1838,11 +1807,8 @@ class LookAtDeckDialogs {
      * Eligibility for the reveal above: every stated filter must hold, and the excluded name must
      * not.
      *
-     * <p>Deliberately not {@link #eligibleForReveal}. That helper ORs its filters and, for a bare
-     * Job or Category with no type, narrows the result to Characters — both of which are
-     * compensation for older patterns that dropped the printed noun. This pattern keeps the noun,
-     * so inheriting either would be wrong: Bartz 27-110H takes "Category V <em>cards</em>", and
-     * under the Character narrowing a Category V Summon would have been unselectable.
+     * <p>Not {@link #eligibleForReveal}, which reads a Job and a Category as alternatives and has no
+     * excluded name.
      */
     private static Predicate<CardData> shuffledBottomFilter(String jobFilter, String categoryFilter,
             String typeFilter, String excludeName) {

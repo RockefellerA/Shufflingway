@@ -7,10 +7,12 @@ import java.awt.Graphics2D;
 import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.Shape;
+import java.awt.geom.AffineTransform;
 import java.awt.geom.Arc2D;
 import java.awt.geom.Ellipse2D;
 import java.awt.geom.Line2D;
 import java.awt.geom.Path2D;
+import java.awt.geom.Point2D;
 import java.awt.geom.QuadCurve2D;
 import java.awt.geom.Rectangle2D;
 import java.awt.geom.RoundRectangle2D;
@@ -344,18 +346,32 @@ public final class TraitTab {
      * Draws the clock-face + broken-ring + up-arrow "Haste" glyph, upright, into the box
      * {@code [x, y, x + size, y + size]}. Coordinates below are authored in a 24x24 logical
      * grid and scaled to fit.
+     *
+     * <p>Two things keep the clock face a true circle at tab size, where the ring is only some 14
+     * pixels across. {@code STROKE_PURE} stops Java2D rounding the arc's points to the pixel grid,
+     * which pulls it oblong. And the glyph is nudged, by at most half a device pixel, so the clock's
+     * centre sits on the grid and all four sides of the ring antialias alike.
      */
     public static void drawHasteIcon(Graphics2D g0, float x, float y, float size) {
         Graphics2D g = (Graphics2D) g0.create();
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
         float s = size / 24f;
-        g.translate(x, y);
+        float line = 1.6f;
+
+        // Snapped in device pixels, which are finer than board pixels on a HiDpiCanvas. A line an odd
+        // number of pixels wide is sharpest down the middle of a pixel, an even one along an edge.
+        AffineTransform device = g.getTransform();
+        Point2D centre = device.transform(new Point2D.Double(x + size / 2, y + size / 2), null);
+        boolean odd = Math.round(line * s * device.getScaleX()) % 2 != 0;
+        g.translate(x + (snap(centre.getX(), odd) - centre.getX()) / device.getScaleX(),
+                    y + (snap(centre.getY(), odd) - centre.getY()) / device.getScaleY());
         g.scale(s, s);
 
         // Broken ring: full circle minus a gap at lower-left where the arrow pokes through.
         // Center (12,12) r=8.5, gap between ~115deg and ~165deg.
         Arc2D.Float ring = new Arc2D.Float(12 - 8.5f, 12 - 8.5f, 17f, 17f, 165f, -310f, Arc2D.OPEN);
-        g.setStroke(new BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g.setStroke(new BasicStroke(line, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
         g.setColor(ICON_LINE);
         g.draw(ring);
 
@@ -380,6 +396,11 @@ public final class TraitTab {
         g.draw(arrow);
 
         g.dispose();
+    }
+
+    /** The pixel centre nearest {@code v}, or the nearest pixel edge when {@code toCentre} is false. */
+    private static double snap(double v, boolean toCentre) {
+        return toCentre ? Math.floor(v) + 0.5 : Math.rint(v);
     }
 
     /**

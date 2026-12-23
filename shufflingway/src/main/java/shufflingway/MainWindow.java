@@ -60,6 +60,7 @@ import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
+import java.util.function.BiPredicate;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -68,6 +69,7 @@ import java.util.function.IntSupplier;
 import java.util.function.ObjIntConsumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -1043,6 +1045,8 @@ public class MainWindow {
 			stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
 	final Map<CardData, Integer> outgoingDmgMultiplierMap    = stayScoped(new IdentityHashMap<>());
 	final Map<CardData, Integer> outgoingDmgFlatBoostMap     = stayScoped(new IdentityHashMap<>());
+	/** The same for damage to the opponent's Forwards alone (Illusionist 20-091C). */
+	final Map<CardData, Integer> outgoingDmgToOpposingBoostMap = stayScoped(new IdentityHashMap<>());
 	final Set<CardData>          nextOutgoingDmgDoublerSet   = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
 	final Map<CardData, Integer> perCardIncomingDmgMultiplierMap = stayScoped(new IdentityHashMap<>());
 	// Set by resolveCombat before modifyIncomingDamage so field abilities can inspect the attacker's traits
@@ -1698,6 +1702,8 @@ public class MainWindow {
 	 * dropped per card by {@link #forgetDamageRecordFor}, and cleared at both turn boundaries.
 	 */
 	final Set<CardData> dealtDamageToForwardThisTurn = Collections.newSetFromMap(new IdentityHashMap<>());
+	/** Every card that has blocked this turn — 30-058C Gladiator. Cleared at both turn boundaries. */
+	final Set<CardData> blockedThisTurn = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
 	/**
 	 * A delayed auto ability waiting on a marked card (rule 11.8.17): {@code ability}, of
 	 * {@code source}'s ability, controlled by {@code controllerIsP1} — who used that ability, not who
@@ -4753,7 +4759,7 @@ public class MainWindow {
                                 nullifyAbilityOnlyDmgSet.clear(); nullifySummonOnlyDmgSet.clear(); perCardNonLethalDmgSet.clear();
                                 nullifyOppAbilityOnlyDmgSet.clear();
                                 nextOutgoingDmgZeroSet.clear();    allOutgoingDmgZeroThisTurnSet.clear();    abilityDmgToForwardZeroedThisTurnSet.clear();    outgoingDmgMultiplierMap.clear();
-                                nextOutgoingDmgDoublerSet.clear(); outgoingDmgFlatBoostMap.clear();
+                                nextOutgoingDmgDoublerSet.clear(); outgoingDmgFlatBoostMap.clear(); outgoingDmgToOpposingBoostMap.clear();
                                 perCardIncomingDmgMultiplierMap.clear();
                                 p1Turn.forwardIncomingDmgMult = 1;      p2Turn.forwardIncomingDmgMult = 1;
                                 p1Turn.abilityOutgoingDmgMult = 1;      p2Turn.abilityOutgoingDmgMult = 1;
@@ -5264,13 +5270,9 @@ public class MainWindow {
 					if (isP1) { placeCardInForwardZone(card);   p1Turn.forwardEnteredViaWarpThisTurn = true; }
 					else       { placeP2CardInForwardZone(card); p2Turn.forwardEnteredViaWarpThisTurn = true; }
 				} else if (card.isBackup()) {
-					if (isP1) {
-						if (hasAvailableBackupSlot()) placeCardInFirstBackupSlot(card);
-						else { addToBreakZone(card); logEntry("  No backup slot — \"" + card.name() + "\" → Break Zone"); }
-					} else {
-						if (hasAvailableP2BackupSlot()) placeP2CardInFirstBackupSlot(card);
-						else { addToBreakZone(card); logEntry("  No backup slot — \"" + card.name() + "\" → Break Zone"); }
-					}
+					// With no free slot it goes to the Break Zone (noFreeBackupSlot).
+					if (isP1) placeCardInFirstBackupSlot(card);
+					else      placeP2CardInFirstBackupSlot(card);
 				} else if (card.isMonster()) {
 					if (isP1) placeCardInMonsterZone(card);
 					else      placeP2CardInMonsterZone(card);
@@ -6856,9 +6858,9 @@ public class MainWindow {
 	/**
 	 * The cards {@code departing} removed "for as long as it is on the field" re-enter their owner's
 	 * field, each in the zone its type belongs to — a Backup Kraken (III) 25-091H took returns as a
-	 * Backup. One whose name a Character its owner now controls already carries stays removed (the
-	 * FAQ for Deathgaze (IX) 8-056R and Dorgann 7-056H): it does not come back to be put into the
-	 * Break Zone by the uniqueness rule.
+	 * Backup. One the field has no room for ({@link #fieldHasRoomFor}) stays removed: beside a
+	 * Character of its name (the FAQ for Deathgaze (IX) 8-056R and Dorgann 7-056H) it does not come
+	 * back to be put into the Break Zone by the uniqueness rule.
 	 */
 	void returnTempExiledOnLeave(CardData departing) {
 		if (tempExiledCards.isEmpty()) return;
@@ -6868,9 +6870,8 @@ public class MainWindow {
 		for (CardData c : toReturn) {
 			tempExiledCards.remove(c);
 			boolean ownerP1 = Boolean.TRUE.equals(gameState.getIdentity().get(c));
-			if (!c.multicard() && hasUniquenessClashOnField(c, ownerP1)) {
-				logEntry(c.name() + " stays removed from the game — a Character of that name is already on "
-						+ "its owner's field");
+			if (!fieldHasRoomFor(c, ownerP1)) {
+				logEntry(c.name() + " stays removed from the game — it cannot enter its owner's field");
 				continue;
 			}
 			if (!gameState.removeFromPermanentRfp(c)) continue;
@@ -7422,10 +7423,19 @@ public class MainWindow {
 	 * search's pick rider and cost budget as a player would be, and as many as the rider allows.
 	 */
 	private static List<CardData> cpuDeckSearchPicks(List<CardData> matches, int count,
-			PickGate gate, int budget) {
+			PickGate gate, int budget, BiPredicate<List<CardData>, CardData> together) {
 		List<CardData> pool = new ArrayList<>(matches);
 		Collections.shuffle(pool);
-		if (budget < 0) return gate.largestPick(pool, count).stream().map(pool::get).toList();
+		if (budget < 0) {
+			List<CardData> picks = new ArrayList<>();
+			for (int i : gate.largestPick(pool, count))
+				if (together.test(picks, pool.get(i))) picks.add(pool.get(i));
+			// What the field cannot take beside the rest is made up from the others.
+			for (CardData c : pool)
+				if (picks.size() < count && picks.stream().noneMatch(p -> p == c)
+						&& gate.allows(picks, c) && together.test(picks, c)) picks.add(c);
+			return picks;
+		}
 		// A shared allowance is spent to buy board rather than count: the dearest card still inside
 		// the remaining budget, since the effect plays what it finds onto the field.
 		List<CardData> chosen = new ArrayList<>();
@@ -7433,7 +7443,8 @@ public class MainWindow {
 		while (chosen.size() < count) {
 			CardData best = null;
 			for (CardData c : pool)
-				if (gate.allows(chosen, c) && spent + c.cost() <= budget && (best == null || c.cost() > best.cost())) best = c;
+				if (gate.allows(chosen, c) && together.test(chosen, c) && spent + c.cost() <= budget
+						&& (best == null || c.cost() > best.cost())) best = c;
 			if (best == null) break;
 			spent += best.cost();
 			pool.remove(best);
@@ -7443,14 +7454,12 @@ public class MainWindow {
 	}
 
 	/**
-	 * The AI's pick for a search of one card "of cost N or less" to play onto the field: the dearest
-	 * that could stay there, the most board the search buys — and the card the AI's 《X》 was paid
-	 * for, where N is X ({@link AutoAbilityTriggers#aiXFor}). Any match when none could stay.
+	 * The AI's pick for a search of one card "of cost N or less" to play onto the field: the dearest,
+	 * the most board the search buys — and the card the AI's 《X》 was paid for, where N is X
+	 * ({@link AutoAbilityTriggers#aiXFor}).
 	 */
-	private List<CardData> cpuDearestToPlay(List<CardData> matches, boolean isP1) {
-		List<CardData> pool = new ArrayList<>(matches.stream()
-				.filter(c -> autoAbilityTriggers.couldEnterField(c, isP1)).toList());
-		if (pool.isEmpty()) return cpuDeckSearchPicks(matches, 1, PickGate.ANY, -1);
+	private static List<CardData> cpuDearestToPlay(List<CardData> matches) {
+		List<CardData> pool = new ArrayList<>(matches);
 		Collections.shuffle(pool);
 		return List.of(Collections.max(pool, Comparator.comparingInt(CardData::cost)));
 	}
@@ -7545,6 +7554,20 @@ public class MainWindow {
 			logEntry("Search: no matching card found in deck");
 			return false;
 		}
+		// A search that plays what it finds offers only what may enter the field, as a dig from the
+		// top of the deck does: a card that cannot be played stays in the deck.
+		final boolean ontoField = "field".equals(destination);
+		if (ontoField) {
+			matches = matches.stream().filter(c -> effectMayPlayOntoField(c, isP1, false)).toList();
+			if (matches.isEmpty()) {
+				shuffleDeck(isP1);
+				logEntry("Search: no matching card can be played onto the field");
+				return false;
+			}
+		}
+		final List<CardData> offered = matches;
+		final BiPredicate<List<CardData>, CardData> together =
+				(picked, c) -> !ontoField || effectMayPlayAlongside(c, picked, isP1);
 		// Read once: the riders are fields a caller sets around this call, and the answers below
 		// are computed out of order with it (the CPU's here, a remote player's on their client).
 		final PickGate gate   = searchPickGate;
@@ -7552,25 +7575,25 @@ public class MainWindow {
 		final boolean  exact  = searchExactCount && count > 1;
 		// "Search for 2 … with different names" with no two that differ finds nothing — checked
 		// before anyone is asked, so nobody picks a hand the search cannot take.
-		if (exact && gate.maxSelectable(matches, count) < count) {
+		if (exact && gate.maxSelectable(offered, count) < count) {
 			shuffleDeck(isP1);
 			logEntry("Search: fewer than " + count + " matching cards that can be taken together — nothing found");
 			return false;
 		}
-		List<CardData> chosen = new ArrayList<>(chooseFromDeckSearch(isP1, matches, count,
+		List<CardData> chosen = new ArrayList<>(chooseFromDeckSearch(isP1, offered, count,
 				() -> count > 1
-						? cardPickerDialog.pickMultiFromDeckSearch(matches, count, gate, budget)
-						: java.util.Optional.ofNullable(cardPickerDialog.pickFromDeckSearch(matches))
+						? cardPickerDialog.pickMultiFromDeckSearch(offered, count, gate, budget, together)
+						: java.util.Optional.ofNullable(cardPickerDialog.pickFromDeckSearch(offered))
 								.map(List::of).orElse(List.of()),
 				() -> count == 1 && gate == PickGate.ANY && budget < 0 && costVal >= 0
-								&& "less".equalsIgnoreCase(costCmp) && "field".equals(destination)
-								? cpuDearestToPlay(matches, isP1)
-						: cpuDeckSearchPicks(matches, count, gate, budget),
+								&& "less".equalsIgnoreCase(costCmp) && ontoField
+								? cpuDearestToPlay(offered)
+						: cpuDeckSearchPicks(offered, count, gate, budget, together),
 				picks -> {
 					List<CardData> sofar = new ArrayList<>();
 					int total = 0;
 					for (CardData c : picks) {
-						if (gate != PickGate.ANY && !gate.allows(sofar, c)) return false;
+						if (!gate.allows(sofar, c) || !together.test(sofar, c)) return false;
 						total += c.cost();
 						sofar.add(c);
 					}
@@ -7593,7 +7616,7 @@ public class MainWindow {
 		// Charged before the first placement and counted down per arrival, so every card this
 		// search puts onto the field is silent — "Their auto-abilities will not trigger" names all
 		// of them, and a one-shot flag would silence only the first.
-		if (searchSuppressAutoAbilities && "field".equals(destination))
+		if (searchSuppressAutoAbilities && ontoField)
 			suppressAutoAbilityForNextCards = chosen.size();
 		// Recorded here rather than at each destination: every branch below moves exactly the cards
 		// in "chosen", and a caller asking what the search produced wants them whichever zone they
@@ -8736,7 +8759,7 @@ public class MainWindow {
 		if (p2CannotBlock.contains(card) || p2CannotBlockPersistent.contains(card)) return false;
 		// The printed restrictions were being checked on P1's side of this row but not here, so a
 		// P2 Monster with "cannot block" could still block. Same list as isMonsterBlockSelectable.
-		if (card.cannotBlockAtAll() || card.cannotAttackOrBlock()) return false;
+		if (stillPrints(card, CardData::cannotBlockAtAll) || stillPrints(card, CardData::cannotAttackOrBlock)) return false;
 		if (blockBarredByFieldCostLock(card)) return false;
 		if (isFieldAbilityCannotAttackOrBlock(card, false)) return false;
 		return isP2MonsterTemporarilyForward(idx);
@@ -8751,7 +8774,7 @@ public class MainWindow {
 		if (p2CannotBlock.contains(card) || p2CannotBlockPersistent.contains(card)) return false;
 		// As in p2MonsterCanBlockAsForward: the printed restrictions were only being read on P1's
 		// side of this row.
-		if (card.cannotBlockAtAll() || card.cannotAttackOrBlock()) return false;
+		if (stillPrints(card, CardData::cannotBlockAtAll) || stillPrints(card, CardData::cannotAttackOrBlock)) return false;
 		if (blockBarredByFieldCostLock(card)) return false;
 		if (isFieldAbilityCannotAttackOrBlock(card, false)) return false;
 		return isP2BackupTemporarilyForward(idx);
@@ -8972,7 +8995,7 @@ public class MainWindow {
 		if ((isP1 ? p1CannotAttack : p2CannotAttack).contains(card)) r.add("Cannot attack this turn.");
 		if ((isP1 ? p1CannotAttackPersistent : p2CannotAttackPersistent).contains(card))
 			r.add("Cannot attack until the end of its controller's turn.");
-		if (card.cannotAttackOrBlock()) r.add("Cannot attack or block.");
+		if (stillPrints(card, CardData::cannotAttackOrBlock)) r.add("Cannot attack or block.");
 		String both = fieldAbilityCannotAttackOrBlockReason(card, isP1);
 		if (both != null) r.add(both);
 		String attack = fieldAbilityCannotAttackReason(card, isP1);
@@ -8986,8 +9009,8 @@ public class MainWindow {
 		if ((isP1 ? p1CannotBlock : p2CannotBlock).contains(card)) r.add("Cannot block this turn.");
 		if ((isP1 ? p1CannotBlockPersistent : p2CannotBlockPersistent).contains(card))
 			r.add("Cannot block until the end of its controller's turn.");
-		if (card.cannotBlockAtAll()) r.add("Cannot block.");
-		if (card.cannotAttackOrBlock()) r.add("Cannot attack or block.");
+		if (stillPrints(card, CardData::cannotBlockAtAll)) r.add("Cannot block.");
+		if (stillPrints(card, CardData::cannotAttackOrBlock)) r.add("Cannot attack or block.");
 		CardData lockSrc = fieldCostLockSource(card);
 		if (lockSrc != null) {
 			int[] lock = lockSrc.costForwardsCannotBlock();
@@ -9002,8 +9025,8 @@ public class MainWindow {
 	/** The block restrictions that depend on the attacker, and so bar only some blocks. */
 	private Set<String> cannotBlockVariants(boolean isP1, CardData card) {
 		Set<String> r = new LinkedHashSet<>();
-		if (card.cannotBlockHigherPower()) r.add("Cannot block a Forward with higher power than its own.");
-		if (card.cannotBlockParty()) r.add("Cannot block Forwards forming a party.");
+		if (stillPrints(card, CardData::cannotBlockHigherPower)) r.add("Cannot block a Forward with higher power than its own.");
+		if (stillPrints(card, CardData::cannotBlockParty)) r.add("Cannot block Forwards forming a party.");
 		if (turn(isP1).forwardCannotBlockInferiorPower)
 			r.add("Cannot block a Forward with lower power than its own this turn.");
 		return r;
@@ -10823,7 +10846,9 @@ public class MainWindow {
 		CardData.AltSelfReduction altSelfReduce = card.altSelfReduction();
 		if (hasAltCost(card)) {
 			int ac = card.altCrystalCost();
-			List<String> altElems = card.altCpElements();
+			CardData.AltFieldRemovalPerCard perCard = card.altFieldRemovalPerCard();
+			// What 15-088H Vayne leaves to pay is settled by how many Backups go, so his label names none.
+			List<String> altElems = perCard != null ? List.of() : costs.altCpOwed(card, true, 0);
 			List<CardData.AltFieldRemoval> afrs = card.altFieldRemovals();
 			boolean afr = !afrs.isEmpty();
 			CardData.AltBzRemovalReduction bzRemovalReduce = card.altBzRemovalReduction();
@@ -10837,7 +10862,6 @@ public class MainWindow {
 					: "dull " + altDull.stream().map(MainWindow::describeAltDullClause)
 							.collect(Collectors.joining(" + "))
 					  + (altElems.isEmpty() && !afr ? "" : " + ");
-			CardData.AltFieldRemovalPerCard perCard = card.altFieldRemovalPerCard();
 			String removalStr = afr
 					? "remove " + afrs.stream().map(r -> r.count() + " " + r.element() + " " + r.type())
 							.collect(Collectors.joining(" + "))
@@ -11707,7 +11731,7 @@ public class MainWindow {
 		if (card == null || !card.isSummon()) return true;
 
 		Predicate<StackEntry> onStack = ActionResolver.mandatoryCastStackChoice(effect, isP1);
-		if (onStack != null) return gameState.getStack().stream().anyMatch(onStack);
+		if (onStack != null) return gameState.getStack().stream().anyMatch(onStack.and(cancelChoiceClause(effect, isP1)));
 
 		if (ActionResolver.mandatoryCastNeedsOwnDamageZoneCard(effect))
 			return !(isP1 ? gameState.getP1DamageZone() : gameState.getP2DamageZone()).isEmpty();
@@ -12486,7 +12510,7 @@ public class MainWindow {
 	 * copies of one printing are {@code equals()} to each other, so a positional lookup that went
 	 * by value would name the same slot twice and leave the other copy unpaid.
 	 */
-	private static List<Integer> indexesOf(List<CardData> zone, List<CardData> picked) {
+	static List<Integer> indexesOf(List<CardData> zone, List<CardData> picked) {
 		List<Integer> out = new ArrayList<>();
 		for (CardData p : picked) {
 			for (int i = 0; i < zone.size(); i++) {
@@ -12516,8 +12540,7 @@ public class MainWindow {
 	 */
 	private void showAltCostPlayDialog(CardData card, int handIdx) {
 		int altC  = card.altCrystalCost();
-		int altCp = card.altCpCost();
-		List<String> altElemsList = card.altCpElements();
+		List<String> altElemsList = costs.altCpOwed(card, true, 0);
 		List<String> bzRemovals   = card.altBzRemovals();
 		boolean backupOnly        = card.altBackupOnlyCp();
 
@@ -12540,11 +12563,11 @@ public class MainWindow {
 			// above they are only reserved here and leave once the CP is paid.
 			removalSlots = selectAltFieldRemovalPerCard(card, perCard);
 			if (removalSlots == null) return;
-			altElemsList = card.cpElementsReducedBy(perCard.reductionEach() * removalSlots.size());
-			altCp = altElemsList.size();
+			altElemsList = costs.altCpOwed(card, true, removalSlots.size());
 		} else {
 			removalSlots = List.of();
 		}
+		int altCp = altElemsList.size();
 
 		// Reserved on the same terms as the removal above: the cards are picked now and only
 		// dulled once the rest of the cost is covered, so cancelling leaves the board untouched.
@@ -12668,34 +12691,37 @@ public class MainWindow {
 	}
 
 	/**
-	 * P1 Backup slots {@code removal} may take: 15-088H Vayne's "any number of active Backups you
-	 * control". Backups only, for the reason {@link #altFieldRemovalCandidates} gives.
+	 * {@code isP1}'s Backup slots {@code removal} may take: 15-088H Vayne's "any number of active Backups
+	 * you control". Backups only, for the reason {@link #altFieldRemovalCandidates} gives.
 	 */
-	List<Integer> altFieldRemovalPerCardCandidates(CardData.AltFieldRemovalPerCard removal) {
+	List<Integer> altFieldRemovalPerCardCandidates(CardData.AltFieldRemovalPerCard removal, boolean isP1) {
 		List<Integer> out = new ArrayList<>();
 		if (removal == null || !removal.type().toLowerCase(Locale.ROOT).startsWith("backup")) return out;
-		for (int i = 0; i < p1BackupCards.length; i++) {
-			if (p1BackupCards[i] == null) continue;
-			if (removal.activeOnly() && p1BackupStates[i] != CardState.ACTIVE) continue;
-			if (removal.element() != null && !effectiveContainsElement(p1BackupCards[i], removal.element())) continue;
+		CardData[]  cards  = playerBackupCards(isP1);
+		CardState[] states = playerBackupStates(isP1);
+		for (int i = 0; i < cards.length; i++) {
+			if (cards[i] == null) continue;
+			if (removal.activeOnly() && states[i] != CardState.ACTIVE) continue;
+			if (removal.element() != null && !effectiveContainsElement(cards[i], removal.element())) continue;
 			out.add(i);
 		}
 		return out;
 	}
 
 	/**
-	 * P1 backup slot indices that could pay {@code removal} — the cards the player may hand over
+	 * {@code isP1}'s Backup slots that could pay {@code removal} — the cards the player may hand over
 	 * for the alternate cast cost.
 	 *
 	 * <p>Only Backups are offered. Every card printed with this cost removes a Backup, and the
 	 * other types would each need their own removal path; returning nothing for them leaves the
 	 * alternate cost simply unavailable rather than half-working.
 	 */
-	List<Integer> altFieldRemovalCandidates(CardData.AltFieldRemoval removal) {
+	List<Integer> altFieldRemovalCandidates(CardData.AltFieldRemoval removal, boolean isP1) {
 		List<Integer> out = new ArrayList<>();
 		if (removal == null || !removal.type().toLowerCase(Locale.ROOT).startsWith("backup")) return out;
-		for (int i = 0; i < p1BackupCards.length; i++)
-			if (p1BackupCards[i] != null && effectiveContainsElement(p1BackupCards[i], removal.element())) out.add(i);
+		CardData[] cards = playerBackupCards(isP1);
+		for (int i = 0; i < cards.length; i++)
+			if (cards[i] != null && effectiveContainsElement(cards[i], removal.element())) out.add(i);
 		return out;
 	}
 
@@ -12705,11 +12731,11 @@ public class MainWindow {
 	 * reserved: {@link #executeAltPlay} removes them once the CP is paid.
 	 */
 	private List<Integer> selectAltFieldRemovalPerCard(CardData card, CardData.AltFieldRemovalPerCard removal) {
-		List<Integer> candidates = altFieldRemovalPerCardCandidates(removal);
+		List<Integer> candidates = altFieldRemovalPerCardCandidates(removal, true);
 		if (candidates.isEmpty()) return null;
 		List<CardData> options = candidates.stream().map(i -> p1BackupCards[i]).toList();
 		String title = card.name() + " — remove " + describeAltFieldRemovalPerCard(removal)
-				+ " from the game (-" + removal.reductionEach() + " CP each, cost " + card.cost() + ")";
+				+ " from the game (-" + removal.reductionEach() + " CP each, cost " + effectiveCastCost(card) + ")";
 		List<Integer> picks = cardPickerDialog.pickMultiCardImage(options, title, options.size(), false, false, 1);
 		if (picks == null || picks.isEmpty()) return null;
 		List<Integer> chosen = new ArrayList<>();
@@ -12724,7 +12750,7 @@ public class MainWindow {
 	 */
 	private List<Integer> selectAltFieldRemoval(CardData card, CardData.AltFieldRemoval removal,
 			Collection<Integer> alreadyChosen) {
-		List<Integer> candidates = altFieldRemovalCandidates(removal);
+		List<Integer> candidates = altFieldRemovalCandidates(removal, true);
 		candidates.removeAll(alreadyChosen);
 		List<Integer> chosen = new ArrayList<>();
 		for (int n = 0; n < removal.count(); n++) {
@@ -12747,15 +12773,31 @@ public class MainWindow {
 	 * clauses of but can only pay one.
 	 */
 	boolean altFieldRemovalsPayable(List<CardData.AltFieldRemoval> removals) {
-		List<List<Integer>> slots = new ArrayList<>();
-		for (CardData.AltFieldRemoval r : removals) {
-			List<Integer> candidates = altFieldRemovalCandidates(r);
-			for (int i = 0; i < r.count(); i++) slots.add(candidates);
-		}
-		return assignDistinct(slots, 0, new HashSet<>());
+		return altFieldRemovalPicks(removals, true, UnaryOperator.identity()) != null;
 	}
 
-	/** Backtracking behind {@link #altFieldRemovalsPayable}; a handful of slots at most. */
+	/**
+	 * The Backup slots {@code isP1} would remove for every clause of {@code removals}, the first that
+	 * {@code order} puts forward for each, or {@code null} when its Backups cannot pay them all at once.
+	 */
+	List<Integer> altFieldRemovalPicks(List<CardData.AltFieldRemoval> removals, boolean isP1,
+			UnaryOperator<List<Integer>> order) {
+		List<List<Integer>> slots = new ArrayList<>();
+		for (CardData.AltFieldRemoval r : removals) {
+			List<Integer> candidates = order.apply(altFieldRemovalCandidates(r, isP1));
+			for (int i = 0; i < r.count(); i++) slots.add(candidates);
+		}
+		Set<Integer> picked = new LinkedHashSet<>();
+		return assignDistinct(slots, 0, picked) ? List.copyOf(picked) : null;
+	}
+
+	/** Whether {@code isP1} controls what {@code card}'s alternate cost asks for: 21-108R Ceodore's "a Card Name Cecil or a Card Name Rosa". */
+	boolean altConditionMet(CardData card, boolean isP1) {
+		List<String> names = card.altConditionCardNames();
+		return names.isEmpty() || names.stream().anyMatch(isP1 ? this::hasCharacterNameOnField : this::p2HasCharacterNameOnField);
+	}
+
+	/** Backtracking for a cost of several clauses, each paid by a card of its own; {@code used} holds the picks in clause order. */
 	private static boolean assignDistinct(List<List<Integer>> slots, int at, Set<Integer> used) {
 		if (at == slots.size()) return true;
 		for (int c : slots.get(at)) {
@@ -12805,8 +12847,8 @@ public class MainWindow {
 	}
 
 	/**
-	 * P1's field cards that satisfy {@code costs}, one distinct card per required slot, or
-	 * {@code null} when no such assignment exists.
+	 * The field cards that satisfy {@code costs}, one distinct card per required slot and each the
+	 * first that {@code candidates} offers its clause, or {@code null} when no such assignment exists.
 	 *
 	 * <p>The requirements have to be solved together rather than one at a time. Nine 13-123L needs
 	 * one Fire and one Lightning Class Zero Cadet, and a single Fire/Lightning Cadet matches both
@@ -12815,19 +12857,25 @@ public class MainWindow {
 	 *
 	 * @param excluded cards already committed elsewhere in the same payment
 	 */
-	private List<ForwardTarget> altDullAssignment(List<DullForwardCost> costs, Collection<ForwardTarget> excluded) {
-		List<DullForwardCost> slots = new ArrayList<>();
+	List<ForwardTarget> altDullAssignment(List<DullForwardCost> costs, Collection<ForwardTarget> excluded,
+			Function<DullForwardCost, List<ForwardTarget>> candidates) {
+		List<List<ForwardTarget>> slots = new ArrayList<>();
 		for (DullForwardCost dfc : costs)
-			for (int i = 0; i < dfc.count(); i++) slots.add(dfc);
+			for (int i = 0; i < dfc.count(); i++) slots.add(candidates.apply(dfc));
 		List<ForwardTarget> assigned = new ArrayList<>();
 		return assignAltDullSlots(slots, 0, new HashSet<>(excluded), assigned) ? assigned : null;
 	}
 
+	/** {@link #altDullAssignment(List, Collection, Function)} over everything P1 may dull. */
+	private List<ForwardTarget> altDullAssignment(List<DullForwardCost> costs, Collection<ForwardTarget> excluded) {
+		return altDullAssignment(costs, excluded, dfc -> altDullCandidates(dfc, true));
+	}
+
 	/** Backtracking search behind {@link #altDullAssignment}; the slot count is never more than a few. */
-	private boolean assignAltDullSlots(List<DullForwardCost> slots, int slotIdx,
+	private boolean assignAltDullSlots(List<List<ForwardTarget>> slots, int slotIdx,
 			Set<ForwardTarget> used, List<ForwardTarget> assigned) {
 		if (slotIdx == slots.size()) return true;
-		for (ForwardTarget t : altDullCandidates(slots.get(slotIdx))) {
+		for (ForwardTarget t : slots.get(slotIdx)) {
 			if (!used.add(t)) continue;
 			assigned.add(t);
 			if (assignAltDullSlots(slots, slotIdx + 1, used, assigned)) return true;
@@ -12838,32 +12886,34 @@ public class MainWindow {
 	}
 
 	/**
-	 * P1's active field cards that may pay one {@code dfc} slot, Forwards first. A "Character" clause
+	 * {@code isP1}'s active field cards that may pay one {@code dfc} slot, Forwards first. A "Character" clause
 	 * reaches the Backup row too — 30-085R Lucielle Ovis's "1 active Job King you control", where a
 	 * King is as often a Backup — on the same terms an ability's dull cost does
 	 * ({@link AutoAbilityTriggers#dullCostWantsBackups}). A "Monster" clause is the Monster row
 	 * alone: 30-111H Gau's "1 active Wind Monster you control".
 	 */
-	private List<ForwardTarget> altDullCandidates(DullForwardCost dfc) {
+	List<ForwardTarget> altDullCandidates(DullForwardCost dfc, boolean isP1) {
+		List<ForwardTarget> out = new ArrayList<>();
 		if ("Monster".equalsIgnoreCase(dfc.cardType())) {
-			List<ForwardTarget> out = new ArrayList<>();
-			for (int i = 0; i < p1MonsterCards.size(); i++)
-				if (p1MonsterStates.get(i) == CardState.ACTIVE
-						&& autoAbilityTriggers.dullForwardCostMatches(dfc, p1MonsterCards.get(i)))
-					out.add(new ForwardTarget(true, i, ForwardTarget.CardZone.MONSTER));
+			List<CardData> monsters = isP1 ? p1MonsterCards : p2MonsterCards;
+			for (int i = 0; i < monsters.size(); i++)
+				if ((isP1 ? p1MonsterStates : p2MonsterStates).get(i) == CardState.ACTIVE
+						&& autoAbilityTriggers.dullForwardCostMatches(dfc, monsters.get(i)))
+					out.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.MONSTER));
 			return out;
 		}
-		List<ForwardTarget> out = new ArrayList<>();
+		List<CardData> forwards = isP1 ? p1ForwardCards : p2ForwardCards;
 		if (AutoAbilityTriggers.dullCostWantsForwards(dfc))
-			for (int i = 0; i < p1ForwardCards.size(); i++)
-				if (p1ForwardStates.get(i) == CardState.ACTIVE
-						&& autoAbilityTriggers.dullForwardCostMatches(dfc, p1ForwardCards.get(i)))
-					out.add(new ForwardTarget(true, i, ForwardTarget.CardZone.FORWARD));
+			for (int i = 0; i < forwards.size(); i++)
+				if ((isP1 ? p1ForwardStates : p2ForwardStates).get(i) == CardState.ACTIVE
+						&& autoAbilityTriggers.dullForwardCostMatches(dfc, forwards.get(i)))
+					out.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.FORWARD));
+		CardData[] backups = playerBackupCards(isP1);
 		if (AutoAbilityTriggers.dullCostWantsBackups(dfc))
-			for (int i = 0; i < p1BackupCards.length; i++)
-				if (p1BackupCards[i] != null && p1BackupStates[i] == CardState.ACTIVE
-						&& autoAbilityTriggers.dullForwardCostMatches(dfc, p1BackupCards[i]))
-					out.add(new ForwardTarget(true, i, ForwardTarget.CardZone.BACKUP));
+			for (int i = 0; i < backups.length; i++)
+				if (backups[i] != null && playerBackupStates(isP1)[i] == CardState.ACTIVE
+						&& autoAbilityTriggers.dullForwardCostMatches(dfc, backups[i]))
+					out.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.BACKUP));
 		return out;
 	}
 
@@ -12890,7 +12940,7 @@ public class MainWindow {
 			List<DullForwardCost> later = costs.subList(c + 1, costs.size());
 			for (int n = 0; n < dfc.count(); n++) {
 				List<ForwardTarget> eligible = new ArrayList<>();
-				for (ForwardTarget t : altDullCandidates(dfc)) {
+				for (ForwardTarget t : altDullCandidates(dfc, true)) {
 					if (chosen.contains(t)) continue;
 					Set<ForwardTarget> committed = new HashSet<>(chosen);
 					committed.add(t);
@@ -12993,25 +13043,30 @@ public class MainWindow {
 	 * says it is, and a Backup-only lookup would silently answer "unaffordable" the day a Forward
 	 * form is printed.
 	 */
-	List<ForwardTarget> altPutToBzReductionCandidates(CardData.AltPutToBzReduction cost) {
+	List<ForwardTarget> altPutToBzReductionCandidates(CardData.AltPutToBzReduction cost, boolean isP1) {
 		String type = cost.type().toLowerCase(Locale.ROOT);
 		boolean fwd = type.startsWith("forward") || type.startsWith("character");
 		boolean bkp = type.startsWith("backup")  || type.startsWith("character");
 		boolean mon = type.startsWith("monster") || type.startsWith("character");
+		List<CardData>  forwards     = isP1 ? p1ForwardCards  : p2ForwardCards;
+		List<CardState> forwardStates = isP1 ? p1ForwardStates : p2ForwardStates;
+		List<CardData>  monsters     = isP1 ? p1MonsterCards  : p2MonsterCards;
+		List<CardState> monsterStates = isP1 ? p1MonsterStates : p2MonsterStates;
+		CardData[]      backups      = playerBackupCards(isP1);
+		CardState[]     backupStates = playerBackupStates(isP1);
 		List<ForwardTarget> out = new ArrayList<>();
 		if (fwd)
-			for (int i = 0; i < p1ForwardCards.size(); i++)
-				if (altPutToBzReductionMatches(cost, p1ForwardCards.get(i), p1ForwardStates.get(i)))
-					out.add(new ForwardTarget(true, i, ForwardTarget.CardZone.FORWARD));
+			for (int i = 0; i < forwards.size(); i++)
+				if (altPutToBzReductionMatches(cost, forwards.get(i), forwardStates.get(i)))
+					out.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.FORWARD));
 		if (mon)
-			for (int i = 0; i < p1MonsterCards.size(); i++)
-				if (altPutToBzReductionMatches(cost, p1MonsterCards.get(i), p1MonsterStates.get(i)))
-					out.add(new ForwardTarget(true, i, ForwardTarget.CardZone.MONSTER));
+			for (int i = 0; i < monsters.size(); i++)
+				if (altPutToBzReductionMatches(cost, monsters.get(i), monsterStates.get(i)))
+					out.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.MONSTER));
 		if (bkp)
-			for (int i = 0; i < p1BackupCards.length; i++)
-				if (p1BackupCards[i] != null
-						&& altPutToBzReductionMatches(cost, p1BackupCards[i], p1BackupStates[i]))
-					out.add(new ForwardTarget(true, i, ForwardTarget.CardZone.BACKUP));
+			for (int i = 0; i < backups.length; i++)
+				if (backups[i] != null && altPutToBzReductionMatches(cost, backups[i], backupStates[i]))
+					out.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.BACKUP));
 		return out;
 	}
 
@@ -13029,7 +13084,7 @@ public class MainWindow {
 	 */
 	private List<ForwardTarget> selectAltPutToBzReduction(CardData card,
 			CardData.AltPutToBzReduction cost) {
-		List<ForwardTarget> eligible = altPutToBzReductionCandidates(cost);
+		List<ForwardTarget> eligible = altPutToBzReductionCandidates(cost, true);
 		if (eligible.size() < cost.count()) return null;
 		List<ForwardTarget> picks = showForwardSelectDialog(eligible, cost.count(), false,
 				card.name() + " — Alt Cost: put " + describeAltPutToBzReduction(cost)
@@ -13136,28 +13191,28 @@ public class MainWindow {
 
 	/**
 	 * The Break Zone indices that would pay {@code removals} — one card per entry, the first that
-	 * matches each, which is the auto-selection the alternate cost has always made.
+	 * leaves the rest payable, and the cheapest for P2 — or {@code null} when that Break Zone cannot
+	 * pay them all: a Fire/Wind card pays for one of 21-123H Darkness Manifest's "1 Fire, 1 Wind", not both.
 	 *
 	 * <p>Resolved ahead of being spent, rather than matched again as each card is removed, because
 	 * the answer has to travel: a receiving client re-running the match against its own Break Zone
 	 * could land on different cards the moment the two zones hold equal-looking duplicates in a
-	 * different order. Earlier entries are struck off as they are claimed, so two entries asking
-	 * for the same Element cannot both name one card.
+	 * different order.
 	 */
-	private List<Integer> selectAltBzRemovals(boolean isP1, List<String> removals) {
-		if (removals.isEmpty()) return List.of();
+	List<Integer> selectAltBzRemovals(boolean isP1, List<String> removals) {
 		List<CardData> bz = isP1 ? gameState.getP1BreakZone() : gameState.getP2BreakZone();
-		List<Integer> chosen = new ArrayList<>();
+		List<List<Integer>> slots = new ArrayList<>();
 		for (String req : removals) {
 			String[] parts = req.split(" ", 2);
 			String elem = parts[0], type = parts.length > 1 ? parts[1] : "";
-			for (int i = 0; i < bz.size(); i++) {
-				if (chosen.contains(i)) continue;
-				CardData c = bz.get(i);
-				if (c.containsElement(elem) && matchesAltBzType(c, type)) { chosen.add(i); break; }
-			}
+			List<Integer> matching = new ArrayList<>();
+			for (int i = 0; i < bz.size(); i++)
+				if (bz.get(i).containsElement(elem) && matchesAltBzType(bz.get(i), type)) matching.add(i);
+			if (!isP1) matching.sort(Comparator.comparingInt(i -> bz.get(i).cost()));
+			slots.add(matching);
 		}
-		return List.copyOf(chosen);
+		Set<Integer> picked = new LinkedHashSet<>();
+		return assignDistinct(slots, 0, picked) ? List.copyOf(picked) : null;
 	}
 
 	/**
@@ -13805,19 +13860,9 @@ public class MainWindow {
 	boolean warpCostAnyElement(boolean isP1) { return costs.warpCostAnyElement(isP1); }
 
 	boolean hasAvailableBackupSlot() {
-		if (p1BackupLabels == null) return false;
-		for (JLabel slot : p1BackupLabels) {
-			if (slot != null && slot.getIcon() == null) return true;
-		}
-		return false;
+		return p1BackupLabels != null && Arrays.stream(p1BackupCards).anyMatch(Objects::isNull);
 	}
 
-	private boolean hasAvailableP2BackupSlot() {
-		for (CardData slot : p2BackupCards) {
-			if (slot == null) return true;
-		}
-		return false;
-	}
 
 	// -------------------------------------------------------------------------
 	// Payment dialogs and field-granted discard casts
@@ -16342,7 +16387,7 @@ public class MainWindow {
 		noteSeatedOnField(card);
 		if (p1BackupLabels == null) return;
 		for (int i = 0; i < p1BackupLabels.length; i++) {
-			if (p1BackupLabels[i] == null || p1BackupLabels[i].getIcon() != null) continue;
+			if (p1BackupLabels[i] == null || p1BackupCards[i] != null) continue;
 			p1BackupUrls[i]          = card.imageUrl();
 			p1BackupCards[i]         = card;
 			p1BackupStates[i]        = CardState.DULL;
@@ -16351,8 +16396,18 @@ public class MainWindow {
 			fieldEntryAnimator.fireEntersField(card, true, paidExtraCost);
 			syncBzForwardPlayables(true);
 			sendToBreakZoneByUniquenessRule(card, true);
-			break;
+			return;
 		}
+		noFreeBackupSlot(card);
+	}
+
+	/**
+	 * Puts a Backup that found every slot taken into the Break Zone, so that a card never just
+	 * disappears. What plays a Backup asks for a free slot first ({@link #fieldHasRoomFor}).
+	 */
+	private void noFreeBackupSlot(CardData card) {
+		logEntry("No free Backup slot — \"" + card.name() + "\" → Break Zone");
+		addToBreakZone(card);
 	}
 
 	// -------------------------------------------------------------------------
@@ -17442,6 +17497,42 @@ public class MainWindow {
 	}
 
 	/**
+	 * The Stack entries choosing at least one {@code type} {@code userIsP1} controls — 10-063C
+	 * Y'shtola's "Summon or ability choosing a Backup you control", 17-123L Minwu's "a Forward you
+	 * control". A Monster or Backup acting as a Forward is one. An entry that chose nothing does not
+	 * qualify.
+	 */
+	Predicate<StackEntry> stackEntryChoosingOwnType(String type, boolean userIsP1) {
+		return entry -> {
+			List<ForwardTarget> chosen = liveTargets(entry, false);
+			return chosen != null && chosen.stream().anyMatch(t -> {
+				CardData card = fieldCardDataOrNull(t);
+				if (card == null || t.isP1() != userIsP1) return false;
+				return switch (type.toLowerCase(Locale.ROOT)) {
+					case "forward" -> t.zone() == ForwardTarget.CardZone.FORWARD || actsAsForward(card, userIsP1);
+					case "backup"  -> t.zone() == ForwardTarget.CardZone.BACKUP;
+					case "monster" -> t.zone() == ForwardTarget.CardZone.MONSTER;
+					default        -> true;
+				};
+			});
+		};
+	}
+
+	/**
+	 * What the "[that is] choosing …" clause of the cancel reading {@code text}, made by
+	 * {@code userIsP1}, asks of a Stack entry; everything passes when it prints none. The board's
+	 * half of what the cancel may take, beside {@link ActionResolver#stackCancelFilter}'s.
+	 */
+	Predicate<StackEntry> cancelChoiceClause(String text, boolean userIsP1) {
+		ActionResolver.ChoosingOnlyOwnForward onlyOwn = ActionResolver.cancelChoosingOnlyOwnForward(text);
+		if (onlyOwn != null) return choosingOnlyOwnForward(onlyOwn, userIsP1);
+		Predicate<CardData> ownMatching = ActionResolver.cancelChoosingOwnMatching(text);
+		if (ownMatching != null) return stackEntryChoosingOwn(ownMatching, userIsP1);
+		String ownType = ActionResolver.cancelChoosingOwnType(text);
+		return ownType != null ? stackEntryChoosingOwnType(ownType, userIsP1) : e -> true;
+	}
+
+	/**
 	 * The Stack entries one of whose targets is {@code card} — 30-076L Cloud's "ability that is
 	 * choosing Cloud" — shared by the activation gate in {@link #canActivateAbility} and the
 	 * resolution in {@code GameContextImpl}, as {@link #choosingOnlyOwnForward} is.
@@ -18160,11 +18251,8 @@ public class MainWindow {
 		// A cancel has nothing to do without an eligible entry on the stack, and activating it
 		// anyway pays the cost — for most of this family, the source card itself — for no effect.
 		Predicate<StackEntry> cancelFilter = ActionResolver.stackCancelFilter(ability.effectText(), isP1);
-		ActionResolver.ChoosingOnlyOwnForward onlyOwn = ActionResolver.cancelChoosingOnlyOwnForward(ability.effectText());
-		if (cancelFilter != null && onlyOwn != null) cancelFilter = cancelFilter.and(choosingOnlyOwnForward(onlyOwn, isP1));
-		Predicate<CardData> ownMatching = ActionResolver.cancelChoosingOwnMatching(ability.effectText());
-		if (cancelFilter != null && ownMatching != null) cancelFilter = cancelFilter.and(stackEntryChoosingOwn(ownMatching, isP1));
-		if (cancelFilter != null && gameState.getStack().stream().noneMatch(cancelFilter)) return false;
+		if (cancelFilter != null && gameState.getStack().stream()
+				.noneMatch(cancelFilter.and(cancelChoiceClause(ability.effectText(), isP1)))) return false;
 		// Nor has a mark on a Summon or auto-ability (29-012H Neon, 13-065R Rydia) with none to choose.
 		Predicate<StackEntry> marked = ActionResolver.stackMarkFilter(ability.effectText());
 		if (marked != null && gameState.getStack().stream().noneMatch(marked)) return false;
@@ -19217,10 +19305,12 @@ public class MainWindow {
 			if (elems.size() < icb.minDifferentElementBackups()) return false;
 		}
 		if (icb.allBackupsDifferentElements()) {
-			CardData[] bkps = isP1 ? p1BackupCards : p2BackupCards;
-			Set<String> seen = new java.util.HashSet<>();
-			for (CardData b : bkps)
-				if (b != null && !seen.add(effectiveElement(b))) return false;
+			// No two may share an Element, and a multi-Element Backup has each of its own: Fire/Ice
+			// beside Ice is not "all of different Elements" (10-010C Onion Knight).
+			Set<String> seen = new HashSet<>();
+			for (CardData b : (isP1 ? p1BackupCards : p2BackupCards))
+				if (b != null)
+					for (String element : effectiveElements(b)) if (!seen.add(element)) return false;
 		}
 		return true;
 	}
@@ -19996,6 +20086,10 @@ public class MainWindow {
 	void fireGrantedEndOfTurnForwardAbilities(boolean isP1) {
 		List<CardData> forwards = new ArrayList<>(isP1 ? p1ForwardCards : p2ForwardCards);
 		if (forwards.isEmpty()) return;
+		// The Forwards' controller orders the copies. The CPU's CP may not stretch to all of them, so
+		// it pays for its dearest Forward first and lets the cheaper ones go.
+		if (!isP1 && isP2Cpu())
+			forwards.sort(Comparator.comparingInt(CardData::cost).thenComparingInt(CardData::power).reversed());
 		for (boolean granterIsP1 : new boolean[]{ true, false }) {
 			List<CardData> granters = new ArrayList<>(granterIsP1 ? p1ForwardCards : p2ForwardCards);
 			granters.addAll(granterIsP1 ? p1MonsterCards : p2MonsterCards);
@@ -20150,12 +20244,6 @@ public class MainWindow {
 	/** @see DamageResolver#applyFieldWideDamageModifiers */
 	private int applyFieldWideDamageModifiers(int amount, CardData damaged, boolean isP1, ForwardTarget.CardZone zone, int idx, boolean fromAbility) { return damageResolver.applyFieldWideDamageModifiers(amount, damaged, isP1, zone, idx, fromAbility); }
 
-	/** @see DamageResolver#applyCasterSideElementSummonDamageBoosts */
-	private int applyCasterSideElementSummonDamageBoosts(int amount, boolean targetIsP1) { return damageResolver.applyCasterSideElementSummonDamageBoosts(amount, targetIsP1); }
-
-	/** @see DamageResolver#applyCasterSideElementForwardDamageBoosts */
-	private int applyCasterSideElementForwardDamageBoosts(int amount, boolean targetIsP1) { return damageResolver.applyCasterSideElementForwardDamageBoosts(amount, targetIsP1); }
-
 	/** @see DamageResolver#modifyOutgoingCombatDamage */
 	int modifyOutgoingCombatDamage(boolean isP1, int idx, int rawAmount, CardData target) { return damageResolver.modifyOutgoingCombatDamage(isP1, idx, rawAmount, target); }
 
@@ -20203,20 +20291,26 @@ public class MainWindow {
 		return boost;
 	}
 
-	int costBasedCombatFlatAdjustments(CardData attacker, CardData target) {
-		int adj = 0;
-		if (!lostAbilitiesCards.contains(attacker)) {
-			for (FieldAbility fa : attacker.fieldAbilities()) {
-				Matcher m = AutoAbilityTriggers.FA_OUTGOING_FLAT_BOOST_VS_COST.matcher(fa.effectText());
-				if (!m.find()) continue;
-				if (!m.group("card").trim().equalsIgnoreCase(attacker.name())) continue;
-				if (target.cost() >= Integer.parseInt(m.group("cost"))) {
-					int boost = Integer.parseInt(m.group("amount"));
-					adj += boost;
-					logEntry(attacker.name() + " — damage +" + boost + " vs cost-" + target.cost() + " target");
-				}
-			}
+	/**
+	 * What {@code source}'s own "If [self] deals damage to a Forward of cost N or more, increase the
+	 * damage by X instead." (5-056H Cid Pollendina) adds to damage it deals to {@code target}, in
+	 * battle or by an ability.
+	 */
+	int costBasedOutgoingBoost(CardData source, CardData target) {
+		if (source == null || lostAbilitiesCards.contains(source)) return 0;
+		int boost = 0;
+		for (FieldAbility fa : source.fieldAbilities()) {
+			Matcher m = AutoAbilityTriggers.FA_OUTGOING_FLAT_BOOST_VS_COST.matcher(fa.effectText());
+			if (!m.find() || !m.group("card").trim().equalsIgnoreCase(source.name())) continue;
+			if (target.cost() < Integer.parseInt(m.group("cost"))) continue;
+			boost += Integer.parseInt(m.group("amount"));
+			logEntry(source.name() + " — damage +" + m.group("amount") + " vs cost-" + target.cost() + " target");
 		}
+		return boost;
+	}
+
+	int costBasedCombatFlatAdjustments(CardData attacker, CardData target) {
+		int adj = costBasedOutgoingBoost(attacker, target);
 		if (!lostAbilitiesCards.contains(target)) {
 			for (FieldAbility fa : target.fieldAbilities()) {
 				Matcher m = AutoAbilityTriggers.FA_INCOMING_REDUCTION_VS_COST.matcher(fa.effectText());
@@ -22713,12 +22807,7 @@ public class MainWindow {
 		CardState state = p1ForwardStates.get(idx);
 		if (state != CardState.ACTIVE) return false;
 		if (!hasAttackRemaining(effectiveP1Forward(idx))) return false;
-		CardData fwd = p1ForwardCards.get(idx);
-		if (p1CannotAttack.contains(fwd)) return false;
-		if (p1CannotAttackPersistent.contains(fwd)) return false;
-		if (fwd.cannotAttackOrBlock()) return false;
-		if (isFieldAbilityCannotAttackOrBlock(fwd, true)) return false;
-		if (isFieldAbilityCannotAttack(fwd, true)) return false;
+		if (barredFromAttacking(p1ForwardCards.get(idx), true)) return false;
 		return effectiveP1HasTrait(idx, CardData.Trait.HASTE)
 				|| p1ForwardPlayedOnTurn.get(idx) != gameState.getTurnNumber();
 	}
@@ -22800,11 +22889,11 @@ public class MainWindow {
 		CardData blocker = p1ForwardCards.get(idx);
 		if (p1CannotBlock.contains(blocker)) return "an effect says it cannot block this turn";
 		if (p1CannotBlockPersistent.contains(blocker)) return "an effect says it cannot block";
-		if (blocker.cannotBlockAtAll() || blocker.cannotAttackOrBlock()) return "its own text says it cannot block";
+		if (stillPrints(blocker, CardData::cannotBlockAtAll) || stillPrints(blocker, CardData::cannotAttackOrBlock)) return "its own text says it cannot block";
 		if (blockBarredByFieldCostLock(blocker)) return "a field ability bars Forwards of its cost from blocking";
 		if (isFieldAbilityCannotAttackOrBlock(blocker, true)) return "a field ability says it cannot block";
-		if (blocker.cannotBlockParty() && pendingP2PartyIndices != null) return "it cannot block a party";
-		if (blocker.cannotBlockHigherPower() && attackerPowerExceedsBlocker(ForwardTarget.CardZone.FORWARD, idx))
+		if (stillPrints(blocker, CardData::cannotBlockParty) && pendingP2PartyIndices != null) return "it cannot block a party";
+		if (stillPrints(blocker, CardData::cannotBlockHigherPower) && attackerPowerExceedsBlocker(ForwardTarget.CardZone.FORWARD, idx))
 			return "it cannot block a Forward of higher power";
 		if (p1Turn.forwardCannotBlockInferiorPower && blockerPowerExceedsAttacker(ForwardTarget.CardZone.FORWARD, idx))
 			return "an effect bars it from blocking a Forward of lower power";
@@ -22864,6 +22953,32 @@ public class MainWindow {
 	}
 
 	/**
+	 * Whether {@code card} prints the drawback {@code ban} reads ({@code CardData::cannotAttackOrBlock},
+	 * {@code CardData::cannotBlockAtAll}, …) and still has it: a card that has lost its abilities has
+	 * lost that line with them.
+	 */
+	boolean stillPrints(CardData card, Predicate<CardData> ban) {
+		return ban.test(card) && !lostAbilitiesCards.contains(card);
+	}
+
+	/**
+	 * Whether anything bars {@code card}, a Character of that side acting as a Forward, from being
+	 * declared as an attacker: an effect of this turn or a longer one, or its own text. Says nothing
+	 * of whether it is active, has attacked already, or came onto the field this turn.
+	 */
+	boolean barredFromAttacking(CardData card, boolean isP1) {
+		return (isP1 ? p1CannotAttack : p2CannotAttack).contains(card) || barredFromAttackingPastThisTurn(card, isP1);
+	}
+
+	/** The bars of {@link #barredFromAttacking} that do not end with the turn. */
+	boolean barredFromAttackingPastThisTurn(CardData card, boolean isP1) {
+		return (isP1 ? p1CannotAttackPersistent : p2CannotAttackPersistent).contains(card)
+				|| stillPrints(card, CardData::cannotAttackOrBlock)
+				|| isFieldAbilityCannotAttackOrBlock(card, isP1)
+				|| isFieldAbilityCannotAttack(card, isP1);
+	}
+
+	/**
 	 * Returns {@code true} if any field ability on {@code card} currently prevents it from
 	 * attacking or blocking (conditional forms — unconditional form is handled by
 	 * {@link CardData#cannotAttackOrBlock()}).
@@ -22881,6 +22996,7 @@ public class MainWindow {
 		// attack or block." — driven off the counter itself (Medusa is the only source of them).
 		if (gameState.getCounters(card, "Petrification") > 0)
 			return "Cannot attack or block while it has a Petrification Counter.";
+		if (lostAbilitiesCards.contains(card)) return null;
 		for (FieldAbility fa : card.fieldAbilities()) {
 			Matcher m2 = ActionResolverPatterns.IF_DONT_CONTROL_CARD_NAME_FWD_CANNOT_ATTACK_OR_BLOCK.matcher(fa.effectText());
 			if (m2.find() && m2.group("subject").trim().equalsIgnoreCase(card.name())) {
@@ -22914,6 +23030,7 @@ public class MainWindow {
 	 * currently met, or {@code null} when it does not hold.
 	 */
 	String fieldAbilityCannotAttackReason(CardData card, boolean isP1) {
+		if (lostAbilitiesCards.contains(card)) return null;
 		for (FieldAbility fa : card.fieldAbilities()) {
 			// Unconditional: "[CardName] cannot attack."
 			Matcher mStandalone = ActionResolverPatterns.STANDALONE_CANNOT_ATTACK.matcher(fa.effectText());
@@ -23559,7 +23676,7 @@ public class MainWindow {
 	 */
 	boolean carriesHigherPowerBlockShield(CardData attacker, boolean isP1) {
 		if (attacker == null) return false;
-		if (attacker.cannotBeBlockedByHigherPower()) return true;
+		if (stillPrints(attacker, CardData::cannotBeBlockedByHigherPower)) return true;
 		return (isP1 ? p1CannotBeBlockedByHigherPower : p2CannotBeBlockedByHigherPower).contains(attacker);
 	}
 
@@ -23660,11 +23777,11 @@ public class MainWindow {
 		// what lets it reach this row at all.
 		if (p1CannotBlock.contains(monsterBlocker)) return false;
 		if (p1CannotBlockPersistent.contains(monsterBlocker)) return false;
-		if (monsterBlocker.cannotBlockAtAll() || monsterBlocker.cannotAttackOrBlock()) return false;
+		if (stillPrints(monsterBlocker, CardData::cannotBlockAtAll) || stillPrints(monsterBlocker, CardData::cannotAttackOrBlock)) return false;
 		if (blockBarredByFieldCostLock(monsterBlocker)) return false;
 		if (isFieldAbilityCannotAttackOrBlock(monsterBlocker, true)) return false;
-		if (monsterBlocker.cannotBlockParty() && pendingP2PartyIndices != null) return false;
-		if (monsterBlocker.cannotBlockHigherPower() && attackerPowerExceedsBlocker(ForwardTarget.CardZone.MONSTER, idx)) return false;
+		if (stillPrints(monsterBlocker, CardData::cannotBlockParty) && pendingP2PartyIndices != null) return false;
+		if (stillPrints(monsterBlocker, CardData::cannotBlockHigherPower) && attackerPowerExceedsBlocker(ForwardTarget.CardZone.MONSTER, idx)) return false;
 		if (p1Turn.forwardCannotBlockInferiorPower && blockerPowerExceedsAttacker(ForwardTarget.CardZone.MONSTER, idx)) return false;
 		if (attackerBlockCostFiltersExclude(monsterBlocker.cost())) return false;
 		if (attackerHigherPowerFilterExcludes(ForwardTarget.CardZone.MONSTER, idx)) return false;
@@ -23687,11 +23804,11 @@ public class MainWindow {
 		// turns it into a Forward for the turn — the restriction is on the card, not the row.
 		if (p1CannotBlock.contains(backupBlocker)) return false;
 		if (p1CannotBlockPersistent.contains(backupBlocker)) return false;
-		if (backupBlocker.cannotBlockAtAll() || backupBlocker.cannotAttackOrBlock()) return false;
+		if (stillPrints(backupBlocker, CardData::cannotBlockAtAll) || stillPrints(backupBlocker, CardData::cannotAttackOrBlock)) return false;
 		if (blockBarredByFieldCostLock(backupBlocker)) return false;
 		if (isFieldAbilityCannotAttackOrBlock(backupBlocker, true)) return false;
-		if (backupBlocker.cannotBlockParty() && pendingP2PartyIndices != null) return false;
-		if (backupBlocker.cannotBlockHigherPower() && attackerPowerExceedsBlocker(ForwardTarget.CardZone.BACKUP, idx)) return false;
+		if (stillPrints(backupBlocker, CardData::cannotBlockParty) && pendingP2PartyIndices != null) return false;
+		if (stillPrints(backupBlocker, CardData::cannotBlockHigherPower) && attackerPowerExceedsBlocker(ForwardTarget.CardZone.BACKUP, idx)) return false;
 		if (p1Turn.forwardCannotBlockInferiorPower && blockerPowerExceedsAttacker(ForwardTarget.CardZone.BACKUP, idx)) return false;
 		if (attackerBlockCostFiltersExclude(backupBlocker.cost())) return false;
 		if (attackerHigherPowerFilterExcludes(ForwardTarget.CardZone.BACKUP, idx)) return false;
@@ -24718,8 +24835,7 @@ public class MainWindow {
 		if (idx < 0 || idx >= p1MonsterStates.size()) return false;
 		if (p1MonsterStates.get(idx) != CardState.ACTIVE) return false;
 		CardData card = p1MonsterCards.get(idx);
-		if (p1CannotAttack.contains(card) || p1CannotAttackPersistent.contains(card)) return false;
-		if (card.cannotAttackOrBlock() || isFieldAbilityCannotAttackOrBlock(card, true)) return false;
+		if (barredFromAttacking(card, true)) return false;
 		if (!p1MonsterTempForwardPower.containsKey(card)) {
 			CardData.BecomeForwardAbility bfa = card.becomeForwardAbility();
 			if (bfa == null || !printedPromotionHolds(true, card, bfa)) return false;
@@ -24977,9 +25093,7 @@ public class MainWindow {
 	boolean p2MonsterCanAttackAsForward(int idx) {
 		if (p2MonsterStates.get(idx) != CardState.ACTIVE) return false;
 		if (!isP2MonsterTemporarilyForward(idx)) return false;
-		CardData card = p2MonsterCards.get(idx);
-		if (p2CannotAttack.contains(card) || p2CannotAttackPersistent.contains(card)) return false;
-		if (card.cannotAttackOrBlock() || isFieldAbilityCannotAttackOrBlock(card, false)) return false;
+		if (barredFromAttacking(p2MonsterCards.get(idx), false)) return false;
 		return effectiveMonsterHasTrait(false, idx, CardData.Trait.HASTE)
 				|| p2MonsterPlayedOnTurn.get(idx) != gameState.getTurnNumber();
 	}
@@ -25083,9 +25197,7 @@ public class MainWindow {
 		if (idx < 0 || idx >= p1BackupCards.length || p1BackupCards[idx] == null) return false;
 		if (p1BackupStates[idx] != CardState.ACTIVE) return false;
 		if (!isP1BackupTemporarilyForward(idx)) return false;
-		CardData card = p1BackupCards[idx];
-		if (p1CannotAttack.contains(card) || p1CannotAttackPersistent.contains(card)) return false;
-		if (card.cannotAttackOrBlock() || isFieldAbilityCannotAttackOrBlock(card, true)) return false;
+		if (barredFromAttacking(p1BackupCards[idx], true)) return false;
 		return effectiveBackupHasTrait(true, idx, CardData.Trait.HASTE)
 				|| p1BackupPlayedOnTurn[idx] != gameState.getTurnNumber();
 	}
@@ -25093,10 +25205,9 @@ public class MainWindow {
 	boolean p2BackupCanAttackAsForward(int idx) {
 		if (idx < 0 || idx >= p2BackupCards.length || p2BackupCards[idx] == null) return false;
 		if (p2BackupStates[idx] != CardState.ACTIVE) return false;
-		CardData card = p2BackupCards[idx];
-		if (p2CannotAttack.contains(card) || p2CannotAttackPersistent.contains(card)) return false;
-		if (card.cannotAttackOrBlock() || isFieldAbilityCannotAttackOrBlock(card, false)) return false;
-		return isP2BackupTemporarilyForward(idx);
+		if (barredFromAttacking(p2BackupCards[idx], false) || !isP2BackupTemporarilyForward(idx)) return false;
+		return effectiveBackupHasTrait(false, idx, CardData.Trait.HASTE)
+				|| p2BackupPlayedOnTurn[idx] != gameState.getTurnNumber();
 	}
 
 	/** Handles a left-click on a P1 backup slot during the attack phase (attack as a Forward). */
@@ -26049,8 +26160,18 @@ public class MainWindow {
 		};
 	}
 
+	/** Whether the card in the slot {@code t} names is frozen. */
+	boolean fieldSlotFrozenAt(ForwardTarget t) {
+		return switch (t.zone()) {
+			case FORWARD -> (t.isP1() ? p1ForwardFrozen : p2ForwardFrozen).get(t.idx());
+			case BACKUP  -> (t.isP1() ? p1BackupFrozen  : p2BackupFrozen)[t.idx()];
+			case MONSTER -> (t.isP1() ? p1MonsterFrozen : p2MonsterFrozen).get(t.idx());
+			default      -> false;
+		};
+	}
+
 	/** Whether {@code card} is the card at {@code t}, a primed Forward's top card included. */
-	private boolean targetHolds(ForwardTarget t, CardData card) {
+	boolean targetHolds(ForwardTarget t, CardData card) {
 		if (card == null) return false;
 		if (autoAbilityTriggers.fieldCardData(t) == card) return true;
 		if (t.zone() != ForwardTarget.CardZone.FORWARD) return false;
@@ -26213,12 +26334,8 @@ public class MainWindow {
 			// way out was Skip.
 			if (p1ForwardStates.get(i) == CardState.ACTIVE
 					&& hasAttackRemaining(effectiveP1Forward(i))
-					&& !p1CannotAttack.contains(fwd)
-					&& !p1CannotAttackPersistent.contains(fwd)
+					&& !barredFromAttacking(fwd, true)
 					&& !Boolean.TRUE.equals(p1ForwardFrozen.get(i))
-					&& !fwd.cannotAttackOrBlock()
-					&& !isFieldAbilityCannotAttackOrBlock(fwd, true)
-					&& !isFieldAbilityCannotAttack(fwd, true)
 					&& (effectiveP1HasTrait(i, CardData.Trait.HASTE)
 					    || p1ForwardPlayedOnTurn.get(i) != turn))
 				return true;
@@ -27039,6 +27156,7 @@ public class MainWindow {
 			sendToBreakZoneByUniquenessRule(card, false);
 			return;
 		}
+		noFreeBackupSlot(card);
 	}
 
 	void refreshP2BackupSlot(int idx) {
