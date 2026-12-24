@@ -3998,6 +3998,8 @@ public class ActionResolver {
             // Mirrors the choose chain: delayed, where the plain name read as an immediate put.
             if (FOLLOWUP_NEXT_MAIN_PHASE_1_PUT_TO_BZ.matcher(followup.trim()).matches())
                 return "ChooseCharacter / AtNextMainPhase1(PutToBreakZone)";
+            if (FOLLOWUP_YOUR_NEXT_MAIN_PHASE_1_COND_BREAK.matcher(followup.trim()).matches())
+                return "ChooseCharacter / AtYourNextMainPhase1(IfNamedOnYourField: Break)";
             // Mirrors the choose chain's own-card price, read off the whole followup: split, the
             // price described as "?" over a payoff that looked unconditional.
             {
@@ -5505,6 +5507,12 @@ public class ActionResolver {
         if (becomeForwardM.find()) {
             int power = Integer.parseInt(becomeForwardM.group("power"));
             return (ctx, ts) -> ts.forEach(ft -> ctx.makeTargetTemporaryForward(ft, power));
+        }
+
+        // Half of the damage the source was dealt, which the entry carries (4-111H Behemoth)
+        if (FOLLOWUP_DAMAGE_HALF_RECEIVED.matcher(t).matches()) {
+            int half = (xValue + 1999) / 2000 * 1000;
+            return (ctx, ts) -> ts.forEach(ft -> ctx.damageTarget(ft, half));
         }
 
         // Place N [Name] Counter(s) on it
@@ -8079,8 +8087,7 @@ public class ActionResolver {
      * action string.  Returns {@code null} if either the condition or the action
      * is not recognised.
      */
-    static RevealClause buildRevealClause(String condText, String actionText, CardData source) {
-        Predicate<CardData> condition = parseRevealCondition(condText);
+    static RevealClause buildRevealClause(Predicate<CardData> condition, String actionText, CardData source) {
         if (condition == null) return null;
         String cardOp = normalizeRevealOp(actionText);
         if (cardOp != null) return new RevealClause(condition, cardOp, null);

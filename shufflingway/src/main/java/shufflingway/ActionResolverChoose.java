@@ -671,6 +671,7 @@ final class ActionResolverChoose {
                 // Snapshot both powers, the boost included, before either damage is applied.
                 int selfPower = Math.max(0, ctx.effectiveTargetPower(selfT));
                 int oppPower  = Math.max(0, ctx.effectiveTargetPower(oppT));
+                ctx.nextDamageDealtBy(oppT, selfT);
                 ctx.damageTarget(selfT, oppPower);
                 ctx.damageTarget(oppT,  selfPower);
             };
@@ -696,6 +697,7 @@ final class ActionResolverChoose {
                 int selfPower = Math.max(0, ctx.effectiveTargetPower(selfT));
                 int oppPower  = Math.max(0, ctx.effectiveTargetPower(oppT));
                 ctx.logEntry("Mutual damage: self Forward (" + selfPower + ") ↔ opp Forward (" + oppPower + ")");
+                ctx.nextDamageDealtBy(oppT, selfT);
                 ctx.damageTarget(selfT, oppPower);
                 ctx.damageTarget(oppT,  selfPower);
             };
@@ -719,6 +721,7 @@ final class ActionResolverChoose {
                 ctx.boostTarget(selfTs.get(0), boost, noTraits);
                 int power = Math.max(0, ctx.effectiveTargetPower(selfTs.get(0)));
                 ctx.logEntry("Former power after boost: " + power + " → dealing to latter");
+                ctx.nextDamageDealtBy(selfTs.get(0));
                 ctx.damageTarget(oppTs.get(0), power);
             };
         }
@@ -853,7 +856,10 @@ final class ActionResolverChoose {
                 ts1.forEach(t -> ctx.boostTarget(t, boost, noTraits));
                 if (!ts1.isEmpty() && !ts2.isEmpty()) {
                     int formerPower = ctx.effectiveTargetPower(ts1.get(0));
-                    ts2.forEach(t -> ctx.damageTarget(t, formerPower));
+                    ts2.forEach(t -> {
+                        ctx.nextDamageDealtBy(ts1.get(0));
+                        ctx.damageTarget(t, formerPower);
+                    });
                 }
             };
         }
@@ -1143,6 +1149,7 @@ final class ActionResolverChoose {
 
                 if (!ts1.isEmpty() && !ts2.isEmpty()) {
                     int formerPower = ctx.effectiveTargetPower(ts1.get(0));
+                    ctx.nextDamageDealtBy(ts1.get(0));
                     ctx.damageTarget(ts2.get(0), formerPower);
                 }
             };
@@ -5990,7 +5997,10 @@ final class ActionResolverChoose {
                 if (ts.isEmpty()) { if (secondary != null) secondary.accept(ctx); return; }
                 ctx.logChooseHeader(choosePrefix + " — the arriving Forward deals " + power
                         + " damage (its power)");
-                for (ForwardTarget t : ts) ctx.damageTarget(t, power);
+                for (ForwardTarget t : ts) {
+                    ctx.nextDamageDealtBy(ctx.triggeringEnteredForwardTarget());
+                    ctx.damageTarget(t, power);
+                }
                 if (secondary != null) secondary.accept(ctx);
             };
         }
@@ -6034,11 +6044,13 @@ final class ActionResolverChoose {
                         int tgtPower = Math.max(0, ctx.effectiveTargetPower(t));
                         ctx.logChooseHeader(choosePrefix + " — Mutual power damage: " + srcName + " (" + srcPower
                                 + ") ↔ chosen Forward (" + tgtPower + ")");
+                        ctx.nextDamageDealtBy(ctx.fieldSlotOf(source), t);
                         ctx.damageTarget(t, srcPower);
                         // Looked up again: damage to a chosen Forward on X's own side can break it
                         // and move X along the row.
                         ForwardTarget self = ctx.fieldSlotOf(source);
                         if (self != null) ctx.damageTarget(self, tgtPower);
+                        else ctx.nextDamageDealtBy();
                     }
                     if (secondary != null) secondary.accept(ctx);
                 };
@@ -6866,6 +6878,31 @@ final class ActionResolverChoose {
                 sortedByIdxDesc(ts, true) .forEach(t -> ctx.breakTarget(t));
                 sortedByIdxDesc(ts, false).forEach(t -> ctx.breakTarget(t));
                 ctx.breakOwnFieldCardNamed(named);
+                if (secondary != null) secondary.accept(ctx);
+            };
+        }
+
+        // --- "At the beginning of your next Main Phase 1, if [X] is on your field, break it." (4-007H) ---
+        // The ability user's own Main Phase 1, and by name as "if you control [X]" is (9-020R Rhitahtyn).
+        // Must precede FOLLOWUP_BREAK, which find()s "break it" and would break the Forward now.
+        Matcher nextBreakM = FOLLOWUP_YOUR_NEXT_MAIN_PHASE_1_COND_BREAK.matcher(primaryFollowup.trim());
+        if (nextBreakM.matches()) {
+            String condCard = nextBreakM.group("cardName").trim();
+            return ctx -> {
+                ctx.logChooseHeader(choosePrefix + " — break at your next Main Phase 1, if " + condCard + " is on your field");
+                List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
+                        opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
+                        costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
+                List<CardRef> held = ctx.holdForLater(ts);
+                if (!held.isEmpty()) ctx.addPendingMainPhase1Effect(later -> {
+                    if (!later.abilityUserControlsCard(condCard)) {
+                        later.logEntry("Break skipped: " + condCard + " is not on the field");
+                        return;
+                    }
+                    // One at a time: each break closes up the row the next one is found in.
+                    for (CardRef card : held)
+                        for (ForwardTarget at : later.slotsNowOf(List.of(card))) later.breakTarget(at);
+                });
                 if (secondary != null) secondary.accept(ctx);
             };
         }

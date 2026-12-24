@@ -772,11 +772,12 @@ final class GameContextImpl implements GameContext {
 			}
 
 			private int abilityScaled(int amount) {
-				if (mw.currentAbilitySource == null) return amount;
-				int mult = mw.outgoingDmgMultiplierMap.getOrDefault(mw.currentAbilitySource, 1);
-				if (mw.nextOutgoingDmgDoublerSet.remove(mw.currentAbilitySource)) mult *= 2;
-				mult *= (mw.turn(isP1).abilityOutgoingDmgMult);
-				int flat = mw.outgoingDmgFlatBoostMap.getOrDefault(mw.currentAbilitySource, 0);
+				CardData src = mw.damageResolver.damageSource();
+				int mult = mw.currentAbilitySource == null ? 1 : mw.turn(isP1).abilityOutgoingDmgMult;
+				if (src == null) return amount * mult;
+				mult *= mw.outgoingDmgMultiplierMap.getOrDefault(src, 1);
+				if (mw.nextOutgoingDmgDoublerSet.remove(src)) mult *= 2;
+				int flat = mw.outgoingDmgFlatBoostMap.getOrDefault(src, 0);
 				return amount * mult + flat;
 			}
 
@@ -792,7 +793,7 @@ final class GameContextImpl implements GameContext {
 			 * doubled anyway.
 			 */
 			private int applyOutgoingFieldAbilityMult(int amount, CardData target) {
-				CardData src = mw.currentAbilitySource;
+				CardData src = mw.damageResolver.damageSource();
 				if (src == null || mw.lostAbilitiesCards.contains(src)) return amount;
 				Boolean side = mw.fieldSideOf(src);
 				int dmg = side == null ? 0
@@ -804,7 +805,7 @@ final class GameContextImpl implements GameContext {
 							&& target.cost() >= Integer.parseInt(m.group("cost")))
 						amount *= 2;
 					Matcher m2 = AutoAbilityTriggers.FA_DOUBLE_ABILITY_DAMAGE.matcher(fa.effectText());
-					if (m2.find() && m2.group("name").trim().equalsIgnoreCase(src.name()))
+					if (mw.currentAbilitySource != null && m2.find() && m2.group("name").trim().equalsIgnoreCase(src.name()))
 						amount *= 2;
 				}
 				return amount;
@@ -1825,6 +1826,12 @@ final class GameContextImpl implements GameContext {
 				return mw.fieldForwardBreakableBy(t.isP1(), t.zone(), t.idx(), damage);
 			}
 
+			/** {@link #wouldBreakUnderDamage} of the effect resolving, whose card may break whatever it damages. */
+			private boolean wouldBreakUnderEffectDamage(ForwardTarget t, int damage) {
+				return wouldBreakUnderDamage(t, damage)
+						|| damage > 0 && mw.damageResolver.resolvingDamageBreaks() && !cannotBreak(t);
+			}
+
 			/**
 			 * The targets in {@code pool} for the AI to aim {@link #aiDamageTargetHint} damage at, best
 			 * first, or none where it would break nothing of the opponent's. Judged on the card that
@@ -1854,7 +1861,7 @@ final class GameContextImpl implements GameContext {
 					byTaker.get(on).sort(Comparator.comparing((ForwardTarget t) -> !t.equals(on)));   // itself, when it can be chosen
 				List<ForwardTarget> first = new ArrayList<>(), again = new ArrayList<>();
 				for (ForwardTarget on : takers) {
-					if (!wouldBreakUnderDamage(on, damage)) continue;
+					if (!wouldBreakUnderEffectDamage(on, damage)) continue;
 					List<ForwardTarget> ways = byTaker.get(on);
 					first.add(ways.get(0));
 					again.addAll(ways.subList(1, ways.size()));
@@ -6431,7 +6438,20 @@ final class GameContextImpl implements GameContext {
 	// =========================================================================================
 	// Damage, crystals and each-player effects
 	// =========================================================================================
+			/** Who deals the next damages ({@link #nextDamageDealtBy}), first to last. */
+			private final Deque<DamageResolver.EffectDealer> nextDealers = new ArrayDeque<>();
+
+			@Override public void nextDamageDealtBy(ForwardTarget... dealers) {
+				nextDealers.clear();
+				for (ForwardTarget t : dealers) nextDealers.add(mw.damageResolver.standingDealer(targetCard(t)));
+			}
+
 			@Override public void damageTarget(ForwardTarget t, int amount) {
+				if (nextDealers.isEmpty()) dealDamageTo(t, amount);
+				else mw.damageResolver.dealAs(nextDealers.poll(), () -> dealDamageTo(t, amount));
+			}
+
+			private void dealDamageTo(ForwardTarget t, int amount) {
 				if (t.zone() == ForwardTarget.CardZone.BACKUP) { mw.applyDamageToBackup(t.isP1(), t.idx(), amount); return; }
 				if (t.zone() == ForwardTarget.CardZone.MONSTER) { mw.applyDamageToMonster(t.isP1(), t.idx(), amount); return; }
 				if (t.isP1()) damageP1Forward(t.idx(), amount);
@@ -9429,7 +9449,7 @@ final class GameContextImpl implements GameContext {
 					if (damage > 0)          harm.merge(mw.damageResolver.takerOf(aims[i]), damage, Integer::sum);
 				}
 				harm.forEach((t, amount) -> {
-					if (wouldBreakUnderDamage(t, amount) && !cannotBreak(t)) gone.merge(t, 2, Math::max);
+					if (wouldBreakUnderEffectDamage(t, amount) && !cannotBreak(t)) gone.merge(t, 2, Math::max);
 				});
 				int value = 0, power = 0;
 				for (Map.Entry<ForwardTarget, Integer> e : gone.entrySet()) {

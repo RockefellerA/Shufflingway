@@ -2963,11 +2963,12 @@ final class AutoAbilityTriggers {
 
 	/**
 	 * Fires "When [Self] deals damage to your opponent or to a Forward" (10-001H Ignacio, 7-013R
-	 * Berserker, 7-018L Lann) for battle damage {@code dealer} has just dealt to a Forward — once
-	 * per damage instance, broken or not. Not Breaktouch's "deals damage to forward", whose payoff
-	 * acts on the damaged card and which {@code DamageResolver} resolves itself.
+	 * Berserker, 7-018L Lann) for damage {@code dealer} has just dealt to a Forward of
+	 * {@code damagedIsP1}'s, in battle or with an ability — once per damage instance, broken or not.
+	 * Not Breaktouch's "deals damage to forward", whose payoff acts on the damaged card and which
+	 * {@code DamageResolver} resolves itself.
 	 */
-	void triggerAutoAbilitiesForDealsDamageToForward(CardData dealer, boolean dealerIsP1) {
+	void triggerAutoAbilitiesForDealsDamageToForward(CardData dealer, boolean dealerIsP1, boolean damagedIsP1) {
 		if (dealer == null) return;
 		withBatch(() -> {
 			for (AutoAbility fa : mw.effectiveAutoAbilities(dealer)) {
@@ -2977,8 +2978,8 @@ final class AutoAbilityTriggers {
 				executeAutoAbility(fa, dealer, dealerIsP1);
 			}
 			// Watchers on the dealer's side — 20-014R Tifa's "a Category VII Character you control
-			// deals damage to a Forward opponent controls". Every caller is battle damage to an
-			// opposing Forward.
+			// deals damage to a Forward opponent controls".
+			if (damagedIsP1 == dealerIsP1) return;
 			for (CardData watcher : fieldCards(dealerIsP1))
 				for (AutoAbility fa : mw.effectiveAutoAbilities(watcher)) {
 					if (!fa.trigger().equals("watched character deals damage to forward")) continue;
@@ -5533,13 +5534,13 @@ final class AutoAbilityTriggers {
 	 * watcher, which is on the damaged side. A Forward's or Character's ability counts as dealt by
 	 * that card, the same reading {@link MainWindow#recordDamagedBy} takes; a Summon is neither.
 	 */
-	private static boolean dealerMatches(String by, DamageDealer dealer, boolean watcherIsP1) {
+	private boolean dealerMatches(String by, DamageDealer dealer, boolean watcherIsP1) {
 		if (dealer == null || dealer.card() == null) return false;
 		String b = by.toLowerCase(Locale.ROOT);
 		if (b.contains("opponent") && dealer.isP1() == watcherIsP1) return false;
 		if (b.contains("summons or abilities")) return dealer.byEffect();
 		CardData c = dealer.card();
-		if (b.contains("forward")) return c.isForward();
+		if (b.contains("forward")) return c.isForward() || mw.actsAsForward(c, dealer.isP1());
 		return c.isForward() || c.isBackup() || c.isMonster();
 	}
 

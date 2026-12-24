@@ -1075,6 +1075,15 @@ final class ActionResolverPatterns {
     static final Pattern FOLLOWUP_DAMAGE_SAME_AMOUNT = Pattern.compile(
         "(?i)^Deal\\s+(?:it|them)\\s+the\\s+same\\s+amount\\s+of\\s+damage[.!]?\\s*$"
     );
+    /**
+     * "Deal it damage equal to half of the received damage (round up to the nearest 1000)." —
+     * 4-111H Behemoth. The received damage is the instance that fired the trigger, on the entry's
+     * {@code xValue} as in {@link #FOLLOWUP_DAMAGE_SAME_AMOUNT}.
+     */
+    static final Pattern FOLLOWUP_DAMAGE_HALF_RECEIVED = Pattern.compile(
+        "(?i)^Deal\\s+it\\s+damage\\s+equal\\s+to\\s+half\\s+of\\s+the\\s+received\\s+damage"
+        + "\\s+\\(round\\s+up\\s+to\\s+the\\s+nearest\\s+1000\\)[.!]?$"
+    );
     static final Pattern FOLLOWUP_DAMAGE = Pattern.compile(
         "(?i)deal\\s+(?:it|them)(?:\\s+and\\s+(?<also>.+?))?\\s+(?<amount>\\d+)\\s+damage"
     );
@@ -1640,6 +1649,9 @@ final class ActionResolverPatterns {
         // "… deal that Forward 4000 damage instead" and 12-002H Amaterasu's conditional are longer
         // strings this cannot match.
         "|deal\\s+that\\s+(?:Forward|Character)\\s+\\d+\\s+damage" +
+        // 4-111H Behemoth's granted answer, off the same preloaded dealer.
+        "|deal\\s+that\\s+Forward\\s+damage\\s+equal\\s+to\\s+half\\s+of\\s+the\\s+received\\s+damage" +
+        "\\s+\\(round\\s+up\\s+to\\s+the\\s+nearest\\s+1000\\)" +
         // "that Forward gains +N power [and Haste/...] until the end of the turn" — 8-097H Jake.
         // The demonstrative form only: "it gains ..." is the Choose family's followup wording and
         // belongs to a card an earlier clause picked, not to the one that fired the trigger.
@@ -8610,7 +8622,8 @@ final class ActionResolverPatterns {
      * Iteratively matches each "If it is/has [cond], [action]" clause within a
      * reveal-top-deck effect text.
      * <ul>
-     *   <li>Group {@code cond}   — full condition text (passed to {@link #parseRevealCondition})</li>
+     *   <li>Group {@code cond}   — full condition text (passed to {@link #parseRevealCondition}); absent
+     *       from an "If not, [action]" clause, whose condition is the previous one failing</li>
      *   <li>Group {@code action} — full action text (card-op or standalone effect)</li>
      * </ul>
      * The lookahead stops each {@code action} capture before the next clause or end of text.
@@ -8623,9 +8636,10 @@ final class ActionResolverPatterns {
     static final Pattern REVEAL_CLAUSE_PATTERN = Pattern.compile(
         // "When the revealed card's cost is 4 or 5, …" (10-072L Shantotto) is the same clause with
         // a cost condition; group {@code costkw} marks it so the condition is read as a cost.
-        "(?:If\\s+it\\s+(?:is|has)\\s+|When\\s+the\\s+revealed\\s+card's\\s+(?<costkw>cost)\\s+is\\s+)" +
-        "(?<cond>[^,]+?)\\s*,\\s*(?<action>.+?)" +
-        "(?=[.!]?\\s+(?:If\\s+it\\s+(?:is|has)|When\\s+the\\s+revealed\\s+card's)\\b|[.!]?\\s*$)",
+        // "If not, …" (4-109H Hildibrand) is the clause before it, turned round; group {@code otherwise}.
+        "(?:(?<otherwise>If\\s+not)|(?:If\\s+it\\s+(?:is|has)\\s+|When\\s+the\\s+revealed\\s+card's\\s+(?<costkw>cost)\\s+is\\s+)" +
+        "(?<cond>[^,]+?))\\s*,\\s*(?<action>.+?)" +
+        "(?=[.!]?\\s+(?:If\\s+it\\s+(?:is|has)|If\\s+not|When\\s+the\\s+revealed\\s+card's)\\b|[.!]?\\s*$)",
         Pattern.CASE_INSENSITIVE | Pattern.DOTALL
     );
     /**
@@ -9598,6 +9612,12 @@ final class ActionResolverPatterns {
     static final Pattern FOLLOWUP_NEXT_MAIN_PHASE_1_PUT_TO_BZ = Pattern.compile(
         "(?i)^At\\s+the\\s+beginning\\s+of\\s+the\\s+next\\s+Main\\s+Phase\\s+1,\\s+"
             + "put\\s+(?:it|them)\\s+into\\s+the\\s+Break\\s+Zone[.!]?$"
+    );
+
+    /** "At the beginning of your next Main Phase 1, if [X] is on your field, break it." — 4-007H Cyan. Group {@code cardName}. */
+    static final Pattern FOLLOWUP_YOUR_NEXT_MAIN_PHASE_1_COND_BREAK = Pattern.compile(
+        "(?i)^At\\s+the\\s+beginning\\s+of\\s+your\\s+next\\s+Main\\s+Phase\\s+1,\\s+"
+            + "if\\s+(?<cardName>[^,]+?)\\s+is\\s+on\\s+your\\s+field,\\s+break\\s+(?:it|them)[.!]?$"
     );
 
     /** A leading "If &lt;condition&gt;, " — a gate in front of a clause's action. */
@@ -13229,14 +13249,15 @@ final class ActionResolverPatterns {
     /**
      * A "choose …" whose very next sentence spends the pick: "Break it.", "Put it into the Break
      * Zone." or "Remove it from the game.", with or without "You may" in front (Fordola 8-147S), or
-     * a condition on the game (8-082R Prompto), group {@code cond}. One that asks something of the
+     * a condition on the game (8-082R Prompto), group {@code cond}, and now or at a later beginning or
+     * end (17-109R Cúchulainn, 4-007H Cyan, 28-043R Gi Nattak). One that asks something of the
      * pick itself ("If its cost is 3 or less, break it.") is left out: which card it wants is told
      * by the condition ({@code GameContext.setAiCostCeiling}, {@code setAiPickCondition}).
      * Only the sentence straight after the choice counts, so a later "break it" belonging to a
      * second choice in the same text does not. See {@code ActionResolver.chooseEffectSpendsTarget}.
      */
     static final Pattern CHOOSE_FOLLOWUP_SPENDS_TARGET = Pattern.compile(
-        "(?i)\\bchoose\\s[^.]*\\.\\s+(?:you\\s+may\\s+|if\\s+(?<cond>(?!(?:it|its|that)\\b)[^.,]*),\\s+)?(?:break\\s+(?:it|them)"
+        "(?i)\\bchoose\\s[^.]*\\.\\s+(?:at\\s+the\\s+(?:beginning|end)\\s+of\\s+[^.,]*,\\s+)?(?:you\\s+may\\s+|if\\s+(?<cond>(?!(?:it|its|that)\\b)[^.,]*),\\s+)?(?:break\\s+(?:it|them)"
         + "|put\\s+(?:it|them)\\s+into\\s+the\\s+Break\\s+Zone|remove\\s+(?:it|them)\\s+from\\s+the\\s+game)\\b");
     /**
      * A card coming back onto the field later in the same ability: "Then, play the removed

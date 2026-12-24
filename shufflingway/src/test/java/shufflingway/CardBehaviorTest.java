@@ -93768,4 +93768,330 @@ public class CardBehaviorTest {
 		assertNotNull(new ComputerPlayer(mw).chooseBlocker(5000, new ForwardTarget(true, 0, ForwardTarget.CardZone.FORWARD)));
 		assertEquals(CardState.ACTIVE, mw.p2ForwardStates.get(0));
 	}
+
+	// =========================================================================================
+	// Opus 4 sweep. (Board behaviour.) "When [X] deals damage to a Forward" is said of its abilities'
+	// damage and of its half of a fight as much as of battle's (4-039R Rogue, 27-125S Luso, 27-007H
+	// Gulool Ja Ja, 20-014R Tifa); a break waiting for the next Main Phase 1 (4-007H Cyan); the other
+	// half of a reveal (4-109H Hildibrand); and two triggers worded as no other printing words them
+	// (4-089R Barret, 4-111H Behemoth).
+	// =========================================================================================
+
+	private static final String BREAKS_IT = "When Striker deals damage to a Forward, break it.";
+
+	/** A P2 Forward named Striker, standing. */
+	private static CardData striker(MainWindow mw, String element, int power, String text) {
+		CardData c = dealt("Striker", element, "Forward", 3, power, null, null, text);
+		placeP2Forward(mw, c);
+		return c;
+	}
+
+	private static ForwardTarget p2Fwd(int idx) { return new ForwardTarget(false, idx, ForwardTarget.CardZone.FORWARD); }
+
+	/** {@code source}'s ability deals {@code amount} to {@code to}, and what that sets off resolves. */
+	private static void abilityDamages(MainWindow mw, CardData source, boolean sourceIsP1, ForwardTarget to, int amount) {
+		asAbilityOf(mw, source, sourceIsP1, () -> mw.buildGameContext(sourceIsP1).damageTarget(to, amount));
+		resolveStack(mw);
+	}
+
+	/** P2's Summon has P2's first Forward and P1's first Forward each deal the other its power. */
+	private static void p2HasThemFight(MainWindow mw) {
+		CardData summon = makeSummon("Hecatoncheir", "Earth", 2,
+				"Choose 1 Forward you control and 1 Forward opponent controls. Each Forward deals damage equal to its power to the other.");
+		mw.gameState.getIdentity().put(summon, false);
+		mw.gameState.pushStack(new StackEntry(summon, null, null, false, 0, false, List.of(p2Fwd(0), p1Fwd(0)), false, false, 0, 0));
+		resolveStack(mw);
+	}
+
+	@Test
+	void aForwardsAbilityDamageBreaksWhatItBreaksInBattle() {
+		for (String text : List.of(BREAKS_IT, "")) {
+			CardData foe = makeForward("Foe", "Fire", 5, 20000);
+			MainWindow mw = p2MainPhaseAgainst(foe);
+			abilityDamages(mw, striker(mw, "Earth", 5000, text), false, p1Fwd(0), 1000);
+			assertEquals(text.isEmpty() ? List.of(foe) : List.of(), mw.p1ForwardCards, text);
+		}
+	}
+
+	@Test
+	void rogueDullsAndFreezesWhatHisAbilityDamages() {
+		MainWindow mw = p2MainPhaseAgainst(makeForward("Foe", "Fire", 5, 20000));
+		abilityDamages(mw, striker(mw, "Ice", 5000, "When Striker deals damage to a Forward, dull it and Freeze it."), false, p1Fwd(0), 1000);
+		assertEquals(List.of(CardState.DULL), mw.p1ForwardStates);
+		assertEquals(List.of(true), mw.p1ForwardFrozen);
+	}
+
+	@Test
+	void breakingWhatItDamagesInBattleIsSaidOfBattleOnly() {
+		CardData foe = makeForward("Foe", "Fire", 5, 20000);
+		MainWindow mw = p2MainPhaseAgainst(foe);
+		CardData striker = striker(mw, "Earth", 5000, "");
+		p2ResolvesOn(mw, p2Fwd(0), "Choose 1 Forward. It gains \"When this Forward deals battle damage to a Forward, break that Forward.\" until the end of the turn.");
+		abilityDamages(mw, striker, false, p1Fwd(0), 1000);
+		assertEquals(List.of(foe), mw.p1ForwardCards);
+	}
+
+	@Test
+	void aMonsterBreaksWhatItDamagesOnlyWhileItIsAForward() {
+		String text = "Discard 1 card: Until the end of the turn, Tonberry also becomes a Forward with 2000 power and "
+				+ "\"When Tonberry deals damage to a Forward, break it.\"";
+		CardData foe = makeForward("Foe", "Fire", 5, 20000);
+		MainWindow mw = p2MainPhaseAgainst(foe);
+		CardData tonberry = placeP2Monster(mw, dealt("Tonberry", "Water", "Monster", 2, 2000, "Tonberry", "IX", text));
+		abilityDamages(mw, tonberry, false, p1Fwd(0), 1000);
+		assertEquals(List.of(foe), mw.p1ForwardCards);
+		p2Holds(mw, makeForward("Discard", "Fire", 1, 1000));
+		p2Uses(mw, tonberry, 0);
+		abilityDamages(mw, tonberry, false, p1Fwd(0), 1000);
+		assertEquals(List.of(), mw.p1ForwardCards);
+	}
+
+	@Test
+	void aMonsterActingAsAForwardIsBrokenByWhatBreaksForwards() {
+		for (boolean acting : new boolean[] {true, false}) {
+			MainWindow mw = p2MainPhase();
+			CardData monster = dealt("Foe", "Fire", "Monster", 3, 0, null, null, "");
+			placeP1MonsterForward(mw, monster, 9000);
+			if (!acting) mw.p1MonsterTempForwardPower.clear();
+			abilityDamages(mw, striker(mw, "Earth", 5000, BREAKS_IT), false, new ForwardTarget(true, 0, ForwardTarget.CardZone.MONSTER), 1000);
+			assertEquals(acting ? List.of() : List.of(monster), mw.p1MonsterCards, "acting " + acting);
+		}
+	}
+
+	private static final String ECHOES = "When Striker deals damage to a Forward, choose 1 Forward opponent controls other than that Forward. "
+			+ "Deal it the same amount of damage. This effect will trigger only once per turn.";
+
+	@Test
+	void guloolJaJasAbilityDamagePassesOnToAnother() {
+		MainWindow mw = p2MainPhaseAgainst(makeForward("One", "Fire", 5, 20000), makeForward("Two", "Fire", 5, 20000));
+		CardData gulool = striker(mw, "Fire", 8000, ECHOES);
+		abilityDamages(mw, gulool, false, p1Fwd(0), 7000);
+		assertEquals(List.of(7000, 7000), mw.p1ForwardDamage);
+		abilityDamages(mw, gulool, false, p1Fwd(0), 1000);
+		assertEquals(List.of(8000, 7000), mw.p1ForwardDamage, "once per turn");
+	}
+
+	@Test
+	void theDamagePassesOnWhenItBrokeTheForwardItWasDealtTo() {
+		CardData left = makeForward("Two", "Fire", 5, 20000);
+		MainWindow mw = p2MainPhaseAgainst(makeForward("One", "Fire", 5, 5000), left);
+		abilityDamages(mw, striker(mw, "Fire", 8000, ECHOES), false, p1Fwd(0), 7000);
+		assertEquals(List.of(left), mw.p1ForwardCards, "by an ability");
+		assertEquals(List.of(7000), mw.p1ForwardDamage, "by an ability");
+
+		CardData stays = makeForward("Two", "Fire", 5, 20000);
+		mw = p2MainPhaseAgainst(makeForward("One", "Fire", 5, 5000), stays);
+		CardData gulool = striker(mw, "Fire", 8000, ECHOES);
+		mw.resolveCombat(gulool, false, 0, mw.p1ForwardCards.get(0), true, 0);
+		resolveStack(mw);
+		assertEquals(List.of(stays), mw.p1ForwardCards, "in battle");
+		assertEquals(List.of(8000), mw.p1ForwardDamage, "in battle");
+	}
+
+	@Test
+	void tifaWatchesTheAbilityDamageOfHerOwnSide() {
+		String tifa = "When a Category VII Character you control deals damage to a Forward opponent controls, choose 1 Forward. "
+				+ "It gains \"This Forward cannot block.\" until the end of the turn.";
+		record Row(String category, String type, boolean toOwn, boolean watched) {}
+		for (Row row : List.of(new Row("VII", "Forward", false, true), new Row("VII", "Backup", false, true),
+				new Row("VI", "Forward", false, false), new Row("VII", "Forward", true, false))) {
+			MainWindow mw = p2MainPhaseAgainst(makeForward("Foe", "Fire", 5, 20000));
+			placeP2Forward(mw, dealt("Tifa", "Fire", "Forward", 2, 50000, null, "VII", tifa));
+			CardData dealer = dealt("Dealer", "Fire", row.type(), 2, 5000, null, row.category(), "");
+			if (dealer.isBackup()) placeBackup(mw, dealer, false);
+			else placeP2Forward(mw, dealer);
+			abilityDamages(mw, dealer, false, row.toOwn() ? p2Fwd(0) : p1Fwd(0), 1000);
+			assertEquals(row.watched(), !mw.p1CannotBlock.isEmpty() || !mw.p2CannotBlock.isEmpty(), row.toString());
+		}
+	}
+
+	@Test
+	void eachForwardOfAFightDealsItsOwnDamage() {
+		for (boolean p2Breaks : new boolean[] {true, false}) {
+			CardData foe = dealt("Foe", "Fire", "Forward", 5, 20000, null, null, p2Breaks ? "" : "Foe cannot be broken.[[br]]When Foe deals damage to a Forward, break it.");
+			MainWindow mw = p2MainPhaseAgainst(foe);
+			striker(mw, "Earth", p2Breaks ? 3000 : 50000, p2Breaks ? BREAKS_IT : "");
+			p2HasThemFight(mw);
+			assertEquals(p2Breaks ? List.of() : List.of(foe), mw.p1ForwardCards);
+			assertEquals(List.of(), mw.p2ForwardCards);
+		}
+	}
+
+	@Test
+	void theFightersBoostsRaiseAFightAndTheSummonsDoNot() {
+		for (Map.Entry<String, Integer> row : Map.of(
+				"If your Fire Summon or a Fire Character you control deals damage to a Forward, the damage increases by 2000 instead.", 7000,
+				"If a Fire Forward you control deals damage to a Forward, the damage increases by 1000 instead.", 6000,
+				"If a Forward is dealt damage by your Summon, the damage increases by 2000 instead.", 5000,
+				"If your Summon or an ability of a Character you control deals damage to a Forward, the damage increases by 1000 instead.", 5000).entrySet()) {
+			MainWindow mw = p2MainPhaseAgainst(makeForward("Foe", "Ice", 5, 20000));
+			striker(mw, "Fire", 5000, "");
+			placeBackup(mw, dealt("Booster", "Fire", "Backup", 1, 0, null, null, row.getKey()), false);
+			p2HasThemFight(mw);
+			assertEquals(List.of(row.getValue()), mw.p1ForwardDamage, row.getKey());
+		}
+	}
+
+	@Test
+	void rydiasChosenSummonDealsMoreOnlyWithItsOwnDamage() {
+		for (boolean itsOwn : new boolean[] {true, false}) {
+			MainWindow mw = p2MainPhaseAgainst(makeForward("Foe", "Ice", 5, 20000));
+			striker(mw, "Fire", 5000, "");
+			CardData summon = makeSummon("Chosen", "Earth", 2, itsOwn ? "Choose 1 Forward opponent controls. Deal it 5000 damage."
+					: "Choose 1 Forward you control and 1 Forward opponent controls. Each Forward deals damage equal to its power to the other.");
+			mw.gameState.getIdentity().put(summon, false);
+			mw.summonDmgToForwardBoostThisTurn.put(summon, 1000);
+			mw.gameState.pushStack(new StackEntry(summon, null, null, false, 0, false,
+					itsOwn ? List.of(p1Fwd(0)) : List.of(p2Fwd(0), p1Fwd(0)), false, false, 0, 0));
+			resolveStack(mw);
+			assertEquals(List.of(itsOwn ? 6000 : 5000), mw.p1ForwardDamage, "its own damage: " + itsOwn);
+		}
+	}
+
+	@Test
+	void damageReducedForBeingACharactersIsReducedInAFight() {
+		MainWindow mw = p2MainPhaseAgainst(dealt("Foe", "Ice", "Forward", 5, 20000, null, null, "If Foe is dealt damage by a Character, reduce the damage by 2000 instead."));
+		striker(mw, "Fire", 5000, "");
+		p2HasThemFight(mw);
+		assertEquals(List.of(3000), mw.p1ForwardDamage);
+	}
+
+	@Test
+	void theArrivingForwardDealsTheDamageNoctisHasItDeal() {
+		MainWindow mw = p2MainPhaseAgainst(makeForward("Foe", "Fire", 5, 20000));
+		placeP2Forward(mw, dealt("Noctis", "Earth", "Forward", 4, 7000, "Prince", "XV", "When a Wind or Earth Forward other than Noctis enters your field, "
+				+ "choose 1 Forward opponent controls. The Forward that entered the field deals damage equal to its power to the chosen Forward."));
+		striker(mw, "Earth", 3000, BREAKS_IT);
+		resolveStack(mw);
+		assertEquals(List.of(), mw.p1ForwardCards);
+	}
+
+	@Test
+	void aStrippedRamuhBreaksNothingForHisSummons() {
+		for (boolean stripped : new boolean[] {true, false}) {
+			CardData foe = makeForward("Foe", "Fire", 5, 20000);
+			MainWindow mw = p2MainPhaseAgainst(foe);
+			CardData ramuh = dealt("Ramuh", "Lightning", "Forward", 5, 9000, null, null, "When Ramuh or your Lightning Summon deals damage to a Forward, break it.");
+			placeP2Forward(mw, ramuh);
+			if (stripped) mw.lostAbilitiesCards.add(ramuh);
+			CardData bolt = makeSummon("Bolt", "Lightning", 1, "Choose 1 Forward. Deal it 1000 damage.");
+			mw.gameState.getIdentity().put(bolt, false);
+			mw.gameState.pushStack(new StackEntry(bolt, null, null, false, 0, false, List.of(p1Fwd(0)), false, false, 0, 0));
+			resolveStack(mw);
+			assertEquals(stripped ? List.of(foe) : List.of(), mw.p1ForwardCards, "stripped " + stripped);
+		}
+	}
+
+	@Test
+	void theCpuAimsABreakersDamageAtTheDearestForward() {
+		for (String text : List.of(BREAKS_IT + "[[br]]", ""))
+			for (int go = 0; go < 4; go++) {   // a pick made at random is right half the time
+				CardData weak = makeForward("Weak", "Fire", 1, 3000), big = makeForward("Big", "Fire", 6, 20000);
+				MainWindow mw = p2MainPhaseAgainst(weak, big);
+				CardData striker = striker(mw, "Earth", 5000, text + "《0》: Choose 1 Forward opponent controls. Deal it 3000 damage.");
+				assertTrue(p2Uses(mw, striker, 0));
+				assertEquals(List.of(text.isEmpty() ? big : weak), mw.p1ForwardCards, text);
+			}
+	}
+
+	private static final String CYAN_4_007H =
+			"《0》: Choose 1 Forward. At the beginning of your next Main Phase 1, if Cyan is on your field, break it.";
+
+	@Test
+	void cyansBreakWaitsForHisPlayersNextMainPhase() {
+		CardData foe = makeForward("Foe", "Fire", 5, 20000);
+		MainWindow mw = p2MainPhaseAgainst(foe);
+		CardData cyan = dealt("Cyan", "Fire", "Forward", 3, 90000, "Samurai", "VI", CYAN_4_007H);
+		placeP2Forward(mw, cyan);
+		p2Uses(mw, cyan, 0);
+		assertEquals(List.of(foe), mw.p1ForwardCards, "at once");
+		mw.firePendingMainPhase1(true);
+		assertEquals(List.of(foe), mw.p1ForwardCards, "the opponent's Main Phase");
+		mw.firePendingMainPhase1(false);
+		assertEquals(List.of(), mw.p1ForwardCards);
+	}
+
+	@Test
+	void cyansBreakNeedsHimAndTheForwardItChose() {
+		for (String gone : List.of("Cyan", "the Forward")) {
+			CardData foe = makeForward("Foe", "Fire", 5, 20000);
+			MainWindow mw = p2MainPhaseAgainst(foe);
+			CardData cyan = dealt("Cyan", "Fire", "Forward", 3, 90000, "Samurai", "VI", CYAN_4_007H);
+			placeP2Forward(mw, cyan);
+			p2Uses(mw, cyan, 0);
+			if (gone.equals("Cyan")) mw.breakP2Forward(0);
+			else {
+				p2ResolvesOn(mw, p1Fwd(0), "Choose 1 Forward. Return it to its owner's hand.");
+				mw.gameState.getP1Hand().remove(foe);
+				placeP1Forward(mw, foe);
+			}
+			mw.firePendingMainPhase1(false);
+			assertEquals(List.of(foe), mw.p1ForwardCards, gone);
+		}
+	}
+
+	@Test
+	void theCpuTakesTheDearestForwardWithABreakThatComesLater() {
+		for (String when : List.of("At the beginning of your next Main Phase 1, if Cyan is on your field, break it.",
+				"At the beginning of the next Main Phase 1, put it into the Break Zone.", "At the end of your opponent's turn, break it."))
+			for (int go = 0; go < 4; go++) {   // a pick made at random is right half the time
+				MainWindow mw = p2MainPhaseAgainst(makeForward("Small", "Fire", 1, 9000), makeForward("Big", "Fire", 6, 3000));
+				assertEquals("Big", cpuChooses(mw, "Choose 1 Forward. " + when), when);
+			}
+	}
+
+	@Test
+	void hildibrandPutsWhatIsNotAForwardIntoTheBreakZone() {
+		for (String type : List.of("Forward", "Backup")) {
+			MainWindow mw = p2MainPhase();
+			CardData top = dealt("Top", "Fire", type, 1, type.equals("Forward") ? 1000 : 0, null, null, "");
+			mw.gameState.getIdentity().put(top, false);
+			mw.gameState.getP2MainDeck().addFirst(top);
+			p2ResolvesText(mw, "Reveal the top card of your deck. If it is a Forward, play it onto the field dull. If not, put it into the Break Zone.");
+			assertEquals(type.equals("Forward") ? List.of(top) : List.of(), mw.p2ForwardCards, type);
+			assertEquals(type.equals("Forward") ? List.of() : List.of(top), mw.gameState.getP2BreakZone(), type);
+			if (type.equals("Forward")) assertEquals(List.of(CardState.DULL), mw.p2ForwardStates);
+		}
+	}
+
+	private static void p2ResolvesText(MainWindow mw, String text) {
+		ActionResolver.parse(text, null).accept(mw.buildGameContext(false));
+		resolveStack(mw);
+	}
+
+	@Test
+	void barretAnswersTheOtherOperativesOfHisSide() {
+		for (String broken : List.of("Forward", "Backup", "Barret", "opponent's", "other Job")) {
+			MainWindow mw = p2MainPhaseAgainst(makeForward("Foe", "Fire", 5, 20000), dealt("Theirs", "Earth", "Forward", 1, 9000, "AVALANCHE Operative", "VII", ""));
+			placeP2Forward(mw, dealt("Barret", "Earth", "Forward", 4, 8000, "AVALANCHE Operative", "VII", "When a Job AVALANCHE Operative you control other "
+					+ "than Barret is put from the field into the Break Zone, deal 2000 damage to all the Forwards opponent controls."));
+			placeP2Forward(mw, dealt("Biggs", "Earth", "Forward", 1, 1000, broken.equals("other Job") ? "Soldier" : "AVALANCHE Operative", "VII", ""));
+			placeBackup(mw, dealt("Wedge", "Earth", "Backup", 1, 0, "AVALANCHE Operative", "VII", ""), false);
+			switch (broken) {
+				case "Backup"     -> mw.breakP2BackupSlot(0);
+				case "Barret"     -> mw.breakP2Forward(0);
+				case "opponent's" -> mw.breakP1Forward(1);
+				default           -> mw.breakP2Forward(1);
+			}
+			resolveStack(mw);
+			assertEquals(broken.equals("Forward") || broken.equals("Backup") ? 2000 : 0, mw.p1ForwardDamage.get(0), broken);
+		}
+	}
+
+	@Test
+	void behemothDealsBackHalfOfWhatAForwardDealtIt() {
+		String text = "《0》: Until the end of the turn, Behemoth also becomes a Forward with 8000 power and \"When Behemoth receives damage from a "
+				+ "Forward, deal that Forward damage equal to half of the received damage (round up to the nearest 1000).\"";
+		for (int amount : new int[] {4000, 5000, 9000})
+			for (boolean fromForward : new boolean[] {true, false}) {
+				CardData foe = makeForward("Foe", "Fire", 5, 20000);
+				MainWindow mw = p2MainPhaseAgainst(foe);
+				CardData behemoth = placeP2Monster(mw, dealt("Behemoth", "Lightning", "Monster", 3, 0, "Behemoth", null, text));
+				p2Uses(mw, behemoth, 0);
+				abilityDamages(mw, fromForward ? foe : makePlainBackup("Backup", "Fire", 1), true, new ForwardTarget(false, 0, ForwardTarget.CardZone.MONSTER), amount);
+				int half = amount == 4000 ? 2000 : amount == 5000 ? 3000 : 5000;
+				assertEquals(List.of(fromForward ? half : 0), mw.p1ForwardDamage, amount + ", from a Forward " + fromForward);
+				assertEquals(amount > 8000 ? List.of() : List.of(behemoth), mw.p2MonsterCards);
+			}
+	}
 }

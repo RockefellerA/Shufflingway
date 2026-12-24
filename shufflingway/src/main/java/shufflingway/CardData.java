@@ -5284,6 +5284,16 @@ public record CardData(
                 "(?i)your\\s+opponent\\s+plays\\s+(an?)\\s+(Forward|Backup|Monster|Character)\\s+onto\\s+the\\s+field\\s+other\\s+than\\s+from\\s+(?:his/her|his|her|their)\\s+hand",
                 "$1 $2 enters your opponent's field other than from their hand");
 
+        // "receives damage from a Forward" (4-111H Behemoth) is "is dealt damage by a Forward".
+        textForSearch = textForSearch.replaceAll(
+                "(?i)(\\bWhen\\s+[^,.]+?)\\s+receives\\s+damage\\s+from\\s+(?=an?\\s+(?:Forward|Character)\\b)",
+                "$1 is dealt damage by ");
+        // "a Job X you control other than [Name]" (4-089R Barret) puts the exclusion where every other
+        // printing has it, ahead of the controller, which the subject readers take off the end.
+        textForSearch = textForSearch.replaceAll(
+                "(?i)(\\bWhen\\s+an?\\s+[^,.]+?)\\s+you\\s+control\\s+other\\s+than\\s+([^,.]+?)(?=\\s+(?:is|enters|attacks|blocks|leaves)\\b)",
+                "$1 other than $2 you control");
+
         // Split "When A, or when B, [effect]" into one sentence per trigger. Must precede
         // expandMultiSubjectTriggers: that one rewrites a comma-separated subject list into an
         // "or"-joined one, and running it first on "When A, or when B, …" would leave a shape this

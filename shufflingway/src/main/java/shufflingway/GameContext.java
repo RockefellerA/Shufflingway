@@ -905,6 +905,15 @@ public interface GameContext {
     void damageTarget(ForwardTarget t, int amount);
 
     /**
+     * Has the cards at {@code dealers} deal the next damages of {@link #damageTarget}, one each in
+     * order, rather than the card whose Summon or ability is resolving: "each Forward deals damage
+     * equal to its power to the other" (19-062R Nacht, 4-093R Hecatoncheir). A fight's two damages are
+     * dealt at once, so each dealer is taken as it stands now, even if the first damage takes it off
+     * the field. With no dealers, any damage not dealt yet is the resolving card's again.
+     */
+    void nextDamageDealtBy(ForwardTarget... dealers);
+
+    /**
      * A Monster or Backup that is a Forward right now, with what an "all the Forwards" sweep reads
      * off a Forward: its card, state, damage, power as a Forward, and whether it is attacking or
      * blocking.

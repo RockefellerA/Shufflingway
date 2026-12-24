@@ -70,7 +70,8 @@ class DamageResolver {
 
 	/**
 	 * The card that is dealing the damage being resolved, whichever route it came by — the
-	 * resolving Summon, the ability's source, or the Forward on the other side of the battle.
+	 * resolving Summon, the ability's source, the Forward an effect has deal it, or the Forward on
+	 * the other side of the battle.
 	 *
 	 * <p>Nothing new is threaded through to answer this: {@code currentBattleAttacker} is already
 	 * set around both combat call sites so the incoming-damage readers can inspect the opposing
@@ -81,6 +82,7 @@ class DamageResolver {
 	 */
 	private CardData damageSourceCard(boolean fromAbility) {
 		if (!fromAbility) return mw.currentBattleAttacker;
+		if (effectDealer != null) return effectDealer.card();
 		return mw.currentResolutionIsSummon ? mw.currentSummonSource : mw.currentAbilitySource;
 	}
 
@@ -123,7 +125,8 @@ class DamageResolver {
 
 	/** The Forward whose ability is dealing the damage, or {@code null} when it is anything else. */
 	private CardData abilityDealingForward() {
-		CardData dealer = mw.currentResolutionIsSummon ? null : mw.currentAbilitySource;
+		CardData dealer = effectDealer != null ? effectDealer.card()
+				: mw.currentResolutionIsSummon ? null : mw.currentAbilitySource;
 		return dealer != null && (dealer.isForward() || mw.sourceIsActingForward(dealer)) ? dealer : null;
 	}
 
@@ -191,14 +194,15 @@ class DamageResolver {
 		// multiplier below and is not lifted by the unreduced flag either.
 		// The to-a-Forward form of the question, so 17-027R Shiva's narrower mark is read here and
 		// not on the path to a player.
-		if (fromAbility && mw.sourceDamageToForwardIsZeroedThisTurn(mw.currentAbilitySource)) {
-			mw.logEntry(mw.currentAbilitySource.name() + " — its damage becomes 0 this turn");
+		CardData source = damageSource();
+		if (fromAbility && mw.sourceDamageToForwardIsZeroedThisTurn(source)) {
+			mw.logEntry(source.name() + " — its damage becomes 0 this turn");
 			return 0;
 		}
 		// "The next damage it deals to a Forward becomes 0" (6-060H Lezaford) is spent by whichever comes
 		// first, battle damage (outgoingCombatDamageBecomesZero) or that of an ability of its own.
-		if (fromAbility && mw.currentAbilitySource != null && mw.nextOutgoingDmgZeroSet.remove(mw.currentAbilitySource)) {
-			mw.logEntry(mw.currentAbilitySource.name() + " — its next damage becomes 0");
+		if (fromAbility && source != null && mw.nextOutgoingDmgZeroSet.remove(source)) {
+			mw.logEntry(source.name() + " — its next damage becomes 0");
 			return 0;
 		}
 		int amount = rawAmount * (mw.turn(isP1).forwardIncomingDmgMult)
@@ -212,7 +216,7 @@ class DamageResolver {
 		if (rawAmount > 0) amount += standingForwardDamageIncrease();
 
 		// A Summon chosen for more damage this turn (Rydia 13-065R), whoever's Forward it hits
-		if (fromAbility && mw.currentResolutionIsSummon && mw.currentSummonSource != null)
+		if (fromAbility && effectDealer == null && mw.currentResolutionIsSummon && mw.currentSummonSource != null)
 			amount += mw.summonDmgToForwardBoostThisTurn.getOrDefault(mw.currentSummonSource, 0);
 
 		// Outgoing damage boost from caster's side field cards (e.g. Caetuna — Fire Summon +1000)
@@ -221,19 +225,19 @@ class DamageResolver {
 		if (fromAbility) amount = applyCasterSideElementForwardDamageBoosts(amount);
 
 		// Outgoing damage doubler from the source card's own field ability (ability damage to a Forward)
-		if (fromAbility && mw.currentAbilitySource != null
-				&& !mw.lostAbilitiesCards.contains(mw.currentAbilitySource)) {
-			int doublerDmg = (mw.currentAbilitySourceIsP1
+		if (fromAbility && source != null
+				&& !mw.lostAbilitiesCards.contains(source)) {
+			int doublerDmg = (damageSourceIsP1()
 					? mw.gameState.getP1DamageZone() : mw.gameState.getP2DamageZone()).size();
-			for (FieldAbility fa : mw.effectiveFieldAbilities(mw.currentAbilitySource)) {
+			for (FieldAbility fa : mw.effectiveFieldAbilities(source)) {
 				// The printing's own "Damage N --" gate, read here where the FieldAbility still
 				// carries it — the same check the combat and damage-to-opponent paths make.
 				if (fa.damageThreshold() > 0 && doublerDmg < fa.damageThreshold()) continue;
 				// The clause list, not the printed text alone: Kefka 23-004R prints his doubler inside
 				// a self grant, and a granted copy has to double exactly as a printed one does.
-				for (String clause : CardData.selfPassiveClauses(fa.effectText(), mw.currentAbilitySource.name())) {
+				for (String clause : CardData.selfPassiveClauses(fa.effectText(), source.name())) {
 					Matcher fam = AutoAbilityTriggers.FA_OUTGOING_DAMAGE_DOUBLER.matcher(clause);
-					if (!fam.find() || !fam.group("card").trim().equalsIgnoreCase(mw.currentAbilitySource.name())) continue;
+					if (!fam.find() || !fam.group("card").trim().equalsIgnoreCase(source.name())) continue;
 					if (!fam.group("target").toLowerCase().contains("forward")) continue;
 					// 17-133S Scarmiglione doubles only against the Element he named. Read through
 					// the effective Element so a card whose Element was overridden counts as what
@@ -242,22 +246,22 @@ class DamageResolver {
 					if (telem != null && !mw.effectiveContainsElement(card, telem)) continue;
 					int before = amount;
 					amount *= 2;
-					mw.logEntry(mw.currentAbilitySource.name() + " — outgoing damage doubled (" + before + " → " + amount + ")");
+					mw.logEntry(source.name() + " — outgoing damage doubled (" + before + " → " + amount + ")");
 				}
 			}
 		}
 
 		// Self unconditional outgoing flat boost from the source card's own field ability
 		// (ability damage to a Forward), e.g. Foulander's attack-trigger damage.
-		if (fromAbility && card.isForward() && mw.currentAbilitySource != null) {
-			int boost = mw.selfOutgoingFlatBoostVsForward(mw.currentAbilitySource, mw.currentAbilitySourceIsP1)
-					+ mw.costBasedOutgoingBoost(mw.currentAbilitySource, card);
-			if (mw.currentAbilitySourceIsP1 != isP1)
-				boost += mw.outgoingDmgToOpposingBoostMap.getOrDefault(mw.currentAbilitySource, 0);
+		if (fromAbility && card.isForward() && source != null) {
+			int boost = mw.selfOutgoingFlatBoostVsForward(source, damageSourceIsP1())
+					+ mw.costBasedOutgoingBoost(source, card);
+			if (damageSourceIsP1() != isP1)
+				boost += mw.outgoingDmgToOpposingBoostMap.getOrDefault(source, 0);
 			if (boost > 0) {
 				int before = amount;
 				amount += boost;
-				mw.logEntry(mw.currentAbilitySource.name() + " — outgoing damage +" + boost
+				mw.logEntry(source.name() + " — outgoing damage +" + boost
 						+ " to Forward (" + before + " → " + amount + ")");
 			}
 		}
@@ -327,7 +331,7 @@ class DamageResolver {
 		// The dealer is the Forward in battle with the card (its blocker, when the card attacked) or
 		// the ability's source, its keywords read as they stand now. A Summon is not a Forward.
 		CardData traitDealer = fromAbility
-				? (mw.currentResolutionIsSummon ? null : mw.currentAbilitySource)
+				? (effectDealer == null && mw.currentResolutionIsSummon ? null : source)
 				: battleDealerOf(card);
 		if (traitDealer != null) {
 			for (FieldAbility fa : card.fieldAbilities()) {
@@ -918,14 +922,15 @@ class DamageResolver {
 				// damage in as well: this one is only ability damage.
 				// A Summon's damage is not an ability's, and neither is a Backup's.
 				applies = fromAbility && !mw.currentResolutionIsSummon
-						&& mw.sourceIsActingForward(mw.currentAbilitySource);
+						&& mw.sourceIsActingForward(damageSource());
 			} else if (srcN.startsWith("by a forward") || srcN.startsWith("from a forward")) {
 				applies = dealtByForward(fromAbility);
 			} else if (srcN.startsWith("by a character")) {
 				// The source is a Character rather than a Summon, which covers both the battle
 				// damage a Forward deals and the damage a Character's own ability deals. Only a
-				// resolving Summon is excluded (Ark Angel EV 4-097H).
-				applies = !fromAbility || !mw.currentResolutionIsSummon;
+				// resolving Summon is excluded (Ark Angel EV 4-097H), unless a Forward deals it.
+				applies = !fromAbility || (effectDealer != null ? effectDealer.card() != null
+						: !mw.currentResolutionIsSummon);
 			} else if (srcN.contains("other than special abilit")) {
 				// Ghis 2-126R. Special abilities are a separate kind of ability under rule 6-1-1,
 				// and this is the one printing that shields against the other kinds while leaving
@@ -1111,10 +1116,11 @@ class DamageResolver {
 	 * Scans the CASTER's side field cards for {@link AutoAbilityTriggers#FA_ELEMENT_SUMMON_DAMAGE_BOOST}
 	 * abilities (e.g. Caetuna: "Fire Summon damage +1000") and applies any that match the current
 	 * resolving Summon's element. "If a Forward is dealt damage by your Summon" names no side, so
-	 * the caster's own Forwards take the raised damage as the opponent's do.
+	 * the caster's own Forwards take the raised damage as the opponent's do. Damage a Summon has a
+	 * Forward deal (4-093R Hecatoncheir) is the Forward's, not the Summon's.
 	 */
 	int applyCasterSideElementSummonDamageBoosts(int amount) {
-		if (!mw.currentResolutionIsSummon || mw.currentSummonSource == null) return amount;
+		if (effectDealer != null || !mw.currentResolutionIsSummon || mw.currentSummonSource == null) return amount;
 		boolean casterIsP1 = mw.currentSummonSourceIsP1;
 		for (CardData booster : mw.fieldCards(casterIsP1)) {
 			// A card stripped of its abilities prints nothing, so it boosts nothing.
@@ -1183,9 +1189,10 @@ class DamageResolver {
 	 * a Monster, unable to boost anything.
 	 */
 	int applyCasterSideElementForwardDamageBoosts(int amount) {
-		if (mw.currentAbilitySource == null) return amount;
-		boolean sourceIsForward = mw.currentAbilitySource.isForward();
-		boolean casterIsP1 = mw.currentAbilitySourceIsP1;
+		CardData source = damageSource();
+		if (source == null) return amount;
+		boolean sourceIsForward = source.isForward();
+		boolean casterIsP1 = damageSourceIsP1();
 		for (CardData booster : mw.fieldCards(casterIsP1)) {
 			// A card stripped of its abilities prints nothing, so it boosts nothing.
 			if (mw.lostAbilitiesCards.contains(booster)) continue;
@@ -1193,7 +1200,10 @@ class DamageResolver {
 			for (FieldAbility fa : fas) {
 				Matcher cm = AutoAbilityTriggers.FA_ELEMENT_SUMMON_OR_CHARACTER_DAMAGE_BOOST.matcher(fa.effectText());
 				if (!cm.matches()) continue;
-				if (!AutoAbilityTriggers.characterArmCovers(cm, mw.currentAbilitySource, mw)) continue;
+				// "An ability of a Character you control" (Ifrit, Lord of the Inferno 14-006R): a
+				// Summon had the Forward deal this damage, no ability of its own.
+				if (mw.currentAbilitySource == null && cm.group("abilityof") != null) continue;
+				if (!AutoAbilityTriggers.characterArmCovers(cm, source, mw)) continue;
 				int boost = Integer.parseInt(cm.group("amount"));
 				int before = amount;
 				amount += boost;
@@ -1214,7 +1224,7 @@ class DamageResolver {
 				}
 				Matcher m = AutoAbilityTriggers.FA_ELEMENT_FORWARD_DAMAGE_BOOST.matcher(fa.effectText());
 				if (!m.find()) continue;
-				if (!AutoAbilityTriggers.elementForwardBoostCovers(m, mw.currentAbilitySource, mw)) continue;
+				if (!AutoAbilityTriggers.elementForwardBoostCovers(m, source, mw)) continue;
 				int boost = Integer.parseInt(m.group("amount"));
 				int before = amount;
 				amount += boost;
@@ -1438,27 +1448,29 @@ class DamageResolver {
 		// A Monster acting as a Forward is a Forward for every eligible purpose, its incoming-damage
 		// modifiers included — 7-111R Geosgaeno's granted "the damage is reduced by 1000 instead".
 		// Both callers are ability damage.
-		if (asFwd) {
-			amount = modifyIncomingDamage(isP1, ForwardTarget.CardZone.MONSTER, idx, amount, true, false);
-			if (amount <= 0) {
-				mw.logEntry((isP1 ? "" : "[P2] ") + mons.get(idx).name() + " — damage reduced to 0");
-				return;
-			}
+		if (asFwd) amount = modifyIncomingDamage(isP1, ForwardTarget.CardZone.MONSTER, idx, amount, true, false);
+		EffectDealer dealer = settleEffectDealer();
+		if (amount <= 0) {
+			mw.logEntry((isP1 ? "" : "[P2] ") + mons.get(idx).name() + " — damage reduced to 0");
+			return;
 		}
 		int accum  = dmgList.get(idx) + amount;
 		dmgList.set(idx, accum);
-		mw.recordDamagedBy(mons.get(idx), abilityDamageSource(), asFwd);
+		mw.recordDamagedBy(mons.get(idx), dealer.card(), asFwd);
 		int effPow = asFwd ? (isP1 ? mw.p1MonsterForwardPower(idx) : mw.p2MonsterForwardPower(idx))
 		                   : (isP1 ? mw.effectiveP1MonsterPower(idx) : mw.effectiveP2MonsterPower(idx));
 		mw.logEntry((isP1 ? "" : "[P2] ") + mons.get(idx).name() + " takes " + amount + " damage"
 				+ (effPow > 0 ? " (" + (effPow - accum) + " remaining)" : ""));
 		mw.floatDamage(mons.get(idx), isP1, amount);
 		// Ahead of the break check, and found again after it, as in applyDamageToForward.
+		CardRef damaged = mw.gameState.refTo(mons.get(idx));
 		if (asFwd) {
-			CardData damagedCard = mons.get(idx);
-			mw.autoAbilityTriggers.fireIsDealtDamageTriggers(damagedCard, isP1, amount, abilityDamageDealer());
-			idx = mw.identityIndexOf(mons, damagedCard);
-			if (idx < 0) return;
+			mw.autoAbilityTriggers.fireIsDealtDamageTriggers(damaged.card(), isP1, amount, dealer.asDamageDealer());
+			idx = mw.identityIndexOf(mons, damaged.card());
+			if (idx < 0 || mw.breakOnDealtDamageGrant(isP1, ForwardTarget.CardZone.MONSTER, idx, damaged.card(), amount)) {
+				dealerActsOnDamaged(dealer, damaged, isP1, amount);
+				return;
+			}
 		}
 		// "Cannot be broken" holds for a Monster acting as a Forward as it does for a Forward: it
 		// keeps the damage until the end of the turn (30-081R Don Tonberry at Damage 5).
@@ -1472,6 +1484,7 @@ class DamageResolver {
 			// What it holds now may reach a "received N damage or more" cap (Don Tonberry's 20000).
 			mw.enforceForwardBreakRuleProcess();
 		}
+		if (asFwd) dealerActsOnDamaged(dealer, damaged, isP1, amount);
 	}
 
 	void applyDamageToForward(boolean isP1, int idx, int rawAmount, boolean fromAbility, boolean unreduced) {
@@ -1603,6 +1616,8 @@ class DamageResolver {
 		List<CardData>  fwds   = isP1 ? mw.p1ForwardCards   : mw.p2ForwardCards;
 		List<Integer>   dmgList = isP1 ? mw.p1ForwardDamage  : mw.p2ForwardDamage;
 		int amount = modifyIncomingDamage(isP1, idx, rawAmount, fromAbility, unreduced);
+		EffectDealer dealer = settleEffectDealer();
+		CardRef damaged = mw.gameState.refTo(fwds.get(idx));
 		// try/finally so every one of the early returns below still pays out the shields the
 		// reduction above just spent. Dealt here, at the end, because a kickback is damage:
 		// it can break a Forward and renumber the zone this call is indexing into.
@@ -1614,7 +1629,7 @@ class DamageResolver {
 			int accum  = dmgList.get(idx) + amount;
 			dmgList.set(idx, accum);
 			(mw.turn(isP1).cardsTookDamageThisTurn).add(fwds.get(idx).name());
-			mw.recordDamagedBy(fwds.get(idx), abilityDamageSource());
+			mw.recordDamagedBy(fwds.get(idx), dealer.card());
 			int effPow = isP1 ? mw.effectiveP1ForwardPower(idx) : mw.effectiveP2ForwardPower(idx);
 			mw.logEntry((isP1 ? "" : "[P2] ") + fwds.get(idx).name() + " takes " + amount + " damage"
 					+ (effPow > 0 ? " (" + (effPow - accum) + " remaining)" : ""));
@@ -1623,7 +1638,7 @@ class DamageResolver {
 			// Fires on being dealt damage, so before the break check below — 28-043R Gi Nattak's
 			// trigger still resolves when the damage is lethal.
 			CardData damagedCard = fwds.get(idx);
-			mw.autoAbilityTriggers.fireIsDealtDamageTriggers(damagedCard, isP1, amount, abilityDamageDealer());
+			mw.autoAbilityTriggers.fireIsDealtDamageTriggers(damagedCard, isP1, amount, dealer.asDamageDealer());
 			// A trigger the layer resolves inline can move the damaged Forward — 9-072H Baigan puts
 			// himself into the Break Zone — so it is found again by identity before anything below
 			// indexes the row. Gone from the field, there is nothing left to break.
@@ -1642,39 +1657,112 @@ class DamageResolver {
 				         : mw.effectiveP2HasTrait(idx, CardData.Trait.CANNOT_BE_BROKEN)) {
 					mw.logEntry((isP1 ? "" : "[P2] ") + fwd.name() + " survives lethal damage (cannot be broken — damage clears at end of turn)");
 					if (isP1) mw.refreshP1ForwardSlot(idx); else mw.refreshP2ForwardSlot(idx);
-					if (mw.currentSummonSource != null)
-						fireBreaktouchForDamage(mw.currentSummonSource, mw.currentSummonSourceIsP1, isP1, idx, amount);
 				} else {
 					mw.leavingByRuleProcess = true;
 					if (isP1) mw.breakP1Forward(idx); else mw.breakP2Forward(idx);
 				}
 			} else {
 				if (isP1) mw.refreshP1ForwardSlot(idx); else mw.refreshP2ForwardSlot(idx);
-				// Fire "deals damage to forward" triggers from tracked ability source (e.g. Ramuh + Lightning Summon)
-				if (mw.currentSummonSource != null)
-					fireBreaktouchForDamage(mw.currentSummonSource, mw.currentSummonSourceIsP1, isP1, idx, amount);
 			}
 		} finally {
+			if (amount > 0) dealerActsOnDamaged(dealer, damaged, isP1, amount);
 			mw.fireShieldKickbacks();
 		}
 	}
 
 	/**
-	 * The card credited with a non-combat instance of damage, for the per-turn record the
-	 * "[a Forward] damaged by [X] …" printings read (Susano 14-011H, Galuf 15-066C and their
-	 * family). The ability source is preferred over the Summon one: while an ability of a Character
-	 * resolves, that Character is the damager, and {@code currentSummonSource} may still be holding
-	 * an earlier caster. Null when neither is set, which {@code recordDamagedBy} treats as
-	 * "nobody to credit".
+	 * Who deals one instance of an effect's damage.
+	 *
+	 * @param card      the dealing card, or {@code null} when nobody is to be credited
+	 * @param isP1      which side controls {@code card}
+	 * @param abilities the auto abilities it had as it dealt the damage; none for a card off the field
+	 * @param standing  whether it was on the field as it dealt it, for the cards watching it
 	 */
-	private CardData abilityDamageSource() {
-		return mw.currentAbilitySource != null ? mw.currentAbilitySource : mw.currentSummonSource;
+	record EffectDealer(CardData card, boolean isP1, List<AutoAbility> abilities, boolean standing) {
+		/** Damage no card on the field is dealing. */
+		static final EffectDealer NOBODY = new EffectDealer(null, false, List.of(), false);
+
+		AutoAbilityTriggers.DamageDealer asDamageDealer() {
+			return card == null ? null : new AutoAbilityTriggers.DamageDealer(card, isP1, true);
+		}
 	}
 
 	/**
-	 * {@link #abilityDamageSource()} with its side, for the "is dealt damage by …" triggers. An
-	 * ability's card is placed by where it stands: the inline trigger paths set the source without
-	 * its side flag. {@code null} when nothing is known to be resolving.
+	 * Who deals the instance of effect damage under way, when it is not the card whose Summon or
+	 * ability is resolving: "each Forward deals damage equal to its power to the other" (4-093R
+	 * Hecatoncheir, 19-062R Nacht) has the Forwards deal it. {@code null} outside one.
+	 */
+	private EffectDealer effectDealer;
+
+	/** Deals {@code damage}, one instance of it, as {@code dealer}'s. */
+	void dealAs(EffectDealer dealer, Runnable damage) {
+		EffectDealer outer = effectDealer;
+		effectDealer = dealer;
+		try {
+			damage.run();
+		} finally {
+			effectDealer = outer;
+		}
+	}
+
+	/** {@code card} as the dealer of an effect's damage, with the abilities it has now; nobody once it is off the field. */
+	EffectDealer standingDealer(CardData card) {
+		Boolean side = card == null ? null : mw.fieldSideOf(card);
+		return side == null ? EffectDealer.NOBODY
+				: new EffectDealer(card, side, mw.abilitiesWhileDamaging(card), true);
+	}
+
+	/**
+	 * The card whose outgoing-damage modifiers an effect's damage goes through: the Forward an effect
+	 * has deal it, else the card whose ability is resolving. {@code null} for a Summon's own damage.
+	 */
+	CardData damageSource() {
+		return effectDealer != null ? effectDealer.card() : mw.currentAbilitySource;
+	}
+
+	/** Which side {@link #damageSource()} is on. */
+	private boolean damageSourceIsP1() {
+		return effectDealer != null ? effectDealer.isP1() : mw.currentAbilitySourceIsP1;
+	}
+
+	/**
+	 * The dealer of the instance of effect damage just modified. The Forward an effect had deal it is
+	 * done dealing: what the damage sets off is not its damage.
+	 */
+	private EffectDealer settleEffectDealer() {
+		EffectDealer named = effectDealer;
+		effectDealer = null;
+		if (named != null) return named;
+		AutoAbilityTriggers.DamageDealer by = abilityDamageDealer();
+		if (by == null) return EffectDealer.NOBODY;
+		boolean standing = !by.card().isSummon() && mw.fieldSideOf(by.card()) != null;
+		return new EffectDealer(by.card(), by.isP1(),
+				standing ? mw.abilitiesWhileDamaging(by.card()) : List.of(), standing);
+	}
+
+	/**
+	 * What {@code dealer}'s side does on its having dealt {@code damaged} an effect's damage: "When
+	 * [X] deals damage to a Forward" is said of any damage it deals, its abilities' as much as battle's
+	 * (4-039R Rogue, 27-125S Luso). Run once the damage has broken whatever it breaks, so nothing here
+	 * is aimed at a card on its way out.
+	 */
+	private void dealerActsOnDamaged(EffectDealer dealer, CardRef damaged, boolean damagedIsP1, int amount) {
+		if (dealer.card() == null) return;
+		ForwardTarget at = mw.gameState.isCurrent(damaged) ? mw.findFieldSlot(damaged.card(), damagedIsP1) : null;
+		if (at != null)
+			fireBreaktouchForDamage(dealer.card(), dealer.abilities(), dealer.isP1(), damagedIsP1, at.zone(), at.idx(), amount);
+		else
+			echoDamagePastBroken(dealer.card(), dealer.abilities(), dealer.isP1(), amount);
+		if (dealer.standing())
+			mw.autoAbilityTriggers.triggerAutoAbilitiesForDealsDamageToForward(dealer.card(), dealer.isP1(), damagedIsP1);
+	}
+
+	/**
+	 * The card whose Summon or ability is dealing the damage, with its side. The ability source is
+	 * preferred over the Summon one: while an ability of a Character resolves, that Character is the
+	 * damager, and {@code currentSummonSource} may still be holding an earlier caster. An ability's
+	 * card is placed by where it stands: the inline trigger paths set the source without its side
+	 * flag. {@code null} when nothing is known to be resolving, and so nobody is credited.
 	 */
 	private AutoAbilityTriggers.DamageDealer abilityDamageDealer() {
 		if (mw.currentAbilitySource != null) {
@@ -1700,6 +1788,9 @@ class DamageResolver {
 	 * grammar has. A second copy of the damaged card's name is therefore excluded too — the same
 	 * reading every printed "other than [name]" gets, and the closest the selection layer can come
 	 * to a pronoun.
+	 *
+	 * @param damaged the card the damage was dealt to, or {@code null} once it has left the field,
+	 *     when every Forward there is another one
 	 */
 	private void echoDamageToAnotherForward(AutoAbility fa, CardData source, boolean sourceIsP1,
 			CardData damaged, int amount) {
@@ -1718,7 +1809,7 @@ class DamageResolver {
 		}
 		Matcher m = AutoAbilityTriggers.FA_DAMAGE_ECHO_TO_OTHER_FORWARD.matcher(fa.effectText().trim());
 		if (!m.matches()) return;
-		String rewritten = m.group("head") + " other than Card Name " + damaged.name()
+		String rewritten = m.group("head") + (damaged == null ? "" : " other than Card Name " + damaged.name())
 				+ ". Deal it " + amount + " damage.";
 		Consumer<GameContext> effect = ActionResolver.parse(rewritten, source);
 		if (effect == null) {
@@ -1727,7 +1818,38 @@ class DamageResolver {
 		}
 		mw.logEntry((sourceIsP1 ? "" : "[P2] ") + source.name() + " — echoes " + amount
 				+ " damage to another Forward");
-		effect.accept(mw.buildGameContext(sourceIsP1));
+		runAsAbilityOf(source, sourceIsP1, () -> effect.accept(mw.buildGameContext(sourceIsP1)));
+	}
+
+	/**
+	 * "When [X] deals damage to a Forward" for a Forward the damage has already taken off the field:
+	 * nothing is left to break or dull, but Gulool Ja Ja 27-007H's damage still passes on to another.
+	 */
+	void echoDamagePastBroken(CardData source, List<AutoAbility> abilities, boolean sourceIsP1, int amount) {
+		for (AutoAbility fa : abilities) {
+			if (!fa.trigger().equals("deals damage to forward")
+					|| !fa.triggerCard().equalsIgnoreCase(source.name())
+					|| !AutoAbilityTriggers.FA_DAMAGE_ECHO_TO_OTHER_FORWARD.matcher(fa.effectText().trim()).matches()) continue;
+			echoDamageToAnotherForward(fa, source, sourceIsP1, null, amount);
+			return;
+		}
+	}
+
+	/** Runs {@code effect}, an ability of {@code source}'s resolved on the spot, with it as the ability's card. */
+	private void runAsAbilityOf(CardData source, boolean sourceIsP1, Runnable effect) {
+		CardData prevSource     = mw.currentAbilitySource;
+		boolean  prevSourceIsP1 = mw.currentAbilitySourceIsP1;
+		boolean  prevSpecial    = mw.currentAbilityIsSpecial;
+		mw.currentAbilitySource     = source;
+		mw.currentAbilitySourceIsP1 = sourceIsP1;
+		mw.currentAbilityIsSpecial  = false;
+		try {
+			effect.run();
+		} finally {
+			mw.currentAbilitySource     = prevSource;
+			mw.currentAbilitySourceIsP1 = prevSourceIsP1;
+			mw.currentAbilityIsSpecial  = prevSpecial;
+		}
 	}
 
 	/** Forward-zone overload for a source still standing where it dealt the damage. */
@@ -1780,26 +1902,38 @@ class DamageResolver {
 
 		// Case 2: source is a Summon of matching element; check caster's field for the Summon trigger
 		if (source.isSummon()) {
-			String[] sourceElems = source.elements();
-			List<CardData> casterFwds = new ArrayList<>(sourceIsP1 ? mw.p1ForwardCards : mw.p2ForwardCards);
-			for (CardData fieldCard : casterFwds) {
-				for (AutoAbility fa : fieldCard.autoAbilities()) {
-					String trig = fa.trigger();
-					if (!trig.endsWith(" summon deals damage to forward")) continue;
-					String elemPrefix = trig.substring(0, trig.indexOf(" summon")).toLowerCase(java.util.Locale.ROOT);
-					boolean elemMatch = false;
-					for (String e : sourceElems) {
-						if (e.toLowerCase(java.util.Locale.ROOT).equals(elemPrefix)) { elemMatch = true; break; }
-					}
-					if (!elemMatch) continue;
-					mw.logEntry((sourceIsP1 ? "" : "[P2] ") + fieldCard.name() + " — Breaktouch (Summon)! "
-							+ (damagedIsP1 ? "" : "[P2] ") + damaged.name() + " is broken.");
-					mw.breakFieldCard(damagedIsP1, damagedZone, damagedIdx);
-					return true;
-				}
+			CardData breaker = breakerForSummon(source, sourceIsP1);
+			if (breaker != null) {
+				mw.logEntry((sourceIsP1 ? "" : "[P2] ") + breaker.name() + " — Breaktouch (Summon)! "
+						+ (damagedIsP1 ? "" : "[P2] ") + damaged.name() + " is broken.");
+				mw.breakFieldCard(damagedIsP1, damagedZone, damagedIdx);
+				return true;
 			}
 		}
 		return false;
+	}
+
+	/** The Forward of its caster's that breaks what {@code summon} damages (Ramuh, Lord of Levin 14-090R), or {@code null}. */
+	private CardData breakerForSummon(CardData summon, boolean casterIsP1) {
+		for (CardData fieldCard : casterIsP1 ? mw.p1ForwardCards : mw.p2ForwardCards)
+			for (AutoAbility fa : mw.abilitiesWhileDamaging(fieldCard))
+				for (String e : summon.elements())
+					if (fa.trigger().equalsIgnoreCase(e + " summon deals damage to forward")) return fieldCard;
+		return null;
+	}
+
+	/**
+	 * Whether the Summon or ability resolving breaks a Forward it damages however little it deals: its
+	 * card breaks what it damages (27-125S Luso), or another of its side's does so for its Summons.
+	 */
+	boolean resolvingDamageBreaks() {
+		AutoAbilityTriggers.DamageDealer by = abilityDamageDealer();
+		if (by == null) return false;
+		if (by.card().isSummon()) return breakerForSummon(by.card(), by.isP1()) != null;
+		return mw.fieldSideOf(by.card()) != null && mw.abilitiesWhileDamaging(by.card()).stream()
+				.anyMatch(fa -> fa.trigger().equals("deals damage to forward")
+						&& fa.triggerCard().equalsIgnoreCase(by.card().name())
+						&& AutoAbilityTriggers.FA_BREAKTOUCH_BREAK_IT.matcher(fa.effectText().trim()).matches());
 	}
 
 	/**
@@ -1814,17 +1948,10 @@ class DamageResolver {
 
 		GameContext ctx = mw.buildGameContext(sourceIsP1);
 		ctx.preloadTargets(List.of(new ForwardTarget(damagedIsP1, damagedIdx, damagedZone)));
-		CardData prevSource  = mw.currentAbilitySource;
-		boolean  prevSpecial = mw.currentAbilityIsSpecial;
-		mw.currentAbilitySource    = source;
-		mw.currentAbilityIsSpecial = false;
-		try {
+		runAsAbilityOf(source, sourceIsP1, () -> {
 			mw.logEntry((sourceIsP1 ? "" : "[P2] ") + source.name() + " — " + fa.effectText());
 			effect.accept(ctx);
-		} finally {
-			mw.currentAbilitySource    = prevSource;
-			mw.currentAbilityIsSpecial = prevSpecial;
-		}
+		});
 	}
 
 	/** Applies ability/combat damage to a backup that is currently acting as a Forward. */
@@ -1841,23 +1968,28 @@ class DamageResolver {
 	private void landDamageOnBackup(boolean isP1, int idx, int amount) {
 		CardData[] backs = isP1 ? mw.p1BackupCards : mw.p2BackupCards;
 		CardData c = backs[idx];
+		EffectDealer dealer = settleEffectDealer();
+		CardRef damaged = mw.gameState.refTo(c);
 		Map<CardData, Integer> dmgMap = isP1 ? mw.p1BackupForwardDamage : mw.p2BackupForwardDamage;
 		int accum = dmgMap.getOrDefault(c, 0) + amount;
 		dmgMap.put(c, accum);
-		mw.recordDamagedBy(c, abilityDamageSource());
+		mw.recordDamagedBy(c, dealer.card());
 		int effPow = isP1 ? mw.p1BackupForwardPower(idx) : mw.p2BackupForwardPower(idx);
 		mw.logEntry((isP1 ? "" : "[P2] ") + c.name() + " takes " + amount + " damage"
 				+ (effPow > 0 ? " (" + (effPow - accum) + " remaining)" : ""));
 		mw.floatDamage(c, isP1, amount);
-		mw.autoAbilityTriggers.fireIsDealtDamageTriggers(c, isP1, amount, abilityDamageDealer());
-		if (backs[idx] != c) return;
-		// See applyDamageToForward: a Backup acting as a Forward can carry the grant too.
-		if (mw.breakOnDealtDamageGrant(isP1, ForwardTarget.CardZone.BACKUP, idx, c, amount)) return;
+		mw.autoAbilityTriggers.fireIsDealtDamageTriggers(c, isP1, amount, dealer.asDamageDealer());
+		// See landDamageOnForward: a Backup acting as a Forward can carry the grant too.
+		if (backs[idx] != c || mw.breakOnDealtDamageGrant(isP1, ForwardTarget.CardZone.BACKUP, idx, c, amount)) {
+			dealerActsOnDamaged(dealer, damaged, isP1, amount);
+			return;
+		}
 		if (effPow > 0 && accum >= effPow) {
 			if (isP1) mw.autoAbilityTriggers.breakP1BackupSlot(idx); else mw.breakP2BackupSlot(idx);
 			mw.autoAbilityTriggers.triggerAutoAbilitiesForBrokenByOpponent(c, isP1);
 		} else {
 			if (isP1) mw.refreshP1BackupSlot(idx); else mw.refreshP2BackupSlot(idx);
 		}
+		dealerActsOnDamaged(dealer, damaged, isP1, amount);
 	}
 }

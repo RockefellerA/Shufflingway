@@ -907,7 +907,13 @@ final class ActionResolverSearch {
         List<RevealClause> clauses = new ArrayList<>();
         Matcher m = REVEAL_CLAUSE_PATTERN.matcher(text);
         while (m.find()) {
-            String cond = (m.group("costkw") != null ? "cost " : "") + m.group("cond").trim();
+            Predicate<CardData> cond;
+            if (m.group("otherwise") != null) {
+                if (clauses.isEmpty()) return null;
+                cond = clauses.get(clauses.size() - 1).condition().negate();
+            } else {
+                cond = parseRevealCondition((m.group("costkw") != null ? "cost " : "") + m.group("cond").trim());
+            }
             RevealClause clause = buildRevealClause(cond, m.group("action").trim(), source);
             if (clause == null) return null;
             // "When the revealed card's cost is …" is a delayed auto ability, on the Stack by itself.

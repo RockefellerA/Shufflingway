@@ -5565,7 +5565,9 @@ public class MainWindow {
 			}
 			logEntry((k.bearerIsP1() ? "" : "[P2] ") + k.bearer().name()
 					+ " takes " + k.damage() + " damage for the shield it lent");
-			applyDamageToForward(k.bearerIsP1(), idx, k.damage(), true, false);
+			// The shield's damage, not that of whoever the shield was spent on.
+			damageResolver.dealAs(DamageResolver.EffectDealer.NOBODY,
+					() -> applyDamageToForward(k.bearerIsP1(), idx, k.damage(), true, false));
 		}
 	}
 
@@ -5592,7 +5594,9 @@ public class MainWindow {
 		for (int i = 0; i < fwds.size(); i++) {
 			if (fwds.get(i).name().equalsIgnoreCase(name)) {
 				logEntry((isP1 ? "" : "[P2] ") + name + " takes " + dmg + " damage instead");
-				buildGameContext(isP1).damageTarget(new ForwardTarget(isP1, i, ForwardTarget.CardZone.FORWARD), dmg);
+				ForwardTarget on = new ForwardTarget(isP1, i, ForwardTarget.CardZone.FORWARD);
+				damageResolver.dealAs(DamageResolver.EffectDealer.NOBODY,
+						() -> buildGameContext(isP1).damageTarget(on, dmg));
 				return;
 			}
 		}
@@ -8609,8 +8613,8 @@ public class MainWindow {
 			for (Blow b : dealt) autoAbilityTriggers.fireIsDealtDamageTriggers(b.target(), b.on().isP1(), b.amount(),
 					new AutoAbilityTriggers.DamageDealer(b.dealer(), b.dealerIsP1(), false));
 			// And the dealer's side of the same blows — "When Ignacio deals damage to … a Forward".
-			if (toBlk.amount() > 0) autoAbilityTriggers.triggerAutoAbilitiesForDealsDamageToForward(attacker, atk.isP1());
-			if (toAtk.amount() > 0) autoAbilityTriggers.triggerAutoAbilitiesForDealsDamageToForward(blocker,  blk.isP1());
+			for (Blow b : List.of(toBlk, toAtk))
+				if (b.amount() > 0) autoAbilityTriggers.triggerAutoAbilitiesForDealsDamageToForward(b.dealer(), b.dealerIsP1(), b.on().isP1());
 
 			// Recorded here for the same reason the triggers fire here: a Forward killed by this blow
 			// still counts as damaged by whoever struck it.
@@ -8634,12 +8638,13 @@ public class MainWindow {
 		for (Blow b : dealt)
 			if (!broken.contains(b.target()) && breaksOnBeingDealtDamage(b.target(), b.on().isP1(), b.amount()))
 				broken.add(b.target());
-		if (toBlk.amount() > 0 && !broken.contains(toBlk.target())
-				&& strikeBreaks(attacker, atkAbilities, atk.isP1(), toBlk.target(), toBlk.on().isP1(), toBlk.amount()))
-			broken.add(toBlk.target());
-		if (toAtk.amount() > 0 && !broken.contains(toAtk.target())
-				&& strikeBreaks(blocker, blkAbilities, blk.isP1(), toAtk.target(), toAtk.on().isP1(), toAtk.amount()))
-			broken.add(toAtk.target());
+		for (Blow b : List.of(toBlk, toAtk)) {
+			if (b.amount() <= 0) continue;
+			List<AutoAbility> abilities = b == toBlk ? atkAbilities : blkAbilities;
+			if (broken.contains(b.target())) damageResolver.echoDamagePastBroken(b.dealer(), abilities, b.dealerIsP1(), b.amount());
+			else if (strikeBreaks(b.dealer(), abilities, b.dealerIsP1(), b.target(), b.on().isP1(), b.amount()))
+				broken.add(b.target());
+		}
 
 		if (broken.isEmpty()) logEntry("Both forwards survive combat");
 	}
@@ -21822,8 +21827,8 @@ public class MainWindow {
 	 *       "lightning summon deals damage to forward" (e.g. Ramuh, Lord of Levin)</li>
 	 * </ul>
 	 */
-	/** The auto abilities {@code card} deals its battle damage with; none when an effect took them. */
-	private List<AutoAbility> abilitiesWhileDamaging(CardData card) {
+	/** The auto abilities {@code card} deals its damage with; none when an effect took them. */
+	List<AutoAbility> abilitiesWhileDamaging(CardData card) {
 		return lostAbilitiesCards.contains(card) ? List.of() : effectiveAutoAbilities(card);
 	}
 
@@ -26279,7 +26284,7 @@ public class MainWindow {
 		// (15.1.1.9.8); only those that dealt damage have "deals damage" abilities to trigger.
 		for (CardData m : members) recordDamagedBy(blow.target(), m);
 		for (PartyStrike s : blow.strikes())
-			autoAbilityTriggers.triggerAutoAbilitiesForDealsDamageToForward(s.member(), partyIsP1);
+			autoAbilityTriggers.triggerAutoAbilitiesForDealsDamageToForward(s.member(), partyIsP1, blow.targetIsP1());
 	}
 
 	/**
@@ -26330,7 +26335,7 @@ public class MainWindow {
 			autoAbilityTriggers.fireIsDealtDamageTriggers(taker, on.isP1(), dmg,
 					new AutoAbilityTriggers.DamageDealer(blocker, blkP1, false));
 			recordDamagedBy(taker, blocker);
-			autoAbilityTriggers.triggerAutoAbilitiesForDealsDamageToForward(blocker, blkP1);
+			autoAbilityTriggers.triggerAutoAbilitiesForDealsDamageToForward(blocker, blkP1, on.isP1());
 		}
 		currentBattleAttacker = null;
 		return dealt;
@@ -26350,16 +26355,15 @@ public class MainWindow {
 	 */
 	private void firePartyDamageAbilities(boolean partyIsP1, PartyBlow blow, List<DealtShare> dealt,
 			CardData blocker, List<AutoAbility> blockerAbilities) {
-		boolean broken = breaksOnBeingDealtDamage(blow.target(), blow.targetIsP1(), blow.damage());
-		for (PartyStrike s : blow.strikes()) {
-			if (broken) break;
-			// A member's "the same amount" is its own part of the blow, and never more than got through.
-			broken = strikeBreaks(s.member(), s.abilities(), partyIsP1, blow.target(), blow.targetIsP1(),
+		breaksOnBeingDealtDamage(blow.target(), blow.targetIsP1(), blow.damage());
+		// A member's "the same amount" is its own part of the blow, and never more than got through.
+		for (PartyStrike s : blow.strikes())
+			strikeBreaks(s.member(), s.abilities(), partyIsP1, blow.target(), blow.targetIsP1(),
 					Math.min(s.amount(), blow.damage()));
+		for (DealtShare share : dealt) {
+			breaksOnBeingDealtDamage(share.card(), share.isP1(), share.amount());
+			strikeBreaks(blocker, blockerAbilities, !partyIsP1, share.card(), share.isP1(), share.amount());
 		}
-		for (DealtShare share : dealt)
-			if (!breaksOnBeingDealtDamage(share.card(), share.isP1(), share.amount()))
-				strikeBreaks(blocker, blockerAbilities, !partyIsP1, share.card(), share.isP1(), share.amount());
 	}
 
 	/** {@link #breakOnDealtDamageGrant} for a card found where it stands now; {@code false} once it has left. */
@@ -26370,12 +26374,17 @@ public class MainWindow {
 
 	/**
 	 * Resolves what {@code source}, having dealt {@code damaged} {@code amount} of battle damage
-	 * with {@code abilities}, does to it. Returns whether that broke it.
+	 * with {@code abilities}, does to it, or past it once it has left the field
+	 * ({@link DamageResolver#echoDamagePastBroken}). Returns whether that broke it.
 	 */
 	private boolean strikeBreaks(CardData source, List<AutoAbility> abilities, boolean sourceIsP1,
 			CardData damaged, boolean damagedIsP1, int amount) {
 		ForwardTarget t = currentFieldTargetOf(damaged, damagedIsP1, -1);
-		if (t == null || amount <= 0) return false;
+		if (amount <= 0) return false;
+		if (t == null) {
+			damageResolver.echoDamagePastBroken(source, abilities, sourceIsP1, amount);
+			return false;
+		}
 		if (breaktouchBattleSet.contains(source)) {
 			logEntry((sourceIsP1 ? "" : "[P2] ") + source.name() + " — Breaktouch! "
 					+ (damagedIsP1 ? "" : "[P2] ") + damaged.name() + " is broken.");
