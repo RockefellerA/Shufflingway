@@ -1952,6 +1952,11 @@ final class ActionResolverChoose {
         if (effectText == null) return null;
         Matcher m = CHOOSE_FOLLOWUP_IF_IT.matcher(effectText);
         if (m.find()) return pickConditionOf(m.group("followup"), source);
+        if (CHOOSE_OPP_DAMAGED_FWD_IF_HAS_ABILITY_BREAK.matcher(effectText.trim()).matches())
+            return new PickCondition("it has a special ability or an action ability", (ctx, t) -> {
+                CardData chosen = ctx.targetCard(t);
+                return chosen != null && !chosen.actionAbilities().isEmpty();
+            });
         Matcher sameName = CHOSEN_NAME_IN_BZ_TO_HAND.matcher(effectText);
         return !sameName.find() ? null : new PickCondition("a card of its name is in your Break Zone",
                 (ctx, t) -> ctx.ownBreakZoneHoldsCharacterNamed(ctx.targetCard(t).name()));
@@ -3011,6 +3016,7 @@ final class ActionResolverChoose {
         boolean inclForwards;
         boolean inclBackups;
         boolean inclMonsters;
+        boolean namesAnyCard = false;
 
         if (tgtLower.startsWith("[job ")) {
             Matcher jm = JOB_BRACKET_PATTERN.matcher(targets);
@@ -3053,6 +3059,7 @@ final class ActionResolverChoose {
             inclForwards   = rowType == null || rowType.startsWith("forward") || rowType.startsWith("character");
             inclBackups    = rowType == null || rowType.startsWith("backup")  || rowType.startsWith("character");
             inclMonsters   = rowType == null || rowType.startsWith("monster") || rowType.startsWith("character");
+            namesAnyCard   = rowType == null;
         } else if (tgtLower.startsWith("job ") && tgtLower.contains("or card name ")) {
             int orCnIdx    = tgtLower.indexOf("or card name ");
             String rawJob  = targets.substring("Job ".length(), orCnIdx)
@@ -3111,7 +3118,10 @@ final class ActionResolverChoose {
             inclMonsters   = isGenericCard || tgtLower.contains("monster") || tgtLower.contains("character");
         }
         boolean inclSummons  = tgtLower.contains("summon")
-                           || tgtLower.equals("card") || tgtLower.equals("cards");
+                           || tgtLower.equals("card") || tgtLower.equals("cards")
+                           // A name alone says nothing of the type, and off the field it may be a
+                           // Summon's: 3-118H Lightning's "1 Card Name Odin in your Break Zone".
+                           || namesAnyCard && m.group("zone") != null;
         String  categoryFilter = m.group("category");
         String  elementsOnly     = excludedElementsOnly(m, source);
         String  excludeName      = elementsOnly != null ? null
@@ -3169,8 +3179,10 @@ final class ActionResolverChoose {
         boolean selfOnly     = "you control".equalsIgnoreCase(control);
         String  zone         = m.group("zone") != null ? m.group("zone") : bzFieldZone;
         // "among all Break Zones" (B-026 Exdeath) is the third spelling of the same scope, and
-        // the only one that says it with a plural noun rather than by naming both players.
+        // the only one that says it with a plural noun rather than by naming both players. "The
+        // Break Zone", nobody's in particular (3-101R Enuo), is either player's as well.
         boolean bothZones    = zone != null && (zone.toLowerCase(Locale.ROOT).contains("either player")
+                                             || m.group("zone") != null && zone.matches("(?i)(?:in|from)\\s+the\\s+Break\\s+Zone")
                                              || zone.toLowerCase(Locale.ROOT).contains("any player")
                                              || zone.toLowerCase(Locale.ROOT).contains("all break zones"));
         boolean opponentZone = zone != null && !bothZones && zone.toLowerCase(Locale.ROOT).contains("opponent");

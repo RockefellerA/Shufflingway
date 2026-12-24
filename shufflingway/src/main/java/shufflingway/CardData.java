@@ -3746,6 +3746,11 @@ public record CardData(
         "(?i)^\\d+\\s+or\\s+more\\s+Job\\s+.+?\\s+(?:and/)?or\\s+Card\\s+Name\\s+.+$"
     );
 
+    /** "2 or more Card Name WRO Member" (3-084C) — a count of one name. Groups: {@code count}, {@code name}. */
+    private static final Pattern CONTROL_COUNT_OF_NAME = Pattern.compile(
+        "(?i)^(?<count>\\d+)\\s+or\\s+more\\s+Card\\s+Name\\s+(?<name>(?:(?!\\s+(?:and/)?or\\s|\\s+and\\s|,).)+)$"
+    );
+
     /** The second article of "a Job Dragoon or a Card Name Dragoon" (8-126H Freya). */
     private static final Pattern CONTROL_JOB_OR_A_NAME = Pattern.compile(
         "(?i)^(?<job>an?\\s+Job\\s+(?:(?!\\s+(?:or|and)\\s).)+\\s+or)\\s+an?(?=\\s+Card\\s+Name\\s)"
@@ -5293,6 +5298,11 @@ public record CardData(
         textForSearch = textForSearch.replaceAll(
                 "(?i)(\\bWhen\\s+an?\\s+[^,.]+?)\\s+you\\s+control\\s+other\\s+than\\s+([^,.]+?)(?=\\s+(?:is|enters|attacks|blocks|leaves)\\b)",
                 "$1 other than $2 you control");
+        // "one of your Water Characters other than Ceodore enters the field" (3-138H) is the watcher
+        // every other printing words "a Water Character … enters your field".
+        textForSearch = textForSearch.replaceAll(
+                "(?i)(\\bWhen\\s+)(?:one|1)\\s+of\\s+your\\s+([^,.]*?)(Forward|Backup|Monster|Character)s\\b([^,.]*?)\\s+enters\\s+the\\s+field(?=,)",
+                "$1a $2$3$4 enters your field");
 
         // Split "When A, or when B, [effect]" into one sentence per trigger. Must precede
         // expandMultiSubjectTriggers: that one rewrites a comma-separated subject list into an
@@ -5416,6 +5426,9 @@ public record CardData(
             // precede the "summon" branch below: "by your opponent's Summons or abilities" contains
             // "summon". The size floor and dealer clause ride on the subject, where the dispatch
             // reads them (AutoAbilityTriggers.matchesDamagedSubject).
+            // A player, not a card: 3-035R Shelke's "When your opponent is dealt damage".
+            else if (triggerRaw.equals("is dealt damage") && card.equalsIgnoreCase("your opponent"))
+                trigger = "opponent receives damage";
             else if (triggerRaw.startsWith("is dealt ")) {
                 trigger = "is dealt damage";
                 card = card + triggerRaw.substring("is dealt".length())
@@ -9906,13 +9919,19 @@ public record CardData(
         return null;
     }
 
+    /** The floor of a cost reduction printed after a line break. Group 1 is the floor. */
+    private static final Pattern COST_FLOOR_ON_ITS_OWN_LINE = Pattern.compile(
+        "(?i)\\s*\\[\\[br\\]\\]\\s*(\\(it\\s+cannot\\s+become\\s+0\\))");
+
     /** Parses all cast-cost modifiers: flat reductions and "can be paid with any Element" grants. */
     public static List<FieldCostReduction> parseFieldCostReductions(String textEn, String cardType) {
         if (textEn == null || textEn.isBlank()) return List.of();
         if ("Summon".equalsIgnoreCase(cardType)) return List.of();
 
         List<FieldCostReduction> result = new ArrayList<>();
-        for (String raw : textEn.split("(?i)\\[\\[br\\]\\]")) {
+        // 3-025C Emina prints "(it cannot become 0)" on a line of its own; it closes the sentence above.
+        String text = COST_FLOOR_ON_ITS_OWN_LINE.matcher(textEn).replaceAll(" $1");
+        for (String raw : text.split("(?i)\\[\\[br\\]\\]")) {
             String seg = SUMMON_MARKUP.matcher(raw.trim()).replaceAll("").trim();
             if (seg.isEmpty()) continue;
 
@@ -11577,6 +11596,12 @@ public record CardData(
         Matcher nameOrJob = CONTROL_NAME_OR_JOB.matcher(cond);
         if (nameOrJob.matches())
             return parseCountControlCondition("a Job " + nameOrJob.group("job") + " or Card Name " + nameOrJob.group("name"));
+
+        // Must precede named mode, which would drop the count.
+        Matcher countOfName = CONTROL_COUNT_OF_NAME.matcher(cond);
+        if (countOfName.matches())
+            return new ControlCondition(List.of(), Integer.parseInt(countOfName.group("count")), false, null, null,
+                    null, null, 0, List.of(countOfName.group("name").trim()), false);
 
         // Named-card mode: "(a) Card Name X [and Card Name Y [and Card Name Z]]"
         // Must be checked before count mode to avoid "a Card Name X" being parsed as count=1

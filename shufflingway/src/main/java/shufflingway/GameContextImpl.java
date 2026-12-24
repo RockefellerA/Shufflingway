@@ -1540,8 +1540,8 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void shieldNamedCardCannotBeChosen(String name, boolean bySummons, boolean byAbilities) {
-				List<CardData> fwds = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
-				for (CardData c : fwds) {
+				// A Backup shields itself too: 3-029R Edward's Escape.
+				for (CardData c : mw.fieldCards(isP1)) {
 					if (!c.name().equalsIgnoreCase(name)) continue;
 					if (bySummons)   mw.cannotBeChosenBySummons.add(c);
 					if (byAbilities) mw.cannotBeChosenByAbilities.add(c);
@@ -1549,8 +1549,7 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void shieldNamedCardCannotBeChosenByAnySummon(String name) {
-				List<CardData> fwds = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
-				for (CardData c : fwds) {
+				for (CardData c : mw.fieldCards(isP1)) {
 					if (c.name().equalsIgnoreCase(name)) mw.cannotBeChosenBySummonsAnyone.add(c);
 				}
 				logEntry("Effect: " + name + " cannot be chosen by any Summon this turn");
@@ -1977,10 +1976,10 @@ final class GameContextImpl implements GameContext {
 							if (ActionResolver.hasCannotBeChosenByMultiElementForwardAbility(c)
 									&& mw.isMultiElementForwardAbilitySource(resCard, mw.currentResolutionIsSummon))
 								ablTmp.add(c);
-							if (mw.icbGrantsImmunity(c.name(), p1side, true,  false, resCard)) sumTmp.add(c);
-							if (mw.icbGrantsImmunity(c.name(), p1side, false, false, resCard)) ablTmp.add(c);
-							if (mw.icbGrantsImmunity(c.name(), p1side, true,  true,  resCard)) sumOpp.add(c);
-							if (mw.icbGrantsImmunity(c.name(), p1side, false, true,  resCard)) ablOpp.add(c);
+							if (mw.icbGrantsImmunity(c, p1side, true,  false, resCard)) sumTmp.add(c);
+							if (mw.icbGrantsImmunity(c, p1side, false, false, resCard)) ablTmp.add(c);
+							if (mw.icbGrantsImmunity(c, p1side, true,  true,  resCard)) sumOpp.add(c);
+							if (mw.icbGrantsImmunity(c, p1side, false, true,  resCard)) ablOpp.add(c);
 						}
 					}
 					// 5-075L Wol: for the rest of the turn no Forward can be chosen by an EX Burst.
@@ -4228,8 +4227,9 @@ final class GameContextImpl implements GameContext {
 
 			/**
 			 * The AI's Break Zone picks: the dearest cards, or the least missed of its own when the
-			 * effect spends them ({@link AiOwnPick#SPEND}). One that could not stay on the field is
-			 * passed over for one that could, whether it comes back to the field or to the hand.
+			 * effect spends them ({@link AiOwnPick#SPEND}); of both players' cards (30-044L Fickblix), its
+			 * opponent's go first. One that could not stay on the field is passed over for one that could,
+			 * whether it comes back to the field or to the hand.
 			 *
 			 * <p>When the payoff is gated on a cost ceiling ({@link GameContext#setAiCostCeiling}) a
 			 * card over it is taken only when nothing is under it, and a payoff that reaches one exact
@@ -4251,7 +4251,15 @@ final class GameContextImpl implements GameContext {
 				List<ForwardTarget> within = new ArrayList<>(eligible.stream()
 						.filter(t -> cardAtTarget(t) != null && aiCostGateAdmits(cardAtTarget(t)))
 						.toList());
-				boolean spendsOwn = aiOwnPick == AiOwnPick.SPEND && within.stream().allMatch(t -> t.isP1() == isP1);
+				List<ForwardTarget> theirs = within.stream().filter(t -> t.isP1() != isP1).toList();
+				if (aiOwnPick == AiOwnPick.SPEND && !theirs.isEmpty()) {
+					List<ForwardTarget> spent = new ArrayList<>(theirs);
+					spent.sort(Comparator.comparingInt((ForwardTarget t) -> cardAtTarget(t).cost()).reversed());
+					List<ForwardTarget> own = within.stream().filter(t -> t.isP1() == isP1).toList();
+					spent.addAll(isP1 ? own : leastMissedFirst(own));
+					return List.copyOf(spent.subList(0, Math.min(maxCount, spent.size())));
+				}
+				boolean spendsOwn = aiOwnPick == AiOwnPick.SPEND;
 				List<ForwardTarget> staying = within.stream().filter(t -> cardAtTarget(t).isSummon()
 						|| mw.autoAbilityTriggers.couldEnterField(cardAtTarget(t), isP1)).toList();
 				if (!spendsOwn && staying.size() >= maxCount) within = new ArrayList<>(staying);
@@ -11111,11 +11119,8 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public boolean isNamedCardOnField(String name) {
-				for (CardData c : mw.p1ForwardCards) if (c.name().equalsIgnoreCase(name)) return true;
-				for (CardData c : mw.p2ForwardCards) if (c.name().equalsIgnoreCase(name)) return true;
-				for (CardData c : mw.p1BackupCards) if (c != null && c.name().equalsIgnoreCase(name)) return true;
-				for (CardData c : mw.p2BackupCards) if (c != null && c.name().equalsIgnoreCase(name)) return true;
-				return false;
+				return Stream.concat(mw.fieldCards(true).stream(), mw.fieldCards(false).stream())
+						.anyMatch(c -> CardFilters.meetsCardNameFilter(c, name));
 			}
 
 			@Override public void causeOpponentToLose() {
@@ -12136,7 +12141,7 @@ final class GameContextImpl implements GameContext {
 
 			/** Whether {@code c} answers a "Card Name X" sweep filter; null matches any name. */
 			private boolean meetsNameFilter(CardData c, String nameFilter) {
-				return nameFilter == null || c.name().equalsIgnoreCase(nameFilter);
+				return CardFilters.meetsCardNameFilter(c, nameFilter);
 			}
 
 			/**
@@ -13036,13 +13041,7 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public boolean abilityUserControlsCard(String cardName) {
-				List<CardData> fwds = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
-				List<CardData> mons = isP1 ? mw.p1MonsterCards : mw.p2MonsterCards;
-				CardData[]     bkps = isP1 ? mw.p1BackupCards  : mw.p2BackupCards;
-				for (CardData c : fwds) if (c != null && c.name().equalsIgnoreCase(cardName)) return true;
-				for (CardData c : mons) if (c != null && c.name().equalsIgnoreCase(cardName)) return true;
-				for (CardData c : bkps) if (c != null && c.name().equalsIgnoreCase(cardName)) return true;
-				return false;
+				return mw.fieldCards(isP1).stream().anyMatch(c -> CardFilters.meetsCardNameFilter(c, cardName));
 			}
 
 			@Override public void applyNextCastCostReduction(CostReductionModifier modifier) {

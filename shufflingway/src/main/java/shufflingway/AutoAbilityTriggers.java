@@ -1997,15 +1997,15 @@ final class AutoAbilityTriggers {
 	 *       {@code "you control a Job AVALANCHE Operative Forward"}</li>
 	 *   <li>{@code upTo}     — non-null when "up to" is present</li>
 	 *   <li>{@code select}   — how many actions the player chooses</li>
-	 *   <li>{@code total}    — total number of options listed, absent on the "from the following"
-	 *       spelling, which prints no count (2-109H Golbez)</li>
+	 *   <li>{@code total}    — total number of options listed, absent on the spellings that print no
+	 *       count: "from the following" (2-109H Golbez), "of the following actions" (3-154S Zidane)</li>
 	 *   <li>{@code actions}  — the remainder containing the quoted action strings</li>
 	 * </ul>
 	 */
 	private static final Pattern FA_SELECT_FOLLOWING_ACTIONS =
 		Pattern.compile(
 			"(?i)^(?:if\\s+(?<condition>[^,]+),\\s+)?(?<opp>your\\s+opponent\\s+)?selects?\\s+(?<upTo>up\\s+to\\s+)?" +
-			"(?<select>\\d+)\\s+(?:of\\s+the\\s+(?<total>\\d+)\\s+following\\s+actions?|from\\s+the\\s+following)" +
+			"(?<select>\\d+)\\s+(?:of\\s+the\\s+(?<total>\\d+)\\s+following\\s+actions?|(?:from|of)\\s+the\\s+following(?:\\s+actions?)?)" +
 			"[.!]?\\s*(?<actions>.+)$",
 			Pattern.DOTALL
 		);
@@ -2726,7 +2726,7 @@ final class AutoAbilityTriggers {
 		Matcher jobTypeM = java.util.regex.Pattern.compile(
 				"(?i)^(?:an?\\s+)?Job\\s+(?<job>.+?)\\s+(?<type>Forwards?|Backups?|Monsters?|Characters?)$").matcher(subject);
 		if (jobTypeM.matches())
-			return enteringCard.hasJob(jobTypeM.group("job").trim())
+			return mw.meetsJobFilterEffective(enteringCard, jobTypeM.group("job").trim())
 				&& meetsSubjectTypeFilter(enteringCard, jobTypeM.group("type"));
 		// "a Category X Forward/Backup/Monster/Character" — category + type
 		Matcher catTypeM = java.util.regex.Pattern.compile(
@@ -2750,7 +2750,7 @@ final class AutoAbilityTriggers {
 		// "a Job X" / "an Job X" — match by job (any type)
 		Matcher jobM = java.util.regex.Pattern.compile(
 				"(?i)^an?\\s+Job\\s+(?<job>.+)$").matcher(subject);
-		if (jobM.matches()) return enteringCard.hasJob(jobM.group("job").trim());
+		if (jobM.matches()) return mw.meetsJobFilterEffective(enteringCard, jobM.group("job").trim());
 		// "a Card Name X Forward" — name and type (1-213S Tidus's "the Forward Card Name Yuna"). Tried
 		// only when the name part names the card, so a card whose own name ends in a type word
 		// still falls through to the plain name arm below.
@@ -3454,7 +3454,7 @@ final class AutoAbilityTriggers {
 		if (subject.matches("(?i)^an?\\s.+")) return matchesEntersFieldSubject(subject, broken, source);
 
 		// Fall back to named card match (handles "Geomancer", etc.)
-		return broken.name().equalsIgnoreCase(subject);
+		return CardFilters.meetsCardNameFilter(broken, subject);
 	}
 
 	/** Whether {@code subject} is a granted ability's name for the card carrying it — "this Forward" (13-090L Ovelia). */
@@ -4852,7 +4852,7 @@ final class AutoAbilityTriggers {
 		if (named.find()) {
 			String name = named.group("name").trim();
 			return (isP1 ? mw.gameState.getP1MainDeck() : mw.gameState.getP2MainDeck()).stream()
-					.noneMatch(c -> c.name().equalsIgnoreCase(name)) ? "no " + name + " left in the deck to find" : null;
+					.noneMatch(c -> CardFilters.meetsCardNameFilter(c, name)) ? "no " + name + " left in the deck to find" : null;
 		}
 		if (!PAYOFF_CHOICE.matcher(part).find()) return null;
 		// A cost measured in X (18-097R Rinoa's "of cost X or less") is read at the most X the seat
@@ -5681,9 +5681,16 @@ final class AutoAbilityTriggers {
 		mw.showStackWindowIfNeeded();
 	}
 
-	/** Fires "you receive damage" abilities on all field cards belonging to the player who took damage. */
+	/**
+	 * Fires "you receive damage" abilities on the field cards of {@code isP1}, who took the damage, and
+	 * "your opponent is dealt damage" (3-035R Shelke) on those across from them.
+	 */
 	void triggerAutoAbilitiesForYouReceiveDamage(boolean isP1) {
-		triggerAutoAbilitiesForEvent("you receive damage", isP1);
+		withBatch(() -> {
+			triggerAutoAbilitiesForEvent("you receive damage", isP1);
+			triggerAutoAbilitiesForEvent("opponent receives damage", !isP1);
+		});
+		mw.showStackWindowIfNeeded();
 	}
 
 	/**
@@ -8401,7 +8408,12 @@ final class AutoAbilityTriggers {
 				return null;
 			}
 		}
-		for (int i : slots) {
+		// CP of any Element comes first from the Backups no ability of the payer's still waiting on the
+		// Stack needs: 3-030L Kuja's 《1》 leaves an Ice Backup for his 《Ice》.
+		Set<String> asked = elementsStillAsked(payerIsP1);
+		List<Integer> freeFirst = asked.isEmpty() ? slots : slots.stream().sorted(Comparator.comparing(i ->
+				bkpCards[i] != null && !Collections.disjoint(mw.cpElementsOf(bkpCards[i], payerIsP1, null), asked))).toList();
+		for (int i : freeFirst) {
 			if (planned >= target) break;
 			if (bkpCards[i] == null || bkpStates[i] != CardState.ACTIVE || dulls.contains(i)) continue;
 			if (!may.test(bkpCards[i])) continue;
@@ -8422,6 +8434,20 @@ final class AutoAbilityTriggers {
 					&& CpPaymentUtils.elementNeedsMet(dulls.stream().map(i -> bkpCards[i]).toList(),
 							discards.stream().map(hand::get).toList(), elementNeeds, b -> mw.cpElementsOf(b, payerIsP1, null)));
 		return CpPlan.of(dulls, discards);
+	}
+
+	/** A price in an ability's text — "pay 《1》《Ice》". Group {@code cost}. */
+	private static final Pattern PAYS_CP = Pattern.compile("(?i)\\bpay\\s+(?<cost>(?:《[^》]+》)+)");
+
+	/** The Elements {@code isP1}'s auto abilities waiting on the Stack will be asked to pay. */
+	private Set<String> elementsStillAsked(boolean isP1) {
+		Set<String> asked = new HashSet<>();
+		for (StackEntry e : mw.gameState.getStack()) {
+			if (e.isP1() != isP1 || e.autoAbility() == null) continue;
+			Matcher m = PAYS_CP.matcher(e.autoAbility().effectText());
+			while (m.find()) asked.addAll(payRunElementNeeds(m.group("cost")).keySet());
+		}
+		return asked;
 	}
 
 	// =========================================================================================
@@ -9692,15 +9718,15 @@ final class AutoAbilityTriggers {
 			// Cloud 29-005L pays with either of two named Forwards ("dull 1 active Card Name Tifa
 			// or Card Name Aerith"), the same alternative the Job branch below reads off the same
 			// field. Without it his special ability could never be paid for with Aerith.
-			boolean nameMatch   = card.name().equalsIgnoreCase(dfc.cardName());
+			boolean nameMatch   = CardFilters.meetsCardNameFilter(card, dfc.cardName());
 			boolean orNameMatch = dfc.orCardName() != null
-					&& card.name().equalsIgnoreCase(dfc.orCardName());
+					&& CardFilters.meetsCardNameFilter(card, dfc.orCardName());
 			if (!nameMatch && !orNameMatch) return false;
 		}
 		if (dfc.element()  != null && !dfc.element().isEmpty() && !mw.effectiveContainsElement(card, dfc.element())) return false;
 		if (dfc.job() != null) {
-			boolean jobMatch    = card.hasJob(dfc.job());
-			boolean orNameMatch = dfc.orCardName() != null && card.name().equalsIgnoreCase(dfc.orCardName());
+			boolean jobMatch    = mw.meetsJobFilterEffective(card, dfc.job());
+			boolean orNameMatch = dfc.orCardName() != null && CardFilters.meetsCardNameFilter(card, dfc.orCardName());
 			if (!jobMatch && !orNameMatch) return false;
 		}
 		if (dfc.category() != null) {

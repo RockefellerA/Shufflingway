@@ -1598,7 +1598,8 @@ final class ActionResolverHand {
         String writtenJobOr    = m.group("jobnmor");
         String writtenCnameOr  = m.group("cnameor");
         if (writtenCardName != null) {
-            cardNameFilter = writtenCardName.trim();
+            // "Card Name Clive or Card Name Joshua" (26-013C Byron) is either name.
+            cardNameFilter = splitCardNameList(writtenCardName);
         } else if (writtenJobOr != null) {
             jobFilter      = writtenJobOr.trim();
             cardNameFilter = writtenCnameOr != null ? writtenCnameOr.trim() : null;

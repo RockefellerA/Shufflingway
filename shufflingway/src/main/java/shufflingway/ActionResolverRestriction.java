@@ -219,6 +219,19 @@ final class ActionResolverRestriction {
         };
     }
 
+    /** Parses 3-051R Eight's shield from being chosen together with the next damage dealt to it becoming 0. */
+    static Consumer<GameContext> tryParseSelfCannotBeChosenAndNextDamageZero(String text, CardData source) {
+        Matcher m = SELF_CANNOT_BE_CHOSEN_AND_NEXT_DAMAGE_ZERO.matcher(text);
+        if (!m.find() || source == null || !m.group("name").equalsIgnoreCase(source.name())) return null;
+        return ctx -> {
+            ctx.logEntry(source.name() + " — cannot be chosen by opponent's Summons or abilities this turn, "
+                    + "and the next damage dealt to it becomes 0");
+            ctx.shieldNamedCardCannotBeChosen(source.name(), true, true);
+            ForwardTarget self = ctx.fieldSlotOf(source);
+            if (self != null) ctx.shieldNextIncomingDamage(self);
+        };
+    }
+
     /**
      * Parses standalone "cannot be chosen" protection effects:
      * <ul>

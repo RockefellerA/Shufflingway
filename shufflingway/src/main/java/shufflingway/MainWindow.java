@@ -6928,7 +6928,7 @@ public class MainWindow {
 	/** Whether {@code isP1}'s field holds a Character named {@code name}. */
 	private boolean namedCardOnField(String name, boolean isP1) {
 		return Stream.of(playerForwardCards(isP1), playerMonsterCards(isP1), Arrays.asList(playerBackupCards(isP1)))
-				.flatMap(List::stream).anyMatch(c -> c != null && c.name().equalsIgnoreCase(name));
+				.flatMap(List::stream).anyMatch(c -> c != null && CardFilters.meetsCardNameFilter(c, name));
 	}
 
 	// -------------------------------------------------------------------------
@@ -7645,7 +7645,7 @@ public class MainWindow {
 		// went to.
 		if (searchMovedSink != null) searchMovedSink.addAll(chosen);
 		for (CardData card : chosen) {
-			switch (destination) {
+			switch ("handOrField".equals(destination) ? searchedToHandOrField(card, isP1, entersDull) : destination) {
 				case "hand" -> {
 					playerHand(isP1).add(card);
 					// A searched card is revealed before it goes to hand.
@@ -7721,6 +7721,23 @@ public class MainWindow {
 			}
 		}
 		return true;
+	}
+
+	/**
+	 * Where a card found by "add it to your hand or play it onto the field [dull]" (3-012L Zack) goes:
+	 * "hand" or "field", as its searcher says. One that may not enter the field goes to the hand
+	 * unasked, and the CPU plays what it can.
+	 */
+	private String searchedToHandOrField(CardData card, boolean isP1, boolean dull) {
+		if (!effectMayPlayOntoField(card, isP1, false)) return "hand";
+		List<String> options = List.of("Add " + card.name() + " to your hand.",
+				"Play " + card.name() + " onto the field" + (dull ? " dull." : "."));
+		CardData asking = currentAbilitySource != null ? currentAbilitySource : card;
+		int pick = decideOption(isP1, options.size(), "Waiting for your opponent to choose where the card goes...",
+				() -> options.indexOf(autoAbilityTriggers.showSelectActionsDialog(asking, options, 1, false)
+						.stream().findFirst().orElse(options.get(0))),
+				() -> 1);
+		return pick == 1 ? "field" : "hand";
 	}
 
 	/** Shuffles {@code isP1}'s Main Deck from its shared stream (see {@link #p1DeckRandom}), with the shuffle animation and sound. */
@@ -17381,9 +17398,9 @@ public class MainWindow {
 	int computeInlineReduction(String job, String excludeName, boolean isP1) {
 		int count = 0;
 		for (CardData fwd : playerForwardCards(isP1))
-			if (fwd.hasJob(job) && (excludeName == null || !fwd.name().equalsIgnoreCase(excludeName))) count++;
+			if (meetsJobFilterEffective(fwd, job) && (excludeName == null || !fwd.name().equalsIgnoreCase(excludeName))) count++;
 		for (CardData bkp : playerBackupCards(isP1))
-			if (bkp != null && bkp.hasJob(job) && (excludeName == null || !bkp.name().equalsIgnoreCase(excludeName))) count++;
+			if (bkp != null && meetsJobFilterEffective(bkp, job) && (excludeName == null || !bkp.name().equalsIgnoreCase(excludeName))) count++;
 		return count;
 	}
 
@@ -18418,7 +18435,7 @@ public class MainWindow {
 		if (shieldedFromOwnElements(c, chooserElems, false)) return true;
 		if (ActionResolver.hasCannotBeChosenByMultiElementForwardAbility(c)
 				&& isMultiElementForwardAbilitySource(chooserSource, bySummon)) return true;
-		if (icbGrantsImmunity(c.name(), sideIsP1, bySummon, false, chooserSource)) return true;
+		if (icbGrantsImmunity(c, sideIsP1, bySummon, false, chooserSource)) return true;
 
 		// Opponent-scoped grants: the controller may still choose their own card.
 		if (chooserIsP1 == sideIsP1) return false;
@@ -18438,7 +18455,7 @@ public class MainWindow {
 		if (cheapCap != null && !bySummon && isCharacterAbilityOfCostAtMost(chooserSource, cheapCap)) return true;
 		if (shieldedFromNamedJobAbility(c, chooserSource, bySummon)) return true;
 		if (shieldedFromOwnElements(c, chooserElems, true)) return true;
-		return icbGrantsImmunity(c.name(), sideIsP1, bySummon, true, chooserSource);
+		return icbGrantsImmunity(c, sideIsP1, bySummon, true, chooserSource);
 	}
 
 	/**
@@ -18721,7 +18738,7 @@ public class MainWindow {
 		if (!ability.isSpecial() && cannotUseActionAbilitiesThisTurn.contains(source)) return false;
 		if (ability.ownBreakZoneNameRequired() != null) {
 			List<CardData> bz = isP1 ? gameState.getP1BreakZone() : gameState.getP2BreakZone();
-			if (bz.stream().noneMatch(c -> c.name().equalsIgnoreCase(ability.ownBreakZoneNameRequired())))
+			if (bz.stream().noneMatch(c -> CardFilters.meetsCardNameFilter(c, ability.ownBreakZoneNameRequired())))
 				return false;
 		}
 		if (ability.yourTurnOnly()) {
@@ -19037,12 +19054,12 @@ public class MainWindow {
 			// With no type the Monsters and Backups are searched anyway, each by its own row.
 			List<CardData> forwards = !anyType && type.equalsIgnoreCase("Forward") ? forwardsCounted(fwds, bkps, mons) : fwds;
 			for (String name : cond.requiredCardNames()) {
-				boolean found = (anyType || type.equalsIgnoreCase("Forward")) && forwards.stream().anyMatch(c -> c.name().equalsIgnoreCase(name))
-						|| (anyType || type.equalsIgnoreCase("Monster")) && mons.stream().anyMatch(c -> c.name().equalsIgnoreCase(name))
+				boolean found = (anyType || type.equalsIgnoreCase("Forward")) && forwards.stream().anyMatch(c -> meetsCardNameFilter(c, name))
+						|| (anyType || type.equalsIgnoreCase("Monster")) && mons.stream().anyMatch(c -> meetsCardNameFilter(c, name))
 						|| !anyType && type.equalsIgnoreCase("Monster")
-								&& fwds.stream().anyMatch(c -> c.alsoCountsAsMonster() && c.name().equalsIgnoreCase(name));
+								&& fwds.stream().anyMatch(c -> c.alsoCountsAsMonster() && meetsCardNameFilter(c, name));
 				if (!found && (anyType || type.equalsIgnoreCase("Backup")))
-					for (CardData bkp : bkps) if (bkp != null && bkp.name().equalsIgnoreCase(name)) { found = true; break; }
+					for (CardData bkp : bkps) if (bkp != null && meetsCardNameFilter(bkp, name)) { found = true; break; }
 				if (cond.anyOf()) {
 					if (found) return true;
 				} else if (!found) return false;
@@ -19148,7 +19165,8 @@ public class MainWindow {
 				&& !(typeAdmits(cond.cardType(), "monster") && card.alsoCountsAsMonster())
 				&& !(typeAdmits(cond.cardType(), "forward") && actsAsForwardOnItsSide(card))) return false;
 		if (!cond.orCardNames().isEmpty()
-				&& cond.orCardNames().stream().anyMatch(n -> n.equalsIgnoreCase(card.name()))) return true;
+				&& cond.orCardNames().stream().anyMatch(n -> meetsCardNameFilter(card, n))) return true;
+		if (cond.countsNamesOnly()) return false;
 		if (cond.element()        != null && !effectiveContainsElement(card, cond.element()))        return false;
 		if (cond.excludeElement() != null &&  effectiveContainsElement(card, cond.excludeElement())) return false;
 		if (cond.job()            != null && !meetsJobFilterEffective(card, cond.job()))   return false;
@@ -19421,7 +19439,20 @@ public class MainWindow {
 	boolean meetsJobFilterEffective(CardData card, String jobFilter) {
 		if (jobFilter != null && jobsStripped(card)) return false;
 		if (meetsJobFilter(card, jobFilter, effectiveExtraJob(card))) return true;
-		return hasTempJob(card, jobFilter);
+		return hasTempJob(card, jobFilter) || hasJobOfControlledForward(card, jobFilter);
+	}
+
+	/**
+	 * Whether {@code card} has the Job from a Forward its controller has on the field — 3-065L Bartz's
+	 * "Bartz has the Jobs of the Forwards you control."
+	 */
+	private boolean hasJobOfControlledForward(CardData card, String jobFilter) {
+		if (jobFilter == null || !card.hasJobsOfControlledForwards() || lostAbilitiesCards.contains(card)) return false;
+		Boolean side = fieldSideOf(card);
+		if (side == null) return false;
+		for (CardData fwd : side ? p1ForwardCards : p2ForwardCards)
+			if (fwd != card && !fwd.hasJobsOfControlledForwards() && meetsJobFilterEffective(fwd, jobFilter)) return true;
+		return false;
 	}
 
 	/**
@@ -19579,78 +19610,57 @@ public class MainWindow {
 	 * or abilities ({@code forSummon=false}) while its conditions are currently met — of either
 	 * scope. Targeting code wants one scope at a time; see the four-argument overload.
 	 */
-	boolean icbGrantsImmunity(String targetName, boolean isP1, boolean forSummon) {
-		return icbGrantsImmunity(targetName, isP1, forSummon, false, null)
-			|| icbGrantsImmunity(targetName, isP1, forSummon, true, null);
+	boolean icbGrantsImmunity(CardData target, boolean isP1, boolean forSummon) {
+		return icbGrantsImmunity(target, isP1, forSummon, false, null)
+			|| icbGrantsImmunity(target, isP1, forSummon, true, null);
 	}
 
 	/**
-	 * As {@link #icbGrantsImmunity(String, boolean, boolean)}, but restricted to grants of one
+	 * As {@link #icbGrantsImmunity(CardData, boolean, boolean)}, but restricted to grants of one
 	 * scope. {@code opponentScoped=true} selects the "cannot be chosen by <em>your opponent's</em>
 	 * Summons or abilities" grants, which block only effects controlled by the target's opponent;
 	 * {@code false} selects the unqualified grants, which block whoever is choosing — including
-	 * the target's own controller.
+	 * the target's own controller. With no {@code chooserSource} known, every source-type filter
+	 * admits it (see {@link IfControlBoost#admitsChooserSource}).
 	 */
-	/**
-	 * As the five-argument form with no choosing card known. Every source-type filter admits an
-	 * unknown source (see {@link IfControlBoost#admitsChooserSource}), so this is the widest answer
-	 * — the right default for a caller asking whether a card is shielded at all rather than
-	 * whether one particular effect may choose it.
-	 */
-	boolean icbGrantsImmunity(String targetName, boolean isP1, boolean forSummon, boolean opponentScoped) {
-		return icbGrantsImmunity(targetName, isP1, forSummon, opponentScoped, null);
-	}
-
-	boolean icbGrantsImmunity(String targetName, boolean isP1, boolean forSummon,
+	boolean icbGrantsImmunity(CardData target, boolean isP1, boolean forSummon,
 			boolean opponentScoped, CardData chooserSource) {
 		List<CardData> fwds = isP1 ? p1ForwardCards : p2ForwardCards;
 		CardData[]     bkps = isP1 ? p1BackupCards  : p2BackupCards;
 		List<CardData> mons = isP1 ? p1MonsterCards : p2MonsterCards;
-		for (CardData src : fwds)          if (icbSourceGrantsImmunity(src, targetName, isP1, forSummon, opponentScoped, chooserSource)) return true;
-		for (CardData bkp : bkps) if (bkp != null && icbSourceGrantsImmunity(bkp, targetName, isP1, forSummon, opponentScoped, chooserSource)) return true;
-		for (CardData src : mons)          if (icbSourceGrantsImmunity(src, targetName, isP1, forSummon, opponentScoped, chooserSource)) return true;
+		for (CardData src : fwds)          if (icbSourceGrantsImmunity(src, target, isP1, forSummon, opponentScoped, chooserSource)) return true;
+		for (CardData bkp : bkps) if (bkp != null && icbSourceGrantsImmunity(bkp, target, isP1, forSummon, opponentScoped, chooserSource)) return true;
+		for (CardData src : mons)          if (icbSourceGrantsImmunity(src, target, isP1, forSummon, opponentScoped, chooserSource)) return true;
 		return false;
 	}
 
-	private boolean icbSourceGrantsImmunity(CardData src, String targetName, boolean isP1,
+	private boolean icbSourceGrantsImmunity(CardData src, CardData target, boolean isP1,
 			boolean forSummon, boolean opponentScoped, CardData chooserSource) {
-		List<CardData> fwds = isP1 ? p1ForwardCards : p2ForwardCards;
-		CardData[]     bkps = isP1 ? p1BackupCards  : p2BackupCards;
-		List<CardData> mons = isP1 ? p1MonsterCards : p2MonsterCards;
 		for (IfControlBoost icb : src.ifControlBoosts()) {
 			if (forSummon ? !icb.cannotBeChosenBySummons() : !icb.cannotBeChosenByAbilities()) continue;
 			if (icb.chosenImmunityOpponentOnly() != opponentScoped) continue;
 			// Aerith 3-050L shields only against a Backup's abilities. Grants naming no source
 			// type admit anything, so this is a no-op for every other printing.
 			if (!icb.admitsChooserSource(chooserSource)) continue;
-			if (!icbTargetsName(icb, targetName, isP1, fwds, bkps, mons)) continue;
+			if (!icbProtects(icb, target, isP1)) continue;
 			if (icbConditionsMetFor(icb, isP1, src)) return true;
 		}
 		return false;
 	}
 
 	/**
-	 * Whether {@code icb} protects a card called {@code targetName} on {@code isP1}'s field. A
-	 * filter-based boost is resolved by walking that field, so a shield handed to a set covers each
-	 * member without the caller knowing anything but the name.
+	 * Whether {@code icb} protects {@code target} on {@code isP1}'s field: by any name it has (a
+	 * second one included, PR-196 Balthier &amp; Fran), or by the filter of a shield handed to a set.
 	 *
 	 * <p>The trait half of a filter is read through {@link #fpgTargetTraits} rather than off the
 	 * printed card, so "The Forwards with Brave … cannot be chosen" follows Brave that an effect
 	 * granted or stripped.
 	 */
-	private boolean icbTargetsName(IfControlBoost icb, String targetName, boolean isP1,
-			List<CardData> fwds, CardData[] bkps, List<CardData> mons) {
-		if (icb.targetFilter() == null) {
-			return icb.targetCardName().equalsIgnoreCase(targetName);
-		}
+	private boolean icbProtects(IfControlBoost icb, CardData target, boolean isP1) {
 		FieldPowerGrant filter = icb.targetFilter();
-		for (CardData c : fwds)
-			if (targetName.equalsIgnoreCase(c.name()) && icb.appliesToCard(c, fpgTargetTraits(filter, c, isP1), jobsStripped(c)) && categoryStands(icb, c)) return true;
-		for (CardData c : mons)
-			if (targetName.equalsIgnoreCase(c.name()) && icb.appliesToCard(c, fpgTargetTraits(filter, c, isP1), jobsStripped(c)) && categoryStands(icb, c)) return true;
-		for (CardData c : bkps)
-			if (c != null && targetName.equalsIgnoreCase(c.name()) && icb.appliesToCard(c, fpgTargetTraits(filter, c, isP1), jobsStripped(c)) && categoryStands(icb, c)) return true;
-		return false;
+		if (filter == null) return CardFilters.meetsCardNameFilter(target, icb.targetCardName());
+		return Boolean.valueOf(isP1).equals(fieldSideOf(target))
+				&& icb.appliesToCard(target, fpgTargetTraits(filter, target, isP1), jobsStripped(target)) && categoryStands(icb, target);
 	}
 
 	/** Returns {@code true} when all conditions of {@code icb} are satisfied for the given player. */
@@ -19806,18 +19816,18 @@ public class MainWindow {
 	private boolean isNamedCardInState(String name, ControlCondition.NamedCardState state, boolean isP1) {
 		if (state == ControlCondition.NamedCardState.ATTACKING) {
 			for (CardData atk : isP1 ? p1DeclaredAttackers : p2DeclaredAttackers)
-				if (atk != null && atk.name().equalsIgnoreCase(name)) return true;
+				if (atk != null && CardFilters.meetsCardNameFilter(atk, name)) return true;
 			return false;
 		}
 		CardState wanted = state == ControlCondition.NamedCardState.DULL ? CardState.DULL : CardState.ACTIVE;
 		List<CardData> fwds = isP1 ? p1ForwardCards : p2ForwardCards;
 		List<CardState> states = isP1 ? p1ForwardStates : p2ForwardStates;
 		for (int i = 0; i < fwds.size(); i++)
-			if (fwds.get(i).name().equalsIgnoreCase(name) && states.get(i) == wanted) return true;
+			if (CardFilters.meetsCardNameFilter(fwds.get(i), name) && states.get(i) == wanted) return true;
 		List<CardData> mons = isP1 ? p1MonsterCards : p2MonsterCards;
 		List<CardState> monStates = isP1 ? p1MonsterStates : p2MonsterStates;
 		for (int i = 0; i < mons.size(); i++)
-			if (mons.get(i).name().equalsIgnoreCase(name) && monStates.get(i) == wanted) return true;
+			if (CardFilters.meetsCardNameFilter(mons.get(i), name) && monStates.get(i) == wanted) return true;
 		return false;
 	}
 
@@ -20358,13 +20368,20 @@ public class MainWindow {
 		return false;
 	}
 
-	/** {@code card}'s Jobs, lower-cased for comparison, including any permanently named Job. */
-	private Set<String> effectiveJobs(CardData card) {
+	/**
+	 * {@code card}'s Jobs, lower-cased for comparison, including one it was given and, on the field,
+	 * those it has from the Forwards beside it (3-065L Bartz).
+	 */
+	Set<String> effectiveJobs(CardData card) {
 		if (jobsLostCards.contains(card)) return Set.of();
 		Set<String> jobs = new java.util.HashSet<>();
 		for (String j : card.jobs()) jobs.add(j.toLowerCase(java.util.Locale.ROOT));
-		String extra = permanentExtraJobMap.get(card);
-		if (extra != null && !extra.isBlank()) jobs.add(extra.toLowerCase(java.util.Locale.ROOT));
+		for (String extra : new String[] { permanentExtraJobMap.get(card), tempJob(card) })
+			if (extra != null && !extra.isBlank()) jobs.add(extra.toLowerCase(java.util.Locale.ROOT));
+		Boolean side = card.hasJobsOfControlledForwards() && !lostAbilitiesCards.contains(card) ? fieldSideOf(card) : null;
+		if (side != null)
+			for (CardData fwd : side ? p1ForwardCards : p2ForwardCards)
+				if (fwd != card && !fwd.hasJobsOfControlledForwards()) jobs.addAll(effectiveJobs(fwd));
 		return jobs;
 	}
 
@@ -21849,7 +21866,7 @@ public class MainWindow {
 		if (lower.startsWith("blocking:")) {
 			String targetName = condition.substring("blocking:".length()).trim();
 			return isForwardBlocking(cardIsP1, cardIdx)
-					&& blockedAttackers(cardIsP1).stream().anyMatch(a -> a.name().equalsIgnoreCase(targetName));
+					&& blockedAttackers(cardIsP1).stream().anyMatch(a -> CardFilters.meetsCardNameFilter(a, targetName));
 		}
 		if (lower.startsWith("blocking-job:")) {
 			String targetJob = condition.substring("blocking-job:".length()).trim();
@@ -23442,7 +23459,7 @@ public class MainWindow {
 			if (m2.find() && m2.group("subject").trim().equalsIgnoreCase(card.name())) {
 				String required = m2.group("required").trim();
 				List<CardData> fwds = isP1 ? p1ForwardCards : p2ForwardCards;
-				if (fwds.stream().noneMatch(f -> f.name().equalsIgnoreCase(required)))
+				if (fwds.stream().noneMatch(f -> CardFilters.meetsCardNameFilter(f, required)))
 					return "Cannot attack or block while its controller doesn't control " + required + ".";
 			}
 			Matcher m3 = ActionResolverPatterns.IF_COUNTER_LIMIT_CANNOT_ATTACK_OR_BLOCK.matcher(fa.effectText());

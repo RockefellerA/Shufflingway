@@ -93,7 +93,8 @@ class CPUOptionalTest {
 		assertEquals(Cost.GIVE_CONTROL, CPUOptional.costOfPrompt("Give control of Leslie to your opponent?", kadaj));
 		assertEquals(Cost.REMOVE_SELF, CPUOptional.costOfPrompt("Remove Kadaj from the game?", kadaj));
 		assertEquals(Cost.REMOVE_OTHER, CPUOptional.costOfPrompt("Remove the chosen card from the game?", kadaj));
-		assertEquals(Cost.DECK, CPUOptional.costOfPrompt("Put the chosen card on top of your deck?", kadaj));
+		assertEquals(Cost.NONE, CPUOptional.costOfPrompt("Put the chosen card on top of your deck?", kadaj), "its next draw, chosen");
+		assertEquals(Cost.DECK, CPUOptional.costOfPrompt("Put the chosen card at the bottom of your deck?", kadaj));
 		assertEquals(Cost.ON_CHOSEN, CPUOptional.costOfPrompt("Deal it 7000 damage?", kadaj));
 		assertEquals(Cost.ON_CHOSEN, CPUOptional.costOfPrompt("Return it to its owner's hand?", kadaj));
 	}

@@ -4394,12 +4394,12 @@ class ComputerPlayer implements OpponentController {
 	// ── Blocking AI ──────────────────────────────────────────────────────
 
 	/**
-	 * Picks the P2 Forward that blocks a party attack: the highest-power active Forward that
-	 * survives the weakest attacker's damage — the weakest of the cards that would take the party's
+	 * Picks the P2 Forward that blocks a party attack, out of those that may
+	 * ({@link #mayBlockParty}): the highest-power active Forward that survives the weakest attacker's damage — the weakest of the cards that would take the party's
 	 * damage ({@link #takerOf}); ahead of them, one whose damage goes to a card of P1's instead, which
 	 * the whole party's blow then hits. Returns {@code null} when none qualifies — unless
-	 * {@code forcedBlock} is set, in which case a block is mandatory and the weakest active
-	 * Forward is thrown in front of the party instead. Mirrors the single-attacker fallback in
+	 * {@code forcedBlock} is set, in which case a block is mandatory and the weakest that may block
+	 * is thrown in front of the party instead. Mirrors the single-attacker fallback in
 	 * {@link #chooseBlocker}.
 	 */
 	private Integer choosePartyBlocker(List<Integer> attackerIndices, boolean forcedBlock) {
@@ -4417,9 +4417,7 @@ class ComputerPlayer implements OpponentController {
 		Integer untouched = null;
 		for (int i = 0; i < mw.p2ForwardStates.size(); i++) {
 			CardData fwd = mw.p2ForwardCards.get(i);
-			if (mw.p2ForwardStates.get(i) != CardState.ACTIVE || mw.stillPrints(fwd, CardData::cannotBlockParty)
-					|| mw.p2CannotBlock.contains(fwd) || mw.p2CannotBlockPersistent.contains(fwd)
-					|| mw.blockBarredByFieldCostLock(fwd)) continue;
+			if (!mayBlockParty(i, attackerIndices)) continue;
 			if (untouched == null && takerOf(new ForwardTarget(false, i, ForwardTarget.CardZone.FORWARD)).isP1()) untouched = i;
 			for (int code : attackerIndices)
 				if (mw.forwardCompelledToBlock(fwd, mw.partyMemberBaseCard(true, code))) { compelled.add(i); break; }
@@ -4429,7 +4427,7 @@ class ComputerPlayer implements OpponentController {
 		if (untouched != null) return untouched;
 		int bestBlockerIdx = -1, bestBlockerPower = 0;
 		for (int i = 0; i < mw.p2ForwardStates.size(); i++) {
-			if (mw.p2ForwardStates.get(i) != CardState.ACTIVE) continue;
+			if (!mayBlockParty(i, attackerIndices)) continue;
 			int pw = mw.effectiveP2ForwardPower(i);
 			if (pw >= minAttackerPower && pw > bestBlockerPower) {
 				bestBlockerPower = pw;
@@ -4443,13 +4441,34 @@ class ComputerPlayer implements OpponentController {
 		if (forcedBlock) {
 			int weakest = -1, weakestPower = Integer.MAX_VALUE;
 			for (int i = 0; i < mw.p2ForwardStates.size(); i++) {
-				if (mw.p2ForwardStates.get(i) != CardState.ACTIVE) continue;
+				if (!mayBlockParty(i, attackerIndices)) continue;
 				int pw = mw.effectiveP2ForwardPower(i);
 				if (pw < weakestPower) { weakestPower = pw; weakest = i; }
 			}
 			if (weakest >= 0) return weakest;
 		}
 		return null;
+	}
+
+	/** Whether P2's Forward {@code i} may block the party of these P1 attackers; any member's own bar covers them all. */
+	private boolean mayBlockParty(int i, List<Integer> attackerIndices) {
+		if (!mayBlock(i, false) || mw.stillPrints(mw.p2ForwardCards.get(i), CardData::cannotBlockParty)) return false;
+		for (int code : attackerIndices) {
+			ForwardTarget member = mw.partyMember(true, code);
+			if (unblockable(member) || barredFromBlocking(member, new ForwardTarget(false, i, ForwardTarget.CardZone.FORWARD)))
+				return false;
+		}
+		return true;
+	}
+
+	/**
+	 * Whether P2's Forward {@code i} may be declared as a blocker, whoever attacks: active, or dull
+	 * under {@code dullToo}, with neither its own text nor any effect keeping it from blocking.
+	 */
+	private boolean mayBlock(int i, boolean dullToo) {
+		CardData f = mw.p2ForwardCards.get(i);
+		return (dullToo || mw.p2ForwardStates.get(i) == CardState.ACTIVE) && !mw.p2CannotBlock.contains(f)
+				&& !mw.blockBarredByFieldCostLock(f) && p2ForwardCouldBlockOnceActive(f);
 	}
 
 	/**
@@ -4491,12 +4510,8 @@ class ComputerPlayer implements OpponentController {
 		if (unblockable(attacker)) return List.of();
 		List<ForwardTarget> cands = new ArrayList<>();
 		for (int i = 0; i < mw.p2ForwardStates.size(); i++) {
-			CardData blocker = mw.p2ForwardCards.get(i);
-			if (mw.p2CannotBlock.contains(blocker) || mw.p2CannotBlockPersistent.contains(blocker)) continue;
-			if (mw.blockBarredByFieldCostLock(blocker)) continue;
-			if (!dullToo && mw.p2ForwardStates.get(i) != CardState.ACTIVE) continue;
-			if (barredFromBlocking(attacker, blocker.cost(), mw.fieldForwardPower(false, ForwardTarget.CardZone.FORWARD, i))) continue;
-			cands.add(new ForwardTarget(false, i, ForwardTarget.CardZone.FORWARD));
+			ForwardTarget slot = new ForwardTarget(false, i, ForwardTarget.CardZone.FORWARD);
+			if (mayBlock(i, dullToo) && !barredFromBlocking(attacker, slot)) cands.add(slot);
 		}
 		for (int i = 0; i < mw.p2MonsterCards.size(); i++) {
 			if (!mw.p2MonsterCanBlockAsForward(i)) continue;
@@ -4504,13 +4519,13 @@ class ComputerPlayer implements OpponentController {
 			// any one candidate — checked here for the same reason the human side checks it in
 			// isMonsterBlockSelectable: this loop is how a Monster becomes a blocker for P2.
 			if (p1AttackerCard != null && mw.barsMonsterForwardBlockers(p1AttackerCard)) continue;
-			if (barredFromBlocking(attacker, mw.p2MonsterCards.get(i).cost(), mw.fieldForwardPower(false, ForwardTarget.CardZone.MONSTER, i))) continue;
-			cands.add(new ForwardTarget(false, i, ForwardTarget.CardZone.MONSTER));
+			ForwardTarget slot = new ForwardTarget(false, i, ForwardTarget.CardZone.MONSTER);
+			if (!barredFromBlocking(attacker, slot)) cands.add(slot);
 		}
 		for (int i = 0; i < mw.p2BackupCards.length; i++) {
 			if (!mw.p2BackupCanBlockAsForward(i)) continue;
-			if (barredFromBlocking(attacker, mw.p2BackupCards[i].cost(), mw.fieldForwardPower(false, ForwardTarget.CardZone.BACKUP, i))) continue;
-			cands.add(new ForwardTarget(false, i, ForwardTarget.CardZone.BACKUP));
+			ForwardTarget slot = new ForwardTarget(false, i, ForwardTarget.CardZone.BACKUP);
+			if (!barredFromBlocking(attacker, slot)) cands.add(slot);
 		}
 		return cands;
 	}
@@ -4521,6 +4536,15 @@ class ComputerPlayer implements OpponentController {
 		CardData card = mw.autoAbilityTriggers.fieldCardData(attacker);
 		return card != null && (mw.p1CannotBeBlocked.contains(card) || mw.hasSelfCannotBeBlockedFieldAbility(card, true)
 				|| mw.attackerConditionallyUnblockable(card, true));
+	}
+
+	/** {@link #barredFromBlocking(ForwardTarget, int, int)} for the Character of P2's at {@code blocker}, its own text included (Lann 1-027H). */
+	private boolean barredFromBlocking(ForwardTarget attacker, ForwardTarget blocker) {
+		CardData card = mw.autoAbilityTriggers.fieldCardData(blocker);
+		int power = mw.fieldForwardPower(false, blocker.zone(), blocker.idx());
+		return barredFromBlocking(attacker, card.cost(), power)
+				|| attacker != null && attacker.isP1() && mw.stillPrints(card, CardData::cannotBlockHigherPower)
+						&& mw.fieldForwardPower(true, attacker.zone(), attacker.idx()) > power;
 	}
 
 	/** Whether P1's {@code attacker}, or an effect of this turn, bars a P2 blocker of that cost and power from blocking it. */
@@ -4690,8 +4714,7 @@ class ComputerPlayer implements OpponentController {
 			CardData card = mw.p2ForwardCards.get(i);
 			if (card == null) continue;
 			if (mw.lostAbilitiesCards.contains(card)) continue;
-			if (mw.p2CannotBlock.contains(card) || mw.p2CannotBlockPersistent.contains(card)) continue;
-			if (mw.blockBarredByFieldCostLock(card)) continue;
+			if (!mayBlock(i, true)) continue;
 			CardState state = mw.p2ForwardStates.get(i);
 			boolean isDull = state != CardState.ACTIVE;
 			if (mw.p1AttackerCostFiltersExclude(p1AttackerCard, card.cost())) continue;

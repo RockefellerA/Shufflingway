@@ -23,7 +23,7 @@ import java.util.List;
  * {@code "put into break zone"}, {@code "damaged card put into break zone"},
  * {@code "enters the field or put into break zone"},
  * {@code "cast summon"}, {@code "damage zone"},
- * {@code "either player receives damage"}, {@code "you receive damage"},
+ * {@code "either player receives damage"}, {@code "you receive damage"}, {@code "opponent receives damage"},
  * {@code "primed into"}, or {@code "is priming"}.
  *
  * <p>The two priming triggers watch opposite ends of the same act. {@code "primed into"} names the

@@ -353,6 +353,15 @@ public record ControlCondition(
     /** Returns {@code true} when this condition checks for specific named cards rather than a count. */
     public boolean isNamedMode() { return !requiredCardNames.isEmpty(); }
 
+    /**
+     * Whether {@link #orCardNames} is the whole filter — "2 or more Card Name WRO Member" (3-084C) —
+     * rather than an alternative to a Job or a type.
+     */
+    public boolean countsNamesOnly() {
+        return !orCardNames.isEmpty() && cardType == null && element == null && job == null && category == null
+                && excludeElement == null && minPower == 0 && minCost == 0 && maxCost == 0;
+    }
+
     /** Returns {@code true} when this condition reads the Damage Zone rather than the field. */
     public boolean isDamageZoneMode() { return !damageZoneCardNames.isEmpty(); }
 

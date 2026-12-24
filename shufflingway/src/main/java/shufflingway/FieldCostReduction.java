@@ -86,7 +86,7 @@ public record FieldCostReduction(
         if (card.isSummon()  && !inclSummons)  return false;
         if (elementFilter  != null && !card.containsElement(elementFilter))         return false;
         if (jobFilter      != null && !card.hasJob(jobFilter))                       return false;
-        if (cardNameFilter != null && !card.name().equalsIgnoreCase(cardNameFilter)) return false;
+        if (!CardFilters.meetsCardNameFilter(card, cardNameFilter))                  return false;
         if (categoryFilter != null
                 && !categoryFilter.equalsIgnoreCase(card.category1())
                 && !categoryFilter.equalsIgnoreCase(card.category2()))               return false;

@@ -2,7 +2,6 @@ package shufflingway;
 
 import java.util.ArrayList;
 import java.util.EnumSet;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -140,7 +139,7 @@ class FieldGrantCalculator {
                     out.add(CardData.Trait.CANNOT_BE_BROKEN);
                 // Job-count conditional ("If [name] has N Jobs or more, gains [traits].")
                 int threshold = CardData.parseIfSelfJobCountTraitGrantThreshold(fa.effectText(), src.name());
-                if (threshold >= 0 && countEffectiveJobs(src, isP1) >= threshold)
+                if (threshold >= 0 && mw.effectiveJobs(src).size() >= threshold)
                     out.addAll(CardData.parseIfSelfJobCountTraitGrantTraits(fa.effectText()));
                 // Self-power conditional ("If Ramza has 4000 power or more, Ramza gains Haste.")
                 // — Ramza 7-104H, who prints three of these at rising thresholds. Read against
@@ -293,16 +292,8 @@ class FieldGrantCalculator {
             if (pg != null) return currentPower(card, isP1) >= pg.minPower() ? pg.remainder() : null;
         }
         CardData.SelfJobCountGatedGrant jg = CardData.parseSelfJobCountGatedGrant(text, card.name());
-        if (jg != null) return countEffectiveJobs(card, isP1) >= jg.minJobs() ? jg.remainder() : null;
+        if (jg != null) return mw.effectiveJobs(card).size() >= jg.minJobs() ? jg.remainder() : null;
         return text;
     }
 
-    private int countEffectiveJobs(CardData card, boolean isP1) {
-        Set<String> jobs = new HashSet<>(card.jobs());
-        if (card.hasJobsOfControlledForwards()) {
-            for (CardData fwd : (isP1 ? mw.p1ForwardCards : mw.p2ForwardCards))
-                jobs.addAll(fwd.jobs());
-        }
-        return jobs.size();
-    }
 }

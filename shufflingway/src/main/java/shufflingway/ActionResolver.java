@@ -1084,6 +1084,11 @@ public class ActionResolver {
         result = tryParseSelfGainsPowerAndCannotBeChosenUntilEot(effectText, source);
         if (result != null) return claim("SelfGainsPowerAndCannotBeChosenUntilEot", result);
 
+        // Must precede tryParseCannotBeChosenStandalone, which would take 3-051R Eight's shield and
+        // drop "and the next damage dealt to him becomes 0".
+        result = tryParseSelfCannotBeChosenAndNextDamageZero(effectText, source);
+        if (result != null) return claim("SelfCannotBeChosenAndNextDamageZero", result);
+
         result = tryParseCannotBeChosenStandalone(effectText, source);
         if (result != null) return claim("CannotBeChosenStandalone", result);
 
@@ -9429,7 +9434,7 @@ public class ActionResolver {
      */
     static String splitCardNameList(String printedNames) {
         return String.join("|",
-                printedNames.trim().split("(?i)\\s*,?\\s*(?:(?:and/)?or\\s+)?Card\\s+Name\\s+"));
+                printedNames.trim().split("(?i)\\s*,?\\s*(?:(?:and/)?or\\s+)?(?:1\\s+)?Card\\s+Name\\s+"));
     }
 
     /**
@@ -9456,8 +9461,8 @@ public class ActionResolver {
         // Ingus, or Card Name Luneth" — no space after the first, an Oxford comma before the last).
         // Both alternatives consume a real character, so neither can split at a zero-width point.
         String[] terms = ("Card Name " + printedList.trim()).split(
-                "(?i)\\s*,\\s*(?:(?:and/)?or\\s+)?(?=(?:Card\\s+Name|Job)\\s)"
-                + "|\\s+(?:and/)?or\\s+(?=(?:Card\\s+Name|Job)\\s)");
+                "(?i)\\s*,\\s*(?:(?:and/)?or\\s+)?(?:1\\s+)?(?=(?:Card\\s+Name|Job)\\s)"
+                + "|\\s+(?:and/)?or\\s+(?:1\\s+)?(?=(?:Card\\s+Name|Job)\\s)");
         for (String raw : terms) {
             String term = raw.trim();
             if (term.regionMatches(true, 0, "Card Name ", 0, 10)) names.add(term.substring(10).trim());
@@ -9986,6 +9991,7 @@ public class ActionResolver {
         if (effectText == null || effectText.isBlank()) return null;
         String text = CHOOSE_ELEM_TYPE_ANDOR_ELEM_TYPE.matcher(effectText).replaceAll("$1$2 or $4 $3");
         text = ELEM_TYPE_OR_ELEM_TYPE.matcher(text).replaceAll("$1 or $3 $2");
+        text = FORWARD_DEALT_DAMAGE_THIS_TURN.matcher(text).replaceFirst("damaged Forward ${who}");
         text = escapePeriodInName(text, source);
         // Lifted as the choose chain lifts it, so the two decoders read one header alike. The rider
         // constrains the picks, not the pool, so the pool it leaves is the right answer to "is there

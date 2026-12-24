@@ -31,11 +31,11 @@ public record CostReductionModifier(
         if (elementFilter  != null && !card.containsElement(elementFilter))          return false;
         if (jobOrName) {
             boolean jobOk  = jobFilter      == null || card.hasJob(jobFilter);
-            boolean nameOk = cardNameFilter == null || card.name().equalsIgnoreCase(cardNameFilter);
+            boolean nameOk = CardFilters.meetsCardNameFilter(card, cardNameFilter);
             if (!jobOk && !nameOk) return false;
         } else {
             if (jobFilter      != null && !card.hasJob(jobFilter))                        return false;
-            if (cardNameFilter != null && !card.name().equalsIgnoreCase(cardNameFilter))  return false;
+            if (!CardFilters.meetsCardNameFilter(card, cardNameFilter))                    return false;
         }
         if (categoryFilter != null
                 && !categoryFilter.equalsIgnoreCase(card.category1())

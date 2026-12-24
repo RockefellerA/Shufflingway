@@ -172,7 +172,7 @@ class CostCalculator {
 			case EACH_NAME_IN_BZ -> {
 				String name = mod.param1();
 				yield (int) bz.stream()
-						.filter(c -> c.name().equalsIgnoreCase(name))
+						.filter(c -> CardFilters.meetsCardNameFilter(c, name))
 						.count();
 			}
 			case PER_N_BZ_CARDS -> {
@@ -333,8 +333,8 @@ class CostCalculator {
 		case IF_BOTH_NAMES_IN_BZ -> {
 				String name1 = mod.param1();
 				String name2 = mod.param2();
-				boolean has1 = bz.stream().anyMatch(c -> c.name().equalsIgnoreCase(name1));
-				boolean has2 = bz.stream().anyMatch(c -> c.name().equalsIgnoreCase(name2));
+				boolean has1 = bz.stream().anyMatch(c -> CardFilters.meetsCardNameFilter(c, name1));
+				boolean has2 = bz.stream().anyMatch(c -> CardFilters.meetsCardNameFilter(c, name2));
 				yield (has1 && has2) ? 1 : 0;
 			}
 			case PER_N_ELEMENT_TYPE_CONTROLLED -> {

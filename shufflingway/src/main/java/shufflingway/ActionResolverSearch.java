@@ -549,6 +549,13 @@ final class ActionResolverSearch {
         // No printed "up to" means the play is owed — 14-093H Luso against B-016 Ultimecia,
         // the same sentence with and without it.
         boolean mustPlay = m.group("upto") == null;
+        // "up to 1 Job Chocobo or Card Name Chocobo" (30-041R Fat Chocobo): the Job slot takes both.
+        String[] jobOrName = job == null ? new String[0] : job.split("(?i)\\s+or\\s+Card\\s+Name\\s+");
+        if (jobOrName.length > 1) {
+            if (jobOrName.length > 2 || typeRaw != null || category != null || mustPlay) return null;
+            return ctx -> ctx.revealTopNPlayUpToNamedOrJobWithMaxCostOntoFieldRestBottom(n, max,
+                    jobOrName[1].trim(), jobOrName[0].trim(), -1);
+        }
         return ctx -> ctx.revealTopNPlayUpToTypeOntoFieldRestBottom(n, max, normType, category, job, mustPlay);
     }
     static Consumer<GameContext> tryParseRevealElementCardFromHandIfSoDraw(String text) {
@@ -2160,7 +2167,8 @@ final class ActionResolverSearch {
         // --- Destination ---
         String destText   = m.group("destination").toLowerCase();
         boolean entersDull = destText.contains("dull");
-        String destination = destText.contains("hand")     ? "hand"
+        String destination = destText.contains("hand") && destText.contains("field") ? "handOrField"
+                           : destText.contains("hand")     ? "hand"
                            : destText.contains("field")    ? "field"
                            : destText.contains("break")    ? "breakZone"
                            : destText.contains("on top")   ? "deckTop"

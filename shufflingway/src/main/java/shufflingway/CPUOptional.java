@@ -429,6 +429,8 @@ final class CPUOptional {
 		if (p.contains("warp counter")) return Cost.REMOVE_COUNTERS;
 		if (p.startsWith("remove the chosen card in the break zone")) return Cost.REMOVE_FROM_BZ;
 		if (p.startsWith("remove the chosen card")) return Cost.REMOVE_OTHER;
+		// A card of its own Break Zone it draws next, for nothing (3-118H Lightning).
+		if (p.startsWith("put the chosen card on top of your deck")) return Cost.NONE;
 		if (p.startsWith("put the chosen card")) return Cost.DECK;
 		return Cost.OTHER;
 	}

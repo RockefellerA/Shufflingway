@@ -6655,6 +6655,17 @@ final class ActionResolverPatterns {
         "(?<scope>Summons?(?:\\s+or\\s+abilities)?|abilities)\\s*\\.?"
     );
     /**
+     * "During this turn, [Self] cannot be chosen by your opponent's Summons or abilities and the next
+     * damage dealt to him becomes 0 instead." — 3-051R Eight's Phantom Rush. Anchored end to end:
+     * {@link #STANDALONE_NAMED_CANNOT_BE_CHOSEN} stops at "abilities" and drops the damage. Group
+     * {@code name}.
+     */
+    static final Pattern SELF_CANNOT_BE_CHOSEN_AND_NEXT_DAMAGE_ZERO = Pattern.compile(
+        "(?i)^During\\s+this\\s+turn,\\s+(?<name>.+?)\\s+cannot\\s+be\\s+chosen\\s+by\\s+your\\s+opponent's\\s+" +
+        "Summons\\s+or\\s+abilities\\s+and\\s+the\\s+next\\s+damage\\s+dealt\\s+to\\s+(?:him|her|it)\\s+" +
+        "becomes\\s+0\\s+instead[.!]?$"
+    );
+    /**
      * "[Self] cannot be chosen by your opponent's abilities of Characters of cost N or less." — the
      * quoted grant Adel (VIII) 27-074H hands herself. Read with {@code matches()}, so the uncapped
      * {@link #STANDALONE_NAMED_CANNOT_BE_CHOSEN} cannot be what claims it. Groups {@code name},
@@ -8030,8 +8041,9 @@ final class ActionResolverPatterns {
             // Category filter: lookahead keeps the type in the targets group
             "Category\\s+(?<category>.+?)\\s+(?=Forwards?|Backups?|Monsters?|Characters?)" +
         "|" +
-            // Written job OR card name: "Job X or Card Name Y" (no explicit type required)
-            "Job\\s+(?<jobnmor>.+?)\\s+or\\s+Card\\s+Name\\s+(?<cnameor>\\S+(?:\\s+\\([^)]+\\))?)" +
+            // Written job OR card name: "Job X or Card Name Y" (no explicit type required). The count
+            // may be printed again, "1 Job Ninja or 1 Card Name Ninja" (3-010R Gekkou): one card still.
+            "Job\\s+(?<jobnmor>.+?)\\s+or\\s+(?:1\\s+)?Card\\s+Name\\s+(?<cnameor>\\S+(?:\\s+\\([^)]+\\))?)" +
         "|" +
             // Written job: lookahead keeps the type in the targets group
             "Job\\s+(?<jobnm>.+?)\\s+(?=Forwards?|Backups?|Monsters?|Characters?)" +
@@ -8435,7 +8447,10 @@ final class ActionResolverPatterns {
             // Name Chocobo" — Billy 29-048C); splitCardNameAndJobList sorts the two kinds out.
             // Admitting it here rather than in a fourth union alternative keeps the two-term
             // shapes on the alternatives above, which are tried first and already handle them.
-            "Card\\s+Name\\s+(?<cardnames>.+?(?:(?:\\s*,\\s*|\\s+(?:and/)?or\\s+)(?:Card\\s+Name|Job)\\s+.+?)+)" +
+            //
+            // The count may be printed again for each, "1 Card Name Faris or 1 Card Name Lenna"
+            // (3-059H King Tycoon, 2-063R Paine): one card still.
+            "Card\\s+Name\\s+(?<cardnames>.+?(?:(?:\\s*,\\s*|\\s+(?:and/)?or\\s+)(?:1\\s+)?(?:Card\\s+Name|Job)\\s+.+?)+)" +
             "(?=\\s+of\\s+cost|\\s+(?:Forwards?|Backups?|Monsters?|Summons?|Characters?|card)\\b|\\s+other\\b|\\s+and\\b)" +
             "\\s+" +
         "|" +
@@ -8535,7 +8550,9 @@ final class ActionResolverPatterns {
         // was enough on its own to fail the whole match.
         ",?\\s*and\\s+" +
         "(?<destination>" +
-            "add\\s+it\\s+to\\s+your\\s+hand" +
+            // The searcher's choice — 3-012L Zack. Ahead of the arm below, which reads its head.
+            "add\\s+it\\s+to\\s+your\\s+hand\\s+or\\s+play\\s+it\\s+onto\\s+(?:the\\s+)?field(?:\\s+dull)?" +
+            "|add\\s+it\\s+to\\s+your\\s+hand" +
             "|add\\s+them\\s+to\\s+your\\s+hand" +
             // "play it TO onto the field" — 25-045C Chocobo prints a stray "to", and the
             // optional group is the whole of what admits it. No other text in the corpus reads
@@ -10987,7 +11004,8 @@ final class ActionResolverPatterns {
      * nothing. {@code countSrc} is read by {@link #SELECT_ACTIONS_COUNT_SOURCE_FIELD}.
      *
      * <p>A third spelling prints no option count at all — "select 1 from the following" (2-109H
-     * Golbez, and 3-138H Ceodore's choose followup), where the menu that follows is the total.
+     * Golbez, and 3-138H Ceodore's choose followup) or "select 1 of the following actions" (3-154S
+     * Zidane), where the menu that follows is the total.
      * It lands in {@code selectFrom} rather than {@code select} because Java forbids two groups of
      * one name; {@code ActionResolverChoose.selectActionsPrintedCount} is what reads whichever of
      * the two the text filled, so no caller has to know which spelling it got.
@@ -11000,7 +11018,7 @@ final class ActionResolverPatterns {
         + "(?:(?:(?<select>\\d+)\\s+of\\s+the|the\\s+same\\s+number\\s+of\\s+the)\\s+"
         + "(?<total>\\d+)\\s+following\\s+actions?"
         + "(?<notYet>\\s+that\\s+you\\s+have\\s+not\\s+selected\\s+this\\s+turn)?"
-        + "|(?<selectFrom>\\d+)\\s+from\\s+the\\s+following)"
+        + "|(?<selectFrom>\\d+)\\s+(?:from|of)\\s+the\\s+following(?:\\s+actions?)?)"
         + "(?:\\s+as\\s+(?<countSrc>[^.!]+))?[.!]?\\s*(?<actions>.+)$",
         Pattern.DOTALL
     );
@@ -11070,7 +11088,7 @@ final class ActionResolverPatterns {
      * +1000 power whatever the player would have picked.
      */
     static final Pattern FOLLOWUP_SELECT_FROM_FOLLOWING = Pattern.compile(
-        "(?i)^selects?\\s+(?<upTo>up\\s+to\\s+)?(?<select>\\d+)\\s+from\\s+the\\s+following[.!]?\\s*"
+        "(?i)^selects?\\s+(?<upTo>up\\s+to\\s+)?(?<select>\\d+)\\s+(?:from|of)\\s+the\\s+following(?:\\s+actions?)?[.!]?\\s*"
         + "(?<actions>\"[^\"]+\"(?:\\s*(?:\\([^)]*\\)\\s*)?\"[^\"]+\")*\\s*(?:\\([^)]*\\))?)\\s*$",
         Pattern.DOTALL
     );
@@ -11397,6 +11415,13 @@ final class ActionResolverPatterns {
         "(?i)^Choose\\s+1\\s+Forward\\s+(?:your\\s+)?opponent\\s+controls[,.]?\\s+" +
         "(?<sourceName>.+?)\\s+gains\\s+its\\s+Special\\s+Abilit(?:y|ies)\\s+until\\s+the\\s+end\\s+of\\s+the\\s+turn[.!]?\\s+" +
         "You\\s+can\\s+use\\s+this\\s+ability\\s+without\\s+paying\\s+any\\s+cost\\s+but\\s+only\\s+once[.!]?\\s*$"
+    );
+    /**
+     * "Forward opponent controls which has been dealt damage this turn" (3-133C Quina), the long way
+     * to say "damaged Forward opponent controls". Group {@code who} is the words between.
+     */
+    static final Pattern FORWARD_DEALT_DAMAGE_THIS_TURN = Pattern.compile(
+        "(?i)Forward\\s+(?<who>(?:your\\s+)?opponent\\s+controls)\\s+which\\s+has\\s+been\\s+dealt\\s+damage\\s+this\\s+turn"
     );
     /**
      * Matches "Choose 1 Forward opponent controls which has been dealt damage this turn.
