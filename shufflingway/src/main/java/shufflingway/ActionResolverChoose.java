@@ -1803,6 +1803,12 @@ final class ActionResolverChoose {
      */
     static ToIntFunction<GameContext> chosenCostGate(String effectText, CardData source) {
         if (effectText == null) return null;
+        // 5-086L Cecil's Dark is a parser of its own: the damage it deals first counts.
+        Matcher darkM = CHOOSE_FORWARD_DEAL_SELF_DAMAGE_BREAK_IF_COST_LE_DAMAGE.matcher(effectText.trim());
+        if (darkM.find()) {
+            int first = Integer.parseInt(darkM.group("amount"));
+            return ctx -> ctx.selfDamageCount() + first;
+        }
         Matcher m = CHOOSE_CHARACTER_PATTERN.matcher(escapePeriodInName(effectText, source));
         if (!m.find()) return null;
         String followup = restorePeriodInName(m.group("followup").trim(), source);
@@ -1860,7 +1866,7 @@ final class ActionResolverChoose {
      * <p>Damage equal to the pick's power less N goes to the strongest of those it breaks, then to the
      * strongest: 11-037L Barthandelus breaks only a Forward that has already taken the 2000 his damage
      * is short by. A Counter goes on the card that holds the most of its kind (11-025H Orphan), then on
-     * the strongest.
+     * the strongest. "It cannot block this turn." (5-020R Volker) goes to the strongest that still could.
      */
     static ToIntBiFunction<GameContext, ForwardTarget> aiTargetOrderOf(String effectText) {
         if (effectText == null) return null;
@@ -1872,6 +1878,8 @@ final class ActionResolverChoose {
                 return power + (power > subtract && damageOn(c, t) >= subtract ? 1_000_000 : 0);
             };
         }
+        if (CHOSEN_CANNOT_BLOCK.matcher(effectText).find())
+            return (c, t) -> (c.mayStillBlock(t) ? 1_000_000 : 0) + c.effectiveTargetPower(t);
         Matcher placeM = CHOSEN_PLACE_COUNTERS.matcher(effectText);
         if (placeM.find()) {
             String counter = placeM.group("name").trim();
@@ -1929,11 +1937,17 @@ final class ActionResolverChoose {
                 && (t.isP1() ? ctx.p1ForwardState(t.idx()) : ctx.p2ForwardState(t.idx())) == CardState.DULL;
     }
 
-    /** {@link #pickConditionOf} the followup of the "choose …" in {@code effectText}; {@code null} when there is none. */
+    /**
+     * {@link #pickConditionOf} the followup of the "choose …" in {@code effectText}, or for 5-076C Botanist's,
+     * which prints none, that there is a card of the pick's name to take back; {@code null} when it asks nothing.
+     */
     static PickCondition chosenConditionOf(String effectText, CardData source) {
         if (effectText == null) return null;
         Matcher m = CHOOSE_FOLLOWUP_IF_IT.matcher(effectText);
-        return m.find() ? pickConditionOf(m.group("followup"), source) : null;
+        if (m.find()) return pickConditionOf(m.group("followup"), source);
+        Matcher sameName = CHOSEN_NAME_IN_BZ_TO_HAND.matcher(effectText);
+        return !sameName.find() ? null : new PickCondition("a card of its name is in your Break Zone",
+                (ctx, t) -> ctx.ownBreakZoneHoldsCharacterNamed(ctx.targetCard(t).name()));
     }
 
     /**
@@ -4285,6 +4299,34 @@ final class ActionResolverChoose {
                     ctx.searchDeckForCard(srchFwd, srchBk, srchMn, srchSm, -1, null,
                             nameFilter, searchJob, searchCat, elemFilter, null, null,
                             destination, count, false, null);
+                    if (secondary != null) secondary.accept(ctx);
+                };
+            }
+        }
+
+        // --- "Select N <type> with the same name in your Break Zone and add it to your hand."
+        //      (5-076C Botanist) ---
+        // Beside the search above for the same reasons: the name is the chosen card's, and it is the
+        // selected card, not the chosen one, that goes to hand.
+        {
+            Matcher sameNameM = FOLLOWUP_SELECT_SAME_NAME_IN_BZ.matcher(strippedPrimaryFollowup);
+            if (sameNameM.matches()) {
+                int count = Integer.parseInt(sameNameM.group("count"));
+                String wanted = sameNameM.group("type").toLowerCase(Locale.ROOT);
+                boolean anyType = wanted.startsWith("character");
+                boolean fwds = anyType || wanted.startsWith("forward");
+                boolean bkps = anyType || wanted.startsWith("backup");
+                boolean mons = anyType || wanted.startsWith("monster");
+                return ctx -> {
+                    ctx.logChooseHeader(choosePrefix + " — then add " + count
+                            + " of the same name from own Break Zone to hand");
+                    List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
+                            opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
+                            costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters,
+                            jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
+                    CardData picked = ts.isEmpty() ? null : chosenTargetCard(ctx, ts.get(0));
+                    if (picked == null) { ctx.markEffectFizzled(); return; }
+                    ctx.salvageCharacterFromOwnBreakZone(count, fwds, bkps, mons, picked.name());
                     if (secondary != null) secondary.accept(ctx);
                 };
             }
@@ -7824,7 +7866,7 @@ final class ActionResolverChoose {
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
                 for (ForwardTarget t : ts) {
-                    if (t.zone() != ForwardTarget.CardZone.FORWARD) continue;
+                    if (t.zone() != ForwardTarget.CardZone.FORWARD) { ctx.limitActingForward(t, GameContext.CombatLimit.CANNOT_BLOCK); continue; }
                     if (t.isP1()) ctx.setP1ForwardCannotBlock(t.idx());
                     else          ctx.setP2ForwardCannotBlock(t.idx());
                 }
@@ -7847,7 +7889,11 @@ final class ActionResolverChoose {
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
                 for (ForwardTarget t : ts) {
-                    if (t.zone() != ForwardTarget.CardZone.FORWARD) continue;
+                    if (t.zone() != ForwardTarget.CardZone.FORWARD) {
+                        if (bCostVal >= 0) ctx.limitActingForwardBlockedByCost(t, bCostVal, bIsMore);
+                        else               ctx.limitActingForward(t, GameContext.CombatLimit.CANNOT_BE_BLOCKED);
+                        continue;
+                    }
                     if (bCostVal >= 0) {
                         if (t.isP1()) ctx.setP1ForwardCannotBeBlockedByCost(t.idx(), bCostVal, bIsMore);
                         else          ctx.setP2ForwardCannotBeBlockedByCost(t.idx(), bCostVal, bIsMore);
@@ -7868,7 +7914,10 @@ final class ActionResolverChoose {
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
                 for (ForwardTarget t : ts) {
-                    if (t.zone() != ForwardTarget.CardZone.FORWARD) continue;
+                    if (t.zone() != ForwardTarget.CardZone.FORWARD) {
+                        ctx.limitActingForwardBlockedByCost(t, ctx.targetCard(t).cost() + 1, true);
+                        continue;
+                    }
                     int ownCost = (t.isP1() ? ctx.p1Forward(t.idx()) : ctx.p2Forward(t.idx())).cost();
                     if (t.isP1()) ctx.setP1ForwardCannotBeBlockedByCost(t.idx(), ownCost + 1, true);
                     else          ctx.setP2ForwardCannotBeBlockedByCost(t.idx(), ownCost + 1, true);
@@ -7919,7 +7968,7 @@ final class ActionResolverChoose {
                             opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                             costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
                     for (ForwardTarget t : ts) {
-                        if (t.zone() != ForwardTarget.CardZone.FORWARD) continue;
+                        if (t.zone() != ForwardTarget.CardZone.FORWARD) { ctx.limitActingForwardBlockedByCost(t, gCost, gMore); continue; }
                         if (t.isP1()) ctx.setP1ForwardCannotBeBlockedByCost(t.idx(), gCost, gMore);
                         else          ctx.setP2ForwardCannotBeBlockedByCost(t.idx(), gCost, gMore);
                     }
@@ -8035,7 +8084,7 @@ final class ActionResolverChoose {
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
                 for (ForwardTarget t : ts) {
-                    if (t.zone() != ForwardTarget.CardZone.FORWARD) continue;
+                    if (t.zone() != ForwardTarget.CardZone.FORWARD) { ctx.limitActingForward(t, GameContext.CombatLimit.CANNOT_ATTACK); continue; }
                     if (t.isP1()) ctx.setP1ForwardCannotAttack(t.idx());
                     else          ctx.setP2ForwardCannotAttack(t.idx());
                 }
@@ -8053,7 +8102,7 @@ final class ActionResolverChoose {
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
                 for (ForwardTarget t : ts) {
-                    if (t.zone() != ForwardTarget.CardZone.FORWARD) continue;
+                    if (t.zone() != ForwardTarget.CardZone.FORWARD) { ctx.limitActingForward(t, GameContext.CombatLimit.CANNOT_ATTACK_LASTING); continue; }
                     if (t.isP1()) ctx.setP1ForwardCannotAttackPersistent(t.idx());
                     else          ctx.setP2ForwardCannotAttackPersistent(t.idx());
                 }
@@ -8186,7 +8235,7 @@ final class ActionResolverChoose {
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
                 for (ForwardTarget t : ts) {
-                    if (t.zone() != ForwardTarget.CardZone.FORWARD) continue;
+                    if (t.zone() != ForwardTarget.CardZone.FORWARD) { ctx.setTargetCannotAttackOrBlockThisTurn(t); continue; }
                     if (t.isP1()) { ctx.setP1ForwardCannotAttack(t.idx()); ctx.setP1ForwardCannotBlock(t.idx()); }
                     else          { ctx.setP2ForwardCannotAttack(t.idx()); ctx.setP2ForwardCannotBlock(t.idx()); }
                 }
@@ -8202,7 +8251,11 @@ final class ActionResolverChoose {
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
                 for (ForwardTarget t : ts) {
-                    if (t.zone() != ForwardTarget.CardZone.FORWARD) continue;
+                    if (t.zone() != ForwardTarget.CardZone.FORWARD) {
+                        ctx.limitActingForward(t, GameContext.CombatLimit.CANNOT_ATTACK_LASTING,
+                                GameContext.CombatLimit.CANNOT_BLOCK_LASTING);
+                        continue;
+                    }
                     if (t.isP1()) ctx.setP1ForwardCannotAttackOrBlockPersistent(t.idx());
                     else          ctx.setP2ForwardCannotAttackOrBlockPersistent(t.idx());
                 }

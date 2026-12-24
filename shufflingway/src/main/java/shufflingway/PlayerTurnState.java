@@ -48,6 +48,14 @@ class PlayerTurnState {
 	 */
 	final List<Predicate<CardData>> nullifyAbilityDmgFilters = new ArrayList<>();
 
+	/**
+	 * This player's Forwards take 0 damage from Summons this turn, Forwards that enter the field later
+	 * in it included; damage from any other ability is untouched. 6-125R Leviathan's third option says
+	 * "by a Summon" and stops there, where its B-047 reprint says "by a Summon or an ability" and is a
+	 * {@link #nullifyAbilityDmgFilters} entry.
+	 */
+	boolean forwardsTakeNoSummonDamage = false;
+
 	/** Multiplier applied when any of this player's Forwards receives damage. */
 	int forwardIncomingDmgMult = 1;
 

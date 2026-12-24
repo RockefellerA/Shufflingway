@@ -264,8 +264,8 @@ class DamageResolver {
 
 		// Source-based nullification (these block damage by type of source, not by reducing amount)
 		if (fromAbility) {
-			// Nullify all ability/summon damage
-			if (mw.nullifyAbilityDmgSet.contains(card)) return 0;
+			// Nullify the opponent's ability/summon damage (5-138C Moogle Knight)
+			if (mw.nullifyAbilityDmgSet.contains(card) && oppEffectShieldApplies(card, isP1, fromAbility)) return 0;
 			// Filter-based nullification: covers Forwards that entered the field after the shield resolved
 			for (Predicate<CardData> f : (mw.turn(isP1).nullifyAbilityDmgFilters))
 				if (f.test(card)) return 0;
@@ -274,9 +274,9 @@ class DamageResolver {
 			// The same, against the opponent's abilities only (17-127H Engelbert's grant).
 			if (!mw.currentResolutionIsSummon && mw.nullifyOppAbilityOnlyDmgSet.contains(card)
 					&& oppEffectShieldApplies(card, isP1, fromAbility)) return 0;
-			// And its mirror: Summon damage only, which is all 6-125R Leviathan's third option
-			// stops. Its B-047 reprint says "or an ability" and takes nullifyAbilityDmgSet above.
-			if (mw.currentResolutionIsSummon && mw.nullifySummonOnlyDmgSet.contains(card)) return 0;
+			// Summon damage only, which is all 6-125R Leviathan's third option stops. Its B-047 reprint
+			// says "or an ability" and is one of the filters above.
+			if (mw.currentResolutionIsSummon && mw.turn(isP1).forwardsTakeNoSummonDamage) return 0;
 			// Element-scoped nullification (Hein ability): covers both targeted and AoE damage
 			String nullifyElem = mw.nullifyElementDamageMap.get(card);
 			if (nullifyElem != null) {
@@ -541,12 +541,12 @@ class DamageResolver {
 
 		if (mw.damageZeroedWhileDull(card)) zeroed.add("Damage becomes 0 while it is dull.");
 
-		if (mw.nullifyAbilityDmgSet.contains(card)) zeroed.add("Damage from Summons and abilities becomes 0 this turn.");
+		if (mw.nullifyAbilityDmgSet.contains(card)) zeroed.add("Damage from opposing Summons and abilities becomes 0 this turn.");
 		for (Predicate<CardData> f : mw.turn(isP1).nullifyAbilityDmgFilters)
 			if (f.test(card)) zeroed.add("Damage from Summons and abilities becomes 0 this turn.");
 		if (mw.nullifyAbilityOnlyDmgSet.contains(card)) zeroed.add("Damage from abilities becomes 0 this turn.");
 		if (mw.nullifyOppAbilityOnlyDmgSet.contains(card)) zeroed.add("Damage from opposing abilities becomes 0 this turn.");
-		if (mw.nullifySummonOnlyDmgSet.contains(card))  zeroed.add("Damage from Summons becomes 0 this turn.");
+		if (mw.turn(isP1).forwardsTakeNoSummonDamage)   zeroed.add("Damage from Summons becomes 0 this turn.");
 		String nullifyElem = mw.nullifyElementDamageMap.get(card);
 		if (nullifyElem != null) zeroed.add("Damage from " + nullifyElem + " Summons and abilities becomes 0 this turn.");
 		String nullifyAbilityElem = mw.nullifyElementDamageAbilityOnlyMap.get(card);

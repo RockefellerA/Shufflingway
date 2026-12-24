@@ -1109,8 +1109,8 @@ final class GameContextImpl implements GameContext {
 			@Override public void shieldAbilityDamage(ForwardTarget t) {
 				CardData c = mw.autoAbilityTriggers.fieldCardData(t); if (c != null) mw.nullifyAbilityDmgSet.add(c);
 			}
-			@Override public void shieldSummonDamage(ForwardTarget t) {
-				CardData c = mw.autoAbilityTriggers.fieldCardData(t); if (c != null) mw.nullifySummonOnlyDmgSet.add(c);
+			@Override public void shieldOwnForwardsSummonDamage() {
+				mw.turn(isP1).forwardsTakeNoSummonDamage = true;
 			}
 			@Override public void shieldOwnForwardsAbilityDamageFilter(Predicate<CardData> filter) {
 				(mw.turn(isP1).nullifyAbilityDmgFilters).add(filter);
@@ -2388,8 +2388,8 @@ final class GameContextImpl implements GameContext {
 				// A combat trick or a readying is aimed at one Forward (MainWindow.aiAimedTarget): a
 				// buff, a shield or an activation goes there when it is among the picks it may make, and
 				// the aim is spent.
-				if ((aiOwnPick == AiOwnPick.BUFF || aiOwnPick == AiOwnPick.SHIELD || aiOwnPick == AiOwnPick.ACTIVATE)
-						&& mw.aiAimedTarget != null) {
+				if ((aiOwnPick == AiOwnPick.BUFF || aiOwnPick == AiOwnPick.HASTE || aiOwnPick == AiOwnPick.SHIELD
+						|| aiOwnPick == AiOwnPick.ACTIVATE) && mw.aiAimedTarget != null) {
 					for (ForwardTarget t : pool)
 						if (cardAtTarget(t) == mw.aiAimedTarget) {
 							mw.aiAimTaken();
@@ -2408,6 +2408,7 @@ final class GameContextImpl implements GameContext {
 					case SHIELD   -> mw.aiBestOwnShieldTargets(pool, maxCount);
 					case ACTIVATE -> mw.aiBestOwnBuffTargets(pool, maxCount, true);
 					case BUFF     -> mw.aiBestOwnBuffTargets(pool, maxCount, false);
+					case HASTE    -> mw.aiBestOwnHasteTargets(pool, maxCount);
 					case SPECIAL  -> {
 						List<ForwardTarget> able = pool.stream().filter(t -> cardAtTarget(t).actionAbilities()
 								.stream().anyMatch(ActionAbility::isSpecial)).toList();
@@ -2851,12 +2852,30 @@ final class GameContextImpl implements GameContext {
 			 * Fires the "chosen by opponent's summon" (Summon-only, Forward-only — unchanged scope)
 			 * and "chosen by opponent's summon or ability" (Summon or ability, any zone) triggers for
 			 * whichever of {@code selected}'s cards belong to this context's opponent, then returns
-			 * the selection re-anchored to where those cards now sit — unless the broad trigger
-			 * cancels the selection (opponent declined to pay a Dull-style CP tax), in which case an
-			 * empty list is returned so the calling effect sees no targets at all and no-ops, per its
-			 * usual "nothing eligible" handling.
+			 * the selection re-anchored to where those cards now sit.
+			 *
+			 * <p>Where one of them cancels the effect that is choosing, an effect on its way to the
+			 * Stack keeps its choice and is cancelled there ({@link MainWindow#cancelsStackChoice}); one
+			 * already resolving is given an empty list instead, so it sees no targets at all and
+			 * no-ops, per its usual "nothing eligible" handling.
 			 */
 			private List<ForwardTarget> fireChosenByOpponentTriggers(List<ForwardTarget> selected) {
+				mw.castTargetsChosen(selected);
+				List<ForwardTarget> left = answeredByChosenTriggers(selected);
+				if (left.isEmpty() && !selected.isEmpty()) mw.noteStackChoiceLeft();
+				return left;
+			}
+
+			/**
+			 * {@link #fireChosenByOpponentTriggers} for a Summon's targets the other client has chosen
+			 * already: this one fires what being chosen sets off, as theirs did.
+			 */
+			List<ForwardTarget> chosenOnTheOtherClient(List<ForwardTarget> selected) {
+				return fireChosenByOpponentTriggers(selected);
+			}
+
+			/** The body of {@link #fireChosenByOpponentTriggers}. */
+			private List<ForwardTarget> answeredByChosenTriggers(List<ForwardTarget> selected) {
 				// Only cards on the *other* side are events these triggers can see — they all read
 				// "when [something of mine] is chosen by your opponent's …". The cards themselves,
 				// not just a yes/no, are handed down: which of them was chosen decides whether a
@@ -2892,7 +2911,7 @@ final class GameContextImpl implements GameContext {
 					mw.autoAbilityTriggers.triggerAutoAbilitiesForChosenByAnyone(side, onSide,
 							mw.currentResolutionIsSummon, mw.currentAbilitySource, mw.currentAbilitySourceIsP1);
 					// 14-032R Proto fal'Cie Adam: "… If you do so, cancel its effect."
-					if (mw.lastChosenSelectionCancelled) {
+					if (mw.lastChosenSelectionCancelled && !mw.cancelsStackChoice()) {
 						logEntry("Selection cancelled");
 						return List.of();
 					}
@@ -2900,6 +2919,9 @@ final class GameContextImpl implements GameContext {
 				if (oppCharactersChosen.isEmpty() && oppForwardsChosen.isEmpty())
 					return anyChosenFired ? reanchorSelection(selected, chosenCards) : selected;
 
+				// Read once they have all run: any of them may be the one that cancels, the Summon-only
+				// (3-045R Qun'mi) and the ability-only (20-114L The Fiend) included.
+				mw.lastChosenSelectionCancelled = false;
 				if (mw.currentResolutionIsSummon && !oppForwardsChosen.isEmpty())
 					mw.autoAbilityTriggers.triggerAutoAbilitiesForChosenByOpponentSummon(
 							!isP1, oppForwardsChosen);
@@ -2916,14 +2938,12 @@ final class GameContextImpl implements GameContext {
 				if (!mw.currentResolutionIsSummon && !oppCharactersChosen.isEmpty())
 					mw.autoAbilityTriggers.triggerAutoAbilitiesForChosenByOpponentCharacterAbility(
 							!isP1, oppCharactersChosen, mw.currentAbilitySource, isP1);
-				if (!oppCharactersChosen.isEmpty()) {
-					mw.lastChosenSelectionCancelled = false;
+				if (!oppCharactersChosen.isEmpty())
 					mw.autoAbilityTriggers.triggerAutoAbilitiesForChosenByOpponentSummonOrAbility(
 							!isP1, oppCharactersChosen);
-					if (mw.lastChosenSelectionCancelled) {
-						logEntry("Selection cancelled — opponent declined to pay");
-						return List.of();
-					}
+				if (mw.lastChosenSelectionCancelled && !mw.cancelsStackChoice()) {
+					logEntry("Selection cancelled");
+					return List.of();
 				}
 				return reanchorSelection(selected, chosenCards);
 			}
@@ -3048,6 +3068,27 @@ final class GameContextImpl implements GameContext {
 			}
 			@Override public void setP2ForwardCannotBlock(int idx) {
 				if (idx >= 0 && idx < mw.p2ForwardCards.size()) mw.p2CannotBlock.add(mw.p2ForwardCards.get(idx));
+			}
+			@Override public void limitActingForward(ForwardTarget t, CombatLimit... limits) {
+				CardData card = targetCard(t);
+				if (card == null) return;
+				for (CombatLimit limit : limits)
+					(switch (limit) {
+						case CANNOT_ATTACK         -> t.isP1() ? mw.p1CannotAttack : mw.p2CannotAttack;
+						case CANNOT_BLOCK          -> t.isP1() ? mw.p1CannotBlock : mw.p2CannotBlock;
+						case CANNOT_BE_BLOCKED     -> t.isP1() ? mw.p1CannotBeBlocked : mw.p2CannotBeBlocked;
+						case CANNOT_ATTACK_LASTING -> t.isP1() ? mw.p1CannotAttackPersistent : mw.p2CannotAttackPersistent;
+						case CANNOT_BLOCK_LASTING  -> t.isP1() ? mw.p1CannotBlockPersistent : mw.p2CannotBlockPersistent;
+					}).add(card);
+			}
+			@Override public void limitActingForwardBlockedByCost(ForwardTarget t, int costVal, boolean isMore) {
+				CardData card = targetCard(t);
+				if (card != null) (t.isP1() ? mw.p1CannotBeBlockedByCost : mw.p2CannotBeBlockedByCost)
+						.put(card, new int[]{costVal, isMore ? 1 : 0});
+			}
+			@Override public boolean mayStillBlock(ForwardTarget t) {
+				return mw.mayStillBlock(t)
+						&& !ownWaitingPicks(e -> ActionResolver.barsItsPickFromBlocking(e.effectText())).contains(t);
 			}
 			@Override public void setP1ForwardCannotBeBlocked(int idx) {
 				if (idx >= 0 && idx < mw.p1ForwardCards.size()) mw.p1CannotBeBlocked.add(mw.p1ForwardCards.get(idx));
@@ -4443,14 +4484,15 @@ final class GameContextImpl implements GameContext {
 				List<String> declared = AutoAbilityTriggers.inlineShapeOf(copied.effectText()) == null ? null
 						: mw.declaredSelectActions.get(chosen);
 				ActionResolver.StackChoices choices = mw.withAbilityFocus(newSource, copied.effectText(),
-						() -> mw.whileChoosingForStack(() -> declared != null
+						() -> mw.whileChoosingForStack(newSource, isP1, false, false, () -> declared != null
 								? ActionResolver.chooseForStack(copied.effectText(), declared, newSource, 0, selectCtx)
 								: ActionResolver.chooseForStack(copied.effectText(), newSource, 0, selectCtx)));
-				List<ForwardTarget> preTargets = AutoAbilityTriggers.targetsForStack(choices, newSource, selectCtx);
+				List<ForwardTarget> preTargets = mw.autoAbilityTriggers.targetsJustChosen(choices, newSource, selectCtx);
 				StackEntry copyEntry = new StackEntry(newSource, null, copied, isP1, 0, false, preTargets,
 						false, false, 0, 0, chosen.triggerCard(), chosen.enteredCard());
 				mw.gameState.insertStack(mw.gameState.stackSize(), copyEntry);
 				mw.recordStackChoices(copyEntry, choices);
+				mw.settleChoiceFallout(copyEntry);
 				logEntry(newSource.name() + " triggers " + chosen.source().name()
 						+ "'s auto-ability: " + copied.effectText());
 				mw.showStackWindowIfNeeded();
@@ -7223,10 +7265,22 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void salvageCharacterFromOwnBreakZone(int count, boolean fwds, boolean bkps, boolean mons) {
+				salvageCharacterFromOwnBreakZone(count, fwds, bkps, mons, null);
+			}
+
+			@Override public boolean ownBreakZoneHoldsCharacterNamed(String cardName) {
+				return (isP1 ? mw.gameState.getP1BreakZone() : mw.gameState.getP2BreakZone()).stream()
+						.anyMatch(c -> !c.isSummon() && CardFilters.meetsCardNameFilter(c, cardName));
+			}
+
+			@Override public void salvageCharacterFromOwnBreakZone(int count, boolean fwds, boolean bkps, boolean mons,
+					String cardName) {
 				List<CardData> bz = isP1 ? mw.gameState.getP1BreakZone() : mw.gameState.getP2BreakZone();
 				List<ForwardTarget> eligible = new ArrayList<>();
 				for (int i = 0; i < bz.size(); i++) {
 					CardData c = bz.get(i);
+					if (c.isSummon()) continue;
+					if (!CardFilters.meetsCardNameFilter(c, cardName)) continue;
 					if (c.isForward() && !fwds && !(mons && c.alsoCountsAsMonster())) continue;
 					if (c.isBackup()  && !bkps) continue;
 					if (c.isMonster() && !mons) continue;

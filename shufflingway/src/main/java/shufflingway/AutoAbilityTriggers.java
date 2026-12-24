@@ -2755,12 +2755,12 @@ final class AutoAbilityTriggers {
 		// only when the name part names the card, so a card whose own name ends in a type word
 		// still falls through to the plain name arm below.
 		Matcher nameTypeM = java.util.regex.Pattern.compile(
-				"(?i)^an?\\s+Card\\s+Name\\s+(?<name>.+?)\\s+(?<type>Forwards?|Backups?|Monsters?|Characters?)$").matcher(subject);
+				"(?i)^(?:an?\\s+)?Card\\s+Name\\s+(?<name>.+?)\\s+(?<type>Forwards?|Backups?|Monsters?|Characters?)$").matcher(subject);
 		if (nameTypeM.matches() && CardFilters.meetsCardNameFilter(enteringCard, nameTypeM.group("name").trim()))
 			return meetsSubjectTypeFilter(enteringCard, nameTypeM.group("type"));
-		// "a Card Name X" — match by card name or alias
+		// "a Card Name X", or "Card Name Lugae" bare (5-045H Barnabas) — match by card name or alias
 		Matcher nameM = java.util.regex.Pattern.compile(
-				"(?i)^an?\\s+Card\\s+Name\\s+(?<name>.+)$").matcher(subject);
+				"(?i)^(?:an?\\s+)?Card\\s+Name\\s+(?<name>.+)$").matcher(subject);
 		if (nameM.matches()) return CardFilters.meetsCardNameFilter(enteringCard, nameM.group("name").trim());
 		// "a [Type]" — match by card type
 		String s = subject.toLowerCase(java.util.Locale.ROOT).replaceAll("^(?:a|an)\\s+", "");
@@ -3880,7 +3880,7 @@ final class AutoAbilityTriggers {
 				}
 				mw.logEntry("[AutoAbility] " + watcher.name() + " — chosen by " + actingCard.name()
 						+ "'s ability: " + fa.effectText());
-				withAbilitySource(watcher, fa.effectText(), () -> {
+				withAbilitySource(watcher, chosenSideIsP1, fa.effectText(), () -> {
 					payoff.accept(mw.buildGameContext(chosenSideIsP1), List.of(actingTarget));
 					return true;
 				});
@@ -4034,13 +4034,13 @@ final class AutoAbilityTriggers {
 
 		String stripped = CHOSEN_SUBJECT_COUNT.matcher(subject.trim()).replaceFirst("");
 		for (String rawPart : stripped.split("(?i)\\s+or\\s+")) {
-			String part = TRIGGER_SUBJECT_CTRL.matcher(rawPart.trim()).replaceFirst("").trim();
+			String named = TRIGGER_SUBJECT_CTRL.matcher(rawPart.trim()).replaceFirst("").trim();
 			// "the Card Name Palom" — normalise the article so the shared subject matcher, which
-			// expects "a"/"an", recognises it.
-			part = part.replaceAll("(?i)^the\\s+", "a ");
+			// expects "a"/"an", recognises it. A card named with one (20-114L The Fiend) keeps it.
+			String part = named.replaceAll("(?i)^the\\s+", "a ");
 			if (part.isEmpty()) continue;
 			if (CHOSEN_SUBJECT_SELF.matcher(part).matches()
-					|| CardFilters.meetsCardNameFilter(watcher, part)) {
+					|| CardFilters.meetsCardNameFilter(watcher, named)) {
 				if (chosen.stream().anyMatch(c -> c == watcher)) return watcher;
 				continue;
 			}
@@ -4117,17 +4117,11 @@ final class AutoAbilityTriggers {
 		}
 		GameContext ctx = mw.buildGameContext(watcherIsP1);
 		ctx.preloadTargets(List.of(target));
-		CardData prevSource  = mw.currentAbilitySource;
-		boolean  prevSpecial = mw.currentAbilityIsSpecial;
-		mw.currentAbilitySource    = watcher;
-		mw.currentAbilityIsSpecial = false;
-		try {
+		withAbilitySource(watcher, watcherIsP1, fa.effectText(), () -> {
 			mw.logEntry("[AutoAbility] " + watcher.name() + " — " + fa.effectText());
 			effect.accept(ctx);
-		} finally {
-			mw.currentAbilitySource    = prevSource;
-			mw.currentAbilityIsSpecial = prevSpecial;
-		}
+			return true;
+		});
 	}
 
 	/**
@@ -6668,7 +6662,7 @@ final class AutoAbilityTriggers {
 		// — here, the payment — is made as it resolves (rule 11.8.14). The few that cannot wait
 		// resolve here and now (resolvesInlineAtTrigger), under the source established here.
 		boolean shapeOnStack = inlineShapeOf(resolvedText) != null && !resolvesInlineAtTrigger(resolvedFa);
-		if (!shapeOnStack && withAbilitySource(source, resolvedText,
+		if (!shapeOnStack && withAbilitySource(source, effectIsP1, resolvedText,
 				() -> atTrigger(() -> dispatchInlineAutoAbility(resolvedFa, source, isP1, effectIsP1))))
 			return;
 
@@ -6763,7 +6757,7 @@ final class AutoAbilityTriggers {
 			Consumer<GameContext> effect = ActionResolver.parse(fa.effectText(), source);
 			mw.logEntry("[AutoAbility] " + source.name() + " — " + fa.effectText());
 			// Inline, so the source is established here rather than by the Stack entry.
-			withAbilitySource(source, fa.effectText(),
+			withAbilitySource(source, effectIsP1, fa.effectText(),
 					() -> atTrigger(() -> { effect.accept(mw.buildGameContext(effectIsP1)); return true; }));
 			return;
 		}
@@ -6794,14 +6788,14 @@ final class AutoAbilityTriggers {
 		if (shapeOnStack && DYNAMIC_ELEMENTS_MENU.equals(inlineShapeOf(resolvedText))) {
 			List<String> declared = declareDynamicElementsMenu(resolvedText, source, isP1, selectCtx);
 			if (declared.isEmpty()) return;
-			choices = mw.withAbilityFocus(source, effectText, () -> mw.whileChoosingForStack(
+			choices = mw.withAbilityFocus(source, effectText, () -> mw.whileChoosingForStack(source, effectIsP1, false, false,
 					() -> ActionResolver.chooseForStack(effectText, declared, source, entryX, selectCtx)));
-			preTargets = targetsForStack(choices, source, selectCtx);
+			preTargets = targetsJustChosen(choices, source, selectCtx);
 		}
 		if (!effectText.isBlank() && !shapeOnStack) {
-			choices = mw.withAbilityFocus(source, effectText, () -> mw.whileChoosingForStack(
+			choices = mw.withAbilityFocus(source, effectText, () -> mw.whileChoosingForStack(source, effectIsP1, false, false,
 					() -> ActionResolver.chooseForStack(effectText, source, entryX, selectCtx)));
-			preTargets = targetsForStack(choices, source, selectCtx);
+			preTargets = targetsJustChosen(choices, source, selectCtx);
 		}
 		// "When X is dealt damage by a Forward …, deal that Forward …": the dealer came down as the
 		// trigger card (fireIsDealtDamageTriggers), and "that Forward" is it.
@@ -6828,6 +6822,7 @@ final class AutoAbilityTriggers {
 				paidExtraCost, 0, 0, mw.triggeringBrokenCard, mw.triggeringEnteredCard);
 		mw.gameState.insertStack(depth, entry);
 		mw.recordStackChoices(entry, choices);
+		if (choices != null) mw.settleChoiceFallout(entry);
 		mw.cancelFirstOppForwardAuto(entry);
 		// "When your opponent's auto-ability is put on the stack" — 10-074C Suzuhisa. Only the ones
 		// that actually go on it: the shapes this layer resolves inline never do. Collected, not
@@ -6857,6 +6852,16 @@ final class AutoAbilityTriggers {
 		if (rest.isEmpty() || SPEAKS_OF_THE_SEARCH.matcher(rest).find()) return null;
 		rest = Character.toUpperCase(rest.charAt(0)) + rest.substring(1);
 		return ActionResolver.parse(rest, source) == null ? null : rest;
+	}
+
+	/**
+	 * {@link #targetsForStack(ActionResolver.StackChoices, CardData, GameContext)} for the choice just
+	 * made, once what being chosen set off is known: one whose every pick has left the field since
+	 * has chosen, and does not choose again as it resolves (12-024H Emet-Selch).
+	 */
+	List<ForwardTarget> targetsJustChosen(ActionResolver.StackChoices choices, CardData source, GameContext ctx) {
+		return mw.stackChoiceLeft() && choices.targets() != null ? choices.targets()
+				: targetsForStack(choices, source, ctx);
 	}
 
 	/**
@@ -7120,7 +7125,7 @@ final class AutoAbilityTriggers {
 			mw.logEntry("[AutoAbility] Resolving \"" + entry.source().name() + "\": " + effectText);
 			GameContext ctx = mw.buildGameContext(entry.isP1());
 			mw.preloadForResolution(entry, ctx);
-			withAbilitySource(entry.source(), effectText, () -> {
+			withAbilitySource(entry.source(), entry.isP1(), effectText, () -> {
 				ActionResolverChoose.resolveOptions(declared, entry.source(), entry.isP1(), ctx);
 				return true;
 			});
@@ -7131,7 +7136,7 @@ final class AutoAbilityTriggers {
 		// an "opponent may" ability.
 		boolean controllerIsP1 = ab.opponentMay() ? !entry.isP1() : entry.isP1();
 		mw.logEntry("[AutoAbility] Resolving \"" + entry.source().name() + "\": " + effectText);
-		withAbilitySource(entry.source(), effectText,
+		withAbilitySource(entry.source(), entry.isP1(), effectText,
 				() -> dispatchInlineAutoAbility(resolved, entry.source(), controllerIsP1, entry.isP1()));
 		return true;
 	}
@@ -7180,10 +7185,10 @@ final class AutoAbilityTriggers {
 		GameContext selectCtx = mw.buildGameContext(effectIsP1);
 		ActionResolver.StackChoices choices = carried != null
 				? new ActionResolver.StackChoices(null, carried, payoffText)
-				: mw.withAbilityFocus(source, payoffText, () -> mw.whileChoosingForStack(
+				: mw.withAbilityFocus(source, payoffText, () -> mw.whileChoosingForStack(source, effectIsP1, false, false,
 						() -> ActionResolver.chooseForStack(payoffText, source, xValue, selectCtx)));
 		List<ForwardTarget> preTargets = carried != null ? carried
-				: targetsForStack(choices, source, selectCtx);
+				: targetsJustChosen(choices, source, selectCtx);
 		StackEntry entry = new StackEntry(source, null, AutoAbility.whenYouDoSo(payoffText), effectIsP1, xValue,
 				false, preTargets, false, false, 0, 0, mw.triggeringBrokenCard, mw.triggeringEnteredCard);
 		mw.gameState.insertStack(depth, entry);
@@ -7194,6 +7199,7 @@ final class AutoAbilityTriggers {
 			try { payoff.accept(ctx); } finally { since.restore(mw); }
 		});
 		mw.recordStackChoices(entry, choices);
+		if (carried == null) mw.settleChoiceFallout(entry);
 		mw.cancelFirstOppForwardAuto(entry);
 		withBatch(() -> collectEventTriggers("opponent auto-ability put on stack", !controllerIsP1));
 		mw.showStackWindowIfNeeded();
@@ -7266,8 +7272,8 @@ final class AutoAbilityTriggers {
 	}
 
 	/**
-	 * Runs {@code body} with {@code source} standing as the ability source, restoring whatever was
-	 * there before. Every effect that asks "who is dealing this?" reads
+	 * Runs {@code body} with {@code source} standing as the source of an ability of {@code isP1}'s,
+	 * restoring whatever was there before. Every effect that asks "who is dealing this?" reads
 	 * {@link MainWindow#currentAbilitySource} — the self outgoing boosts and doublers in
 	 * {@link DamageResolver}, the damage credit the "damaged by [X]" printings need, and the card
 	 * name the logs and dialogs label an effect with — so an ability that resolves without it
@@ -7277,19 +7283,25 @@ final class AutoAbilityTriggers {
 	 * <p>The ability is also put in focus ({@link MainWindow#withAbilityFocus}) under
 	 * {@code effectText}, so a choice it stops for shows the card glowing and says what it is for.
 	 */
-	private boolean withAbilitySource(CardData source, String effectText, BooleanSupplier body) {
-		CardData prevSource  = mw.currentAbilitySource;
-		boolean  prevSpecial = mw.currentAbilityIsSpecial;
-		mw.currentAbilitySource    = source;
-		mw.currentAbilityIsSpecial = false;
+	private boolean withAbilitySource(CardData source, boolean isP1, String effectText, BooleanSupplier body) {
+		boolean  prevIsSummon = mw.currentResolutionIsSummon;
+		CardData prevSource   = mw.currentAbilitySource;
+		boolean  prevSourceP1 = mw.currentAbilitySourceIsP1;
+		boolean  prevSpecial  = mw.currentAbilityIsSpecial;
+		mw.currentResolutionIsSummon = false;
+		mw.currentAbilitySource      = source;
+		mw.currentAbilitySourceIsP1  = isP1;
+		mw.currentAbilityIsSpecial   = false;
 		int prevSerial = mw.resolutionSerial;
 		mw.resolutionSerial = mw.nextResolutionSerial();
 		try {
 			return mw.withAbilityFocus(source, effectText, body::getAsBoolean);
 		} finally {
-			mw.currentAbilitySource    = prevSource;
-			mw.currentAbilityIsSpecial = prevSpecial;
-			mw.resolutionSerial        = prevSerial;
+			mw.currentResolutionIsSummon = prevIsSummon;
+			mw.currentAbilitySource      = prevSource;
+			mw.currentAbilitySourceIsP1  = prevSourceP1;
+			mw.currentAbilityIsSpecial   = prevSpecial;
+			mw.resolutionSerial          = prevSerial;
 		}
 	}
 
@@ -8281,13 +8293,14 @@ final class AutoAbilityTriggers {
 		}
 	}
 
-	/** The plain plan {@link #aiPayCp(boolean, int)} spends: active Backups in slot order, then hand cards from the end. */
+	/** The plain plan {@link #aiPayCp(boolean, int)} spends: active Backups ({@link MainWindow#backupSlotsToDull}), then hand cards from the end. */
 	private CpPlan aiPlanCp(boolean payerIsP1, int target) {
 		CardData[]  bkpCards  = mw.playerBackupCards(payerIsP1);
 		CardState[] bkpStates = mw.playerBackupStates(payerIsP1);
 		List<Integer> dulls = new ArrayList<>();
 		int planned = 0;
-		for (int i = 0; i < bkpCards.length && planned < target; i++) {
+		for (int i : mw.backupSlotsToDull(payerIsP1)) {
+			if (planned >= target) break;
 			if (bkpCards[i] != null && bkpStates[i] == CardState.ACTIVE) { dulls.add(i); planned++; }
 		}
 		List<Integer> discards = new ArrayList<>();
@@ -8365,12 +8378,14 @@ final class AutoAbilityTriggers {
 		CardData[]     bkpCards  = mw.playerBackupCards(payerIsP1);
 		CardState[]    bkpStates = mw.playerBackupStates(payerIsP1);
 		List<CardData> hand      = mw.playerHand(payerIsP1);
+		List<Integer>  slots     = mw.backupSlotsToDull(payerIsP1);
 		List<Integer>  dulls     = new ArrayList<>();
 		List<Integer>  discards  = new ArrayList<>();
 		int planned = 0;
 		for (Map.Entry<String, Integer> need : elementNeeds.entrySet()) {
 			int shortBy = need.getValue();
-			for (int i = 0; i < bkpCards.length && shortBy > 0; i++) {
+			for (int i : slots) {
+				if (shortBy <= 0) break;
 				if (bkpCards[i] == null || bkpStates[i] != CardState.ACTIVE || dulls.contains(i)) continue;
 				if (!mw.cpElementsOf(bkpCards[i], payerIsP1, null).contains(need.getKey()) || !may.test(bkpCards[i])) continue;
 				dulls.add(i); shortBy--; planned++;
@@ -8385,7 +8400,8 @@ final class AutoAbilityTriggers {
 				return null;
 			}
 		}
-		for (int i = 0; i < bkpCards.length && planned < target; i++) {
+		for (int i : slots) {
+			if (planned >= target) break;
 			if (bkpCards[i] == null || bkpStates[i] != CardState.ACTIVE || dulls.contains(i)) continue;
 			if (!may.test(bkpCards[i])) continue;
 			dulls.add(i); planned++;
@@ -9377,25 +9393,42 @@ final class AutoAbilityTriggers {
 	}
 
 	/**
-	 * Which zones may pay a dull cost. {@code null}/"Forward" is the Forward row, "Character"
-	 * every field card, and "Backup" the Backup row alone — 8-096L Sakura's "Dull 5 active
-	 * Lightning Backups", which reported "Character" until the parser learned to tell the two
-	 * apart and so accepted Forwards for a cost that never offered them.
+	 * Every active card on {@code isP1}'s field that may pay {@code dfc}, by where it is: Forwards,
+	 * then Backups, then Monsters.
 	 *
-	 * <p>Paired with {@link #dullCostWantsBackups}, and read by both the availability check and the
-	 * payment: an ability offered on a pool the payment then refuses is an ability that cannot be
-	 * used, so the two have to ask the same question. An alternate cast cost's dull clause
-	 * ({@link MainWindow#canPayAltDullCost}) asks it too.
+	 * <p>{@link DullForwardCost#cardType} says which types the cost accepts, {@code null} being a
+	 * Forward. A Monster or a Backup that is also a Forward right now is one, and pays as one.
+	 *
+	 * <p>Read by both the availability check and the payment: an ability offered on a pool the
+	 * payment then refuses is an ability that cannot be used, so the two have to ask the same
+	 * question. An alternate cast cost's dull clause ({@link MainWindow#canPayAltDullCost}) asks it too.
 	 */
-	static boolean dullCostWantsForwards(DullForwardCost dfc) {
-		String t = dfc.cardType();
-		return t == null || "Forward".equalsIgnoreCase(t) || "Character".equalsIgnoreCase(t);
-	}
-
-	/** Whether a Backup may pay {@code dfc} — see {@link #dullCostWantsForwards}. */
-	static boolean dullCostWantsBackups(DullForwardCost dfc) {
-		String t = dfc.cardType();
-		return "Backup".equalsIgnoreCase(t) || "Character".equalsIgnoreCase(t);
+	Map<ForwardTarget, CardData> dullCostPayers(DullForwardCost dfc, boolean isP1) {
+		String  type       = dfc.cardType() == null ? "Forward" : dfc.cardType();
+		boolean characters = "Character".equalsIgnoreCase(type);
+		boolean either     = DullForwardCost.FORWARD_OR_BACKUP.equalsIgnoreCase(type);
+		boolean forwards   = characters || either || "Forward".equalsIgnoreCase(type);
+		boolean backups    = characters || either || "Backup".equalsIgnoreCase(type);
+		boolean monsters   = characters || "Monster".equalsIgnoreCase(type);
+		List<CardData>  fwds  = isP1 ? mw.p1ForwardCards  : mw.p2ForwardCards;
+		List<CardState> fwdSt = isP1 ? mw.p1ForwardStates : mw.p2ForwardStates;
+		CardData[]      bkps  = isP1 ? mw.p1BackupCards   : mw.p2BackupCards;
+		CardState[]     bkpSt = isP1 ? mw.p1BackupStates  : mw.p2BackupStates;
+		List<CardData>  mons  = isP1 ? mw.p1MonsterCards  : mw.p2MonsterCards;
+		List<CardState> monSt = isP1 ? mw.p1MonsterStates : mw.p2MonsterStates;
+		Map<ForwardTarget, CardData> out = new LinkedHashMap<>();
+		for (int i = 0; i < fwds.size(); i++)
+			if (forwards && fwdSt.get(i) == CardState.ACTIVE && dullForwardCostMatches(dfc, fwds.get(i)))
+				out.put(new ForwardTarget(isP1, i, ForwardTarget.CardZone.FORWARD), fwds.get(i));
+		for (int i = 0; i < bkps.length; i++)
+			if (bkps[i] != null && bkpSt[i] == CardState.ACTIVE
+					&& (backups || forwards && mw.actsAsForward(bkps[i], isP1)) && dullForwardCostMatches(dfc, bkps[i]))
+				out.put(new ForwardTarget(isP1, i, ForwardTarget.CardZone.BACKUP), bkps[i]);
+		for (int i = 0; i < mons.size(); i++)
+			if (monSt.get(i) == CardState.ACTIVE
+					&& (monsters || forwards && mw.actsAsForward(mons.get(i), isP1)) && dullForwardCostMatches(dfc, mons.get(i)))
+				out.put(new ForwardTarget(isP1, i, ForwardTarget.CardZone.MONSTER), mons.get(i));
+		return out;
 	}
 
 	/** Overload for callers with no source card in hand; the source can then never stand in. */
@@ -9453,31 +9486,9 @@ final class AutoAbilityTriggers {
 		return false;
 	}
 
-	/** Every active card that matches {@code dfc} and sits in a zone the cost accepts. */
+	/** The cards of {@link #dullCostPayers}. */
 	List<CardData> dullCostPayerPool(DullForwardCost dfc, boolean isP1) {
-		List<CardData>  fwds    = isP1 ? mw.p1ForwardCards  : mw.p2ForwardCards;
-		List<CardState> fwdSt   = isP1 ? mw.p1ForwardStates : mw.p2ForwardStates;
-		List<CardData>  mons    = isP1 ? mw.p1MonsterCards  : mw.p2MonsterCards;
-		CardData[]      bkps    = isP1 ? mw.p1BackupCards   : mw.p2BackupCards;
-		CardState[]     bkpSt   = isP1 ? mw.p1BackupStates  : mw.p2BackupStates;
-		List<CardData> pool = new ArrayList<>();
-		if (dullCostWantsForwards(dfc)) {
-			for (int i = 0; i < fwds.size(); i++)
-				if (fwdSt.get(i) == CardState.ACTIVE && dullForwardCostMatches(dfc, fwds.get(i)))
-					pool.add(fwds.get(i));
-		}
-		if (dullCostWantsBackups(dfc)) {
-			for (int i = 0; i < bkps.length; i++)
-				if (bkps[i] != null && bkpSt[i] == CardState.ACTIVE && dullForwardCostMatches(dfc, bkps[i]))
-					pool.add(bkps[i]);
-		}
-		if ("Character".equalsIgnoreCase(dfc.cardType())) {
-			List<CardState> monSt = isP1 ? mw.p1MonsterStates : mw.p2MonsterStates;
-			for (int i = 0; i < mons.size(); i++)
-				if (monSt.get(i) == CardState.ACTIVE && dullForwardCostMatches(dfc, mons.get(i)))
-					pool.add(mons.get(i));
-		}
-		return pool;
+		return new ArrayList<>(dullCostPayers(dfc, isP1).values());
 	}
 
 	/**
@@ -10944,43 +10955,19 @@ final class AutoAbilityTriggers {
 			CardState[]     bkpSt = isP1 ? mw.p1BackupStates  : mw.p2BackupStates;
 			List<CardData>  mons  = isP1 ? mw.p1MonsterCards  : mw.p2MonsterCards;
 			List<CardState> monSt = isP1 ? mw.p1MonsterStates : mw.p2MonsterStates;
-			List<ForwardTarget> targets = new ArrayList<>();
-			Map<ForwardTarget, CardData> cardOf = new LinkedHashMap<>();
-			if (dullCostWantsForwards(dfc)) {
-				for (int i = 0; i < fwds.size(); i++) {
-					if (fwdSt.get(i) != CardState.ACTIVE) continue;
-					if (!dullForwardCostMatches(dfc, fwds.get(i))) continue;
-					ForwardTarget t = new ForwardTarget(isP1, i, ForwardTarget.CardZone.FORWARD);
-					targets.add(t);
-					cardOf.put(t, fwds.get(i));
-				}
-			}
-			if (dullCostWantsBackups(dfc)) {
-				for (int i = 0; i < bkps.length; i++) {
-					if (bkps[i] == null || bkpSt[i] != CardState.ACTIVE) continue;
-					if (!dullForwardCostMatches(dfc, bkps[i])) continue;
-					ForwardTarget t = new ForwardTarget(isP1, i, ForwardTarget.CardZone.BACKUP);
-					targets.add(t);
-					cardOf.put(t, bkps[i]);
-				}
-			}
-			// The same Monsters dullCostPayerPool counts toward a "Character" cost, so a cost the
-			// pool calls payable is one this payment can pay.
-			if ("Character".equalsIgnoreCase(dfc.cardType())) {
-				for (int i = 0; i < mons.size(); i++) {
-					if (monSt.get(i) != CardState.ACTIVE) continue;
-					if (!dullForwardCostMatches(dfc, mons.get(i))) continue;
-					ForwardTarget t = new ForwardTarget(isP1, i, ForwardTarget.CardZone.MONSTER);
-					targets.add(t);
-					cardOf.put(t, mons.get(i));
-				}
-			}
+			Map<ForwardTarget, CardData> cardOf = dullCostPayers(dfc, isP1);
+			List<ForwardTarget> targets = new ArrayList<>(cardOf.keySet());
 			if (targets.isEmpty() && !dfc.sourceReplacesOne()) {
 				mw.logEntry("No eligible active card for Dull cost."); continue;
 			}
 			List<ForwardTarget> picks = selectDullCostTargets(dfc, targets, cardOf, source, isP1);
 			if (picks == null || picks.size() < dfc.count()) continue;
 			for (ForwardTarget pick : picks) {
+				// "The power of the dull Forward" (4-020R Marche) is what it has as it is dulled.
+				boolean asForward = pick.zone() == ForwardTarget.CardZone.FORWARD
+						|| mw.actsAsForward(cardOf.get(pick), isP1);
+				int pow = asForward ? mw.fieldForwardPower(isP1, pick.zone(), pick.idx()) : 0;
+				mw.lastDullForwardCostPower += pow;
 				if (pick.zone() == ForwardTarget.CardZone.BACKUP) {
 					int bi = pick.idx();
 					bkpSt[bi] = CardState.DULL;
@@ -10995,8 +10982,6 @@ final class AutoAbilityTriggers {
 					mw.logEntry("Dull cost: \"" + mons.get(mi).name() + "\" (monster) dulled");
 				} else {
 					int fi = pick.idx();
-					int pow = fwds.get(fi).power();
-					mw.lastDullForwardCostPower += pow;
 					fwdSt.set(fi, CardState.DULL);
 					dulledPayingCost.add(fwds.get(fi));
 					if (isP1) mw.animateDullForward(fi, null); else mw.animateDullP2Forward(fi, null);
@@ -11040,11 +11025,12 @@ final class AutoAbilityTriggers {
 		// see ActionResolver.costPutsSourceIntoBreakZone.
 		GameContext chooseCtx = mw.buildGameContext(isP1);
 		if (ActionResolver.costPutsSourceIntoBreakZone(ability, source)) chooseCtx.excludeFromBreakZoneChoices(source);
-		ActionResolver.StackChoices choices = mw.whileChoosingForStack(() -> ActionResolver.chooseForStack(
-				ability.effectText(), source, chosenX, chooseCtx));
+		ActionResolver.StackChoices choices = mw.whileChoosingForStack(source, isP1, false, ability.isSpecial(),
+				() -> ActionResolver.chooseForStack(ability.effectText(), source, chosenX, chooseCtx));
 		StackEntry pushed = new StackEntry(source, ability, isP1, xValue, choices.targets(), revealedPower);
 		mw.gameState.insertStack(depth, pushed);
 		mw.recordStackChoices(pushed, choices);
+		mw.settleChoiceFallout(pushed);
 		if (paidElementCount >= 0) mw.abilityPaymentElementCounts.put(pushed, paidElementCount);
 		mw.abilityCostCards.put(pushed, new MainWindow.AbilityCostCards(List.copyOf(mw.lastRfgCostCards), mw.lastDiscardedCostCard));
 		triggerAutoAbilitiesForOpponentUsesActionAbility(pushed, source, isP1);
@@ -11071,8 +11057,12 @@ final class AutoAbilityTriggers {
 	 *
 	 * <p>The user must be a Character on the field: an ability used from the Break Zone or the hand
 	 * is not a Character's the opponent controls.
+	 *
+	 * <p>What his going and the break set off waits with the ability on the Stack, whose window the
+	 * caller opens once this is done; opened by either of them, it would let the ability resolve
+	 * before it is cancelled.
 	 */
-	private void triggerAutoAbilitiesForOpponentUsesActionAbility(StackEntry entry, CardData user, boolean userIsP1) {
+	void triggerAutoAbilitiesForOpponentUsesActionAbility(StackEntry entry, CardData user, boolean userIsP1) {
 		if (!Boolean.valueOf(userIsP1).equals(mw.fieldSideOf(user))) return;
 		boolean watcherIsP1 = !userIsP1;
 		for (CardData watcher : fieldCards(watcherIsP1)) {
@@ -11089,7 +11079,7 @@ final class AutoAbilityTriggers {
 				ForwardTarget self = findFieldTarget(watcher, watcherIsP1);
 				if (self == null) continue;
 				mw.logEntry("[AutoAbility] " + watcher.name() + " — " + user.name() + " used an action ability");
-				withAbilitySource(watcher, fa.effectText(), () -> {
+				withAbilitySource(watcher, watcherIsP1, fa.effectText(), () -> mw.withStackWindowShut(() -> {
 					mw.buildGameContext(watcherIsP1).forceTargetToBreakZone(self);
 					boolean paid = (watcherIsP1 ? mw.gameState.getP1BreakZone() : mw.gameState.getP2BreakZone())
 							.stream().anyMatch(c -> c == watcher);
@@ -11099,7 +11089,7 @@ final class AutoAbilityTriggers {
 					ForwardTarget userAt = findFieldTarget(user, userIsP1);
 					if (userAt != null) mw.buildGameContext(watcherIsP1).breakTarget(userAt);
 					return true;
-				});
+				}));
 				return;   // the watcher has left the field; nothing else of its fires
 			}
 		}
@@ -11140,10 +11130,12 @@ final class AutoAbilityTriggers {
 				int depth = mw.gameState.stackSize();
 				// The copy is used anew, so a select menu in it declares again.
 				ActionResolver.StackChoices choices = mw.withAbilityFocus(watcher, text, () -> mw.whileChoosingForStack(
+						watcher, userIsP1, false, copy.isSpecial(),
 						() -> ActionResolver.chooseForStack(text, watcher, 0, mw.buildGameContext(userIsP1))));
 				StackEntry pushed = new StackEntry(watcher, copy, userIsP1, 0, choices.targets(), entry.revealedForwardPower());
 				mw.gameState.insertStack(depth, pushed);
 				mw.recordStackChoices(pushed, choices);
+				mw.settleChoiceFallout(pushed);
 				if (copy.isSpecial()) mw.specialAbilitiesUsedThisTurn.add(new UsedSpecialAbility(watcher, copy));
 				triggerAutoAbilitiesForOpponentUsesActionAbility(pushed, watcher, userIsP1);
 			}

@@ -4889,6 +4889,17 @@ final class ActionResolverPatterns {
         Pattern.DOTALL
     );
     /**
+     * "At the end of the turn, &lt;inner&gt;" as a line of its own: the end of every turn the card is on
+     * the field for, either player's (5-116H Lightning). Inside another ability the same words put off
+     * what that ability does ("Play it onto the field at the end of the turn"), so only a line that
+     * opens with them is this trigger.
+     */
+    static final Pattern AT_END_OF_THE_TURN_LINE_PATTERN = Pattern.compile(
+        "(?i)(?:^|\\[\\[br\\]\\])\\s*At\\s+the\\s+end\\s+of\\s+the\\s+turn,\\s+" +
+        "(?<inner>.+?)\\s*" + GLOBAL_TRIGGER_INNER_BOUNDARY,
+        Pattern.DOTALL
+    );
+    /**
      * "If there are N or more cards removed from the game, &lt;effect&gt;"
      * Group {@code count} is the threshold; {@code inner} is the conditional effect text.
      */
@@ -8222,6 +8233,17 @@ final class ActionResolverPatterns {
         "\\s+and\\s+(?<destination>add\\s+(?:it|them)\\s+to\\s+your\\s+hand" +
         "|play\\s+(?:it|them)\\s+onto\\s+the\\s+field)[.!]?$"
     );
+    /**
+     * "Select 1 Character with the same name in your Break Zone and add it to your hand." after a
+     * "choose …" — 5-076C Botanist. The name is the chosen card's. Groups {@code count}, {@code type}.
+     */
+    static final Pattern FOLLOWUP_SELECT_SAME_NAME_IN_BZ = Pattern.compile(
+        "(?i)^select\\s+(?<count>\\d+)\\s+(?<type>Forward|Backup|Monster|Character)s?\\s+with\\s+the\\s+same\\s+name" +
+        "\\s+in\\s+your\\s+Break\\s+Zone\\s+and\\s+add\\s+(?:it|them)\\s+to\\s+your\\s+hand[.!]?$"
+    );
+    /** A "choose …" whose next sentence is {@link #FOLLOWUP_SELECT_SAME_NAME_IN_BZ}. */
+    static final Pattern CHOSEN_NAME_IN_BZ_TO_HAND = Pattern.compile(
+        "(?i)\\bchoose\\s[^.]*\\.\\s+select\\s+\\d+\\s+\\w+\\s+with\\s+the\\s+same\\s+name\\s+in\\s+your\\s+Break\\s+Zone\\b");
     /**
      * The "with different names" constraint on a multi-card search — 23-008H Zidane, 18-138S
      * Glauca, 22-067L Nacht.
@@ -12047,6 +12069,9 @@ final class ActionResolverPatterns {
     // =========================================================================================
     // Board-wide damage
     // =========================================================================================
+    /** "and 2000 damage to Dark Knight." after a {@link #DEAL_DAMAGE_TO_FORWARDS} (5-115C). Groups {@code amount}, {@code name}. */
+    static final Pattern AND_DAMAGE_TO_SELF = Pattern.compile(
+        "(?i)^and\\s+(?<amount>\\d+)\\s+damage\\s+to\\s+(?<name>[^.!]+?)[.!]?$");
     /**
      * Matches: "Deal X damage to all [the] [condition] Forwards [of cost N [or less|more]] [other than Job Y] [opponent controls]"
      * <ul>
@@ -13159,13 +13184,24 @@ final class ActionResolverPatterns {
         + "|\\b(?:it|they)\\s+gains?\\s+[\"']This\\s+(?:Forward|Character)\\s+cannot\\s+be\\s+chosen\\s+by\\s+"
         + "your\\s+opponent's\\b"
         // 30-057H Kimahri, which prints no side: the turn-long shield goes on the AI's own Forward.
-        + "|\\bif\\s+(?:it|they)\\s+(?:is|are)\\s+dealt\\s+damage(?:\\s+by\\s+abilities)?,\\s+"
+        // 5-136C Flintlock's stops only what would not break it.
+        + "|\\bif\\s+(?:it|they)\\s+(?:is|are)\\s+dealt\\s+damage(?:\\s+by\\s+abilities|\\s+less\\s+than\\s+its\\s+power)?,\\s+"
         + "the\\s+damage\\s+becomes\\s+0\\b"
+        // Evasion: 2-148H Zemus, 5-052H Arc, 5-072C Spiceacilian.
+        + "|\\b(?:it|they)\\s+(?:cannot|can\\s+only)\\s+be\\s+blocked\\b"
         // 14-050R Naja Salaheem: more of the Counters the chosen Character already has.
-        + "|\\bDouble\\s+all\\s+Counters\\b");
+        + "|\\bDouble\\s+all\\s+Counters\\b"
+        // 5-076C Botanist: a card of the chosen one's name comes back to hand.
+        + "|\\.\\s+Select\\s+\\d+\\s+\\w+\\s+with\\s+the\\s+same\\s+name\\s+in\\s+your\\s+Break\\s+Zone\\b");
     /** "Its Element becomes Dark." of what is chosen, inside the whole "choose …" text (12-021R Necron). Group {@code element}. */
     static final Pattern CHOSEN_ELEMENT_BECOMES = Pattern.compile(
         "(?i)\\bchoose\\s[^.]*\\.\\s+(?:Its|Their)\\s+Elements?\\s+becomes?\\s+(?<element>\\w+)");
+    /** A "choose …" whose next sentence is "It cannot block this turn." (5-020R Volker, 5-017C Ninja). */
+    static final Pattern CHOSEN_CANNOT_BLOCK = Pattern.compile(
+        "(?i)\\bchoose\\s[^.]*\\.\\s+(?:it|they)\\s+cannot\\s+block\\s+this\\s+turn\\b");
+    /** A "choose …" whose next sentence gives the pick Haste, alone (5-005R Gadot) or behind power (17-086H Red Mage). */
+    static final Pattern CHOSEN_GAINS_HASTE = Pattern.compile(
+        "(?i)\\bchoose\\s[^.]*\\.\\s+[^.\"]*\\b(?:it|they)\\s+gains?\\s+(?:\\+\\d+\\s+power,?\\s+(?:and\\s+)?)?Haste\\b");
     /** "Select 1 Counter placed on it" — what is chosen has to carry one (14-050R, 11-026H, 12-079C). */
     static final Pattern SELECTS_COUNTER_ON_CHOSEN = Pattern.compile(
         "(?i)\\bSelect\\s+1\\s+Counter\\s+placed\\s+on\\s+it\\b");
@@ -13176,12 +13212,12 @@ final class ActionResolverPatterns {
      * Followup wordings that harm the chosen target.  Checked first so a mixed effect
      * ("Deal it 5000 damage … it gains …") is never treated as a pure buff.
      *
-     * <p>Not "Break Zone" (14-029R Shivalry's granted trigger names it) and not "cannot be chosen
-     * by your opponent's …", which only ever protects.
+     * <p>Not "Break Zone" (14-029R Shivalry's granted trigger names it), not "cannot be chosen by your
+     * opponent's …", which only ever protects, and not "cannot be blocked" (2-148H Zemus).
      */
     static final Pattern CHOOSE_FOLLOWUP_HARMS_TARGET = Pattern.compile(
         "(?i)\\b(?:deal|break(?!\\s+Zone)|dull|freeze|discard|loses?"
-        + "|cannot(?!\\s+be\\s+chosen\\s+by\\s+your\\s+opponent)|removes?\\s+it|return\\s+it"
+        + "|cannot(?!\\s+be\\s+(?:chosen\\s+by\\s+your\\s+opponent|blocked))|removes?\\s+it|return\\s+it"
         + "|power\\s+becomes?|put\\s+it\\s+into)\\b");
     /**
      * A "choose …" whose very next sentence is a plain harm to the pick: "Freeze them." (15-036H

@@ -407,7 +407,11 @@ public class MainWindow {
 	/** Top card of a Primed stack; {@code null} at each index means not primed. */
 	final List<CardData>  p1ForwardPrimedTop   = new ArrayList<>();
 	final List<CardData>  p2ForwardPrimedTop   = new ArrayList<>();
-	/** Per-slot frozen flags — independent of CardState (a card may be Dulled AND frozen). */
+	/**
+	 * Per-slot frozen flags — independent of CardState (a card may be Dulled AND frozen). All one does is keep
+	 * the card from activating in its controller's next Active Phase (rule 15.2.4.2): while active, a frozen
+	 * card attacks, blocks, pays CP and uses its abilities like any other.
+	 */
 	final List<Boolean>   p1ForwardFrozen      = new ArrayList<>();
 	final List<Boolean>   p2ForwardFrozen      = new ArrayList<>();
 	final List<Integer>                           p1ForwardPowerBoost     = new ArrayList<>();
@@ -1024,6 +1028,7 @@ public class MainWindow {
 	final Map<CardData, Integer> incomingDmgIncreaseMap   = stayScoped(new IdentityHashMap<>());
 	int globalForwardIncomingDmgIncrease = 0; // flat increase applied to ALL Forwards' incoming damage this turn
 	boolean allForwardsCannotBeBlockedByHigherCostThisTurn = false;
+	/** Damage from the opponent's Summons and abilities becomes 0 (5-138C Moogle Knight); its own controller's still lands. */
 	final Set<CardData>          nullifyAbilityDmgSet     = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
 	final Set<CardData>          nullifyAbilityOnlyDmgSet = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
 	/**
@@ -1032,12 +1037,6 @@ public class MainWindow {
 	 * 23-041C Jornee, 23-083H Queen). Its own controller's abilities still damage it.
 	 */
 	final Set<CardData>          nullifyOppAbilityOnlyDmgSet = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
-	/**
-	 * The mirror of {@link #nullifyAbilityOnlyDmgSet}: damage from a Summon becomes 0, damage from
-	 * any other ability does not. 6-125R Leviathan's third option says "by a Summon" and stops
-	 * there, where its B-047 reprint says "by a Summon or an ability" and takes the wider set.
-	 */
-	final Set<CardData>          nullifySummonOnlyDmgSet  = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
 	final Set<CardData>          nextOutgoingDmgZeroSet      = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
 	/**
 	 * The unspent twin of {@link #nextOutgoingDmgZeroSet}, and the outgoing mirror of
@@ -4772,9 +4771,10 @@ public class MainWindow {
                                 nextIncomingDmgReduceKickbackMap.clear();  pendingShieldKickbacks.clear();
                                 incomingDmgIncreaseMap.clear();   globalForwardIncomingDmgIncrease = 0;   nullifyAbilityDmgSet.clear();
                                 p1Turn.nullifyAbilityDmgFilters.clear(); p2Turn.nullifyAbilityDmgFilters.clear();
+                                p1Turn.forwardsTakeNoSummonDamage = false; p2Turn.forwardsTakeNoSummonDamage = false;
                                 p1DoublecastFreeSummons = false;  p2DoublecastFreeSummons = false;
                                 p1DoublecastLastSummonCost = -1;  p2DoublecastLastSummonCost = -1;
-                                nullifyAbilityOnlyDmgSet.clear(); nullifySummonOnlyDmgSet.clear(); perCardNonLethalDmgSet.clear();
+                                nullifyAbilityOnlyDmgSet.clear(); perCardNonLethalDmgSet.clear();
                                 nullifyOppAbilityOnlyDmgSet.clear();
                                 nextOutgoingDmgZeroSet.clear();    allOutgoingDmgZeroThisTurnSet.clear();    abilityDmgToForwardZeroedThisTurnSet.clear();    outgoingDmgMultiplierMap.clear();
                                 nextOutgoingDmgDoublerSet.clear(); outgoingDmgFlatBoostMap.clear(); outgoingDmgToOpposingBoostMap.clear();
@@ -5331,7 +5331,7 @@ public class MainWindow {
 				if (cost <= 0) return true;
 				int backupCp = 0;
 				for (int i = 0; i < p1BackupCards.length; i++) {
-					if (p1BackupCards[i] != null && p1BackupStates[i] == CardState.ACTIVE && !p1BackupFrozen[i])
+					if (p1BackupCards[i] != null && p1BackupStates[i] == CardState.ACTIVE)
 						backupCp++;
 				}
 				return backupCp + gameState.getP1Hand().size() * 2 >= cost;
@@ -8778,7 +8778,6 @@ public class MainWindow {
 	boolean p2MonsterCanBlockAsForward(int idx) {
 		if (idx < 0 || idx >= p2MonsterStates.size()) return false;
 		if (p2MonsterStates.get(idx) != CardState.ACTIVE) return false;
-		if (Boolean.TRUE.equals(p2MonsterFrozen.get(idx))) return false;
 		CardData card = p2MonsterCards.get(idx);
 		if (p2CannotBlock.contains(card) || p2CannotBlockPersistent.contains(card)) return false;
 		// The printed restrictions were being checked on P1's side of this row but not here, so a
@@ -8793,7 +8792,6 @@ public class MainWindow {
 	boolean p2BackupCanBlockAsForward(int idx) {
 		if (idx < 0 || idx >= p2BackupCards.length || p2BackupCards[idx] == null) return false;
 		if (p2BackupStates[idx] != CardState.ACTIVE) return false;
-		if (p2BackupFrozen[idx]) return false;
 		CardData card = p2BackupCards[idx];
 		if (p2CannotBlock.contains(card) || p2CannotBlockPersistent.contains(card)) return false;
 		// As in p2MonsterCanBlockAsForward: the printed restrictions were only being read on P1's
@@ -9378,13 +9376,11 @@ public class MainWindow {
 				return true;
 		for (int i = 0; i < p1MonsterStates.size(); i++)
 			if (p1MonsterStates.get(i) == CardState.ACTIVE
-					&& !Boolean.TRUE.equals(p1MonsterFrozen.get(i))
 					&& isP1MonsterTemporarilyForward(i)
 					&& !p1BlockRestricted(p1MonsterCards.get(i))) return true;
 		for (int i = 0; i < p1BackupCards.length; i++)
 			if (p1BackupCards[i] != null
 					&& p1BackupStates[i] == CardState.ACTIVE
-					&& !p1BackupFrozen[i]
 					&& isP1BackupTemporarilyForward(i)
 					&& !p1BlockRestricted(p1BackupCards[i])) return true;
 		return false;
@@ -11823,21 +11819,28 @@ public class MainWindow {
 
 	/**
 	 * {@link #eligibleAbilityChoiceTargets} for any ability of {@code source}'s, special or not — an
-	 * auto ability's payoff, asked while its controller weighs the offer.
+	 * auto ability's payoff, asked while its controller weighs the offer — or for {@code source}
+	 * itself when it is a Summon, which "cannot be chosen by abilities" does not stop.
 	 */
 	List<ForwardTarget> eligibleChoiceTargets(TargetSpec spec, CardData source, boolean isP1, boolean isSpecial) {
 		boolean  savedIsSummon  = currentResolutionIsSummon;
+		CardData savedSummon    = currentSummonSource;
+		boolean  savedSummonP1  = currentSummonSourceIsP1;
 		CardData savedSource    = currentAbilitySource;
 		boolean  savedSourceP1  = currentAbilitySourceIsP1;
 		boolean  savedIsSpecial = currentAbilityIsSpecial;
-		currentResolutionIsSummon = false;
-		currentAbilitySource      = source;
+		currentResolutionIsSummon = source != null && source.isSummon();
+		currentSummonSource       = currentResolutionIsSummon ? source : null;
+		currentSummonSourceIsP1   = isP1;
+		currentAbilitySource      = currentResolutionIsSummon ? null : source;
 		currentAbilitySourceIsP1  = isP1;
 		currentAbilityIsSpecial   = isSpecial;
 		try {
 			return new GameContextImpl(this, isP1, false).eligibleTargets(spec);
 		} finally {
 			currentResolutionIsSummon = savedIsSummon;
+			currentSummonSource       = savedSummon;
+			currentSummonSourceIsP1   = savedSummonP1;
 			currentAbilitySource      = savedSource;
 			currentAbilitySourceIsP1  = savedSourceP1;
 			currentAbilityIsSpecial   = savedIsSpecial;
@@ -12916,35 +12919,14 @@ public class MainWindow {
 	}
 
 	/**
-	 * {@code isP1}'s active field cards that may pay one {@code dfc} slot, Forwards first. A "Character" clause
-	 * reaches the Backup row too — 30-085R Lucielle Ovis's "1 active Job King you control", where a
-	 * King is as often a Backup — on the same terms an ability's dull cost does
-	 * ({@link AutoAbilityTriggers#dullCostWantsBackups}). A "Monster" clause is the Monster row
-	 * alone: 30-111H Gau's "1 active Wind Monster you control".
+	 * {@code isP1}'s active field cards that may pay one {@code dfc} slot, Forwards first, on the terms
+	 * an ability's dull cost has ({@link AutoAbilityTriggers#dullCostPayers}). A "Character" clause
+	 * reaches the other rows too — 30-085R Lucielle Ovis's "1 active Job King you control", where a
+	 * King is as often a Backup — and a "Monster" clause is the Monster row alone: 30-111H Gau's
+	 * "1 active Wind Monster you control".
 	 */
 	List<ForwardTarget> altDullCandidates(DullForwardCost dfc, boolean isP1) {
-		List<ForwardTarget> out = new ArrayList<>();
-		if ("Monster".equalsIgnoreCase(dfc.cardType())) {
-			List<CardData> monsters = isP1 ? p1MonsterCards : p2MonsterCards;
-			for (int i = 0; i < monsters.size(); i++)
-				if ((isP1 ? p1MonsterStates : p2MonsterStates).get(i) == CardState.ACTIVE
-						&& autoAbilityTriggers.dullForwardCostMatches(dfc, monsters.get(i)))
-					out.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.MONSTER));
-			return out;
-		}
-		List<CardData> forwards = isP1 ? p1ForwardCards : p2ForwardCards;
-		if (AutoAbilityTriggers.dullCostWantsForwards(dfc))
-			for (int i = 0; i < forwards.size(); i++)
-				if ((isP1 ? p1ForwardStates : p2ForwardStates).get(i) == CardState.ACTIVE
-						&& autoAbilityTriggers.dullForwardCostMatches(dfc, forwards.get(i)))
-					out.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.FORWARD));
-		CardData[] backups = playerBackupCards(isP1);
-		if (AutoAbilityTriggers.dullCostWantsBackups(dfc))
-			for (int i = 0; i < backups.length; i++)
-				if (backups[i] != null && playerBackupStates(isP1)[i] == CardState.ACTIVE
-						&& autoAbilityTriggers.dullForwardCostMatches(dfc, backups[i]))
-					out.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.BACKUP));
-		return out;
+		return new ArrayList<>(autoAbilityTriggers.dullCostPayers(dfc, isP1).keySet());
 	}
 
 	/** True when P1 controls the active Forwards {@code card}'s dull alternate cost calls for. */
@@ -13176,8 +13158,8 @@ public class MainWindow {
 	private static String describeAbilityDullCost(DullForwardCost dfc) {
 		StringBuilder sb = new StringBuilder().append(dfc.count()).append(' ')
 				.append(dfc.condition() != null ? dfc.condition() : "active").append(' ');
-		String type = (dfc.cardType() != null ? dfc.cardType() : "Forward")
-				+ (dfc.count() == 1 ? "" : "s");
+		String type = dfc.cardType() != null ? dfc.cardType() : "Forward";
+		if (dfc.count() != 1) type = type.replace(" or ", "s or ") + "s";
 		if (dfc.cardName() != null)
 			sb.append(dfc.cardName())
 			  .append(dfc.orCardName() != null ? "/" + dfc.orCardName() : "");
@@ -13559,7 +13541,7 @@ public class MainWindow {
 	/**
 	 * The local player's alternate cast, which a networked opponent also has to see.
 	 *
-	 * <p>Sent after the play for the same reason an ordinary cast is: a Summon chooses its targets
+	 * <p>Sent when an ordinary cast is ({@link #castToSend}): a Summon chooses its targets
 	 * on the way to the Stack and those choices have to travel with it. The payment is gathered
 	 * before any of it is spent, so what crosses is what the player chose rather than what the
 	 * board looked like afterwards.
@@ -13567,11 +13549,10 @@ public class MainWindow {
 	private void executeAltPlayAndSend(CardData card, int handIdx, AltPayment payment,
 			List<Integer> discardIndices, List<Integer> backupDullIndices,
 			Map<Integer, String> backupBreaks) {
-		lastSummonPreTargets = null;
-		executeAltPlay(true, card, handIdx, payment, discardIndices, backupDullIndices,
-				backupBreaks, null, false);
-		sendToOpponent(RemoteOpponent.playCardAction(card, handIdx, discardIndices,
-				backupDullIndices, Map.of(), lastSummonPreTargets, backupBreaks, payment));
+		sendingCast(targets -> sendToOpponent(RemoteOpponent.playCardAction(card, handIdx, discardIndices,
+						backupDullIndices, Map.of(), targets, backupBreaks, payment)),
+				() -> executeAltPlay(true, card, handIdx, payment, discardIndices, backupDullIndices,
+						backupBreaks, null, false));
 	}
 
 	private void showWarpPaymentDialog(CardData card, int handIdx) {
@@ -13948,7 +13929,7 @@ public class MainWindow {
 		}
 		int backups = 0;
 		for (int i = 0; i < p1BackupCards.length; i++)
-			if (p1BackupCards[i] != null && p1BackupStates[i] == CardState.ACTIVE && !p1BackupFrozen[i]) backups++;
+			if (p1BackupCards[i] != null && p1BackupStates[i] == CardState.ACTIVE) backups++;
 		return backups + breakForCpBackupSlots(true).size() + 2 * hand >= cp;
 	}
 
@@ -14522,7 +14503,7 @@ public class MainWindow {
 	 *                     to the Element each produces (Sherlotta 8-053H). Travels to the other
 	 *                     client with the play, so both spend the same payment.
 	 */
-	private void executePlay(CardData card, int cardHandIdx,
+	void executePlay(CardData card, int cardHandIdx,
 			List<Integer> discardIndices, List<Integer> backupDullIndices,
 			Map<Integer, String> backupElementOverrides, Map<Integer, String> backupBreaks) {
 		executePlay(card, cardHandIdx, discardIndices, backupDullIndices, backupElementOverrides,
@@ -14539,12 +14520,10 @@ public class MainWindow {
 			List<Integer> discardIndices, List<Integer> backupDullIndices,
 			Map<Integer, String> backupElementOverrides, Map<Integer, String> backupBreaks,
 			ExtraPayment extra) {
-		lastSummonPreTargets = null;
-		executePlay(true, card, cardHandIdx, discardIndices, backupDullIndices,
-				backupElementOverrides, null, false, backupBreaks, extra);
-		sendToOpponent(RemoteOpponent.playCardAction(card, cardHandIdx, discardIndices,
-				backupDullIndices, backupElementOverrides, lastSummonPreTargets, backupBreaks,
-				null, extra));
+		sendingCast(targets -> sendToOpponent(RemoteOpponent.playCardAction(card, cardHandIdx, discardIndices,
+						backupDullIndices, backupElementOverrides, targets, backupBreaks, null, extra)),
+				() -> executePlay(true, card, cardHandIdx, discardIndices, backupDullIndices,
+						backupElementOverrides, null, false, backupBreaks, extra));
 	}
 
 	/**
@@ -15265,10 +15244,46 @@ public class MainWindow {
 	}
 
 	/**
-	 * Targets chosen by the most recent {@link #showSummonOnStack} that picked any — read by the
-	 * local player's play so they can travel to the other client with the PLAY_CARD action.
+	 * Tells the networked opponent of the local player's cast under way, given the targets its Summon
+	 * chose; {@code null} once it has, and outside such a cast. A Summon's cast goes out the moment
+	 * its targets are chosen ({@link #sendCastWith}): what those set off — a "when this is chosen"
+	 * ability, a "when you cast a Summon" one — may ask either player, and the other client has to be
+	 * running the same cast to answer, or to know what the answer is for.
 	 */
-	List<ForwardTarget> lastSummonPreTargets;
+	private Consumer<List<ForwardTarget>> castToSend = null;
+
+	/**
+	 * Runs {@code play}, the local player's cast, and has {@code send} tell a networked opponent of it
+	 * once: as soon as its Summon's targets are chosen, or once it is done when it chooses none.
+	 */
+	private void sendingCast(Consumer<List<ForwardTarget>> send, Runnable play) {
+		castToSend = send;
+		try {
+			play.run();
+			sendCastWith(null);
+		} finally {
+			castToSend = null;
+		}
+	}
+
+	/**
+	 * Sends the cast under way with {@code targets}, chosen just now, unless it has gone out already.
+	 * Every choice from here on crosses as an answer of its own, on both clients alike.
+	 */
+	void sendCastWith(List<ForwardTarget> targets) {
+		choiceTravelsWithThePlay = false;
+		Consumer<List<ForwardTarget>> send = castToSend;
+		castToSend = null;
+		if (send != null) send.accept(targets);
+	}
+
+	/**
+	 * A Summon on its way to the Stack has chosen {@code chosen}: the cast goes out with them, ahead
+	 * of what being chosen sets off. A no-op for any other choice, and for one of nothing.
+	 */
+	void castTargetsChosen(List<ForwardTarget> chosen) {
+		if (choosingForStack != null && currentResolutionIsSummon && !chosen.isEmpty()) sendCastWith(chosen);
+	}
 
 	/**
 	 * Summons cast under a discount bought by what they choose (20-081H Fenrir), by identity. Their
@@ -15314,7 +15329,8 @@ public class MainWindow {
 		// Normalise "chose nothing" to "nothing to choose": both mean the resolution selects as
 		// it always did, and keeping them distinct would make an empty selection preload an empty
 		// list and silently fizzle the effect.
-		return chosen == null || chosen.isEmpty() ? null : chosen;
+		// One whose every pick has left since has chosen, and does not choose again.
+		return chosen == null || chosen.isEmpty() && !choosingForStack.allLeft ? null : chosen;
 	}
 
 	/**
@@ -15367,7 +15383,7 @@ public class MainWindow {
 	 *
 	 * <p>Asked on both clients, as the declaration is ({@link #declareSummonSelection}): the targets
 	 * ride inside the cast's PLAY_CARD and a replaying client receives them, but the division is one
-	 * more answer, which crosses on its own and is waiting when the replay asks for it.
+	 * more answer, which crosses on its own.
 	 */
 	private List<Integer> settleSummonDivision(CardData card, boolean isP1, boolean paidExtraCost, int xValue,
 			List<String> declared, List<ForwardTarget> targets) {
@@ -15464,6 +15480,11 @@ public class MainWindow {
 	 */
 	int aiSummonDamageBoost = 0;
 
+	/** {@link #whileChoosingForStack} for the Summon {@code card} as it is cast. */
+	private <T> T choosingAsSummon(CardData card, boolean isP1, Supplier<T> choice) {
+		return whileChoosingForStack(card, isP1, true, false, choice);
+	}
+
 	/** The body of {@link #pushSummonOnStack}. */
 	private void pushSummonChoosing(CardData card, boolean isP1, int extraCostRemovedCardPower, int extraCostDiscardedCardCost,
 			int xValue, boolean paidExtraCost, List<ForwardTarget> preTargets, boolean targetsKnown) {
@@ -15476,19 +15497,24 @@ public class MainWindow {
 			summonsCastWithChosenReduction.remove(card);
 		// Declared on both clients, a replayed cast included: unlike the targets it does not
 		// travel inside the PLAY_CARD (see declareSummonSelection).
-		List<String> declared = whileChoosingForStack(() -> declareSummonSelection(card, isP1, paidExtraCost, xValue));
+		List<String> declared = choosingAsSummon(card, isP1, () -> declareSummonSelection(card, isP1, paidExtraCost, xValue));
 		ActionResolver.StackChoices rehearsed =
-				whileChoosingForStack(() -> rehearseSummonChoice(card, isP1, paidExtraCost, xValue, declared));
+				choosingAsSummon(card, isP1, () -> rehearseSummonChoice(card, isP1, paidExtraCost, xValue, declared));
+		ChoiceFallout fallout = choiceFallout;
 		boolean picked = rehearsed != null && rehearsed.selections() != null
 				&& rehearsed.selections().stream().anyMatch(s -> !s.picks().isEmpty());
 		List<ForwardTarget> targets = rehearsed != null
-				? (picked || rehearsed.targets() != null && !rehearsed.targets().isEmpty() ? rehearsed.targets() : null)
-				: targetsKnown
-				? (preTargets == null || preTargets.isEmpty() ? null : preTargets)
-				: whileChoosingForStack(() -> chooseSummonTargets(card, isP1, paidExtraCost, xValue, declared));
-		lastSummonPreTargets = targets;
+				? (picked || fallout.allLeft || rehearsed.targets() != null && !rehearsed.targets().isEmpty()
+						? rehearsed.targets() : null)
+				: targetsKnown && (preTargets == null || preTargets.isEmpty()) ? null
+				: choosingAsSummon(card, isP1, () -> targetsKnown
+						? new GameContextImpl(this, isP1, false).chosenOnTheOtherClient(preTargets)
+						: chooseSummonTargets(card, isP1, paidExtraCost, xValue, declared));
+		fallout.add(choiceFallout);
+		// Sent before anything else is asked: from here on every answer crosses on its own.
+		sendCastWith(targets);
 		List<Integer> division = targets == null ? null
-				: whileChoosingForStack(() -> settleSummonDivision(card, isP1, paidExtraCost, xValue, declared, targets));
+				: choosingAsSummon(card, isP1, () -> settleSummonDivision(card, isP1, paidExtraCost, xValue, declared, targets));
 		StackEntry entry = paidExtraCost
 				? new StackEntry(card, null, null, isP1, xValue, false, targets, false, true, extraCostRemovedCardPower, 0,
 						null, null, extraCostDiscardedCardCost)
@@ -15498,6 +15524,8 @@ public class MainWindow {
 		if (division != null) stackDivisions.put(entry, division);
 		if (rehearsed != null && targets != null && rehearsed.selections() != null)
 			recordSelections(entry, rehearsed.selections());
+		choiceFallout = fallout;
+		settleChoiceFallout(entry);
 		// Every cast path records its payment before pushing; a record for another card means
 		// this one was cast by an effect without paying.
 		summonCastPayments.put(card, lastCastPaymentCard == card
@@ -16123,17 +16151,37 @@ public class MainWindow {
 
 	/**
 	 * Calls {@link #showStackWindow()} only when we are not already inside a stack resolution chain,
-	 * nor inside the AI putting a response together ({@link #cpuRespondsTo}).
+	 * nor inside the AI putting a response together ({@link #cpuRespondsTo}) or an act that holds the
+	 * window shut ({@link #withStackWindowShut}).
 	 */
 	void showStackWindowIfNeeded() {
-		if (!isResolvingStack && !cpuBuildingResponse && choosingForStack == 0 && !gameState.getStack().isEmpty())
+		if (!isResolvingStack && !cpuBuildingResponse && !stackWindowHeldShut && choosingForStack == null
+				&& !gameState.getStack().isEmpty())
 			showStackWindow();
 	}
 
+	/** Set by {@link #withStackWindowShut}. */
+	private boolean stackWindowHeldShut = false;
+
 	/**
-	 * How many Stack-time choices are under way: an ability or a Summon declaring its select option
-	 * or choosing its targets as it goes on the Stack ({@link #whileChoosingForStack}). While one is,
-	 * the Stack window stays shut.
+	 * Runs {@code act} with the Stack window held shut, for a caller that opens it once everything the
+	 * act sets off is on the Stack: 5-090R Hill Gigas answers an ability from outside the Stack, and a
+	 * window opened by his own departure would resolve that ability before he cancels it.
+	 */
+	<T> T withStackWindowShut(Supplier<T> act) {
+		boolean outer = stackWindowHeldShut;
+		stackWindowHeldShut = true;
+		try {
+			return act.get();
+		} finally {
+			stackWindowHeldShut = outer;
+		}
+	}
+
+	/**
+	 * What the Stack-time choice under way has run into, or {@code null} outside one: an ability or a
+	 * Summon declaring its select option or choosing its targets as it goes on the Stack
+	 * ({@link #whileChoosingForStack}). While one is under way, the Stack window stays shut.
 	 *
 	 * <p>A choice fires events of its own — every card chosen reports it ("chosen by …" triggers),
 	 * and those dispatchers ask for the Stack window as they finish. The entry doing the choosing
@@ -16143,16 +16191,90 @@ public class MainWindow {
 	 * P1's own "When you cast a Summon" trigger too. Every route onto the Stack opens the window
 	 * itself once its entry is there.
 	 */
-	private int choosingForStack = 0;
+	private ChoiceFallout choosingForStack = null;
 
-	/** Runs {@code choice} — a Stack-time declaration or target choice — with the Stack window held shut. */
-	<T> T whileChoosingForStack(Supplier<T> choice) {
-		choosingForStack++;
+	/** What the last Stack-time choice ran into, for the code putting its entry on the Stack. */
+	private ChoiceFallout choiceFallout = new ChoiceFallout();
+
+	/** What the "when this is chosen" abilities a Stack-time choice set off did to it. */
+	static final class ChoiceFallout {
+		/** One of them cancelled the effect that was choosing (5-099H Illua, 27-013L Zeromus). */
+		private boolean cancelled;
+		/** Everything it chose has left since (12-024H Emet-Selch): it has chosen, and has nothing left. */
+		private boolean allLeft;
+
+		/** Takes in what another part of the same effect's choice ran into. */
+		private void add(ChoiceFallout other) {
+			cancelled |= other.cancelled;
+			allLeft   |= other.allLeft;
+		}
+	}
+
+	/**
+	 * Runs {@code choice} — a Stack-time declaration or target choice {@code source}'s Summon or
+	 * ability makes for {@code isP1} — with the Stack window held shut.
+	 *
+	 * <p>{@code source} stands as what is choosing for the length of it, as it will while the effect
+	 * resolves: "cannot be chosen by your opponent's abilities of Characters of cost 4 or less"
+	 * (27-074H Adel) and "when chosen by your opponent's Summon" (3-045R Qun'mi) both ask.
+	 */
+	<T> T whileChoosingForStack(CardData source, boolean isP1, boolean isSummon, boolean isSpecial, Supplier<T> choice) {
+		boolean  prevIsSummon  = currentResolutionIsSummon;
+		CardData prevSummon    = currentSummonSource;
+		boolean  prevSummonP1  = currentSummonSourceIsP1;
+		CardData prevAbility   = currentAbilitySource;
+		boolean  prevAbilityP1 = currentAbilitySourceIsP1;
+		boolean  prevSpecial   = currentAbilityIsSpecial;
+		ChoiceFallout outer    = choosingForStack;
+		currentResolutionIsSummon = isSummon;
+		currentSummonSource       = isSummon ? source : null;
+		currentSummonSourceIsP1   = isP1;
+		currentAbilitySource      = isSummon ? null : source;
+		currentAbilitySourceIsP1  = isP1;
+		currentAbilityIsSpecial   = isSpecial;
+		choosingForStack          = new ChoiceFallout();
 		try {
 			return choice.get();
 		} finally {
-			choosingForStack--;
+			choiceFallout             = choosingForStack;
+			choosingForStack          = outer;
+			currentResolutionIsSummon = prevIsSummon;
+			currentSummonSource       = prevSummon;
+			currentSummonSourceIsP1   = prevSummonP1;
+			currentAbilitySource      = prevAbility;
+			currentAbilitySourceIsP1  = prevAbilityP1;
+			currentAbilityIsSpecial   = prevSpecial;
 		}
+	}
+
+	/**
+	 * Records that a "when this is chosen" ability cancelled the effect now choosing, when it is
+	 * choosing on its way to the Stack: its entry is cancelled once it is there
+	 * ({@link #settleChoiceFallout}). {@code false} when it is already resolving.
+	 */
+	boolean cancelsStackChoice() {
+		if (choosingForStack == null) return false;
+		choosingForStack.cancelled = true;
+		return true;
+	}
+
+	/** Records that everything the Stack-time choice under way chose has left again. */
+	void noteStackChoiceLeft() {
+		if (choosingForStack != null) choosingForStack.allLeft = true;
+	}
+
+	/**
+	 * Whether everything the last Stack-time choice chose has left again: its entry keeps that empty
+	 * choice, where one that chose nothing may choose again as it resolves.
+	 */
+	boolean stackChoiceLeft() { return choiceFallout.allLeft; }
+
+	/** Cancels {@code entry}, just put on the Stack, if a "when this is chosen" ability answered its choice so. */
+	void settleChoiceFallout(StackEntry entry) {
+		boolean cancelled = choiceFallout.cancelled;
+		choiceFallout = new ChoiceFallout();
+		if (cancelled && cancelStackEntry(entry))
+			logEntry("\"" + entry.source().name() + "\" — its effect is cancelled");
 	}
 
 	// -------------------------------------------------------------------------
@@ -17403,6 +17525,14 @@ public class MainWindow {
 	List<CardData> playerHand(boolean isP1)       { return isP1 ? gameState.getP1Hand()       : gameState.getP2Hand(); }
 	CardData[]     playerBackupCards(boolean isP1) { return isP1 ? p1BackupCards               : p2BackupCards; }
 	CardState[]    playerBackupStates(boolean isP1){ return isP1 ? p1BackupStates              : p2BackupStates; }
+	/**
+	 * {@code isP1}'s Backup slots in the order its AI dulls them for CP: the frozen ones last, since one dulled
+	 * now is still dull after its controller's next Active Phase.
+	 */
+	List<Integer>  backupSlotsToDull(boolean isP1) {
+		boolean[] frozen = isP1 ? p1BackupFrozen : p2BackupFrozen;
+		return Stream.iterate(0, i -> i + 1).limit(frozen.length).sorted(Comparator.comparing(i -> frozen[i])).toList();
+	}
 	String[]       playerBackupUrls(boolean isP1)  { return isP1 ? p1BackupUrls                : p2BackupUrls; }
 	List<CardData> playerForwardCards(boolean isP1){ return isP1 ? p1ForwardCards              : p2ForwardCards; }
 	List<CardData> playerMonsterCards(boolean isP1){ return isP1 ? p1MonsterCards              : p2MonsterCards; }
@@ -18561,6 +18691,7 @@ public class MainWindow {
 	 * Returns {@code true} if {@code ability} can currently be activated by the
 	 * card at the given slot.
 	 *
+	 * @param isFrozen    whether the card is frozen, which bars no ability
 	 * @param state       current card state (ACTIVE / DULL)
 	 * @param playedTurn  turn the card entered the field (0 = unknown)
 	 * @param sourceName  card name, needed for special-ability hand check
@@ -24067,7 +24198,6 @@ public class MainWindow {
 	boolean isMonsterBlockSelectable(int idx) {
 		if (!p1InBlockDeclaration()) return false;
 		if (idx < 0 || idx >= p1MonsterStates.size()) return false;
-		if (Boolean.TRUE.equals(p1MonsterFrozen.get(idx))) return false;
 		CardState s = p1MonsterStates.get(idx);
 		if (s != CardState.ACTIVE) return false;
 		if (!isP1MonsterTemporarilyForward(idx)) return false;
@@ -24097,7 +24227,6 @@ public class MainWindow {
 	boolean isBackupBlockSelectable(int idx) {
 		if (!p1InBlockDeclaration()) return false;
 		if (idx < 0 || idx >= p1BackupCards.length || p1BackupCards[idx] == null) return false;
-		if (p1BackupFrozen[idx]) return false;
 		CardState s = p1BackupStates[idx];
 		if (s != CardState.ACTIVE) return false;
 		if (!isP1BackupTemporarilyForward(idx)) return false;
@@ -26434,6 +26563,43 @@ public class MainWindow {
 		return List.copyOf(order.subList(0, Math.min(count, order.size())));
 	}
 
+	/**
+	 * The {@code count} of {@code eligible}, one side's own cards, its AI hands Haste to: what can attack
+	 * this turn only with it first, the strongest of those, then as {@link #aiBestOwnBuffTargets}. An
+	 * attacker already declared, which 5-005R Gadot is as he hands it out, gains nothing by it.
+	 */
+	List<ForwardTarget> aiBestOwnHasteTargets(List<ForwardTarget> eligible, int count) {
+		List<ForwardTarget> order = new ArrayList<>(aiBestOwnBuffTargets(eligible, eligible.size(), false));
+		order.sort(Comparator.comparing((ForwardTarget t) -> !attacksOnlyWithHaste(t)));
+		return List.copyOf(order.subList(0, Math.min(count, order.size())));
+	}
+
+	/**
+	 * Whether the Forward at {@code t} — or the Monster or Backup acting as one — could still attack
+	 * this turn if it had Haste, and cannot without: its controller's turn with the attacks not over,
+	 * active, entered this turn, and barred by nothing else.
+	 */
+	private boolean attacksOnlyWithHaste(ForwardTarget t) {
+		boolean side = t.isP1();
+		if ((gameState.getCurrentPlayer() == GameState.Player.P1) != side || gameState.getCurrentPhase().ordinal() > GameState.GamePhase.ATTACK.ordinal()
+				|| fieldSlotStateAt(t) != CardState.ACTIVE) return false;
+		CardData card = autoAbilityTriggers.fieldCardData(t);
+		int arrived = switch (t.zone()) {
+			case FORWARD -> (side ? p1ForwardPlayedOnTurn : p2ForwardPlayedOnTurn).get(t.idx());
+			case MONSTER -> (side ? p1MonsterPlayedOnTurn : p2MonsterPlayedOnTurn).get(t.idx());
+			case BACKUP  -> (side ? p1BackupPlayedOnTurn : p2BackupPlayedOnTurn)[t.idx()];
+			default      -> -1;
+		};
+		return arrived == gameState.getTurnNumber() && !effectiveCardHasTrait(card, side, CardData.Trait.HASTE)
+				&& !barredFromAttacking(card, side);
+	}
+
+	/** {@link GameContext#mayStillBlock}, save for what waits on the Stack. */
+	boolean mayStillBlock(ForwardTarget t) {
+		CardData card = autoAbilityTriggers.fieldCardData(t);
+		return card != null && fieldSlotStateAt(t) == CardState.ACTIVE && cannotBlockReasons(t.isP1(), card).isEmpty();
+	}
+
 	/** The cards on {@code ownerIsP1}'s side that an entry of the other side's on the Stack has chosen. */
 	Set<CardData> threatenedOnStack(boolean ownerIsP1) {
 		Set<CardData> out = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -26659,7 +26825,6 @@ public class MainWindow {
 			if (p1ForwardStates.get(i) == CardState.ACTIVE
 					&& hasAttackRemaining(effectiveP1Forward(i))
 					&& !barredFromAttacking(fwd, true)
-					&& !Boolean.TRUE.equals(p1ForwardFrozen.get(i))
 					&& (effectiveP1HasTrait(i, CardData.Trait.HASTE)
 					    || p1ForwardPlayedOnTurn.get(i) != turn))
 				return true;

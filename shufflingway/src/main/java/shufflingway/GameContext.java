@@ -1086,6 +1086,15 @@ public interface GameContext {
     void salvageCharacterFromOwnBreakZone(int count, boolean fwds, boolean bkps, boolean mons);
 
     /**
+     * {@link #salvageCharacterFromOwnBreakZone(int, boolean, boolean, boolean)} among the cards named
+     * {@code cardName} (5-076C Botanist), or of any name when it is {@code null}.
+     */
+    void salvageCharacterFromOwnBreakZone(int count, boolean fwds, boolean bkps, boolean mons, String cardName);
+
+    /** Whether the ability user's Break Zone holds a Character named {@code cardName}. Advisory. */
+    boolean ownBreakZoneHoldsCharacterNamed(String cardName);
+
+    /**
      * Ceodore: chooses 1 card with the Warp trait ({@link CardData#hasWarp()}) — of any type — from
      * the controller's own Break Zone and adds it to their hand. P1 picks via dialog; P2 (AI) picks
      * the highest-cost eligible card. No-op if the Break Zone holds no Warp card.
@@ -1982,21 +1991,25 @@ public interface GameContext {
     /** All damage received by target is increased by {@code amount} until end of turn. */
     void debuffIncomingDamageIncrease(ForwardTarget t, int amount);
 
-    /** Damage from the opponent's Summons or abilities to target becomes 0 until end of turn. */
+    /**
+     * Damage from Summons or abilities of target's opponent becomes 0 until end of turn (5-138C Moogle
+     * Knight). Those of its own controller still damage it.
+     */
     void shieldAbilityDamage(ForwardTarget t);
 
     /**
-     * Damage from a <em>Summon</em> to target becomes 0 until end of turn; damage from any other
-     * ability is untouched. The narrow reading of 6-125R Leviathan's third option, which says "by
-     * a Summon" and stops there — its B-047 reprint says "by a Summon or an ability" and wants
-     * {@link #shieldAbilityDamage} instead.
+     * Until end of turn, every Forward the active player controls takes 0 damage from Summons, whenever
+     * it entered the field; damage from any other ability is untouched. 6-125R Leviathan's third option
+     * says "by a Summon" and stops there — its B-047 reprint says "by a Summon or an ability" and wants
+     * {@link #shieldOwnForwardsAbilityDamageFilter} instead.
      */
-    void shieldSummonDamage(ForwardTarget t);
+    void shieldOwnForwardsSummonDamage();
 
     /**
      * Until end of turn: any Forward the active player controls matching {@code filter} takes 0
-     * damage from Summons or abilities. Unlike {@link #shieldAbilityDamage}, this is evaluated at
-     * damage time, so it also covers Forwards that enter the field after the shield resolves.
+     * damage from Summons or abilities, whichever player's. Unlike {@link #shieldAbilityDamage}, this
+     * is evaluated at damage time, so it also covers Forwards that enter the field after the shield
+     * resolves.
      */
     void shieldOwnForwardsAbilityDamageFilter(Predicate<CardData> filter);
 
@@ -3103,6 +3116,11 @@ public interface GameContext {
          * battle first, then the strongest ({@link MainWindow#aiBestOwnBuffTargets}).
          */
         BUFF,
+        /**
+         * Given Haste, alone or with more: an active Forward that entered the field this turn and can
+         * attack only with it, then as {@link #BUFF} ({@link MainWindow#aiBestOwnHasteTargets}).
+         */
+        HASTE,
         /** Let off the 《S》 of its next special ability (17-002L Edgar): one that has a special ability. */
         SPECIAL
     }
@@ -4495,6 +4513,32 @@ public interface GameContext {
      * field; no-op if it isn't on the field.
      */
     void grantSelfCannotBlockUntilEndOfTurn(CardData source);
+
+    /** What an effect bars a chosen card from; see {@link #limitActingForward}. */
+    enum CombatLimit {
+        CANNOT_ATTACK, CANNOT_BLOCK, CANNOT_BE_BLOCKED,
+        /** Until the end of its controller's next turn, as {@link #setP1ForwardCannotAttackPersistent}. */
+        CANNOT_ATTACK_LASTING,
+        /** {@link #CANNOT_ATTACK_LASTING}, for blocking. */
+        CANNOT_BLOCK_LASTING
+    }
+
+    /**
+     * Lays {@code limits} on the card at {@code t}: a Monster or a Backup acting as a Forward, which
+     * "choose 1 Forward. It cannot block this turn." reaches as it does a Forward. The Forward row has
+     * the indexed setters above.
+     */
+    void limitActingForward(ForwardTarget t, CombatLimit... limits);
+
+    /** The Monster and Backup row form of {@link #setP1ForwardCannotBeBlockedByCost}. */
+    void limitActingForwardBlockedByCost(ForwardTarget t, int costVal, boolean isMore);
+
+    /**
+     * Whether the Forward at {@code t} could still be declared a blocker this turn, were it attacked:
+     * active, with nothing barring it from blocking altogether and nothing of the ability user's waiting
+     * on the Stack about to. Advisory.
+     */
+    boolean mayStillBlock(ForwardTarget t);
 
     /**
      * Grants {@code source} "can attack {@code maxAttacks} times in the same turn" until end of turn

@@ -863,10 +863,10 @@ final class ActionResolverFieldAbility {
         String job       = m.group("job") != null ? m.group("job").trim() : null;
         String category  = m.group("category");
         String targets   = m.group("targets");
-        // When no explicit type is given (job-only or category-only), sweep all card types
+        // No explicit type ("all the Job Moogle you control", 5-152S Serah): every Character that answers.
         boolean inclForwards, inclBackups, inclMonsters;
         if (targets == null) {
-            inclForwards = true; inclBackups = true; inclMonsters = (job == null && category == null);
+            inclForwards = true; inclBackups = true; inclMonsters = true;
         } else {
             String tgtLower  = targets.toLowerCase();
             inclForwards = tgtLower.contains("forward") || tgtLower.contains("character");

@@ -704,7 +704,7 @@ public class ActionResolver {
         result = tryParseDealSameAmountToAllForwardsExcept(effectText, source, xValue);
         if (result != null) return claim("DealSameAmountToAllForwardsExcept", result);
 
-        result = tryParseDealDamageToForwards(effectText);
+        result = tryParseDealDamageToForwards(effectText, source);
         if (result != null) return claim("DealDamageToForwards", result);
 
         result = tryParseDivideDamageEquallyAmongAll(effectText);
@@ -3146,6 +3146,7 @@ public class ActionResolver {
         // scan for, and both use find(), so either would claim it and report a search of the deck
         // as an action taken on the chosen target.
         if (FOLLOWUP_SEARCH_MATCHING_CHOSEN.matcher(followupText).matches())          return "SearchMatchingChosen";
+        if (FOLLOWUP_SELECT_SAME_NAME_IN_BZ.matcher(followupText).matches())          return "SelectSameNameInBzToHand";
         // Mirrors the choose chain: ahead of PlayOntoField, which this wording does not satisfy.
         if (FOLLOWUP_PLAY_ONTO_OWN_FIELD.matcher(followupText.trim()).matches())      return "PlayOntoOwnField";
         // Mirrors the choose chain, which reads Faris's total-power gate ahead of the plain play.
@@ -6124,8 +6125,14 @@ public class ActionResolver {
         if (CHOOSE_FOLLOWUP_BOUNCES_TARGET.matcher(effectText).find()) return GameContext.AiOwnPick.BOUNCE;
         if (CHOOSE_FOLLOWUP_SHIELDS_TARGET.matcher(effectText).find()) return GameContext.AiOwnPick.SHIELD;
         if (CHOOSE_FOLLOWUP_ACTIVATES_TARGET.matcher(effectText).find()) return GameContext.AiOwnPick.ACTIVATE;
-        if (chooseEffectBenefitsTarget(effectText)) return GameContext.AiOwnPick.BUFF;
+        if (chooseEffectBenefitsTarget(effectText))
+            return CHOSEN_GAINS_HASTE.matcher(effectText).find() ? GameContext.AiOwnPick.HASTE : GameContext.AiOwnPick.BUFF;
         return GameContext.AiOwnPick.NONE;
+    }
+
+    /** Whether {@code effectText} chooses a card and bars it from blocking this turn ({@link #CHOSEN_CANNOT_BLOCK}). */
+    static boolean barsItsPickFromBlocking(String effectText) {
+        return effectText != null && CHOSEN_CANNOT_BLOCK.matcher(effectText).find();
     }
 
     /**

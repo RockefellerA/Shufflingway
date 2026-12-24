@@ -14,7 +14,8 @@ package shufflingway;
  * @param cardName   non-null → must dull the named card specifically; null → filtered by type/job/category
  * @param job        non-null → cards must have this job; null → any job
  * @param category   non-null → cards must have this category; null → any category
- * @param cardType   null/"Forward" = only forwards; "Character" = any field card (fwd/bkp/monster)
+ * @param cardType   null/"Forward" = only forwards; "Character" = any field card (fwd/bkp/monster);
+ *     "Backup"/"Monster" = that row alone; {@link #FORWARD_OR_BACKUP} = those two rows
  * @param orCardName non-null → card also matches if its name equals this (used with job for "Job X and/or Card Name Y")
  * @param exceptCardName non-null → a card of that name may not be dulled for this cost
  *     ("other than Steiner"); the exclusion is by name, so a second copy is barred too
@@ -35,6 +36,9 @@ public record DullForwardCost(int count, String condition, String element, Strin
                                String job, String category, String cardType, String orCardName,
                                String exceptCardName, boolean sameElement,
                                boolean sourceReplacesOne, int maxCost) {
+
+    /** The {@link #cardType} of "3 active Fire Forwards or Fire Backups" (5-024H Luneth): no Monster pays it. */
+    public static final String FORWARD_OR_BACKUP = "Forward or Backup";
 
     /** Compat constructor for the 11-arg form; no cost filter. */
     public DullForwardCost(int count, String condition, String element, String cardName,

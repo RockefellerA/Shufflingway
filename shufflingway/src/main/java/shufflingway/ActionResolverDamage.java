@@ -168,7 +168,7 @@ final class ActionResolverDamage {
         };
     }
 
-    static Consumer<GameContext> tryParseDealDamageToForwards(String text) {
+    static Consumer<GameContext> tryParseDealDamageToForwards(String text, CardData source) {
         Matcher m = DEAL_DAMAGE_TO_FORWARDS.matcher(text);
         if (!m.find() || m.start() != 0) {
             m = DEAL_DAMAGE_TO_FORWARDS_ALT.matcher(text);
@@ -198,7 +198,20 @@ final class ActionResolverDamage {
         String remainingText = text.substring(m.end()).trim();
         // A count this pattern does not read scales the damage: a flat hit would not be the card's.
         if (remainingText.toLowerCase(Locale.ROOT).startsWith("for each")) return null;
-        Consumer<GameContext> afterDamage = remainingText.isEmpty() ? null : parse(remainingText, null);
+        Consumer<GameContext> afterDamage;
+        Matcher ownM = AND_DAMAGE_TO_SELF.matcher(remainingText);
+        if (ownM.matches()) {
+            // "… and 2000 damage to Dark Knight." (5-115C): its own card, wherever it stands by then.
+            if (source == null || !ownM.group("name").trim().equalsIgnoreCase(source.name())) return null;
+            int own = Integer.parseInt(ownM.group("amount"));
+            afterDamage = ctx -> {
+                ForwardTarget self = ctx.fieldSlotOf(source);
+                if (self != null) ctx.damageTarget(self, own);
+            };
+        } else {
+            afterDamage = remainingText.isEmpty() ? null : parse(remainingText, null);
+            if (afterDamage == null && !remainingText.isEmpty()) return null;
+        }
 
         return ctx -> {
             String condLabel   = condition  != null ? (condition + " ")   : "";
@@ -846,13 +859,10 @@ final class ActionResolverDamage {
         return ctx -> {
             ctx.logEntry("Effect: All own Forwards — damage from Summon"
                     + (alsoAbilities ? "s/abilities" : "s") + " becomes 0 this turn");
-            boolean p1 = ctx.isP1();
-            int count = p1 ? ctx.p1ForwardCount() : ctx.p2ForwardCount();
-            for (int i = 0; i < count; i++) {
-                ForwardTarget t = new ForwardTarget(p1, i, ForwardTarget.CardZone.FORWARD);
-                if (alsoAbilities) ctx.shieldAbilityDamage(t);
-                else               ctx.shieldSummonDamage(t);
-            }
+            // "If a Forward you control is dealt damage" is asked as each damage is dealt, so a Forward
+            // that arrives later in the turn is covered too.
+            if (alsoAbilities) ctx.shieldOwnForwardsAbilityDamageFilter(c -> true);
+            else               ctx.shieldOwnForwardsSummonDamage();
         };
     }
     /**
@@ -1129,6 +1139,25 @@ final class ActionResolverDamage {
         };
     }
     /**
+     * The Forward a damage shield names: the ability's own card when {@code cardName} is its name —
+     * that one card, wherever other copies stand — and otherwise the first Forward of that name, the
+     * controller's own first. {@code null}, and logged, when it is not on the field.
+     */
+    private static ForwardTarget namedByShield(GameContext ctx, String cardName, CardData source) {
+        ForwardTarget named = null;
+        if (source != null && source.name().equalsIgnoreCase(cardName)) {
+            named = ctx.fieldSlotOf(source);
+        } else {
+            for (boolean p1 : new boolean[] { ctx.isP1(), !ctx.isP1() })
+                for (int i = 0; named == null && i < (p1 ? ctx.p1ForwardCount() : ctx.p2ForwardCount()); i++)
+                    if ((p1 ? ctx.p1Forward(i) : ctx.p2Forward(i)).name().equalsIgnoreCase(cardName))
+                        named = new ForwardTarget(p1, i, ForwardTarget.CardZone.FORWARD);
+        }
+        if (named == null) ctx.logEntry(cardName + " is not on the field — nothing to shield");
+        return named;
+    }
+
+    /**
      * Parses the three standalone damage-shield effects that apply globally or to a named card:
      * <ul>
      *   <li>Non-lethal protection for all active-player Forwards.</li>
@@ -1160,12 +1189,9 @@ final class ActionResolverDamage {
         if (nullifyM.find()) {
             String cardName = nullifyM.group("card").trim();
             return ctx -> {
-                ctx.logEntry("Effect: " + cardName + " — ability damage nullified this turn");
-                // Find the named forward on the active player's field
-                for (int i = 0; i < ctx.p1ForwardCount(); i++) {
-                    if (ctx.p1Forward(i).name().equalsIgnoreCase(cardName))
-                        ctx.shieldAbilityDamage(new ForwardTarget(true, i, ForwardTarget.CardZone.FORWARD));
-                }
+                ctx.logEntry("Effect: " + cardName + " — damage from opposing Summons and abilities becomes 0 this turn");
+                ForwardTarget named = namedByShield(ctx, cardName, source);
+                if (named != null) ctx.shieldAbilityDamage(named);
             };
         }
 
@@ -1198,24 +1224,8 @@ final class ActionResolverDamage {
                 ctx.logEntry("Effect: " + cardName + " — next damage"
                         + (dealtBy == null ? "" : fromForwards ? " from a Forward" : " from a Summon or ability")
                         + " becomes 0");
-                boolean actorIsP1 = ctx.isP1();
-                int ownCount = actorIsP1 ? ctx.p1ForwardCount() : ctx.p2ForwardCount();
-                int oppCount = actorIsP1 ? ctx.p2ForwardCount() : ctx.p1ForwardCount();
-                for (int i = 0; i < ownCount; i++) {
-                    CardData c = actorIsP1 ? ctx.p1Forward(i) : ctx.p2Forward(i);
-                    if (c.name().equalsIgnoreCase(cardName)) {
-                        shield.accept(ctx, new ForwardTarget(actorIsP1, i, ForwardTarget.CardZone.FORWARD));
-                        return;
-                    }
-                }
-                for (int i = 0; i < oppCount; i++) {
-                    CardData c = actorIsP1 ? ctx.p2Forward(i) : ctx.p1Forward(i);
-                    if (c.name().equalsIgnoreCase(cardName)) {
-                        shield.accept(ctx, new ForwardTarget(!actorIsP1, i, ForwardTarget.CardZone.FORWARD));
-                        return;
-                    }
-                }
-                ctx.logEntry("[Warning] " + cardName + " not found on field for next-damage-zero shield");
+                ForwardTarget named = namedByShield(ctx, cardName, source);
+                if (named != null) shield.accept(ctx, named);
             };
         }
 
@@ -1226,26 +1236,8 @@ final class ActionResolverDamage {
             int reduction   = Integer.parseInt(namedRedM.group("reduction"));
             return ctx -> {
                 ctx.logEntry("Effect: " + cardName + " — next damage reduced by " + reduction);
-                boolean actorIsP1 = ctx.isP1();
-                int ownCount  = actorIsP1 ? ctx.p1ForwardCount() : ctx.p2ForwardCount();
-                int oppCount  = actorIsP1 ? ctx.p2ForwardCount() : ctx.p1ForwardCount();
-                for (int i = 0; i < ownCount; i++) {
-                    CardData c = actorIsP1 ? ctx.p1Forward(i) : ctx.p2Forward(i);
-                    if (c.name().equalsIgnoreCase(cardName)) {
-                        ctx.shieldNextIncomingDamageReduction(
-                                new ForwardTarget(actorIsP1, i, ForwardTarget.CardZone.FORWARD), reduction);
-                        return;
-                    }
-                }
-                for (int i = 0; i < oppCount; i++) {
-                    CardData c = actorIsP1 ? ctx.p2Forward(i) : ctx.p1Forward(i);
-                    if (c.name().equalsIgnoreCase(cardName)) {
-                        ctx.shieldNextIncomingDamageReduction(
-                                new ForwardTarget(!actorIsP1, i, ForwardTarget.CardZone.FORWARD), reduction);
-                        return;
-                    }
-                }
-                ctx.logEntry("[Warning] " + cardName + " not found on field for damage reduction");
+                ForwardTarget named = namedByShield(ctx, cardName, source);
+                if (named != null) ctx.shieldNextIncomingDamageReduction(named, reduction);
             };
         }
 

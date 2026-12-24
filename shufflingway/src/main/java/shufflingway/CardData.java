@@ -5806,6 +5806,15 @@ public record CardData(
             if (aa != null) result.add(aa);
         }
 
+        // And "At the end of the turn, [effect]" as a line of its own, the same trigger (5-116H Lightning).
+        Matcher eotl = ActionResolverPatterns.AT_END_OF_THE_TURN_LINE_PATTERN.matcher(textForSearch);
+        while (eotl.find()) {
+            String effect = SUMMON_MARKUP.matcher(eotl.group("inner").trim()).replaceAll("").trim();
+            if (effect.isEmpty()) continue;
+            AutoAbility aa = parseAutoAbilityRestrictions("", "end of each player's turn", false, false, false, false, effect, 0);
+            if (aa != null) result.add(aa);
+        }
+
         // Thirteenth pass: "At the beginning of the Attack Phase during each player's turn, [effect]"
         // (fires on both players' turns)
         Matcher baem = AT_BEGINNING_OF_ATTACK_PHASE_EACH_TURN_PATTERN.matcher(textForSearch);
@@ -7970,6 +7979,13 @@ public record CardData(
     private static final String SHIELD_SUBJECT =
         "(?:Category\\s+\\S+|(?:Job|Card\\s+Name)(?:\\s+(?!Forwards?\\b)[^\\s\",]+)+?|Fire|Ice|Wind|Earth|Lightning|Water|Light|Dark)";
 
+    /**
+     * "If the Card Name Ashe you control receives damage, reduce the damage by 2000 instead." (5-122R
+     * Vossler) — the Card Name subject without its card type.
+     */
+    private static final Pattern FIELD_DAMAGE_THE_NAMED = Pattern.compile(
+        "(?i)^If\\s+the\\s+Card\\s+Name\\s+(?<name>[^,]+?)\\s+you\\s+control\\s+(?:receives|is\\s+dealt)\\s+damage(?<rest>.*)$");
+
     /** "If a Water Forward or a Category SOPFFO Forward you control is dealt damage, …" (21-106H Jed). */
     private static final Pattern FIELD_DAMAGE_TWO_SUBJECTS = Pattern.compile(
         "(?i)^If\\s+an?\\s+(?<a>" + SHIELD_SUBJECT + ")\\s+Forward\\s+or\\s+an?\\s+(?<b>" + SHIELD_SUBJECT + ")\\s+Forward" +
@@ -7986,11 +8002,14 @@ public record CardData(
 
     /**
      * The sentences a field-damage scan should read for {@code seg}, a Forward being covered when any
-     * one of them names it: one per subject when {@code seg} names two, otherwise
-     * {@link #fieldDamageRiderText} alone. The shield is one ability, so a Forward both subjects name
-     * is covered once.
+     * one of them names it: one per subject when {@code seg} names two, the canonical wording of
+     * {@link #FIELD_DAMAGE_THE_NAMED}, otherwise {@link #fieldDamageRiderText} alone. The shield is
+     * one ability, so a Forward both subjects name is covered once.
      */
     static List<String> fieldDamageAlternatives(String seg) {
+        Matcher named = FIELD_DAMAGE_THE_NAMED.matcher(seg.trim());
+        if (named.matches())
+            return List.of("If a Card Name " + named.group("name") + " Forward you control is dealt damage" + named.group("rest"));
         for (Pattern p : List.of(FIELD_DAMAGE_TWO_SUBJECTS, FIELD_DAMAGE_TWO_SUBJECTS_QUOTED)) {
             Matcher m = p.matcher(seg.trim());
             if (!m.matches()) continue;
@@ -11181,6 +11200,7 @@ public record CardData(
             if (ActionResolverPatterns.AT_BEGINNING_OF_OPP_MAIN_PHASE_1_PATTERN.matcher(seg).find()) continue;
             if (ActionResolverPatterns.AT_END_OF_OPP_TURN_PATTERN.matcher(seg).find()) continue;
             if (ActionResolverPatterns.AT_END_OF_EACH_PLAYERS_TURN_PATTERN.matcher(seg).find()) continue;
+            if (ActionResolverPatterns.AT_END_OF_THE_TURN_LINE_PATTERN.matcher(seg).find()) continue;
 
             // Quoted sub-action lines from "select the following actions" auto-abilities
             if (seg.startsWith("\"")) continue;
@@ -11391,11 +11411,11 @@ public record CardData(
                                          ? contM.group("category") : contM.group("jobcat");
                         String jobOrName = contM.group("joborcardname") != null
                                          ? contM.group("joborcardname") : contM.group("cardorname");
-                        // Same split as the main loop below: "Forwards or Backups" is every
-                        // Character, a bare "Backups" is Backups only.
+                        // Same split as the main loop below: "Forwards or Backups" is those two
+                        // types, a bare "Backups" is Backups only.
                         boolean bkpsOnly = contM.group("sameelembackup") != null;
                         boolean isChar   = contM.group("catchar") != null || contM.group("jobchar") != null
-                                        || contM.group("stdchar") != null || contM.group("orbackup") != null;
+                                        || contM.group("stdchar") != null;
                         String except = contM.group("except") != null
                                 ? contM.group("except") : contM.group("jobexcept");
                         costs.add(new DullForwardCost(count,
@@ -11406,7 +11426,8 @@ public record CardData(
                                 category != null ? category.trim()                 : null,
                                 cardName != null ? namedDullCostType(contM, "cardname")
                                         : job != null ? namedDullCostType(contM, contM.group("jobcat") != null ? "jobcat" : "job")
-                                        : isChar ? "Character" : bkpsOnly ? "Backup" : null,
+                                        : isChar ? "Character" : bkpsOnly ? "Backup"
+                                        : contM.group("orbackup") != null ? DullForwardCost.FORWARD_OR_BACKUP : null,
                                 jobOrName != null ? stripTrailingType(jobOrName)   : null,
                                 except   != null ? except.trim()                   : null));
                     }
@@ -11425,15 +11446,13 @@ public record CardData(
             String category    = m.group("category") != null ? m.group("category") : m.group("jobcat");
             String jobOrName   = m.group("joborcardname") != null
                                ? m.group("joborcardname") : m.group("cardorname");
-            // "Forwards or Backups" widens to every Character; "Backups [of the same Element]"
-            // narrows to Backups alone. Both used to report "Character", which reads as a
-            // superset of Forwards — so 8-096L Sakura's "Dull 5 active Lightning Backups" could be
-            // paid by dulling Forwards, a cost the card does not offer.
+            // "Forwards or Backups" names those two types and no Monster; "Backups [of the same
+            // Element]" is Backups alone, so 8-096L Sakura's "Dull 5 active Lightning Backups"
+            // cannot be paid by dulling Forwards.
             boolean backupsOnly = m.group("sameelembackup") != null;
             boolean isChar     = m.group("catchar") != null
                               || m.group("jobchar") != null
-                              || m.group("stdchar") != null
-                              || m.group("orbackup") != null;
+                              || m.group("stdchar") != null;
             boolean sameElem   = m.group("samelem") != null;
             // The "or N … and <self>" alternative only reads as "the source pays for one" when it
             // asks for exactly one card fewer. A different count is some other bargain, and
@@ -11454,7 +11473,8 @@ public record CardData(
                     category  != null ? category.trim()             : null,
                     cardName  != null ? namedDullCostType(m, "cardname")
                             : job != null ? namedDullCostType(m, m.group("jobcat") != null ? "jobcat" : "job")
-                            : isChar ? "Character" : backupsOnly ? "Backup" : null,
+                            : isChar ? "Character" : backupsOnly ? "Backup"
+                            : m.group("orbackup") != null ? DullForwardCost.FORWARD_OR_BACKUP : null,
                     jobOrName != null ? stripTrailingType(jobOrName) : null,
                     except    != null ? except.trim()               : null,
                     sameElem, selfPaysOne,

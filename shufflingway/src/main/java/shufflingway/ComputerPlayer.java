@@ -1669,7 +1669,7 @@ class ComputerPlayer implements OpponentController {
 			if (deficit <= 0) continue;
 
 			List<Integer> matching = new ArrayList<>();
-			for (int bi = 0; bi < backups.length; bi++)
+			for (int bi : mw.backupSlotsToDull(false))
 				if (p2BackupCanPay(backups, bi) && !outBackups.contains(bi)
 						&& p2BackupProduces(backups[bi], elem, null)) matching.add(bi);
 			// Least versatile first, so a mono-element Backup is spent before a dual one that a
@@ -1699,7 +1699,8 @@ class ComputerPlayer implements OpponentController {
 		}
 
 		// Generic requirements: any remaining Backup, then any remaining discardable hand card.
-		for (int bi = 0; bi < backups.length && generic > 0; bi++) {
+		for (int bi : mw.backupSlotsToDull(false)) {
+			if (generic <= 0) break;
 			if (!p2BackupCanPay(backups, bi) || outBackups.contains(bi)) continue;
 			outBackups.add(bi);
 			outBackupElems.put(bi, "");
@@ -1727,8 +1728,7 @@ class ComputerPlayer implements OpponentController {
 
 	/** Whether P2's Backup in {@code slot} can currently be dulled for CP. */
 	private boolean p2BackupCanPay(CardData[] backups, int slot) {
-		return backups[slot] != null && mw.p2BackupStates[slot] == CardState.ACTIVE
-				&& !mw.p2BackupFrozen[slot];
+		return backups[slot] != null && mw.p2BackupStates[slot] == CardState.ACTIVE;
 	}
 
 	/**
@@ -1940,9 +1940,10 @@ class ComputerPlayer implements OpponentController {
 		// Any Element may pay, but a Backups-only card still refuses discards and off-Element Backups.
 		String backupElemOnly = card.cpBackupElement();
 		CardData[] payable = p2CpBackups();
-		for (int bi = 0; bi < payable.length && total < cost; bi++) {
+		for (int bi : mw.backupSlotsToDull(false)) {
+			if (total >= cost) break;
 			CardData bk = payable[bi];
-			if (bk == null || mw.p2BackupStates[bi] != CardState.ACTIVE || mw.p2BackupFrozen[bi]) continue;
+			if (!p2BackupCanPay(payable, bi)) continue;
 			if (!mw.costs.backupMayPay(bk, backupElemOnly)) continue;
 			outBackups.add(bi);
 			outBackupElems.put(bi, bk.elements()[0]);
@@ -2135,11 +2136,9 @@ class ComputerPlayer implements OpponentController {
 		List<Integer> matchingBackups = new ArrayList<>();
 		List<Integer> offColorBackups = new ArrayList<>();
 		CardData[] payable = p2CpBackups();
-		for (int bi = 0; bi < payable.length; bi++) {
+		for (int bi : mw.backupSlotsToDull(false)) {
 			CardData bk = payable[bi];
-			if (bk == null) continue;
-			if (mw.p2BackupStates[bi] != CardState.ACTIVE) continue;
-			if (mw.p2BackupFrozen[bi]) continue;
+			if (!p2BackupCanPay(payable, bi)) continue;
 			if (!mw.costs.backupMayPay(bk, backupElemOnly)) continue;
 			boolean matches = false;
 			for (String e : elems) if (p2BackupProduces(bk, e, card)) { matches = true; break; }
@@ -3472,7 +3471,7 @@ class ComputerPlayer implements OpponentController {
 		for (String e : owed) if (!e.isEmpty()) elements.merge(e, 1, Integer::sum);
 		CardData[] row = p2CpBackups();
 		List<Integer> backups = new ArrayList<>();
-		for (int i = 0; i < row.length; i++) if (p2BackupCanPay(row, i)) backups.add(i);
+		for (int i : mw.backupSlotsToDull(false)) if (p2BackupCanPay(row, i)) backups.add(i);
 		List<CardData> hand = mw.gameState.getP2Hand(), kept = keptInHand();
 		Set<String> ldGrants = mw.lightDarkDiscardGrants(false);
 		List<Integer> discards = new ArrayList<>();
@@ -4171,9 +4170,9 @@ class ComputerPlayer implements OpponentController {
 			if (spec == null) return null;
 			boolean freezes = m.group("freezes") != null;
 			Map<ForwardTarget, Integer> at = p1Choices(spec, source, t -> {
-				boolean active = mw.fieldSlotStateAt(t) == CardState.ACTIVE;
-				if (mw.fieldSlotFrozenAt(t) || !active && !freezes) return 0;
-				return active && freezes && t.zone() == ForwardTarget.CardZone.FORWARD ? 2 : 1;
+				boolean active = mw.fieldSlotStateAt(t) == CardState.ACTIVE, frozen = mw.fieldSlotFrozenAt(t);
+				if (!active) return freezes && !frozen ? 1 : 0;
+				return (freezes || frozen) && t.zone() == ForwardTarget.CardZone.FORWARD ? 2 : 1;
 			});
 			if (spec.maxCount() == 1) return new EffectWorth(0, at);
 			return flat(at.values().stream().sorted(Comparator.reverseOrder()).limit(spec.maxCount()).mapToInt(Integer::intValue).sum());
@@ -4693,7 +4692,6 @@ class ComputerPlayer implements OpponentController {
 			if (mw.lostAbilitiesCards.contains(card)) continue;
 			if (mw.p2CannotBlock.contains(card) || mw.p2CannotBlockPersistent.contains(card)) continue;
 			if (mw.blockBarredByFieldCostLock(card)) continue;
-			if (mw.p2ForwardFrozen.get(i)) continue; // frozen forwards can't become legal blockers regardless
 			CardState state = mw.p2ForwardStates.get(i);
 			boolean isDull = state != CardState.ACTIVE;
 			if (mw.p1AttackerCostFiltersExclude(p1AttackerCard, card.cost())) continue;
@@ -4830,7 +4828,8 @@ class ComputerPlayer implements OpponentController {
 		for (int i = 0; i < mw.p2ForwardCards.size(); i++) {
 			CardData card = mw.p2ForwardCards.get(i);
 			if (card == null) continue;
-			if (mw.nullifyAbilityDmgSet.contains(card)) continue; // already shielded this turn
+			if (mw.nullifyAbilityDmgSet.contains(card) // already shielded this turn
+					|| mw.p2Turn.nullifyAbilityDmgFilters.stream().anyMatch(f -> f.test(card))) continue;
 			if (mw.lostAbilitiesCards.contains(card)) continue;
 			boolean isFrozen  = mw.p2ForwardFrozen.get(i);
 			CardState state   = mw.p2ForwardStates.get(i);
@@ -5165,6 +5164,8 @@ class ComputerPlayer implements OpponentController {
 		if (p2ShouldHoldDamageAbility(own) && shotsBreakTogether(own, card) == null) return true;
 		// Several cards off its own field are worth giving up only for as much in return.
 		if (p2ShouldHoldCostlySacrifice(own, card)) return true;
+		// A sweep that hurts its own source as well is worth what it breaks beyond the source.
+		if (p2ShouldHoldSweepThatHurtsSource(own, card)) return true;
 		// Crystals a sweep on the same card would break more with are not spent on one Forward.
 		if (p2SavesCrystalsForSweep(own, card, state, playedTurn)) return true;
 		// Activating an already-active source changes nothing, and can now loop forever.
@@ -6237,7 +6238,6 @@ class ComputerPlayer implements OpponentController {
 		CardData blocker = mw.p1ForwardCards.get(idx);
 		if (blocker == null) return false;
 		if (mw.p1ForwardStates.get(idx) != CardState.ACTIVE) return false;
-		if (mw.p1ForwardFrozen.get(idx)) return false;
 		if (mw.p1CannotBlock.contains(blocker) || mw.p1CannotBlockPersistent.contains(blocker)) return false;
 		if (mw.stillPrints(blocker, CardData::cannotBlockAtAll) || mw.stillPrints(blocker, CardData::cannotAttackOrBlock)) return false;
 		if (mw.blockBarredByFieldCostLock(blocker)) return false;
@@ -6269,6 +6269,28 @@ class ComputerPlayer implements OpponentController {
 		if (damage > 0) return abilityHarmsChosenTarget(ability) && !p1HasForwardBreakableBy(damage);
 		int sweep = AutoAbilityTriggers.damageToAllOpposing(ability.effectText());
 		return sweep > 0 && p1ForwardsSweptBy(sweep) == 0;
+	}
+
+	/** "Deal N damage to all the Forwards opponent controls and M damage to [the source]." */
+	private static final Pattern SWEEP_THAT_HURTS_SOURCE = Pattern.compile(
+			"(?i)^(?<sweep>Deal\\s+\\d+\\s+damage\\s+to\\s+all\\s+the\\s+Forwards\\s+opponent\\s+controls)"
+			+ "\\s+and\\s+(?<own>\\d+)\\s+damage\\s+to\\s+(?<name>[^.]+)\\.?$");
+
+	/**
+	 * True when {@code ability} damages {@code source} along with P1's Forwards — 5-115C Dark Knight's "Deal
+	 * 1000 damage to all the Forwards opponent controls and 2000 damage to Dark Knight." — and what it breaks
+	 * of P1's costs no more than what it breaks of P2's. Breaking nothing on either side is held too: the
+	 * damage left on the source is what P1's next attack or Summon finishes it with.
+	 */
+	boolean p2ShouldHoldSweepThatHurtsSource(ActionAbility ability, CardData source) {
+		Matcher m = SWEEP_THAT_HURTS_SOURCE.matcher(ability.effectText().trim());
+		if (!m.matches() || !m.group("name").trim().equalsIgnoreCase(source.name())) return false;
+		int gained = mw.damageResolver.sweepBreaks(p1Combatants(), AutoAbilityTriggers.damageToAllOpposing(m.group("sweep")))
+				.stream().filter(ForwardTarget::isP1).mapToInt(this::costOf).sum();
+		int idx = mw.p2ForwardCards.indexOf(source);
+		ForwardTarget self = idx < 0 ? null : new ForwardTarget(false, idx, ForwardTarget.CardZone.FORWARD);
+		int lost = self != null && mw.damageResolver.breaksTaker(self, Integer.parseInt(m.group("own"))) ? costOf(takerOf(self)) : 0;
+		return gained <= lost;
 	}
 
 	/** "Break all the Forwards opponent controls." (5-012H Vermilion Bird l'Cie Caetuna). */
@@ -6399,8 +6421,7 @@ class ComputerPlayer implements OpponentController {
 	 * would leave too few Crystals to pay for it. A shot that leaves enough is not held: both can be
 	 * had.
 	 *
-	 * <p>The sweep's other costs are read off {@link MainWindow#canActivateAbility} as if the source
-	 * were not frozen, which no Crystal sweep in the corpus has reason to care about.
+	 * <p>The sweep's other costs are read off {@link MainWindow#canActivateAbility}.
 	 */
 	boolean p2SavesCrystalsForSweep(ActionAbility ability, CardData card, CardState state, int playedTurn) {
 		if (ability.crystalCost() <= 0 || ActionResolver.chooseTargetDamageAmount(ability.effectText()) <= 0)
@@ -6847,8 +6868,8 @@ class ComputerPlayer implements OpponentController {
 
 	/**
 	 * The Backup slots P2 can spare for an 《X》 that buys something by the unit as an effect resolves
-	 * — 21-004L Cyan's Crystals — in slot order. Active and not frozen, read through
-	 * {@link #p2CpBackups} so a held card's Backups stay set aside; and, on P2's own turn, none the
+	 * — 21-004L Cyan's Crystals — in slot order. Active, and not frozen, which P2's next Active Phase would
+	 * leave dull; read through {@link #p2CpBackups} so a held card's Backups stay set aside; and, on P2's own turn, none the
 	 * hand play it would make next dulls ({@link #findPlayPlan}). The main phase plans one play at a
 	 * time, so that next play is the only one protected.
 	 */
@@ -7145,10 +7166,9 @@ class ComputerPlayer implements OpponentController {
 		List<Integer> matchingBackups = new ArrayList<>();
 		List<Integer> offColorBackups = new ArrayList<>();
 		CardData[] payable = p2CpBackups();
-		for (int bi = 0; bi < payable.length; bi++) {
+		for (int bi : mw.backupSlotsToDull(false)) {
 			CardData bk = payable[bi];
-			if (bk == null || (bk == source && !CpPaymentUtils.sourceCanFundOwnAbility(ability))) continue;
-			if (mw.p2BackupStates[bi] != CardState.ACTIVE || mw.p2BackupFrozen[bi]) continue;
+			if (!p2BackupCanPay(payable, bi) || (bk == source && !CpPaymentUtils.sourceCanFundOwnAbility(ability))) continue;
 			if (!CpPaymentUtils.backupMayPayFor(ability, e -> p2BackupProduces(bk, e, null))) continue;
 			boolean matches = false;
 			for (String e : elems) if (p2BackupProduces(bk, e, null)) { matches = true; break; }
