@@ -69,6 +69,7 @@ import java.util.function.IntSupplier;
 import java.util.function.ObjIntConsumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.function.ToIntFunction;
 import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -855,6 +856,23 @@ public class MainWindow {
 		if ((blockerIsP1 ? p1BlockingIdx : p2BlockingIdx) < 0) return List.of();
 		CardData one = blockerIsP1 ? p1BlockedByAttacker : p2BlockedByAttacker;
 		return one != null ? List.of(one) : blockerIsP1 ? p2DeclaredAttackers : p1DeclaredAttackers;
+	}
+
+	/** {@code isP1}'s Forward blocking in the battle under way, or {@code null}. */
+	private CardData blockingForward(boolean isP1) {
+		int idx = isP1 ? p1BlockingIdx : p2BlockingIdx;
+		List<CardData> row = isP1 ? p1ForwardCards : p2ForwardCards;
+		return idx >= 0 && idx < row.size() ? row.get(idx) : null;
+	}
+
+	/** Whether {@code card}, on {@code isP1}'s field, blocks in the battle under way or is an attacker blocked in it. */
+	private boolean blocksOrIsBlocked(CardData card, boolean isP1) {
+		if (blockingForward(isP1) == card || (isP1 ? p1DeclaredBlocker : p2DeclaredBlocker) == card) return true;
+		List<CardData> blocked = blockedAttackers(!isP1);
+		// Only a Forward's block leaves a slot number; a Monster or Backup acting as one is recorded by card.
+		if (blocked.isEmpty() && (isP1 ? p2DeclaredBlocker : p1DeclaredBlocker) != null)
+			blocked = isP1 ? p1DeclaredAttackers : p2DeclaredAttackers;
+		return blocked.stream().anyMatch(a -> a == card);
 	}
 
 	/** Whether the combat in progress has reached its block: the priority round after it, or the damage. */
@@ -8493,6 +8511,16 @@ public class MainWindow {
 	// Combat resolution
 	// -------------------------------------------------------------------------
 
+	/** Whether one of the two was removed from the Battle (6-062R Rikku's Escape), which leaves nothing to resolve. */
+	private boolean escapeSkipsCombat(CardData attacker, CardData blocker) {
+		for (CardData c : List.of(attacker, blocker))
+			if (escapedFromBattle.contains(c)) {
+				logEntry(c.name() + " escaped from the Battle — combat skipped");
+				return true;
+			}
+		return false;
+	}
+
 	/**
 	 * Resolves combat between an attacker and a blocker.
 	 * A forward breaks when the opponent's power equals or exceeds its own power.
@@ -8501,14 +8529,7 @@ public class MainWindow {
 	 */
 	void resolveCombat(CardData attacker, boolean attackerIsP1, int declaredAttackerIdx,
 			CardData blocker, boolean blockerIsP1, int declaredBlockerIdx) {
-		if (escapedFromBattle.contains(attacker)) {
-			logEntry(attacker.name() + " escaped from the Battle — combat skipped");
-			return;
-		}
-		if (escapedFromBattle.contains(blocker)) {
-			logEntry(blocker.name() + " escaped from the Battle — combat skipped");
-			return;
-		}
+		if (escapeSkipsCombat(attacker, blocker)) return;
 		// The two indices were recorded when the block was declared, and everything between then
 		// and now can move them: the "when blocked" trigger resolves in between — 16-011L Squall's
 		// deals 4000 to every Forward the opponent controls — and so does a full priority round in
@@ -12490,8 +12511,7 @@ public class MainWindow {
 								ExtraPayment.handDiscards(indexesOf(hand, selectedCards)))).show();
 			}
 			case CP_X -> {
-				int maxX = gameState.getP1Hand().size() + 8; // generous upper bound
-				JSpinner spinner = new JSpinner(new SpinnerNumberModel(0, 0, maxX, 1));
+				JSpinner spinner = new JSpinner(new SpinnerNumberModel(0, 0, mostExtraX(true), 1));
 				int result = JOptionPane.showConfirmDialog(frame,
 						new Object[]{"Pay how much extra CP (X)?", spinner},
 						"Extra Cost: " + card.name(), JOptionPane.OK_CANCEL_OPTION);
@@ -13899,8 +13919,7 @@ public class MainWindow {
 			showBzPlayPaymentDialog(card, reducedCost, null);
 			return;
 		}
-		int choice = showEffectOptionDialog("Cast \"" + card.name() + "\" with its extra cost?", "Extra Cost",
-				new Object[]{"Cast", "Cast (Extra Cost: " + ec.description() + ")"});
+		int choice = askWithExtraCost(card, ec);
 		if (choice == 0) showBzPlayPaymentDialog(card, reducedCost, null);
 		if (choice == 1) showExtraCostPlayDialog(card, ec, extra -> showBzPlayPaymentDialog(card, reducedCost, extra));
 	}
@@ -13911,10 +13930,15 @@ public class MainWindow {
 	 * is counted without regard to Elements, which the payment dialog asks for.
 	 */
 	boolean canPayBorrowedExtraCost(CardData card, int reducedCost) {
-		ExtraCost ec = card.extraCost();
 		PlayableEntry entry = bzPlayableP1.get(card);
-		if (ec == null || entry == null || entry.freeCast()) return false;
-		int hand = gameState.getP1Hand().size(), cp = reducedCost;
+		return entry != null && !entry.freeCast() && holdsExtraCostOf(card, reducedCost);
+	}
+
+	/** Whether P1 holds what {@code card}, not in their hand, asks for its extra cost beside {@code cost} CP; see {@link #canPayBorrowedExtraCost}. */
+	private boolean holdsExtraCostOf(CardData card, int cost) {
+		ExtraCost ec = card.extraCost();
+		if (ec == null) return false;
+		int hand = gameState.getP1Hand().size(), cp = cost;
 		switch (ec.type()) {
 			case BZ_REMOVE    -> { if (gameState.getP1BreakZone().stream().filter(c -> c != card && ec.matches(c)).count() < ec.count()) return false; }
 			case DISCARD_HAND -> { if (hand < ec.count()) return false; hand -= ec.count(); }
@@ -13926,6 +13950,142 @@ public class MainWindow {
 		for (int i = 0; i < p1BackupCards.length; i++)
 			if (p1BackupCards[i] != null && p1BackupStates[i] == CardState.ACTIVE && !p1BackupFrozen[i]) backups++;
 		return backups + breakForCpBackupSlots(true).size() + 2 * hand >= cp;
+	}
+
+	/** One way to take a card an effect has revealed, as the reveal dialog offers it; the button is off while it is not {@code payable}. */
+	record RevealOffer(String label, boolean payable) {}
+
+	/**
+	 * Offers {@code isP1} the cast of {@code card}, a Summon their effect has just revealed, for its cost
+	 * (7-127L Yuna) — and beside it, when the Summon prints one, the cast with its extra cost. Returns the
+	 * cast they paid for, for the caller to run; {@code null} when they declined or may not cast it now.
+	 *
+	 * <p>{@code ask} shows the card with those offers and answers which was taken, -1 for none. Backing out
+	 * of the extra cost or of the payment, with nothing spent yet, puts the offers again. What is offered
+	 * is read off the card alone, so both clients ask the same questions; what the player can pay only
+	 * switches buttons off on their own screen.
+	 */
+	Runnable offerRevealedCast(CardData card, boolean isP1, ToIntFunction<List<RevealOffer>> ask) {
+		if ((isP1 ? p1CastLimitReached() : p2CastLimitReached())
+				|| summonCastBlocked(card, isP1) || !castRestrictionMet(card, isP1)) {
+			logEntry((isP1 ? "" : "[P2] ") + card.name() + " cannot be cast now");
+			if (isP1) ask.applyAsInt(List.of());
+			return null;
+		}
+		ExtraCost ec = offeredExtraCost(card);
+		boolean cpu = !isP1 && !(opponent instanceof RemoteOpponent);
+		EffectCast planned = cpu ? cpuSeat().planEffectCast(card, -1) : null;
+		while (true) {
+			int way = decideOption(isP1, ec == null ? 1 : 2, "Waiting for your opponent to decide on " + card.name() + "...",
+					() -> ask.applyAsInt(revealedCastOffers(card, ec)),
+					() -> planned == null ? -1 : planned.extra() == null ? 0 : 1);
+			if (way < 0) return null;
+			EffectCast cast = settleEffectCast(card, -1, isP1, way == 1 ? ec : null, planned);
+			if (cast != null) return () -> aimedByCpu(cast.aim(), () -> castRevealed(card, isP1, cast.payment(), cast.extra()));
+			if (cpu) return null;
+		}
+	}
+
+	/**
+	 * How a player casts a card an effect lets them cast as it resolves: the extra cost they pay beside it
+	 * ({@code null}: none), the CP, and the card the CPU makes the cast at ({@code null}: any, or a player's).
+	 */
+	record EffectCast(ExtraPayment extra, CastPayment payment, CardData aim) {}
+
+	/**
+	 * Has {@code isP1} pay for {@code card}, at {@code handIdx} in their hand or outside it (-1), with {@code extra}
+	 * beside it ({@code null}: none); {@code null} when they backed out. {@code planned} is the CPU's answer.
+	 */
+	private EffectCast settleEffectCast(CardData card, int handIdx, boolean isP1, ExtraCost extra, EffectCast planned) {
+		ExtraPayment beside = extra == null ? null : decideExtraPayment(card, extra, isP1, () -> planned.extra());
+		if (extra != null && beside == null) return null;
+		CastPayment paid = decideCastPayment(isP1, card, handIdx, beside, () -> planned == null ? null : planned.payment());
+		return paid == null ? null : new EffectCast(beside, paid, planned == null ? null : planned.aim());
+	}
+
+	/**
+	 * Has {@code isP1} pay for the Summon at {@code handIdx} in their hand, which an effect lets them cast as it
+	 * resolves (6-113C Summoner), asking first whether to pay its extra cost when it prints one; {@code null}
+	 * when they backed out. {@code planned} is the CPU's answer.
+	 */
+	EffectCast decideHandCast(CardData card, int handIdx, boolean isP1, EffectCast planned) {
+		ExtraCost ec = offeredExtraCost(card);
+		int way = ec == null ? 0 : decideOption(isP1, 2, "Waiting for your opponent to decide on " + card.name() + "...",
+				() -> canPayExtraCostFromHand(card, handIdx, ec) ? askWithExtraCost(card, ec) : 0,
+				() -> planned == null ? -1 : planned.extra() == null ? 0 : 1);
+		return way < 0 ? null : settleEffectCast(card, handIdx, isP1, way == 1 ? ec : null, planned);
+	}
+
+	/** Asks P1 whether to cast {@code card} with its extra cost: 0 without, 1 with, -1 not at all. */
+	private int askWithExtraCost(CardData card, ExtraCost ec) {
+		return showEffectOptionDialog("Cast \"" + card.name() + "\" with its extra cost?", "Extra Cost",
+				new Object[]{"Cast", "Cast (Extra Cost: " + ec.description() + ")"});
+	}
+
+	/** The built-in opponent, which answers for P2 when no other player does. */
+	ComputerPlayer cpuSeat() { return opponent instanceof ComputerPlayer cpu ? cpu : new ComputerPlayer(this); }
+
+	/** Runs {@code cast} with the CPU's choices made at {@code aim}; {@code null} leaves them to its pickers. */
+	private void aimedByCpu(CardData aim, Runnable cast) {
+		if (aim == null) cast.run(); else cpuSeat().aimedAt(aim, cast);
+	}
+
+	/** The offers {@link #offerRevealedCast} puts to P1. */
+	private List<RevealOffer> revealedCastOffers(CardData card, ExtraCost ec) {
+		boolean affordable = canAffordCard(card, -1);
+		if (ec == null) return List.of(new RevealOffer("Cast", affordable));
+		boolean withExtra = affordable && holdsExtraCostOf(card, effectiveCastCost(card))
+				&& (ec.type() != ExtraCost.Type.CP_FIXED || canAffordExtraCost(card, -1, ec));
+		return List.of(new RevealOffer("Cast", affordable),
+				new RevealOffer("Cast (Extra Cost: " + ec.description() + ")", withExtra));
+	}
+
+	/**
+	 * Has {@code isP1} settle the extra cost {@code ec} of {@code card}, which an effect lets them cast as it
+	 * resolves: the cards it takes, or the 《X》. A fixed price and Crystals leave nothing to settle. Returns
+	 * {@code null} when they backed out. Nothing is spent here.
+	 */
+	private ExtraPayment decideExtraPayment(CardData card, ExtraCost ec, boolean isP1, Supplier<ExtraPayment> cpuPays) {
+		if (ec.type() == ExtraCost.Type.CP_FIXED) return ExtraPayment.cpFixed();
+		if (ec.type() == ExtraCost.Type.CRYSTAL)  return ExtraPayment.crystals(ec.count());
+		boolean x = ec.type() == ExtraCost.Type.CP_X, fromBz = ec.type() == ExtraCost.Type.BZ_REMOVE;
+		List<CardData> zone = fromBz ? (isP1 ? gameState.getP1BreakZone() : gameState.getP2BreakZone()) : playerHand(isP1);
+		List<Integer> picks = decideOptions(isP1, x ? mostExtraX(isP1) + 1 : zone.size(), x ? 1 : ec.count(),
+				"Waiting for your opponent to pay the extra cost of " + card.name() + "...",
+				() -> {
+					ExtraPayment[] picked = {null};
+					showExtraCostPlayDialog(card, ec, p -> picked[0] = p);
+					return extraCostPicks(picked[0]);
+				},
+				() -> extraCostPicks(cpuPays.get()));
+		if (x) return picks.isEmpty() ? null : ExtraPayment.cpX(picks.get(0));
+		if (picks.size() != ec.count() || fromBz && !picks.stream().map(zone::get).allMatch(ec::matches)) return null;
+		return fromBz ? ExtraPayment.bzRemovals(picks) : ExtraPayment.handDiscards(picks);
+	}
+
+	/** What {@code paid} chose, as {@link #decideExtraPayment} sends it: the 《X》, or the positions of the cards. */
+	private static List<Integer> extraCostPicks(ExtraPayment paid) {
+		if (paid == null) return List.of();
+		return paid.type() == ExtraCost.Type.CP_X ? List.of(paid.xValue())
+				: paid.type() == ExtraCost.Type.BZ_REMOVE ? paid.bzRemovals() : paid.handDiscards();
+	}
+
+	/** The largest 《X》 {@code isP1} is offered as an extra cost: a generous bound on the CP they could raise. */
+	private int mostExtraX(boolean isP1) { return playerHand(isP1).size() + 8; }
+
+	/** Casts {@code card}, a Summon an effect has revealed, for {@code paid} and {@code extra} ({@code null}: no extra cost). */
+	private void castRevealed(CardData card, boolean isP1, CastPayment paid, ExtraPayment extra) {
+		List<CardData> extraBzCards   = resolveExtraPaymentCards(isP1, extra, true);
+		List<CardData> extraHandCards = resolveExtraPaymentCards(isP1, extra, false);
+		payForCast(isP1, card, paid);
+		activeCostReductions(isP1).removeIf(m -> m.consumeOnUse() && m.matches(card));
+		turn(isP1).spendNextCastAnyElement(card);
+		noteSummonCast(card, isP1);
+		if (isP1) refreshHandCardStates();
+		ExtraCharge charge = chargeExtraCost(isP1, card, extra, extraBzCards, extraHandCards);
+		if (isP1) refreshP1BreakLabel(); else refreshP2BreakLabel();
+		lastCardWasCast = false;                       // not cast from hand
+		showSummonOnStack(card, isP1, charge.removedPower(), charge.discardedCost(), charge.x(), charge.paid(), null, false);
 	}
 
 	/**
@@ -13953,7 +14113,7 @@ public class MainWindow {
 						executePlayFromBzP1(card, discards, backups, overrides, breaks, extra),
 				anyElement, extraElems, lightDarkDiscardGrants(true), b -> cpElementsOf(b, true, card),
 				breakForCpBackupSlots(true))
-			.show();
+			.notDiscarding(extra == null ? List.of() : extra.handDiscards()).show();
 	}
 
 	void showPaymentDialog(CardData card, int handIdx) {
@@ -13967,6 +14127,15 @@ public class MainWindow {
 	 *              with the play as its own record.
 	 */
 	void showPaymentDialog(CardData card, int handIdx, ExtraPayment extra) {
+		askCastPayment(card, handIdx, extra, (discards, backups, overrides, breaks) ->
+				executePlay(card, handIdx, discards, backups, overrides, breaks, extra));
+	}
+
+	/**
+	 * Asks P1 to pay for {@code card}, at {@code handIdx} in their hand or outside it (-1), with {@code extra}
+	 * beside it, and hands the payment to {@code onPaid}; a cast that costs nothing is paid without asking.
+	 */
+	private void askCastPayment(CardData card, int handIdx, ExtraPayment extra, StandardPaymentDialog.ConfirmCallback onPaid) {
 		ExtraCost ec = extra == null ? null : card.extraCost();
 		// The whole surcharge is added to the total the dialog asks for, and its named Elements go
 		// in as extraElems, one entry per token, each owing one more CP of that Element.
@@ -13974,75 +14143,57 @@ public class MainWindow {
 				? ec.cpElements() : List.of();
 		int cost = effectiveCastCost(card) + (ec == null ? 0 : extra.extraCp(ec));
 		if (cost <= 0) {
-			executePlay(card, handIdx, List.of(), List.of(), Map.of(), Map.of(), extra);
+			onPaid.accept(List.of(), List.of(), Map.of(), Map.of());
 			return;
 		}
 		String[] extraElems = surcharge.isEmpty() ? null
 				: surcharge.stream().filter(e -> !e.isEmpty()).toArray(String[]::new);
 		new StandardPaymentDialog(frame, card, handIdx, cost,
 				gameState.getP1Hand(), cpPayableBackupCards(true), p1BackupStates, p1BackupUrls,
-				this::showZoomAt, this::hideZoom,
-				(discards, backups, overrides, breaks) ->
-						executePlay(card, handIdx, discards, backups, overrides, breaks, extra),
+				this::showZoomAt, this::hideZoom, onPaid,
 				isAnyElementCast(card), extraElems, lightDarkDiscardGrants(true),
 				b -> cpElementsOf(b, true, card), breakForCpBackupSlots(true))
-			.show();
+			.notDiscarding(extra == null ? List.of() : extra.handDiscards()).show();
 	}
 
 	/**
 	 * Has the seat at {@code payerIsP1} pay for {@code card}, which sits at {@code handIdx} in their
-	 * hand, for a cast an effect allows while it resolves; returns the payment, or {@code null} when
-	 * they backed out. Nothing is spent here — both clients cast from the answer with
-	 * {@link #castFromHandInsideResolution}.
+	 * hand or outside it (-1), for a cast an effect allows while it resolves; returns the payment, or
+	 * {@code null} when they backed out. Nothing is spent here — both clients cast from the answer, with
+	 * {@link #castFromHandInsideResolution} or {@link #castRevealed}. {@code extra} is the extra cost
+	 * already settled, whose CP is asked for with the rest; {@code null} for none.
 	 *
 	 * <p>The local player pays in the standard payment dialog; a remote one's answer arrives as a
 	 * {@link ChoiceKind#CAST_PAYMENT} and is checked against the hand and Backups this client holds
 	 * them with; the AI's is {@code cpuPayment}.
 	 */
-	CastPayment decideCastPayment(boolean payerIsP1, CardData card, int handIdx,
+	CastPayment decideCastPayment(boolean payerIsP1, CardData card, int handIdx, ExtraPayment extra,
 	                              Supplier<CastPayment> cpuPayment) {
 		List<Integer> answer = decide(PlayerChoice.by(payerIsP1, ChoiceKind.CAST_PAYMENT)
 				.prompting("Waiting for your opponent to pay for " + card.name() + "...")
 				.locally(() -> {
-					CastPayment paid = askCastPayment(card, handIdx);
-					return paid == null ? List.of() : paid.toAnswer();
+					CastPayment[] paid = {null};
+					askCastPayment(card, handIdx, extra, (discards, backups, overrides, breaks) ->
+							paid[0] = new CastPayment(discards, backups, overrides, breaks));
+					return paid[0] == null ? List.of() : paid[0].toAnswer();
 				})
 				.byCpu(() -> {
 					CastPayment paid = cpuPayment.get();
 					return paid == null ? List.of() : paid.toAnswer();
 				})
-				.legalWhen(a -> a.isEmpty() || castPaymentFits(payerIsP1, handIdx, CastPayment.fromAnswer(a)),
+				.legalWhen(a -> a.isEmpty() || castPaymentFits(payerIsP1, handIdx, extra, CastPayment.fromAnswer(a)),
 						"that payment does not match their hand and Backups here"));
 		return CastPayment.fromAnswer(answer);
 	}
 
 	/**
-	 * The local half of {@link #decideCastPayment}: the standard payment dialog, with its confirm
-	 * collected rather than played. {@code null} when the player cancelled.
-	 */
-	private CastPayment askCastPayment(CardData card, int handIdx) {
-		int cost = effectiveCastCost(card);
-		if (cost <= 0) return CastPayment.NOTHING;
-		CastPayment[] paid = { null };
-		new StandardPaymentDialog(frame, card, handIdx, cost,
-				gameState.getP1Hand(), cpPayableBackupCards(true), p1BackupStates, p1BackupUrls,
-				this::showZoomAt, this::hideZoom,
-				(discards, backups, overrides, breaks) ->
-						paid[0] = new CastPayment(discards, backups, overrides, breaks),
-				isAnyElementCast(card), null, lightDarkDiscardGrants(true),
-				b -> cpElementsOf(b, true, card), breakForCpBackupSlots(true))
-			.show();
-		return paid[0];
-	}
-
-	/**
 	 * Whether {@code paid} addresses cards {@code payerIsP1} holds here: distinct hand slots other
-	 * than the card being cast, and Backup slots holding an active Backup. How much CP that makes is
-	 * left to the cast, as it is for a PLAY_CARD; what is refused is a payment that no longer lines
-	 * up with the board, which would spend the wrong cards.
+	 * than the card being cast and those {@code extra} discards, and Backup slots holding an active Backup.
+	 * How much CP that makes is left to the cast, as it is for a PLAY_CARD; what is refused is a payment
+	 * that no longer lines up with the board, which would spend the wrong cards.
 	 */
-	private boolean castPaymentFits(boolean payerIsP1, int handIdx, CastPayment paid) {
-		if (paid == null) return false;
+	private boolean castPaymentFits(boolean payerIsP1, int handIdx, ExtraPayment extra, CastPayment paid) {
+		if (paid == null || extra != null && !Collections.disjoint(extra.handDiscards(), paid.discards())) return false;
 		List<CardData> hand = playerHand(payerIsP1);
 		CardData[]  bkps   = playerBackupCards(payerIsP1);
 		CardState[] states = playerBackupStates(payerIsP1);
@@ -14055,18 +14206,19 @@ public class MainWindow {
 	}
 
 	/**
-	 * Casts {@code card} from {@code isP1}'s hand with {@code paid}, for a cast an effect allows
+	 * Casts {@code card} from {@code isP1}'s hand as {@code cast} settled it, for a cast an effect allows
 	 * while it resolves. The same {@link #executePlay} as any cast from hand, with one difference:
 	 * no PLAY_CARD follows, because the far client is running this same resolution and casts from
 	 * the same answer — so a Summon's targets cannot ride in one either, and cross as an ordinary
 	 * {@link ChoiceKind#CHOSEN_TARGETS} as they are chosen.
 	 */
-	void castFromHandInsideResolution(boolean isP1, CardData card, int handIdx, CastPayment paid) {
+	void castFromHandInsideResolution(boolean isP1, CardData card, int handIdx, EffectCast cast) {
+		CastPayment paid = cast.payment();
 		boolean was = castInsideResolution;
 		castInsideResolution = true;
 		try {
-			executePlay(isP1, card, handIdx, paid.discards(), paid.backups(), paid.backupElements(),
-					null, false, paid.backupBreaks(), null);
+			aimedByCpu(cast.aim(), () -> executePlay(isP1, card, handIdx, paid.discards(), paid.backups(), paid.backupElements(),
+					null, false, paid.backupBreaks(), cast.extra()));
 		} finally {
 			castInsideResolution = was;
 		}
@@ -14341,6 +14493,13 @@ public class MainWindow {
 		playerTurn.castCountByNameThisTurn.merge(card.name().toLowerCase(), 1, Integer::sum);
 		autoAbilityTriggers.triggerAutoAbilitiesForNthCardCast(isP1, playerTurn.cardsCastThisTurn);
 		autoAbilityTriggers.triggerAutoAbilitiesForFilteredCast(card, isP1);
+	}
+
+	/** {@link #noteCardCast} for a Summon, with what only Summons are asked about besides. */
+	void noteSummonCast(CardData card, boolean isP1) {
+		turn(isP1).summonCastThisTurn = true;
+		noteCardCast(card, isP1);
+		noteDoublecastSummonCast(isP1, card);
 	}
 
 	/**
@@ -14761,6 +14920,17 @@ public class MainWindow {
 			Map<Integer, String> backupElementOverrides, Map<Integer, String> backupBreaks, ExtraPayment extra) {
 		List<CardData> extraBzCards   = resolveExtraPaymentCards(isP1, extra, true);
 		List<CardData> extraHandCards = resolveExtraPaymentCards(isP1, extra, false);
+		payForCast(isP1, card, new CastPayment(discardIndices, backupDullIndices, backupElementOverrides, backupBreaks));
+		completeBorrowedPlay(isP1, card, () -> chargeExtraCost(isP1, card, extra, extraBzCards, extraHandCards));
+	}
+
+	/**
+	 * Spends {@code paid} for {@code isP1}'s cast of {@code card}, which is not in their hand, and records it as the
+	 * payment of the last cast.
+	 */
+	private void payForCast(boolean isP1, CardData card, CastPayment paid) {
+		List<Integer> discardIndices = paid.discards(), backupDullIndices = paid.backups();
+		Map<Integer, String> backupElementOverrides = paid.backupElements(), backupBreaks = paid.backupBreaks();
 		String[] elems = card.elements();
 		boolean  isLD  = card.isLightOrDark();
 		CardData[]     backupCards  = playerBackupCards(isP1);
@@ -14845,8 +15015,6 @@ public class MainWindow {
 		lastCastPaymentDiscardTotalCost = discardCostTotal;
 		lastCastPaymentDiscards.clear();
 		lastCastPaymentDiscards.addAll(discardedForCost);
-
-		completeBorrowedPlay(isP1, card, () -> chargeExtraCost(isP1, card, extra, extraBzCards, extraHandCards));
 	}
 
 	/**
@@ -17016,6 +17184,7 @@ public class MainWindow {
 		// One line, not two: the duplicate printed 15-133S Barret's restriction twice.
 		if (ability.requiresJobPutToBZThisTurn() != null)           { if (!firstRestrict) restrict.append(", "); restrict.append("own Job ").append(ability.requiresJobPutToBZThisTurn()).append(" to BZ"); firstRestrict = false; }
 		if (ability.blockerForAttacker() != null)                   { if (!firstRestrict) restrict.append(", "); restrict.append("blks ").append(ability.blockerForAttacker()); firstRestrict = false; }
+		if (ability.sourceInBattle())                              { if (!firstRestrict) restrict.append(", "); restrict.append("in Battle"); firstRestrict = false; }
 		if (ability.requiresOwnWarpCard())                         { if (!firstRestrict) restrict.append(", "); restrict.append("needs Warp card");  firstRestrict = false; }
 		if (restrict.length() > 0) sb.append(restrict).append(" — ");
 
@@ -18455,9 +18624,11 @@ public class MainWindow {
 			if (!found) return false;
 		}
 		if (ability.whileCardBlocking() != null) {
-			if (p1BlockingIdx < 0 || p1BlockingIdx >= p1ForwardCards.size()) return false;
-			if (!p1ForwardCards.get(p1BlockingIdx).name().equalsIgnoreCase(ability.whileCardBlocking())) return false;
+			CardData blocking = blockingForward(isP1);
+			if (blocking == null || !blocking.name().equalsIgnoreCase(ability.whileCardBlocking())) return false;
 		}
+		// "You can only use this ability when Rikku is in Battle." (6-062R): once a block has joined one.
+		if (ability.sourceInBattle() && !(blockDeclared() && blocksOrIsBlocked(source, isP1))) return false;
 		if (ability.whilePartyAttacking() && declaredAttackers(isP1).size() < 2) return false;
 		if (ability.hasBlockingTargetEffect()) {
 			if (!blockDeclared()) return false;
@@ -24884,11 +25055,12 @@ public class MainWindow {
 	/**
 	 * Ends the battle-scoped state set up by "breaks after the attack or the block and doesn't deal
 	 * any damage" (Vincent 2-078R): every card still marked is broken now, whether or not the battle
-	 * itself broke it, and the damage suppression is lifted.  Safe to call after any battle — it is
-	 * a no-op when nothing was marked.
+	 * itself broke it, and the damage suppression is lifted.  A card that escaped this battle is free
+	 * to fight the next.  Safe to call after any battle — it is a no-op when nothing was marked.
 	 */
 	void resolvePostCombatBreaks() {
 		dealsNoCombatDamageSet.clear();
+		escapedFromBattle.clear();
 		if (breakAfterCombatSet.isEmpty()) return;
 		// In field order — P1's row, then P2's — rather than the set's, which has none: both clients
 		// of a networked game have to break them in the same order. A card no longer in either row
@@ -25197,6 +25369,7 @@ public class MainWindow {
 	 *                     card under it, a Monster, or a Backup
 	 */
 	void resolveActingCombat(CardData attackerCard, boolean atkP1, CardData blockerCard, boolean blkP1) {
+		if (escapeSkipsCombat(attackerCard, blockerCard)) return;
 		ForwardTarget atk = currentFieldTargetOf(attackerCard, atkP1, -1);
 		ForwardTarget blk = currentFieldTargetOf(blockerCard,  blkP1, -1);
 		if (atk == null || blk == null) {
@@ -25790,8 +25963,9 @@ public class MainWindow {
 	 *
 	 * <p>Everyone is found by card. A priority round has passed since the attack and the block were
 	 * declared, and a card leaving the field in it renumbers its row, so a slot taken then can name
-	 * a different card now. A member that has left is out of the battle; with no member left, or no
-	 * blocker, nothing is dealt — the party was blocked, so it does not reach the player either.
+	 * a different card now. A member that has left the field, or escaped the Battle (6-062R Rikku), is
+	 * out of it; with no member left, or no blocker, nothing is dealt — the party was blocked, so it
+	 * does not reach the player either.
 	 *
 	 * @param members the party's cards as they attacked — base cards, for a primed Forward
 	 * @param onDone  handed the spread once everything has landed — empty when no damage came back
@@ -25801,6 +25975,12 @@ public class MainWindow {
 		boolean       blkP1   = !partyIsP1;
 		ForwardTarget blkSlot = currentFieldTargetOf(blocker, blkP1, -1);
 		List<CardData> live   = partyMembersOnField(partyIsP1, members);
+		live.removeIf(escapedFromBattle::contains);
+		if (escapedFromBattle.contains(blocker) || !partyMembersOnField(partyIsP1, members).isEmpty() && live.isEmpty()) {
+			logEntry((live.isEmpty() ? "The party" : blocker.name()) + " escaped from the Battle — combat skipped");
+			onDone.accept(Map.of());
+			return;
+		}
 		if (blkSlot == null || live.isEmpty()) {
 			logEntry((blkSlot == null ? blocker.name() : "The party") + " left the field before damage — combat skipped");
 			onDone.accept(Map.of());

@@ -19,6 +19,7 @@ import java.util.Deque;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -36,9 +37,11 @@ import java.util.function.IntSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.function.ToIntBiFunction;
+import java.util.function.ToIntFunction;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import javax.swing.BorderFactory;
 import javax.swing.ImageIcon;
@@ -141,6 +144,8 @@ final class GameContextImpl implements GameContext {
 	private ToIntBiFunction<GameContext, ForwardTarget> aiTargetOrder = null;
 	/** What the pick has to be for the effect to reach it, or {@code null} — see {@link GameContext#setAiPickCondition}. */
 	private BiPredicate<GameContext, ForwardTarget> aiPickCondition = null;
+	/** Whether the second of two picks is helped and the first harmed — see {@link GameContext#setAiHelpsSecondPick}. */
+	private boolean aiHelpsSecondPick = false;
 	/** Whether the selection about to be made acts on Counters its pick carries — see {@link GameContext#setAiPicksCounters}. */
 	private boolean aiPicksCounters = false;
 	/** The Element the next selection gives its pick, or {@code null} — see {@link GameContext#setAiGivesElement}. */
@@ -2417,7 +2422,47 @@ final class GameContextImpl implements GameContext {
 				return mw.gameState.getCountersMap(cardAtTarget(t)).values().stream().mapToInt(Integer::intValue).sum();
 			}
 
+			/**
+			 * The AI's picks for a choice of {@code maxCount} of {@code eligible}. An exact count is met as long
+			 * as there are the cards for it, on either side of the board: "Choose 2 Forwards. Break them."
+			 * (13-009H Selphie) against one Forward takes one of the AI's own as well.
+			 */
 			private List<ForwardTarget> aiSelectCharacters(List<ForwardTarget> eligible, int maxCount,
+					boolean upTo, boolean opponentOnly, boolean selfOnly) {
+				if (aiHelpsSecondPick && maxCount == 2) {
+					List<ForwardTarget> theirs = eligible.stream().filter(t -> t.isP1() != isP1).toList();
+					List<ForwardTarget> own    = eligible.stream().filter(t -> t.isP1() == isP1).toList();
+					if (!theirs.isEmpty() && !own.isEmpty()) {
+						CardState hint = aiTargetStateHint;
+						aiTargetStateHint = CardState.ACTIVE;
+						List<ForwardTarget> picked = new ArrayList<>(aiPreferredCharacters(theirs, 1, false, true, false));
+						aiTargetStateHint = hint;
+						picked.addAll(mw.aiBestOwnBuffTargets(own, 1, true));
+						logEntry("[AI] chose " + cardAtTarget(picked.get(picked.size() - 1)).name());
+						return picked;
+					}
+				}
+				List<ForwardTarget> picked = aiPreferredCharacters(eligible, maxCount, upTo, opponentOnly, selfOnly);
+				int owed = upTo || totalCostBudget >= 0 ? 0 : Math.min(maxCount, eligible.size()) - picked.size();
+				if (owed <= 0) return picked;
+				// A dull or a freeze takes the rest from the AI's own, the cards it misses least. Any other effect first
+				// from the side it is meant for, then what it matters least on: a card in the state the effect would
+				// put it in, and the cheapest.
+				boolean preferOwn = mw.aiPrefersOwnTargets;
+				CardState unmoved = preferOwn ? CardState.ACTIVE : CardState.DULL;
+				List<ForwardTarget> left = eligible.stream().filter(t -> !picked.contains(t)).toList();
+				List<ForwardTarget> rest = !isP1 && !preferOwn && aiTargetStateHint != null
+						? mw.cpuSeat().ownToHoldDown(picked, left, owed, List.of())
+						: left.stream().sorted(Comparator.comparing((ForwardTarget t) -> (t.isP1() == isP1) != preferOwn)
+								.thenComparing(t -> mw.fieldSlotStateAt(t) != unmoved)
+								.thenComparingInt(t -> cardAtTarget(t).cost()))
+						.limit(owed).toList();
+				rest.forEach(t -> logEntry("[AI] chose " + cardAtTarget(t).name()));
+				return Stream.concat(picked.stream(), rest.stream()).toList();
+			}
+
+			/** The cards the AI would rather choose, which may be fewer than an exact count asks for. */
+			private List<ForwardTarget> aiPreferredCharacters(List<ForwardTarget> eligible, int maxCount,
 					boolean upTo, boolean opponentOnly, boolean selfOnly) {
 				int most = aiMostPicks;
 				aiMostPicks = -1;
@@ -3834,18 +3879,22 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void breakP1Forward(int idx) {
-				if (idx >= 0 && idx < mw.p1ForwardCards.size()
-						&& mw.effectiveP1HasTrait(idx, CardData.Trait.CANNOT_BE_BROKEN)) {
-					logEntry(mw.p1ForwardCards.get(idx).name() + " cannot be broken");
-					return;
+				if (idx >= 0 && idx < mw.p1ForwardCards.size()) {
+					if (mw.effectiveP1HasTrait(idx, CardData.Trait.CANNOT_BE_BROKEN)) {
+						logEntry(mw.p1ForwardCards.get(idx).name() + " cannot be broken");
+						return;
+					}
+					if (breakRefused(new ForwardTarget(true, idx, ForwardTarget.CardZone.FORWARD))) return;
 				}
 				mw.breakP1Forward(idx);
 			}
 			@Override public void breakP2Forward(int idx) {
-				if (idx >= 0 && idx < mw.p2ForwardCards.size()
-						&& mw.effectiveP2HasTrait(idx, CardData.Trait.CANNOT_BE_BROKEN)) {
-					logEntry("[P2] " + mw.p2ForwardCards.get(idx).name() + " cannot be broken");
-					return;
+				if (idx >= 0 && idx < mw.p2ForwardCards.size()) {
+					if (mw.effectiveP2HasTrait(idx, CardData.Trait.CANNOT_BE_BROKEN)) {
+						logEntry("[P2] " + mw.p2ForwardCards.get(idx).name() + " cannot be broken");
+						return;
+					}
+					if (breakRefused(new ForwardTarget(false, idx, ForwardTarget.CardZone.FORWARD))) return;
 				}
 				mw.breakP2Forward(idx);
 			}
@@ -5157,8 +5206,11 @@ final class GameContextImpl implements GameContext {
 						clauses.stream().anyMatch(c -> "castSummonFree".equals(c.cardOp())))
 						|| clauses.stream().anyMatch(c -> "mayPlayOntoField".equals(c.cardOp())
 								&& c.condition().test(card));
-				boolean[] activated = {false};
-				BooleanSupplier shownHere = () -> {
+				boolean castPaidApplicable = clauses.stream()
+						.anyMatch(c -> "castSummonPaid".equals(c.cardOp()) && c.condition().test(card));
+				// Shows the card with a button for each offer beside Decline, and answers which was taken; -1 for none.
+				ToIntFunction<List<MainWindow.RevealOffer>> shownHere = offers -> {
+					int[] activated = {-1};
 					JDialog dlg = new JDialog(mw.frame, "Reveal", true);
 					dlg.setResizable(false);
 					dlg.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
@@ -5197,15 +5249,19 @@ final class GameContextImpl implements GameContext {
 
 					JPanel south = new JPanel(new FlowLayout(FlowLayout.CENTER, 12, 6));
 					south.setBorder(BorderFactory.createEmptyBorder(0, 8, 8, 8));
-					if (castFreeApplicable) {
+					if (!offers.isEmpty()) {
 						JButton declineBtn = new JButton("Decline");
 						declineBtn.setFont(FontLoader.loadPixelFont(11));
 						declineBtn.addActionListener(ae -> { mw.hideZoom(); dlg.dispose(); });
-						JButton okBtn = new JButton("OK");
-						okBtn.setFont(FontLoader.loadPixelFont(11));
-						okBtn.addActionListener(ae -> { activated[0] = true; mw.hideZoom(); dlg.dispose(); });
 						south.add(declineBtn);
-						south.add(okBtn);
+						for (int i = 0; i < offers.size(); i++) {
+							int offer = i;
+							JButton takeBtn = new JButton(offers.get(i).label());
+							takeBtn.setFont(FontLoader.loadPixelFont(11));
+							takeBtn.setEnabled(offers.get(i).payable());
+							takeBtn.addActionListener(ae -> { activated[0] = offer; mw.hideZoom(); dlg.dispose(); });
+							south.add(takeBtn);
+						}
 					} else {
 						JButton okBtn = new JButton("OK");
 						okBtn.setFont(FontLoader.loadPixelFont(11));
@@ -5221,12 +5277,15 @@ final class GameContextImpl implements GameContext {
 					dlg.setVisible(true); // modal — blocks until dismissed
 					return activated[0];
 				};
-				// The offer to play the card or cast it for free is its controller's, whichever client they
-				// sit at; the CPU takes it. With nothing to decide, the card is only shown.
-				boolean taken = castFreeApplicable
-						? mw.decideYesNo(isP1, "Waiting for your opponent to decide on " + card.name() + "...",
-								shownHere, () -> true)
-						: isP1 && shownHere.getAsBoolean();
+				// The offer to play the card or cast it is its controller's, whichever client they sit at; the
+				// CPU takes a free one. With nothing to decide, the card is only shown.
+				Runnable paidCast = castPaidApplicable ? mw.offerRevealedCast(card, isP1, shownHere) : null;
+				boolean taken = false;
+				if (castFreeApplicable)
+					taken = mw.decideYesNo(isP1, "Waiting for your opponent to decide on " + card.name() + "...",
+							() -> shownHere.applyAsInt(List.of(new MainWindow.RevealOffer("OK", true))) == 0, () -> true);
+				else if (isP1 && !castPaidApplicable)
+					shownHere.applyAsInt(List.of());
 
 				// Every matching clause resolves, in printed order: the "If it is …" sentences are
 				// independent, and a multi-Element card can meet two of them — 28-029C Shantotto's
@@ -5329,10 +5388,11 @@ final class GameContextImpl implements GameContext {
 									return;
 								}
 								logEntry(p + card.name() + " — cast for free from reveal");
+								mw.noteSummonCast(card, isP1);
 								mw.showFreeSummonOnStack(card, isP1);
 							}
 							case "castSummonPaid" -> {
-								if (!payForRevealedSummon(card)) {
+								if (paidCast == null) {
 									logEntry(p + card.name() + " — not cast, returned to top of deck");
 									deck.addFirst(card);
 									mw.noteKnownInDeck(card);
@@ -5340,7 +5400,7 @@ final class GameContextImpl implements GameContext {
 									return;
 								}
 								logEntry(p + card.name() + " — cast from reveal");
-								mw.showSummonOnStack(card, isP1);
+								paidCast.run();
 							}
 						}
 						refreshDeck.run();
@@ -5363,35 +5423,6 @@ final class GameContextImpl implements GameContext {
 				deck.addFirst(card);
 				mw.noteKnownInDeck(card);
 				refreshDeck.run();
-			}
-
-			/**
-			 * Offers this context's player {@code card}, a Summon just revealed, to cast at its cost
-			 * (7-127L Yuna), and reports whether they paid. Never offered while they may not cast it.
-			 * The CPU pays when it has something to aim at, with at most one card from its hand.
-			 */
-			private boolean payForRevealedSummon(CardData card) {
-				if ((isP1 ? mw.p1CastLimitReached() : mw.p2CastLimitReached())
-						|| mw.summonCastBlocked(card, isP1) || !mw.castRestrictionMet(card, isP1)) {
-					logEntry((isP1 ? "" : "[P2] ") + card.name() + " cannot be cast now");
-					return false;
-				}
-				BooleanSupplier cpuWants = () -> !(mw.opponent instanceof ComputerPlayer cpu) || cpu.summonHasSomethingToHit(card);
-				int cost = mw.castCostFor(card, isP1);
-				if (cost <= 0)
-					return mw.decideYesNo(isP1, "Waiting for your opponent to decide on " + card.name() + "...",
-							() -> mw.showEffectOptionDialog("Cast " + card.name() + " (cost 0)?", "Reveal",
-									new Object[]{"Cast", "Decline"}) == 0, cpuWants);
-				Map<String, Integer> needs = new LinkedHashMap<>();
-				if (!card.isLightOrDark() && !mw.isAnyElementCast(card, isP1))
-					for (String e : card.elements()) needs.put(e, 1);
-				boolean[] paid = {false};
-				mw.autoAbilityTriggers.payCpAtResolution(card.name(), cost, cost, isP1, 0, needs, null, () -> {
-					if (!cpuWants.getAsBoolean()) return null;
-					AutoAbilityTriggers.CpPlan plan = mw.autoAbilityTriggers.aiPlanCp(isP1, cost, needs, null, true);
-					return plan != null && plan.discards().size() <= 1 ? plan : null;
-				}, cp -> paid[0] = true, null);
-				return paid[0];
 			}
 
 			@Override public void revealTopDeckCostParityEffect(java.util.function.Consumer<GameContext> onEven,
@@ -6133,7 +6164,7 @@ final class GameContextImpl implements GameContext {
 								.map(String::toLowerCase).collect(java.util.stream.Collectors.toSet());
 				for (int i = 0; i < hand.size(); i++) {
 					CardData c = hand.get(i);
-					if (!c.isSummon()) continue;
+					if (!c.isSummon() || !castableByEffect(c)) continue;
 					if (maxCost >= 0 && c.cost() > maxCost) continue;
 					if (!excludeSet.isEmpty() && java.util.Arrays.stream(c.elements())
 							.map(String::toLowerCase).anyMatch(excludeSet::contains)) continue;
@@ -6149,7 +6180,12 @@ final class GameContextImpl implements GameContext {
 						+ (excludeElements != null ? " (not " + excludeElements + ")" : "");
 				int handIdx = pickOneOwnHandCard(isP1, hand, eligible, "cast",
 						candidates -> mw.showCardImageChooser(candidates, title, true),
-						() -> eligible.get(0));
+						() -> {
+							Set<CardData> offered = Collections.newSetFromMap(new IdentityHashMap<>());
+							eligible.forEach(i -> offered.add(hand.get(i)));
+							CardData best = mw.cpuSeat().bestFreeSummon(offered::contains);
+							return eligible.stream().filter(i -> hand.get(i) == best).findFirst().orElse(-1);
+						});
 				if (handIdx < 0) { markEffectFizzled(); return; }
 				CardData card = hand.remove(handIdx);
 				if (isP1) mw.refreshP1HandLabel(); else mw.refreshP2HandCountLabel();
@@ -6215,71 +6251,70 @@ final class GameContextImpl implements GameContext {
 				castSummonFromHandDiscounted(discount, true, rfgAfterUse);
 			}
 
+			/** Whether an effect lets this player cast {@code summon} now: no ban on it, and its own "You can only cast …" holds. */
+			private boolean castableByEffect(CardData summon) {
+				return !mw.summonCastBlocked(summon, isP1) && mw.castRestrictionMet(summon, isP1);
+			}
+
 			private void castSummonFromHandDiscounted(int discount, boolean anyElement, boolean rfgAfterUse) {
 				String riders = anyElement ? ", any Element" : "";
 				List<CardData> hand = isP1 ? mw.gameState.getP1Hand() : mw.gameState.getP2Hand();
 				List<Integer> eligible = new ArrayList<>();
 				for (int i = 0; i < hand.size(); i++)
-					if (hand.get(i).isSummon()) eligible.add(i);
+					if (hand.get(i).isSummon() && castableByEffect(hand.get(i))) eligible.add(i);
 				if (eligible.isEmpty()) {
-					logEntry("No Summons in hand — effect fizzles");
+					logEntry("No Summon to cast in hand — effect fizzles");
 					markEffectFizzled();
 					return;
 				}
-				// Two questions to the caster, each crossing on its own: which Summon, then how it was
-				// paid for. The AI casts the first Summon it can pay for, and pays the whole of it —
-				// it used to cast the first Summon for nothing at all.
+				// Each question to the caster crosses on its own: which Summon, whether with its extra cost, and
+				// how it was paid for. The AI casts the first Summon it would pay for.
+				EffectCastPlan plan = i -> withHandCastTerms(hand.get(i), discount, anyElement, rfgAfterUse,
+						() -> mw.cpuSeat().planEffectCast(hand.get(i), i));
 				int handIdx = pickOneOwnHandCard(isP1, hand, eligible, "cast",
 						candidates -> mw.showCardImageChooser(candidates,
 								"Cast a Summon (cost reduced by " + discount + ", min 1" + riders + ")", true,
 								c -> Math.max(1, mw.effectiveCastCost(c) - discount)),
-						() -> {
-							for (int i : eligible)
-								if (aiDiscountedCastPayment(hand.get(i), discount, anyElement) != null) return i;
-							return -1;
-						});
+						() -> eligible.stream().filter(i -> plan.at(i) != null).findFirst().orElse(-1));
 				if (handIdx < 0) { markEffectFizzled(); return; }
 				CardData card = hand.get(handIdx);
+				MainWindow.EffectCast planned = isP1 || mw.opponent instanceof RemoteOpponent ? null : plan.at(handIdx);
+				withHandCastTerms(card, discount, anyElement, rfgAfterUse, () -> {
+					MainWindow.EffectCast cast = mw.decideHandCast(card, handIdx, isP1, planned);
+					if (cast == null) {
+						logEntry((isP1 ? "" : "[P2] ") + "Did not cast \"" + card.name() + "\"");
+						return null;
+					}
+					logEntry((isP1 ? "" : "[P2] ") + "Casts \"" + card.name() + "\" from hand (cost -"
+							+ discount + riders + ")");
+					mw.castFromHandInsideResolution(isP1, card, handIdx, cast);
+					return null;
+				});
+			}
+
+			/** The AI's cast of the Summon at a hand index, {@code null} for none. */
+			private interface EffectCastPlan { MainWindow.EffectCast at(int handIdx); }
+
+			/**
+			 * Runs {@code body} with {@code card} cast from this player's hand on the terms an effect sets, and lifts
+			 * them after: they are for this one cast, whether or not it goes ahead.
+			 */
+			private <T> T withHandCastTerms(CardData card, int discount, boolean anyElement, boolean rfgAfterUse, Supplier<T> body) {
 				CostReductionModifier mod = new CostReductionModifier(
 						discount, true, true,
 						false, false, false, true,
 						null, null, card.name().toLowerCase(), null, false);
-				// Nothing here may outlive this one cast: the discount and the riders are set for the
-				// payment and the play, and lifted whether or not the cast went ahead.
-				// The AI takes the discount off in aiDiscountedCastPayment instead.
-				if (isP1) mw.activeCostReductions.add(mod);
+				List<CostReductionModifier> reductions = mw.activeCostReductions(isP1);
+				reductions.add(mod);
 				if (anyElement)  mw.anyElementHandCasts.add(card);
 				if (rfgAfterUse) mw.rfgAfterUseHandCasts.add(card);
 				try {
-					CastPayment paid = mw.decideCastPayment(isP1, card, handIdx,
-							() -> aiDiscountedCastPayment(card, discount, anyElement));
-					if (paid == null) {
-						logEntry((isP1 ? "" : "[P2] ") + "Did not cast \"" + card.name() + "\"");
-						return;
-					}
-					logEntry((isP1 ? "" : "[P2] ") + "Casts \"" + card.name() + "\" from hand (cost -"
-							+ discount + riders + ")");
-					mw.castFromHandInsideResolution(isP1, card, handIdx, paid);
+					return body.get();
 				} finally {
-					mw.activeCostReductions.remove(mod);
+					reductions.remove(mod);
 					mw.anyElementHandCasts.remove(card);
 					mw.rfgAfterUseHandCasts.remove(card);
 				}
-			}
-
-			/**
-			 * The AI's payment for casting {@code card} out of its hand at {@code discount} off, or
-			 * {@code null} when it cannot cover it. The card being cast is never discarded to pay
-			 * for itself.
-			 */
-			private CastPayment aiDiscountedCastPayment(CardData card, int discount, boolean anyElement) {
-				int cost = Math.max(1, mw.castCostFor(card, isP1) - discount);
-				Map<String, Integer> needs = new java.util.LinkedHashMap<>();
-				if (!anyElement && !card.isLightOrDark())
-					for (String e : card.elements()) needs.put(e, 1);
-				AutoAbilityTriggers.CpPlan plan = mw.autoAbilityTriggers.aiPlanCp(isP1, cost, needs,
-						c -> c != card, true);
-				return plan == null ? null : new CastPayment(plan.discards(), plan.dulls(), Map.of(), Map.of());
 			}
 
 			@Override public int searchAndCastSummonFreeFromDeck(int maxCost, String elementFilter) {
@@ -7576,16 +7611,30 @@ final class GameContextImpl implements GameContext {
 			@Override public void dullAndFreezeTarget(ForwardTarget t) { dullTarget(t); freezeTarget(t); }
 
 			@Override public void breakTarget(ForwardTarget t) {
+				if (breakRefused(t)) return;
+				switch (t.zone()) {
+					case FORWARD -> { if (t.isP1()) breakP1Forward(t.idx()); else breakP2Forward(t.idx()); }
+					case BACKUP  -> breakBackupSlot(t.isP1(), t.idx());
+					case MONSTER -> breakMonsterSlot(t.isP1(), t.idx());
+				}
+			}
+
+			/**
+			 * Whether something keeps the card at {@code t} from being broken by this effect, logged when so. Every
+			 * break an effect makes asks it: of a chosen card, of each card a "Break all the Forwards." reaches
+			 * (6-083H Y'shtola stands through it), and of the Forward that blocked.
+			 */
+			private boolean breakRefused(ForwardTarget t) {
 				CardData breakCard = mw.autoAbilityTriggers.fieldCardData(t);
-				if (leaveFieldProtected(breakCard, t.isP1())) return;
+				if (leaveFieldProtected(breakCard, t.isP1())) return true;
 				if (breakCard != null && !mw.lostAbilitiesCards.contains(breakCard)) {
 					if (breakCard.hasTrait(CardData.Trait.CANNOT_BE_BROKEN)) {
 						logEntry((t.isP1() ? "" : "[P2] ") + breakCard.name() + " cannot be broken (protected until end of turn)");
-						return;
+						return true;
 					}
 					if (nonDmgShieldAnswers(t.isP1(), breakCard::hasTrait)) {
 						logEntry((t.isP1() ? "" : "[P2] ") + breakCard.name() + " cannot be broken by this effect (protected from non-damage breaks)");
-						return;
+						return true;
 					}
 					if (t.zone() == ForwardTarget.CardZone.FORWARD && t.idx() >= 0) {
 						EnumSet<CardData.Trait> tmp = t.isP1()
@@ -7595,12 +7644,12 @@ final class GameContextImpl implements GameContext {
 								|| (t.isP1() ? mw.effectiveP1HasTrait(t.idx(), CardData.Trait.CANNOT_BE_BROKEN)
 								             : mw.effectiveP2HasTrait(t.idx(), CardData.Trait.CANNOT_BE_BROKEN))) {
 							logEntry((t.isP1() ? "" : "[P2] ") + breakCard.name() + " cannot be broken");
-							return;
+							return true;
 						}
 						if (nonDmgShieldAnswers(t.isP1(), trait -> tmp.contains(trait)
 								|| (t.isP1() ? mw.effectiveP1HasTrait(t.idx(), trait) : mw.effectiveP2HasTrait(t.idx(), trait)))) {
 							logEntry((t.isP1() ? "" : "[P2] ") + breakCard.name() + " cannot be broken by this effect (protected from non-damage breaks)");
-							return;
+							return true;
 						}
 					} else {
 						// A Backup or Monster is shielded by what this turn's effects gave it (18-053C
@@ -7608,19 +7657,15 @@ final class GameContextImpl implements GameContext {
 						// control cannot be broken by your opponent's Summons or abilities.").
 						if (mw.effectiveCardHasTrait(breakCard, t.isP1(), CardData.Trait.CANNOT_BE_BROKEN)) {
 							logEntry((t.isP1() ? "" : "[P2] ") + breakCard.name() + " cannot be broken");
-							return;
+							return true;
 						}
 						if (nonDmgShieldAnswers(t.isP1(), trait -> mw.effectiveCardHasTrait(breakCard, t.isP1(), trait))) {
 							logEntry((t.isP1() ? "" : "[P2] ") + breakCard.name() + " cannot be broken by this effect (protected from non-damage breaks)");
-							return;
+							return true;
 						}
 					}
 				}
-				switch (t.zone()) {
-					case FORWARD -> { if (t.isP1()) breakP1Forward(t.idx()); else breakP2Forward(t.idx()); }
-					case BACKUP  -> breakBackupSlot(t.isP1(), t.idx());
-					case MONSTER -> breakMonsterSlot(t.isP1(), t.idx());
-				}
+				return false;
 			}
 
 			/**
@@ -9422,6 +9467,7 @@ final class GameContextImpl implements GameContext {
 
 			@Override public void setAiTargetOrder(ToIntBiFunction<GameContext, ForwardTarget> rank) { aiTargetOrder = rank; }
 			@Override public void setAiPickCondition(BiPredicate<GameContext, ForwardTarget> met) { aiPickCondition = met; }
+			@Override public void setAiHelpsSecondPick(boolean helps) { aiHelpsSecondPick = helps; }
 			@Override public void setAiPicksCounters(boolean onCounters) { aiPicksCounters = onCounters; }
 			@Override public void setAiGivesElement(String element) { aiGivesElement = element; }
 			@Override public void setAiMostPicks(OptionalInt most) { aiMostPicks = most == null ? -1 : most.orElse(-1); }
@@ -9650,6 +9696,10 @@ final class GameContextImpl implements GameContext {
 					"(?i)^Choose\\s+1\\s+Forward\\s+you\\s+control\\s+and\\s+1\\s+Forward\\s+(?:your\\s+)?opponent\\s+controls\\.\\s*"
 					+ "Each\\s+Forward\\s+deals\\s+damage\\s+equal\\s+to\\s+its\\s+power\\s+to\\s+the\\s+other\\b");
 
+			/** "Cast 1 Summon of cost 7 or less from your hand without paying the cost." — group {@code cost}, absent for any. */
+			private static final Pattern OPTION_CASTS_FREE = Pattern.compile(
+					"(?i)^Cast\\s+1\\s+Summon(?:\\s+of\\s+cost\\s+(?<cost>\\d+)\\s+or\\s+less)?\\s+from\\s+your\\s+hand\\s+without\\s+paying\\s+the\\s+cost[.!]?$");
+
 			private boolean isDull(ForwardTarget t) {
 				CardState s = switch (t.zone()) {
 					case FORWARD -> (t.isP1() ? mw.p1ForwardStates : mw.p2ForwardStates).get(t.idx());
@@ -9695,7 +9745,8 @@ final class GameContextImpl implements GameContext {
 			 * has two Forwards deal each other damage needs a fight worth picking. One that chooses off
 			 * the Stack ("Choose 1 action ability. Cancel its effect.", 6-125R Leviathan) needs an
 			 * entry of the opponent's there to take. One that is paid for
-			 * needs the price and something for it to buy. An
+			 * needs the price and something for it to buy. One that casts a Summon from hand for free
+			 * (6-064H Ajido-Marujido) needs one there worth casting. An
 			 * option that chooses nothing, or whose choice cannot be decoded, is taken to have them.
 			 */
 			boolean aiHasTargetFor(String option, CardData source) {
@@ -9705,6 +9756,11 @@ final class GameContextImpl implements GameContext {
 					return onAll.group("activate") == null ? !own.isEmpty() : own.stream().anyMatch(this::isDull);
 				}
 				if (OPTION_FIGHT.matcher(option).find()) return aiWinsAFight();
+				Matcher casts = OPTION_CASTS_FREE.matcher(option.trim());
+				if (casts.matches()) {
+					int most = casts.group("cost") == null ? Integer.MAX_VALUE : Integer.parseInt(casts.group("cost"));
+					return mw.cpuSeat().bestFreeSummon(c -> c.cost() <= most) != null;
+				}
 				if (!mw.autoAbilityTriggers.aiCouldTakePaidOption(option, source, isP1)) return false;
 				if (!option.regionMatches(true, 0, "choose ", 0, 7)) return true;
 				Predicate<StackEntry> onStack = ActionResolver.mandatoryCastStackChoice(option, isP1);
@@ -10965,18 +11021,13 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void removeFromBattle(String cardName) {
-				for (int i = 0; i < mw.p1ForwardCards.size(); i++) {
-					if (mw.p1ForwardCards.get(i).name().equalsIgnoreCase(cardName)) {
-						mw.escapedFromBattle.add(mw.p1ForwardCards.get(i));
-						return;
-					}
-				}
-				for (int i = 0; i < mw.p2ForwardCards.size(); i++) {
-					if (mw.p2ForwardCards.get(i).name().equalsIgnoreCase(cardName)) {
-						mw.escapedFromBattle.add(mw.p2ForwardCards.get(i));
-						return;
-					}
-				}
+				// The user's own card first: the other player may have one of the same name in play.
+				for (boolean side : new boolean[] { isP1, !isP1 })
+					for (CardData c : mw.playerForwardCards(side))
+						if (c.name().equalsIgnoreCase(cardName)) {
+							mw.escapedFromBattle.add(c);
+							return;
+						}
 				logEntry("[Warning] removeFromBattle: \"" + cardName + "\" not found on field");
 			}
 
@@ -12648,14 +12699,8 @@ final class GameContextImpl implements GameContext {
 					if (isP1) mw.refreshP2ForwardSlot(i); else mw.refreshP1ForwardSlot(i);
 				}
 
-				// Second pass: break any that dropped to 0 or below (iterate backwards to preserve indices)
-				for (int i = oppFwds.size() - 1; i >= 0; i--) {
-					int effPower = isP1 ? mw.effectiveP2ForwardPower(i) : mw.effectiveP1ForwardPower(i);
-					if (effPower <= 0) {
-						logEntry(prefix + oppFwds.get(i).name() + " power dropped to " + effPower + " — broken");
-						if (isP1) breakP2Forward(i); else breakP1Forward(i);
-					}
-				}
+				// Second pass: the rule process takes any that dropped to 0, or below the damage already on them.
+				mw.enforceForwardBreakRuleProcess();
 			}
 
 			@Override public void applyMassFieldKeywordGrant(EnumSet<CardData.Trait> traits,

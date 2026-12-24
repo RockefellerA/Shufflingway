@@ -80,6 +80,8 @@ public class StandardPaymentDialog {
     private final java.util.Set<String> ldDiscardGrants;
     /** Every Element a Backup can produce CP of here; see {@code MainWindow.cpElementsOf}. */
     private final Function<CardData, List<String>> cpElements;
+    /** Hand indices that cannot be discarded here; see {@link #notDiscarding}. */
+    private List<Integer> spokenFor = List.of();
 
     /**
      * @param extraRequiredElements a fixed-CP extra cost's named Element tokens, one entry per token,
@@ -117,6 +119,12 @@ public class StandardPaymentDialog {
         this.ldDiscardGrants    = ldDiscardGrants;
         this.cpElements         = cpElements;
         this.breakForCpSlots    = breakForCpSlots == null ? Map.of() : breakForCpSlots;
+    }
+
+    /** Leaves the hand cards at {@code handIdxs} out of the discards: they pay for something else, an extra cost's discard. */
+    public StandardPaymentDialog notDiscarding(List<Integer> handIdxs) {
+        spokenFor = List.copyOf(handIdxs);
+        return this;
     }
 
     /** Unions {@code baseElems} with {@link #extraRequiredElements}, deduplicated, base order first. */
@@ -312,7 +320,7 @@ public class StandardPaymentDialog {
             discHdr.setFont(FontLoader.loadPixelFont(9)); discHdr.setAlignmentX(Component.LEFT_ALIGNMENT);
             JPanel dp = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 6)); dp.setAlignmentX(Component.LEFT_ALIGNMENT);
             for (int i = 0; i < hand.size(); i++) {
-                if (i == handIdx) continue;
+                if (i == handIdx || spokenFor.contains(i)) continue;
                 final int hi = i; CardData hc = hand.get(i);
                 boolean payable = CpPaymentUtils.canDiscardForCp(hc, ldDiscardGrants)
                         && (castElems.isEmpty() || castElems.stream().anyMatch(hc::containsElement));

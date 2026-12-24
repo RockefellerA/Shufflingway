@@ -3139,6 +3139,13 @@ public interface GameContext {
     default void setAiPickCondition(BiPredicate<GameContext, ForwardTarget> met) {}
 
     /**
+     * Tells this context that the selection of 2 it is about to make harms the first and helps the other —
+     * 6-107R Ultimecia's "Dull the first Forward and activate the other." — so the first is wanted from the
+     * opponent's side and the other from the chooser's own. Advisory: no effect on a human's choice.
+     */
+    default void setAiHelpsSecondPick(boolean helps) {}
+
+    /**
      * Tells this context that the selection it is about to make acts on Counters already on its pick
      * ("Select 1 Counter placed on it." — 14-050R Naja Salaheem), so a card with none is a wasted
      * one. Advisory, and scoped to this context instance: no effect on a human's choice.

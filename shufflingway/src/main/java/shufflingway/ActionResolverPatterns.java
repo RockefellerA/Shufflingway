@@ -8062,6 +8062,15 @@ final class ActionResolverPatterns {
         "(?:\\s+You\\s+can\\s+only\\s+use\\s+this\\s+ability\\b[^.!]*[.!]?)?\\s*$"
     );
     /**
+     * "Play 1 Job Gullwings Forward from your hand onto the field or search for 1 Job Gullwings Forward
+     * other than Card Name Yuna and add it to your hand." — 6-124L Yuna. Groups {@code play} and
+     * {@code search}: one or the other, each a sentence of its own.
+     */
+    static final Pattern PLAY_FROM_HAND_OR_SEARCH = Pattern.compile(
+        "(?i)^(?<play>play\\s+1\\s+[^.!]+?\\s+from\\s+your\\s+hand\\s+onto\\s+the\\s+field)" +
+        "\\s+or\\s+(?<search>search\\s+for\\s+1\\s+[^.!]+?\\s+and\\s+add\\s+it\\s+to\\s+your\\s+hand)[.!]?$"
+    );
+    /**
      * Matches "play any number of [Job X] [type] from your hand onto [the] field", or "… of Card
      * Name X from your hand …" (B-036 Shinra Soldier).
      */

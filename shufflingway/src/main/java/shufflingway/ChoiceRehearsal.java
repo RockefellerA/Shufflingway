@@ -55,7 +55,7 @@ final class ChoiceRehearsal {
             "countSelfBreakZoneCards", "countSelfBreakZoneAndRfgCards", "countSelfBreakZoneMatching",
             "countSelfPutFromFieldToBzThisTurn", "lastRemovedFromGameCardCost", "cardsRemovedByThisAbilitysCost", "namedJob", "controlConditionMet",
             "recordChosenTargets", "lastChosenTargets", "setSelectionExclusions", "clearSelectionExclusions",
-            "setAiDamageTargetHint", "setAiPowerLossTargetHint", "setAiPrefersOwnTargets", "setAiOwnPick", "setAiTargetStateHint", "setAiTargetOrder", "setAiPickCondition", "setAiPicksCounters", "setAiGivesElement",
+            "setAiDamageTargetHint", "setAiPowerLossTargetHint", "setAiPrefersOwnTargets", "setAiOwnPick", "setAiTargetStateHint", "setAiTargetOrder", "setAiPickCondition", "setAiHelpsSecondPick", "setAiPicksCounters", "setAiGivesElement",
             "setAiMostPicks", "aiLeastBackupsToBreak", "setAiCostCeiling",
             "setAiCostExactly", "setAiPowerCeiling", "setAiTotalPower", "aiMostCp", "adviseDoSoPayoff", "adviseOptionalHarm", "hasStackChoices", "lacksChoice", "choosingOnlyOwnForward", "stackEntryChoosingOwn", "stackEntryChoosingOwnType", "stackEntryChoosing");
 

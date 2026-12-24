@@ -1329,6 +1329,31 @@ final class ActionResolverHand {
     }
 
     /**
+     * {@link ActionResolverPatterns#PLAY_FROM_HAND_OR_SEARCH} — 6-124L Yuna. The player picks which of
+     * the two to do as the ability resolves. Both halves must parse or neither is claimed:
+     * {@link #tryParsePlayFromHand} alone would read the play and drop the search.
+     */
+    static Consumer<GameContext> tryParsePlayFromHandOrSearch(String text, CardData source, int xValue) {
+        Matcher m = PLAY_FROM_HAND_OR_SEARCH.matcher(text.trim());
+        if (!m.matches()) return null;
+        String play   = asSentence(m.group("play"));
+        String search = asSentence(m.group("search"));
+        Consumer<GameContext> plays    = ActionResolver.parse(play, source, xValue);
+        Consumer<GameContext> searches = ActionResolver.parse(search, source, xValue);
+        if (plays == null || searches == null) return null;
+        return ctx -> {
+            List<String> chosen = ctx.chooseActions(source, List.of(play, search), 1, false);
+            if (chosen == null || chosen.isEmpty()) return;
+            (chosen.get(0).equals(play) ? plays : searches).accept(ctx);
+        };
+    }
+
+    /** "search for 1 …" lifted out of a sentence, as one of its own: "Search for 1 …." */
+    private static String asSentence(String clause) {
+        return Character.toUpperCase(clause.charAt(0)) + clause.substring(1) + ".";
+    }
+
+    /**
      * One half of {@link #tryParsePlayFromHandEither}, as the single-card play it would be printed
      * alone, or {@code null} when that sentence does not read in full. A count-dependent cost is
      * declined: the union is filtered once, with no context to count in.

@@ -195,6 +195,12 @@ class DamageResolver {
 			mw.logEntry(mw.currentAbilitySource.name() + " — its damage becomes 0 this turn");
 			return 0;
 		}
+		// "The next damage it deals to a Forward becomes 0" (6-060H Lezaford) is spent by whichever comes
+		// first, battle damage (outgoingCombatDamageBecomesZero) or that of an ability of its own.
+		if (fromAbility && mw.currentAbilitySource != null && mw.nextOutgoingDmgZeroSet.remove(mw.currentAbilitySource)) {
+			mw.logEntry(mw.currentAbilitySource.name() + " — its next damage becomes 0");
+			return 0;
+		}
 		int amount = rawAmount * (mw.turn(isP1).forwardIncomingDmgMult)
 		                       * mw.perCardIncomingDmgMultiplierMap.getOrDefault(card, 1);
 

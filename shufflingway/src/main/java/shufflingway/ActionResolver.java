@@ -2072,6 +2072,10 @@ public class ActionResolver {
         result = tryParsePlayFromHandEither(effectText, source, xValue);
         if (result != null) return claim("PlayFromHandEither", result);
 
+        // Must precede tryParsePlayFromHand, whose find() reads the play and drops the search (6-124L Yuna).
+        result = tryParsePlayFromHandOrSearch(effectText, source, xValue);
+        if (result != null) return claim("PlayFromHandOrSearch", result);
+
         result = tryParsePlayFromHand(effectText, source, xValue);
         if (result != null) return claim("PlayFromHand", result);
 

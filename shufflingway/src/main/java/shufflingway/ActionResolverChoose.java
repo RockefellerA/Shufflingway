@@ -1815,6 +1815,16 @@ final class ActionResolverChoose {
     }
 
     /**
+     * Whether {@code text} harms the first card it chooses and helps the other: "Dull the first Forward and
+     * activate the other." (6-107R Ultimecia).
+     */
+    static boolean helpsTheOther(String text) {
+        Matcher m = FOLLOWUP_FIRST_AND_OTHER.matcher(text);
+        return m.find() && m.group("othereffect").equalsIgnoreCase("activate")
+                && !m.group("firstpfx").trim().toLowerCase().endsWith("activate");
+    }
+
+    /**
      * {@link #chosenCostGate}, counted on {@code ctx}'s side now, or {@code -1} when there is no
      * gate — what {@link ActionResolver#preSelectTargets} tells the AI before it picks
      * ({@link GameContext#setAiCostCeiling}).
@@ -5605,12 +5615,19 @@ final class ActionResolverChoose {
             final String othereffect = foM.group("othereffect").trim().toLowerCase();
             Matcher dmgAmt = Pattern.compile("(?i)deal\\s+(?<n>\\d+)\\s+damage").matcher(firstpfx);
             final int firstDamage = dmgAmt.find() ? Integer.parseInt(dmgAmt.group("n")) : 0;
+            final boolean helpsOther = helpsTheOther(primaryFollowup);
             return ctx -> {
                 ctx.logChooseHeader(choosePrefix + " — " + firstpfx + " first; " + othereffect + " other");
-                List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
-                        opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
-                        costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters,
-                        jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
+                if (helpsOther) ctx.setAiHelpsSecondPick(true);
+                List<ForwardTarget> ts;
+                try {
+                    ts = selectTargets(ctx, maxCount, upTo,
+                            opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
+                            costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters,
+                            jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
+                } finally {
+                    if (helpsOther) ctx.setAiHelpsSecondPick(false);
+                }
                 // The other is held by identity: acting on the first can take it off the field and
                 // shift the slots behind it, leaving the other's index pointing elsewhere.
                 CardData otherCard = ts.size() > 1 ? ctx.targetCard(ts.get(1)) : null;

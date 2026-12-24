@@ -36,6 +36,8 @@ import java.util.regex.Pattern;
  *   <li>Any other option that chooses cards needs one it may choose, on the side of the board the
  *       effect is meant for: "Choose 1 Forward in your Break Zone. Add it to your hand." with no
  *       Forward there would do nothing.</li>
+ *   <li>"Cast 1 Summon of cost 7 or less from your hand without paying the cost." (8-042L Dark Fina)
+ *       needs a Summon the AI would cast, and then is the one to take where only one is.</li>
  *   <li>An option that only gives up a card of the AI's own — "Select 1 Character you control. Break
  *       it." (13-111C Delita) — is taken last of all, and only to make up an exact count.</li>
  * </ul>
@@ -132,6 +134,10 @@ final class CPUActionPicker {
     /** "Play 1 Card Name Lightning of cost 4 or less from your hand onto the field." */
     private static final Pattern PLAYS_FROM_HAND = Pattern.compile("(?i)^Play\\b[^.]*\\bfrom\\s+your\\s+hand\\b");
 
+    /** "Cast 1 Summon of cost 7 or less from your hand without paying the cost." */
+    private static final Pattern CASTS_FREE = Pattern.compile(
+            "(?i)^Cast\\s+1\\s+Summon\\b[^.]*\\bfrom\\s+your\\s+hand\\s+without\\s+paying\\s+the\\s+cost\\b");
+
     /** "Select 1 Character you control. Break it." and nothing more: a card of the AI's own for nothing. */
     private static final Pattern GIVES_UP_OWN = Pattern.compile(
             "(?i)^(?:Choose|Select)\\s+\\d+\\s+[^.]*?\\byou\\s+control\\.\\s*"
@@ -148,6 +154,10 @@ final class CPUActionPicker {
      *             taken to make up the count
      */
     static List<String> pick(List<String> actions, int selectCount, boolean upTo, Board board) {
+        if (selectCount == 1)
+            for (String a : actions)
+                if (CASTS_FREE.matcher(a.trim()).find() && isLive(a, kindOf(a), board)) return new ArrayList<>(List.of(a));
+
         List<String> ordered = new ArrayList<>(actions.size());
         for (String a : actions) if (removesFromOpponentBreakZone(a) && !board.oppBreakZoneEmpty()) ordered.add(a);
         for (String a : actions) if (!removesFromOpponentBreakZone(a)) ordered.add(a);

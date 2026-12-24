@@ -27,7 +27,9 @@ import java.util.regex.Pattern;
  *       spare them: what is left would not cover the next draw phase ({@link #DRAW_PHASE_CARDS});</li>
  *   <li>an offer that costs nothing ({@link #FREE}) is taken;</li>
  *   <li>an offer with a price is declined when what it buys has nothing to act on
- *       ({@link Board#nothingToActOn}) — the price would be paid for nothing;</li>
+ *       ({@link Board#nothingToActOn}) — the price would be paid for nothing — or when it would have to
+ *       take the seat's own cards as well and the trade is a poor one
+ *       ({@link ComputerPlayer#whyNotHoldOwnToo});</li>
  *   <li>a card that puts itself into the Break Zone to break an opposing card takes the trade by
  *       chance, a chance that rises with what the break removes ({@link #breakChance});</li>
  *   <li>a price paid in cards — a discard, or one of the seat's own cards on the field — is weighed

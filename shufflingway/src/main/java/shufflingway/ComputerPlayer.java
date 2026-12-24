@@ -11,6 +11,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -460,7 +461,7 @@ class ComputerPlayer implements OpponentController {
 	}
 
 	/** Makes {@code play} with the choices of its card made at {@code aim}, unless that is {@code null} or they are aimed already. */
-	private void aimedAt(CardData aim, Runnable play) {
+	void aimedAt(CardData aim, Runnable play) {
 		boolean aims = aim != null && mw.aiAimedTarget == null;
 		if (aims) mw.aiAimedTarget = aim;
 		try {
@@ -930,16 +931,20 @@ class ComputerPlayer implements OpponentController {
 	private ForwardTarget lethalOpener() { return lethalOpener(null); }
 
 	/** {@link #lethalOpener()} with P2's dull Forward at {@code readied} active as well ({@code null}: none). */
-	private ForwardTarget lethalOpener(ForwardTarget readied) {
+	private ForwardTarget lethalOpener(ForwardTarget readied) { return lethalOpener(readied, Set.of()); }
+
+	/** {@link #lethalOpener(ForwardTarget)} with the cards at {@code held}, of either side, dull. */
+	private ForwardTarget lethalOpener(ForwardTarget readied, Set<ForwardTarget> held) {
 		if (mw.cannotLoseTheGame(true)) return null;
 		int hits = CPUOptional.LOSING_DAMAGE - mw.gameState.getP1DamageZone().size();
 		List<ForwardTarget> slots = new ArrayList<>(p2AttackSlots());
 		if (readied != null && !slots.contains(readied)) slots.add(readied);
+		slots.removeAll(held);
 		if (slots.size() < hits) return null;
 		List<ForwardTarget> blockers = new ArrayList<>();
 		List<List<ForwardTarget>> legal = new ArrayList<>();
 		for (ForwardTarget s : slots) {
-			List<ForwardTarget> l = mw.p1BlockersAgainst(s);
+			List<ForwardTarget> l = mw.p1BlockersAgainst(s).stream().filter(b -> !held.contains(b)).toList();
 			legal.add(l);
 			for (ForwardTarget b : l) if (!blockers.contains(b)) blockers.add(b);
 		}
@@ -1015,8 +1020,9 @@ class ComputerPlayer implements OpponentController {
 	boolean p1ForcesLethalNextTurn(Collection<CardData> away) { return p1ForcesLethalNextTurn(away, null, 0); }
 
 	/**
-	 * {@link #p1ForcesLethalNextTurn(Collection)} once P2 has taken {@code damage} more points of damage and
-	 * has cast {@code arriving}, which blocks with its printed power if it is a Forward ({@code null}: nothing).
+	 * {@link #p1ForcesLethalNextTurn(Collection)}, with P1's Forwards among {@code away} not attacking, once P2 has
+	 * taken {@code damage} more points of damage and has cast {@code arriving}, which blocks with its printed power
+	 * if it is a Forward ({@code null}: nothing).
 	 */
 	private boolean p1ForcesLethalNextTurn(Collection<CardData> away, CardData arriving, int damage) {
 		if (mw.cannotLoseTheGame(false)) return false;
@@ -1025,7 +1031,7 @@ class ComputerPlayer implements OpponentController {
 		List<ForwardTarget> attackers = new ArrayList<>();
 		for (int i = 0; i < mw.p1ForwardCards.size(); i++) {
 			CardData c = mw.p1ForwardCards.get(i);
-			if (mw.barredFromAttackingPastThisTurn(c, true)) continue;
+			if (mw.barredFromAttackingPastThisTurn(c, true) || away.contains(c)) continue;
 			if (mw.p1ForwardStates.get(i) != CardState.ACTIVE && Boolean.TRUE.equals(mw.p1ForwardFrozen.get(i))) continue;
 			attackers.add(new ForwardTarget(true, i, ForwardTarget.CardZone.FORWARD));
 		}
@@ -3722,6 +3728,29 @@ class ComputerPlayer implements OpponentController {
 		return way.extra() == null ? planCast(card, at, false) : planOffer(card, at, way.extra());
 	}
 
+	/**
+	 * P2's cast of the Summon {@code card} as an effect of its own lets it, at hand slot {@code at} or just revealed
+	 * (-1), or {@code null} not to: only at something it can hit, and with its extra cost where {@link #planAtItsBest}
+	 * has it. A revealed one (7-127L Yuna) stays on the deck unless paid for with at most one hand card.
+	 */
+	MainWindow.EffectCast planEffectCast(CardData card, int at) {
+		P2Plan plain = summonHasSomethingToHit(card) ? planAt(card, at, mw.castCostFor(card, false), null, 0) : null;
+		P2Plan plan = planAtItsBest(card, at, at < 0 && plain != null && plain.cardsSpent() > 1 ? null : plain, null);
+		return plan == null ? null : new MainWindow.EffectCast(plan.extra(),
+				new CastPayment(plan.discardIndices(), plan.dullBackups(), plan.backupElements(), plan.breaks()), plan.aim());
+	}
+
+	/**
+	 * The Summon in P2's hand it would cast where an effect lets it cast one of the {@code offered} without paying the
+	 * cost: the dearest of those it may cast and has something to hit with, or {@code null}.
+	 */
+	CardData bestFreeSummon(Predicate<CardData> offered) {
+		return mw.gameState.getP2Hand().stream()
+				.filter(c -> c.isSummon() && offered.test(c) && !onlyWithExtraCost(c) && mw.castRestrictionMet(c, false)
+						&& !mw.summonCastBlocked(c, false) && summonHasSomethingToHit(c))
+				.max(Comparator.comparingInt(CardData::cost)).orElse(null);
+	}
+
 	/** What {@code card} prints its extra cost on: a Summon's effect, or the enters-the-field ability that asks after it. */
 	private static String extraCostText(CardData card) {
 		if (card.isSummon()) return card.summonEffect() == null ? "" : card.summonEffect();
@@ -4129,10 +4158,8 @@ class ComputerPlayer implements OpponentController {
 		m = WORTH_CASTS_FREE.matcher(core);
 		if (m.matches()) {
 			int most = Integer.parseInt(m.group("n"));
-			return flat(mw.summonCastingBanned(false) ? 0 : mw.gameState.getP2Hand().stream()
-					.filter(c -> c.isSummon() && c.cost() <= most && !onlyWithExtraCost(c) && mw.castRestrictionMet(c, false)
-							&& !mw.summonCastBlocked(c, false) && summonHasSomethingToHit(c))
-					.mapToInt(CardData::cost).max().orElse(0));
+			CardData free = bestFreeSummon(c -> c.cost() <= most);
+			return flat(free == null ? 0 : free.cost());
 		}
 		Integer back = new BreakZoneWants(mw).broughtBackBy(core, source);
 		if (back != null) return flat(back);
@@ -6283,6 +6310,82 @@ class ComputerPlayer implements OpponentController {
 				.limit(Math.max(1, spec.maxCount())).mapToInt(Integer::intValue).sum();
 	}
 
+	/** How many battles a Forward is taken to fight for its printed cost: each it misses is worth that share of it. */
+	private static final double BATTLES_FOR_ITS_COST = 4;
+
+	/** Whether the turn player has attacks left to declare this turn. */
+	private boolean attacksToCome() {
+		GameState.GamePhase phase = mw.gameState.getCurrentPhase();
+		return phase == GameState.GamePhase.MAIN_1 || phase == GameState.GamePhase.ATTACK;
+	}
+
+	/**
+	 * What a Dull and Freeze costs the controller of the card at {@code t}, in CP; {@code dull}: it is dull by then. It
+	 * stays dull through its controller's next turn and the one after. A Forward misses an attack and a block by that,
+	 * and while it is active the battles before them as well ({@link #BATTLES_FOR_ITS_COST}). A Backup or a Monster
+	 * misses its next turn, and the rest of this one if it is active on its controller's.
+	 */
+	double heldWorth(ForwardTarget t, boolean dull) {
+		boolean active = !dull && mw.fieldSlotStateAt(t) == CardState.ACTIVE, p2sTurn = mw.gameState.getCurrentPlayer() == GameState.Player.P2;
+		boolean itsTurn = t.isP1() != p2sTurn;
+		int missed = !active && mw.fieldSlotFrozenAt(t) ? 0 : 1;
+		if (t.zone() != ForwardTarget.CardZone.FORWARD) return missed + (active && itsTurn ? 1 : 0);
+		missed *= 2;
+		boolean fightsNow = active && attacksToCome() && (!p2sTurn || (itsTurn ? p2AttackSlots().contains(t) : !p2AttackSlots().isEmpty()));
+		if (fightsNow) missed++;
+		if (active && itsTurn) missed++;
+		return missed * costOf(t) / BATTLES_FOR_ITS_COST;
+	}
+
+	/**
+	 * The {@code owed} of P2's {@code own} to be Dulled and Frozen with P1's {@code theirs}: those it misses least
+	 * ({@link #heldWorth}), but none that can still attack where its attackers then force lethal. Backups in
+	 * {@code dulls} are dull by then.
+	 */
+	List<ForwardTarget> ownToHoldDown(List<ForwardTarget> theirs, List<ForwardTarget> own, int owed, List<Integer> dulls) {
+		List<ForwardTarget> least = own.stream().sorted(Comparator.comparingDouble(t -> heldWorth(t, dulledFor(t, dulls)))).toList();
+		if (attacksToCome() && mw.gameState.getCurrentPlayer() == GameState.Player.P2) {
+			List<ForwardTarget> attackers = p2AttackSlots(), home = least.stream().filter(t -> !attackers.contains(t)).limit(owed).toList();
+			if (home.size() == owed && lethalOpener(null, union(theirs, home)) != null) return home;
+		}
+		return least.stream().limit(owed).toList();
+	}
+
+	private static boolean dulledFor(ForwardTarget t, List<Integer> dulls) {
+		return t.zone() == ForwardTarget.CardZone.BACKUP && dulls.contains(t.idx());
+	}
+
+	private static Set<ForwardTarget> union(List<ForwardTarget> a, List<ForwardTarget> b) {
+		Set<ForwardTarget> out = new HashSet<>(a);
+		out.addAll(b);
+		return out;
+	}
+
+	/**
+	 * Why P2 should turn down an offer to Dull and Freeze {@code theirs}, all of P1's cards it can choose, that has to
+	 * take {@code owed} of P2's {@code own} as well (20-029C Jihl Nabaat, 23-028L Cecil), or {@code null} when it should
+	 * take it. Forcing lethal this turn, or keeping P1 from it on the next, settles that; otherwise what P1 misses
+	 * ({@link #heldWorth}) has to be more than P2 gives up: the same of its own cards, the CP it pays with the Backups
+	 * in {@code dulls} and the hand cards in {@code discards}, and a card for each point of {@code damage} it takes.
+	 */
+	String whyNotHoldOwnToo(List<ForwardTarget> theirs, List<ForwardTarget> own, int owed, List<Integer> dulls, List<Integer> discards, int damage) {
+		List<ForwardTarget> given = ownToHoldDown(theirs, own, owed, dulls);
+		AbilityCp cp = new AbilityCp(dulls, discards, Map.of());
+		int price = CP_PER_CARD * (cardsSpent(cp) + damage);
+		if (mw.gameState.getCurrentPlayer() == GameState.Player.P2) {
+			Set<ForwardTarget> down = union(theirs, given);
+			if (attacksToCome() && lethalOpener() == null && lethalOpener(null, down) != null) return null;
+			boolean losing = p1ForcesLethalNextTurn(List.of());
+			boolean loses  = p1ForcesLethalNextTurn(down.stream().map(mw.autoAbilityTriggers::fieldCardData).toList(), null, damage);
+			if (losing != loses) return losing ? null : "it would let you force lethal next turn";
+			if (!dulls.isEmpty() || !discards.isEmpty()) price += Math.max(0, castWorth(findPlayPlan()) - castWorth(castAfterPaying(cp)));
+		}
+		double gains = theirs.stream().mapToDouble(t -> heldWorth(t, false)).sum(), gives = price;
+		for (ForwardTarget t : given) gives += heldWorth(t, dulledFor(t, dulls));
+		return gains > gives ? null : String.format(Locale.ROOT, "holding down %s is worth %.1f CP and would cost it %.1f",
+				theirs.stream().map(t -> mw.autoAbilityTriggers.fieldCardData(t).name()).collect(Collectors.joining(" and ")), gains, gives);
+	}
+
 	private int costOf(ForwardTarget t) {
 		CardData card = mw.fieldCardDataOrNull(t);
 		return card == null ? 0 : card.cost();
@@ -6635,7 +6738,8 @@ class ComputerPlayer implements OpponentController {
 	private static final Pattern HARMS_THE_CHOSEN = Pattern.compile(
 			"(?i)\\b(?:break\\s+(?:it|them)|put\\s+(?:it|them)\\s+into\\s+the\\s+Break\\s+Zone"
 			+ "|remove\\s+(?:it|them)\\s+from\\s+the\\s+game|deal\\s+(?:it|them)\\b|(?:dull|freeze)\\s+(?:it|them)"
-			+ "|(?:it|they)\\s+loses?|(?:its|their)\\s+power\\s+becomes|(?:it|they)\\s+cannot\\s+(?:attack|block))\\b");
+			+ "|(?:it|they)\\s+loses?|(?:its|their)\\s+power\\s+becomes|(?:it|they)\\s+cannot\\s+(?:attack|block)"
+			+ "|(?:dull|deal\\s+\\d+\\s+damage\\s+to)\\s+the\\s+first)\\b");
 
 	/**
 	 * True when {@code ability}'s "choose" harms what it picks and P1 controls nothing it may choose — or
@@ -6652,6 +6756,9 @@ class ComputerPlayer implements OpponentController {
 	 * could want among its own cards — a blink, a shield, a bounce, an activation
 	 * ({@link ActionResolver#aiOwnPickOf}) — is left to the gates that judge it, and so is a choice
 	 * naming P2's own side, which is the ability's price rather than a harm aimed wrong.
+	 *
+	 * <p>An exact count has to be met, so "Choose 2 Forwards. Break them." (13-009H Selphie) needs that
+	 * many of P1's or takes the rest from P2; unless the other pick is helped (6-107R Ultimecia).
 	 */
 	boolean harmWouldOnlyHitP2(ActionAbility ability, CardData source) {
 		String text = ability.effectText();
@@ -6659,8 +6766,10 @@ class ComputerPlayer implements OpponentController {
 		TargetSpec spec = ActionResolver.targetSpec(text, source);
 		if (spec == null || spec.zone() != null || spec.selfOnly()) return false;
 		boolean damage = ActionResolver.chooseTargetDamageAmount(text) > 0;
+		int wanted = spec.upTo() || spec.opponentOnly() || spec.maxCount() == Integer.MAX_VALUE
+				|| ActionResolverChoose.helpsTheOther(text) ? 1 : spec.maxCount();
 		for (ForwardTarget t : mw.eligibleAbilityChoiceTargets(spec, ability, source, false))
-			if (t.isP1() && (!damage || takerOf(t).isP1()) && meetsPickCondition(text, source, t, false)) return false;
+			if (t.isP1() && (!damage || takerOf(t).isP1()) && meetsPickCondition(text, source, t, false) && --wanted <= 0) return false;
 		return true;
 	}
 

@@ -37,6 +37,7 @@ import java.util.function.ToIntFunction;
 import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import javax.swing.BorderFactory;
@@ -4176,6 +4177,7 @@ final class AutoAbilityTriggers {
 		if (idle == null && cost == CPUOptional.Cost.SACRIFICE_SELF
 				&& Boolean.FALSE.equals(sacrificedDamageFinishes(payoff, source, isP1, source)))
 			idle = "its damage would break nothing, and nothing it can still play this turn would finish the Forward";
+		if (idle == null) idle = whyNotMakeUpCount(payoff, fa.effectText(), cost, source, isP1);
 		return new CPUOptional.Board(
 				(isP1 ? mw.gameState.getP1MainDeck() : mw.gameState.getP2MainDeck()).size(),
 				(isP1 ? mw.gameState.getP1DamageZone() : mw.gameState.getP2DamageZone()).size(),
@@ -4184,6 +4186,34 @@ final class AutoAbilityTriggers {
 				breakTargetCost(payoff, source, isP1),
 				cardTrade(fa.effectText(), source, isP1, cost));
 	}
+
+	/**
+	 * Why {@code isP1} should not pay for {@code payoff}, a harm to an exact number of cards that the opponent has too
+	 * few of, so that the rest is chosen from its own; {@code null} for any other payoff. "Dull them and Freeze them."
+	 * (20-029C Jihl Nabaat, 23-028L Cecil) is weighed against what {@code offer} charges for it
+	 * ({@link ComputerPlayer#whyNotHoldOwnToo}); nothing else is worth one of its own.
+	 */
+	private String whyNotMakeUpCount(String payoff, String offer, CPUOptional.Cost cost, CardData source, boolean isP1) {
+		if (payoff == null || !PAYOFF_CHOICE.matcher(payoff).find()) return null;
+		TargetSpec spec = ActionResolver.targetSpec(payoff, source);
+		if (spec == null || spec.zone() != null || spec.upTo() || spec.opponentOnly() || choiceIsForOwn(payoff, spec)) return null;
+		Map<Boolean, List<ForwardTarget>> bySide = mw.eligibleChoiceTargets(spec, source, isP1, false).stream()
+				.collect(Collectors.partitioningBy(choiceServes(payoff, spec, isP1)));
+		List<ForwardTarget> serve = bySide.get(true), own = bySide.get(false);
+		if (serve.isEmpty() || serve.size() >= spec.maxCount()) return null;
+		int owed = Math.min(own.size(), spec.maxCount() - serve.size());
+		if (isP1 || !PAYOFF_HOLDS_DOWN.matcher(payoff).matches())
+			return owed == 0 ? null : "its payoff has fewer opposing cards than it has to choose";
+		String price = cost == CPUOptional.Cost.CP ? CPUOptional.priceOf(offer) : null;
+		int[] tally = price == null ? null : tallyPayRun(price);
+		CpPlan paid = tally == null || tally[0] == 0 ? null : aiPlanCp(false, tally[0], payRunElementNeeds(price), null, true);
+		return mw.cpuSeat().whyNotHoldOwnToo(serve, own, owed, paid == null ? List.of() : paid.dulls(),
+				paid == null ? List.of() : paid.discards(), CPUOptional.selfDamageIn(offer));
+	}
+
+	/** "choose 2 Characters. Dull them and Freeze them." and nothing more. */
+	private static final Pattern PAYOFF_HOLDS_DOWN = Pattern.compile(
+			"(?i)^choose\\s+\\d+\\s+[^.]+\\.\\s+Dull\\s+(?:it|them)\\s+and\\s+Freeze\\s+(?:it|them)\\.?$");
 
 	/**
 	 * For a payoff dealing damage to one opposing Forward — the one whose arrival fired it ("deal that
