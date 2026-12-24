@@ -795,13 +795,41 @@ final class ActionResolverHand {
     }
 
     /**
+     * "For each Job PSICOM you control, your opponent discards 1 card" (7-032R Jihl Nabaat) and the
+     * same rate printed behind the discard (22-024L Kurasame): N cards times the count at resolution.
+     */
+    static Consumer<GameContext> tryParseOpponentDiscardForEach(String text) {
+        Matcher m = OPPONENT_DISCARD_FOR_EACH.matcher(text.trim());
+        if (!m.matches()) return null;
+        boolean ahead  = m.group("job")  != null || m.group("type")  != null;
+        boolean behind = m.group("job2") != null || m.group("type2") != null;
+        if (ahead == behind) return null;
+        String job     = ahead ? m.group("job") : m.group("job2");
+        String element = ahead ? m.group("element") : m.group("element2");
+        String type    = job != null ? "character" : (ahead ? m.group("type") : m.group("type2")).toLowerCase(Locale.ROOT);
+        // "Job X or Card Name Y" is a union this one filter cannot hold.
+        if (job != null && job.matches("(?i).*\\b(?:or|Job|Card\\s+Name)\\b.*")) return null;
+        boolean all = type.equals("character");
+        int per = Integer.parseInt(m.group("count"));
+        return ctx -> {
+            int n = ctx.countSelfFieldCards(all || type.equals("forward"), all || type.equals("backup"),
+                    all || type.equals("monster"), job, null, null, element);
+            ctx.logEntry("Effect: Opponent discards " + per + " card(s) for each of " + n);
+            if (n > 0) ctx.forceOpponentDiscard(per * n);
+        };
+    }
+
+    /**
      * "Your opponent discards N card(s)", wherever in {@code text} it stands. Declines a sentence
-     * opening on "If …": no condition parser has read it, and the discard must not go on without it.
+     * opening on "If …" or carrying a "for each …": no parser ahead of this has read the condition or
+     * the rate, and the discard must not go on without it.
      */
     static Consumer<GameContext> tryParseOpponentDiscard(String text) {
         if (text.trim().regionMatches(true, 0, "if ", 0, 3)) return null;
         Matcher m = OPPONENT_DISCARD.matcher(text);
         if (!m.find()) return null;
+        if (text.trim().regionMatches(true, 0, "for each ", 0, 9)
+                || text.substring(m.end()).trim().regionMatches(true, 0, "for each ", 0, 9)) return null;
         int count = Integer.parseInt(m.group(1));
         return ctx -> {
             ctx.logEntry("Effect: Opponent discards " + count + " card(s)");

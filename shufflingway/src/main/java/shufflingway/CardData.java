@@ -149,6 +149,13 @@ public record CardData(
 
     private static final Pattern SUMMON_EX_PREFIX =
             Pattern.compile("(?i)^\\s*(?:\\[\\[ex\\]\\]|EX\\s+BURST)\\s*");
+    /**
+     * Where an EX Burst's effect begins: past the [[ex]]…[[/]] tag, or past the bare words at the
+     * start of the card or of a line, where the card is stored without the tag (10-053C Sylph).
+     */
+    private static final Pattern EX_BURST_LEAD = Pattern.compile(
+            "(?i)(?:\\[\\[ex\\]\\].*?\\[\\[/\\]\\]|(?:^|\\[\\[br\\]\\])\\s*EX\\s+BURST\\b)\\s*",
+            Pattern.DOTALL);
     /** Matches the full [[ex]]…[[/]] EX Burst tag anywhere in card text. */
     private static final Pattern EX_BURST_TAG =
             Pattern.compile("(?i)\\[\\[ex\\]\\].*?\\[\\[/\\]\\]\\s*", Pattern.DOTALL);
@@ -1668,10 +1675,10 @@ public record CardData(
      *       the tag, with any leading "When [trigger]," clause stripped. "Select 1 of the 2
      *       following actions." (8-010H Amarant) brings the quoted options on the lines below it.</li>
      * </ul>
-     * Returns an empty string if the card has no EX Burst tag or no parseable effect.
+     * Returns an empty string if the card has no EX Burst or no parseable effect.
      */
     public String exBurstEffect() {
-        Matcher m = EX_BURST_TAG.matcher(textEn);
+        Matcher m = EX_BURST_LEAD.matcher(textEn);
         if (!m.find()) return "";
         String after = textEn.substring(m.end()).trim();
         if (after.isEmpty()) return "";
@@ -1702,7 +1709,7 @@ public record CardData(
      * burst is usable only while its controller has received N points of damage. 0 when none.
      */
     public int exBurstDamageThreshold() {
-        Matcher m = EX_BURST_TAG.matcher(textEn);
+        Matcher m = EX_BURST_LEAD.matcher(textEn);
         if (!m.find()) return 0;
         Matcher d = Pattern.compile("(?i)Damage\\s+(\\d+)\\s+--\\s*$").matcher(textEn.substring(0, m.start()));
         return d.find() ? Integer.parseInt(d.group(1)) : 0;
@@ -4843,15 +4850,17 @@ public record CardData(
     private static final Pattern WHEN_PAYING_FOR = Pattern.compile("(?i)\\bwhen\\s+paying\\s+for\\b");
 
     /**
-     * "During your opponent's turn, [trigger sentence]" — Lunafreya 8-132L.
+     * "During your [opponent's] turn, [trigger sentence]" — Lunafreya 8-132L, and The Emperor 7-091H
+     * for the player's own turn.
      *
      * <p>The remainder is a whole trigger sentence rather than an effect: what the gate restricts is
      * when the trigger may fire, so it is lifted off and the sentence behind it read as any other.
      * Group {@code rest} runs to the next {@code [[br]]} or to the end of the text; group
-     * {@code attackphase} is set when the window is "your opponent's Attack Phase" (Edward 11-028R).
+     * {@code attackphase} is set when the window is "your opponent's Attack Phase" (Edward 11-028R),
+     * group {@code own} when it is "your turn".
      */
-    private static final Pattern DURING_OPP_TURN_TRIGGER_PATTERN = Pattern.compile(
-        "(?i)During\\s+your\\s+opponent'?s\\s+(?:turn|(?<attackphase>Attack\\s+Phase)),\\s+" +
+    private static final Pattern DURING_TURN_TRIGGER_PATTERN = Pattern.compile(
+        "(?i)During\\s+your\\s+(?:(?<own>turn)|opponent'?s\\s+(?:turn|(?<attackphase>Attack\\s+Phase))),\\s+" +
         "(?<rest>When\\b.+?)(?=\\s*\\[\\[br\\]\\]|\\s*$)",
         Pattern.DOTALL
     );
@@ -5208,25 +5217,26 @@ public record CardData(
         efm.appendTail(efBuf);
         textForSearch = efBuf.toString();
 
-        // Second-and-a-half pass: "During your opponent's turn, [trigger sentence]" — Lunafreya
-        // 8-132L, the only printing that states a turn restriction ahead of its trigger rather than
-        // as a trailing "This effect will trigger only during your turn." sentence.
+        // Second-and-a-half pass: "During your [opponent's] turn, [trigger sentence]" — Lunafreya
+        // 8-132L and The Emperor 7-091H, which state a turn restriction ahead of the trigger rather
+        // than as a trailing "This effect will trigger only during your turn." sentence.
         //
         // The remainder is an ordinary trigger sentence, so it is parsed by this very method rather
         // than by a pattern of its own — the same gate-and-remainder split parseActionAbilities uses
         // for the Break Zone grants — and every ability it yields is marked with the restriction.
         // Stripped afterwards so the passes below cannot claim the sentence a second time without
         // the gate.
-        Matcher oppTurnM = DURING_OPP_TURN_TRIGGER_PATTERN.matcher(textForSearch);
-        StringBuffer oppTurnBuf = new StringBuffer();
-        while (oppTurnM.find()) {
-            for (AutoAbility inner : parseAutoAbilities(oppTurnM.group("rest").trim()))
-                result.add(oppTurnM.group("attackphase") != null
+        Matcher turnM = DURING_TURN_TRIGGER_PATTERN.matcher(textForSearch);
+        StringBuffer turnBuf = new StringBuffer();
+        while (turnM.find()) {
+            for (AutoAbility inner : parseAutoAbilities(turnM.group("rest").trim()))
+                result.add(turnM.group("own") != null ? inner.withYourTurnOnly()
+                        : turnM.group("attackphase") != null
                         ? inner.withOpponentAttackPhaseOnly() : inner.withOpponentTurnOnly());
-            oppTurnM.appendReplacement(oppTurnBuf, "");
+            turnM.appendReplacement(turnBuf, "");
         }
-        oppTurnM.appendTail(oppTurnBuf);
-        textForSearch = oppTurnBuf.toString();
+        turnM.appendTail(turnBuf);
+        textForSearch = turnBuf.toString();
 
         // Second-and-three-quarters pass: "When [card] enters the field or [is blocked | forms a
         // party and attacks | deals damage to your opponent | when [card] is put from the field into
@@ -11151,7 +11161,7 @@ public record CardData(
             // Same shape, same reason: Lunafreya 8-132L opens on "During your opponent's turn," and
             // the trigger behind it is parsed as an auto ability, so the segment is not also a
             // standing one.
-            if (DURING_OPP_TURN_TRIGGER_PATTERN.matcher(seg).find()) continue;
+            if (DURING_TURN_TRIGGER_PATTERN.matcher(seg).find()) continue;
             // Quote-aware for the same reason as the end-of-turn line below: Titan (XVI) 29-068L
             // prints this trigger inside a grant, and that segment stays a field ability.
             if (matchesOutsideQuotes(AT_BEGINNING_OF_OPP_ATTACK_PHASE_PATTERN, seg)) continue;
@@ -12432,6 +12442,14 @@ public record CardData(
     /** Returns {@code true} if this card's type is Monster. */
     public boolean isMonster() {
         return "Monster".equalsIgnoreCase(type);
+    }
+
+    /**
+     * Whether an effect asking for a Monster finds one in this card, whatever zone it is in: its type
+     * is Monster, or it "is also a Monster in all situations" ({@link #alsoCountsAsMonster}).
+     */
+    public boolean countsAsMonster() {
+        return isMonster() || alsoCountsAsMonster();
     }
 
     /** Returns {@code true} if this card's type is Summon. */

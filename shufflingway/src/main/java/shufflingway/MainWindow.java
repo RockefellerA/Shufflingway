@@ -7726,7 +7726,7 @@ public class MainWindow {
 				case "summon", "summons"       -> c.isSummon();
 				case "forward", "forwards"     -> c.isForward();
 				case "backup", "backups"       -> c.isBackup();
-				case "monster", "monsters"     -> c.isMonster();
+				case "monster", "monsters"     -> c.countsAsMonster();
 				case "character", "characters" -> c.isForward() || c.isBackup() || c.isMonster();
 				default -> false;
 			};
@@ -8444,6 +8444,7 @@ public class MainWindow {
 		if (card.hasTrait(trait)) return true;
 		EnumSet<CardData.Trait> granted = (isP1 ? p1MonsterTempTraits : p2MonsterTempTraits).get(card);
 		if (granted != null && granted.contains(trait)) return true;
+		if (permanentTraits.getOrDefault(card, NO_TRAITS).contains(trait)) return true;
 		if (becomeForwardRiderHasTrait(card, trait)) return true;
 		// The field grants a Forward's lookup reads, the card's own included — 30-081R Don
 		// Tonberry's "Damage 5 -- Don Tonberry cannot be broken", which a Monster acting as a
@@ -8571,38 +8572,40 @@ public class MainWindow {
 		if (!sameTarget && blowBreaks(toAtk.on(), toAtk.amount())) broken.add(toAtk.target());
 		if (blowBreaks(toBlk.on(), onBlk)) broken.add(toBlk.target());
 
-		// "Is dealt damage" triggers watch battle damage as much as ability damage (28-043R Gi
-		// Nattak, 18-012L Faris and the Forwards she watches). Fired ahead of the breaks: the trigger
-		// is on being dealt damage, not on surviving it, so a Forward broken by this blow still
-		// triggers. Combat damage is dealt simultaneously, so both sides fire together, and a side
-		// that First Strike kept from being struck was dealt none and does not fire.
 		List<Blow> dealt = new ArrayList<>(2);
 		if (toAtk.amount() > 0) dealt.add(toAtk);
 		if (toBlk.amount() > 0) dealt.add(toBlk);
-		for (Blow b : dealt) autoAbilityTriggers.fireIsDealtDamageTriggers(b.target(), b.on().isP1(), b.amount(),
-				new AutoAbilityTriggers.DamageDealer(b.dealer(), b.dealerIsP1(), false));
-		// And the dealer's side of the same blows — "When Ignacio deals damage to … a Forward".
-		if (toBlk.amount() > 0) autoAbilityTriggers.triggerAutoAbilitiesForDealsDamageToForward(attacker, atk.isP1());
-		if (toAtk.amount() > 0) autoAbilityTriggers.triggerAutoAbilitiesForDealsDamageToForward(blocker,  blk.isP1());
-
-		// Recorded here for the same reason the triggers fire here: a Forward killed by this blow
-		// still counts as damaged by whoever struck it.
-		for (Blow b : dealt) recordDamagedBy(b.target(), b.dealer());
-		for (Blow b : dealt) floatDamage(b.target(), b.on().isP1(), b.amount());
 		// Read before the breaks: a combatant this blow kills still dealt its own damage, with the
 		// abilities it had then — granted ones are gone with it (19-097C Tonberry).
 		List<AutoAbility> atkAbilities = abilitiesWhileDamaging(attacker);
 		List<AutoAbility> blkAbilities = abilitiesWhileDamaging(blocker);
-		for (Blow b : dealt) {
-			ForwardTarget t = currentFieldTargetOf(b.target(), b.on().isP1(), b.on().idx());
-			if (t != null) addFieldCombatDamage(t.isP1(), t.zone(), t.idx(), b.amount());
-		}
-		List<ForwardTarget> breaking = new ArrayList<>(2);
-		for (Blow b : List.of(toAtk, toBlk)) {
-			ForwardTarget t = broken.contains(b.target()) ? currentFieldTargetOf(b.target(), b.on().isP1(), -1) : null;
-			if (t != null) breaking.add(t);
-		}
-		breakTogether(breaking);
+		autoAbilityTriggers.asOneEvent(() -> {
+			// "Is dealt damage" triggers watch battle damage as much as ability damage (28-043R Gi
+			// Nattak, 18-012L Faris and the Forwards she watches). Fired ahead of the breaks: the trigger
+			// is on being dealt damage, not on surviving it, so a Forward broken by this blow still
+			// triggers. Combat damage is dealt simultaneously, so both sides fire together, and a side
+			// that First Strike kept from being struck was dealt none and does not fire.
+			for (Blow b : dealt) autoAbilityTriggers.fireIsDealtDamageTriggers(b.target(), b.on().isP1(), b.amount(),
+					new AutoAbilityTriggers.DamageDealer(b.dealer(), b.dealerIsP1(), false));
+			// And the dealer's side of the same blows — "When Ignacio deals damage to … a Forward".
+			if (toBlk.amount() > 0) autoAbilityTriggers.triggerAutoAbilitiesForDealsDamageToForward(attacker, atk.isP1());
+			if (toAtk.amount() > 0) autoAbilityTriggers.triggerAutoAbilitiesForDealsDamageToForward(blocker,  blk.isP1());
+
+			// Recorded here for the same reason the triggers fire here: a Forward killed by this blow
+			// still counts as damaged by whoever struck it.
+			for (Blow b : dealt) recordDamagedBy(b.target(), b.dealer());
+			for (Blow b : dealt) floatDamage(b.target(), b.on().isP1(), b.amount());
+			for (Blow b : dealt) {
+				ForwardTarget t = currentFieldTargetOf(b.target(), b.on().isP1(), b.on().idx());
+				if (t != null) addFieldCombatDamage(t.isP1(), t.zone(), t.idx(), b.amount());
+			}
+			List<ForwardTarget> breaking = new ArrayList<>(2);
+			for (Blow b : List.of(toAtk, toBlk)) {
+				ForwardTarget t = broken.contains(b.target()) ? currentFieldTargetOf(b.target(), b.on().isP1(), -1) : null;
+				if (t != null) breaking.add(t);
+			}
+			breakTogether(breaking);
+		});
 
 		// What the damage does beyond its amount to whoever it left standing: the damaged card's own
 		// "When this Forward is dealt damage, break this Forward." grant (Vallaide 22-020R), then the
@@ -18728,7 +18731,9 @@ public class MainWindow {
 			List<CardData> forwards = !anyType && type.equalsIgnoreCase("Forward") ? forwardsCounted(fwds, bkps, mons) : fwds;
 			for (String name : cond.requiredCardNames()) {
 				boolean found = (anyType || type.equalsIgnoreCase("Forward")) && forwards.stream().anyMatch(c -> c.name().equalsIgnoreCase(name))
-						|| (anyType || type.equalsIgnoreCase("Monster")) && mons.stream().anyMatch(c -> c.name().equalsIgnoreCase(name));
+						|| (anyType || type.equalsIgnoreCase("Monster")) && mons.stream().anyMatch(c -> c.name().equalsIgnoreCase(name))
+						|| !anyType && type.equalsIgnoreCase("Monster")
+								&& fwds.stream().anyMatch(c -> c.alsoCountsAsMonster() && c.name().equalsIgnoreCase(name));
 				if (!found && (anyType || type.equalsIgnoreCase("Backup")))
 					for (CardData bkp : bkps) if (bkp != null && bkp.name().equalsIgnoreCase(name)) { found = true; break; }
 				if (cond.anyOf()) {
@@ -18745,6 +18750,7 @@ public class MainWindow {
 			if ("forward".equals(ahType)) ahPool.addAll(forwardsCounted(fwds, bkps, mons));
 			if (ahType == null || ahType.equals("character")) ahPool.addAll(fwds);
 			if (ahType == null || ahType.equals("monster")  || ahType.equals("character")) ahPool.addAll(mons);
+			if ("monster".equals(ahType)) for (CardData fwd : fwds) if (fwd.alsoCountsAsMonster()) ahPool.add(fwd);
 			if (ahType == null || ahType.equals("backup")   || ahType.equals("character"))
 				for (CardData bkp : bkps) if (bkp != null) ahPool.add(bkp);
 			if (ahPool.isEmpty()) return false;
@@ -18759,7 +18765,10 @@ public class MainWindow {
 		// alternative asks for, since those may name a different type ("Forwards and/or Backups").
 		List<CardData> pool = new ArrayList<>();
 		boolean monsters = countPoolIncludes(cond, "monster"), backups = countPoolIncludes(cond, "backup");
-		if (countPoolIncludes(cond, "forward")) {
+		boolean forwards = countPoolIncludes(cond, "forward");
+		// A Forward that "is also a Monster in all situations" is one, counted here when its own row is not.
+		if (monsters && !forwards) for (CardData fwd : fwds) if (fwd.alsoCountsAsMonster()) pool.add(fwd);
+		if (forwards) {
 			pool.addAll(fwds);
 			// A Monster or Backup acting as a Forward is one: counted here when its own row is not.
 			if (!monsters) for (CardData mon : mons) if (actsAsForwardOnItsSide(mon)) pool.add(mon);
@@ -18829,6 +18838,7 @@ public class MainWindow {
 		String zone = card.isForward() ? "forward" : card.isBackup() ? "backup" : card.isMonster() ? "monster" : null;
 		if (zone == null) return false;
 		if (!typeAdmits(cond.cardType(), zone)
+				&& !(typeAdmits(cond.cardType(), "monster") && card.alsoCountsAsMonster())
 				&& !(typeAdmits(cond.cardType(), "forward") && actsAsForwardOnItsSide(card))) return false;
 		if (!cond.orCardNames().isEmpty()
 				&& cond.orCardNames().stream().anyMatch(n -> n.equalsIgnoreCase(card.name()))) return true;
@@ -25821,8 +25831,10 @@ public class MainWindow {
 			noReturn = true;
 		}
 		if (noReturn) {
-			dealPartyDamageToBlocker(partyIsP1, live, blow);
-			landPartyBlockBreaks(partyIsP1, List.of(), blow, targetBroken);
+			autoAbilityTriggers.asOneEvent(() -> {
+				dealPartyDamageToBlocker(partyIsP1, live, blow);
+				landPartyBlockBreaks(partyIsP1, List.of(), blow, targetBroken);
+			});
 			firePartyDamageAbilities(partyIsP1, blow, List.of(), blocker, blockerAbilities);
 			onDone.accept(Map.of());
 			return;
@@ -25830,9 +25842,12 @@ public class MainWindow {
 		int blowMult = damageResolver.takeNextOutgoingDoubler(blocker);
 		requestSpread.ask(party, blockerPower, spread -> {
 			List<PartyShare> shares = sharesByCard(partyIsP1, spread);
-			dealPartyDamageToBlocker(partyIsP1, live, blow);
-			List<DealtShare> dealt = dealBlockerSpread(partyIsP1, shares, live, blocker, blowMult);
-			landPartyBlockBreaks(partyIsP1, dealt, blow, targetBroken);
+			List<DealtShare> dealt = new ArrayList<>();
+			autoAbilityTriggers.asOneEvent(() -> {
+				dealPartyDamageToBlocker(partyIsP1, live, blow);
+				dealt.addAll(dealBlockerSpread(partyIsP1, shares, live, blocker, blowMult));
+				landPartyBlockBreaks(partyIsP1, dealt, blow, targetBroken);
+			});
 			firePartyDamageAbilities(partyIsP1, blow, dealt, blocker, blockerAbilities);
 			onDone.accept(spread);
 		});
@@ -25861,8 +25876,11 @@ public class MainWindow {
 		int blowMult = damageResolver.takeNextOutgoingDoubler(blocker);
 		requestSpread.ask(party, blockerPower, spread -> {
 			List<PartyShare> shares = sharesByCard(partyIsP1, spread);
-			List<DealtShare> dealt = dealBlockerSpread(partyIsP1, shares, members, blocker, blowMult);
-			landPartyBlockBreaks(partyIsP1, dealt, PartyBlow.none(blocker, !partyIsP1), false);
+			List<DealtShare> dealt = new ArrayList<>();
+			autoAbilityTriggers.asOneEvent(() -> {
+				dealt.addAll(dealBlockerSpread(partyIsP1, shares, members, blocker, blowMult));
+				landPartyBlockBreaks(partyIsP1, dealt, PartyBlow.none(blocker, !partyIsP1), false);
+			});
 			PartyBlow back = survivingPartyStrikesBlocker(partyIsP1, members, blocker);
 			firePartyDamageAbilities(partyIsP1, back, dealt, blocker, blockerAbilities);
 			onDone.accept(spread);
@@ -25886,8 +25904,10 @@ public class MainWindow {
 		PartyBlow blow = partyBlowOnBlocker(partyIsP1, codes, blocker, blkSlot);
 		logEntry((partyIsP1 ? "" : "[P2] ") + "Party deals " + blow.damage() + " damage to " + blow.target().name());
 		boolean targetBroken = partyBlowBreaks(blow);
-		dealPartyDamageToBlocker(partyIsP1, survivors, blow);
-		landPartyBlockBreaks(partyIsP1, List.of(), blow, targetBroken);
+		autoAbilityTriggers.asOneEvent(() -> {
+			dealPartyDamageToBlocker(partyIsP1, survivors, blow);
+			landPartyBlockBreaks(partyIsP1, List.of(), blow, targetBroken);
+		});
 		return blow;
 	}
 

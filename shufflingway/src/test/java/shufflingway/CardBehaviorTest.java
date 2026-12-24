@@ -13105,7 +13105,7 @@ public class CardBehaviorTest {
     // re-parses each quoted action, or Kurasame offers a choice with a blank half.
     @Test
     void kurasameSelectOneOfTwoNamesBothOptions() {
-        assertEquals("SelectFollowingActions(1 of 2: ChooseAsManyAsFieldCount | OpponentDiscard)",
+        assertEquals("SelectFollowingActions(1 of 2: ChooseAsManyAsFieldCount | OpponentDiscardForEach)",
                 ActionResolver.fullDescription(
                         "select 1 of the 2 following actions. \"" + KURASAME_22_024L_OPTION
                         + "\"  \"Your opponent discards 1 card for each Ice Backup you control.\"",
@@ -39384,7 +39384,6 @@ public class CardBehaviorTest {
 		verify(ctx).discardCardOfTypeFromHandThenIfDidSo(type.capture(), any());
 		assertEquals("card", type.getValue(), "the CardFilters vocabulary for 'any card'");
 		verify(ctx, never()).mayDiscardCardOfTypeFromHandOrElse(any(), any(), any());
-		verify(ctx, never()).mayDiscardCardOfTypeFromHand(any());
 	}
 
 	/**
@@ -46276,10 +46275,8 @@ public class CardBehaviorTest {
     // the "If not" branch could not be taken. mayDiscardCardOfTypeFromHandOrElse now offers first,
     // exactly as the by-name twin has always done for 5-003C Ifrit and 4-006L Caius.
     //
-    // 7-040C Yunalesca had the opposite failure. Its "You may" sits mid-ability, after the choose,
-    // so the youMay flag CardData sets from a leading "you may" is false and no layer honoured the
-    // clause: the choose logged an unimplemented followup and the "If you do so, dull it and
-    // Freeze it" payoff resolved with no Summon discarded at all.
+    // 7-040C Yunalesca's offer sits mid-ability, after the choose: the dulling and freezing are what
+    // the discard buys, and an opponent's Forward is what the CPU spends the Summon on.
     // =========================================================================================
 
     private static final String YUNALESCA_7_040C_EFFECT =
@@ -46287,46 +46284,47 @@ public class CardBehaviorTest {
             + "If you do so, dull it and Freeze it.";
 
     @Test
-    void yunalescaNowDemandsTheSummonBeforeDullingAndFreezing() {
-        GameContext ctx = mock(GameContext.class);
-        ForwardTarget t = new ForwardTarget(false, 0, ForwardTarget.CardZone.FORWARD);
-        when(ctx.consumePreloadedTargets()).thenReturn(List.of(t));
-        when(ctx.effectMadeProgress()).thenReturn(true);
+    void yunalescaDullsAndFreezesOnlyForTheSummon() {
+        for (boolean discards : new boolean[] {true, false}) {
+            GameContext ctx = mock(GameContext.class);
+            ForwardTarget t = new ForwardTarget(false, 0, ForwardTarget.CardZone.FORWARD);
+            when(ctx.consumePreloadedTargets()).thenReturn(List.of(t));
+            doAnswer(inv -> {
+                inv.<Consumer<GameContext>>getArgument(discards ? 1 : 2).accept(ctx);
+                return null;
+            }).when(ctx).mayDiscardCardOfTypeFromHandOrElse(any(), any(), any());
 
-        Consumer<GameContext> fn = ActionResolver.parse(YUNALESCA_7_040C_EFFECT, null);
-        assertNotNull(fn);
-        fn.accept(ctx);
+            ActionResolver.parse(YUNALESCA_7_040C_EFFECT, null).accept(ctx);
 
-        InOrder order = inOrder(ctx);
-        order.verify(ctx).mayDiscardCardOfTypeFromHand("summon");
-        order.verify(ctx).dullAndFreezeTarget(t);
+            InOrder order = inOrder(ctx);
+            order.verify(ctx).adviseOptionalHarm(List.of(t));
+            order.verify(ctx).mayDiscardCardOfTypeFromHandOrElse(eq("summon"), any(), any());
+            order.verify(ctx, times(discards ? 1 : 0)).dullAndFreezeTarget(t);
+        }
     }
 
     @Test
-    void yunalescaDullsNothingWhenTheDiscardIsDeclined() {
-        // The declined offer marks the effect fizzled, which is what the enclosing
-        // "If you do so, …" reads before running its half.
-        GameContext ctx = mock(GameContext.class);
-        ForwardTarget t = new ForwardTarget(false, 0, ForwardTarget.CardZone.FORWARD);
-        when(ctx.consumePreloadedTargets()).thenReturn(List.of(t));
-        when(ctx.effectMadeProgress()).thenReturn(false);
-
-        ActionResolver.parse(YUNALESCA_7_040C_EFFECT, null).accept(ctx);
-
-        verify(ctx).mayDiscardCardOfTypeFromHand("summon");
-        verify(ctx, never()).dullAndFreezeTarget(any());
+    void theCpuSpendsASummonOnYunalescaOnlyForAnOpposingForward() {
+        record Row(boolean foe, String held, boolean spends) {}
+        for (Row row : List.of(new Row(true, "Summon", true), new Row(true, "Forward", false), new Row(false, "Summon", false))) {
+            MainWindow mw = p2MainPhase();
+            if (row.foe()) placeP1Forward(mw, makeForward("Foe", "Fire", 5, 9000));
+            CardData yunalesca = makeForward("Yunalesca", "Ice", 3, 7000), held = dealt("Held", "Ice", row.held(), 1, 1000, null, null, "");
+            placeP2Forward(mw, yunalesca);
+            p2Holds(mw, held);
+            abilityOf(mw, yunalesca, false, YUNALESCA_7_040C_EFFECT);
+            assertEquals(row.spends() ? List.of() : List.of(held), mw.gameState.getP2Hand(), row.toString());
+            assertEquals(CardState.ACTIVE, mw.p2ForwardStates.get(0), row.toString());
+            if (!row.foe()) continue;
+            assertEquals(row.spends() ? CardState.DULL : CardState.ACTIVE, mw.p1ForwardStates.get(0), row.toString());
+            assertEquals(row.spends(), mw.p1ForwardFrozen.get(0), row.toString());
+        }
     }
 
     @Test
     void theOfferIsNamedAndKeptApartFromTheFormThatCarriesItsOwnPayoff() {
-        assertEquals("MayDiscardType",
-                ActionResolver.matchedFollowupName("You may discard 1 Summon from your hand", null));
-        // Read before the "You may " strip at the top of that method: afterwards the text is a
-        // plain order to discard, which is a different effect reaching a different primitive.
-        assertNotEquals("MayDiscardType",
-                ActionResolver.matchedFollowupName("Discard 1 Summon from your hand", null));
-        // The self-contained form is named on the whole followup, one layer up, and the new branch
-        // must not have taken its opening sentence.
+        assertEquals("ChooseCharacter / MayDiscardTypeThen",
+                ActionResolver.fullDescription(YUNALESCA_7_040C_EFFECT, null));
         assertEquals("ChooseCharacter / MayDiscardNamedDealDamage",
                 ActionResolver.fullDescription(BAHAMUT_FURY_EFFECT,
                         makeForward("Bahamut Fury", "Fire", 6, 0)));
@@ -46360,18 +46358,6 @@ public class CardBehaviorTest {
         assertTrue(ran[0], "the discard happened");
         assertFalse(ran[1]);
         assertEquals(0, mw.gameState.getP2Hand().size());
-    }
-
-    @Test
-    void aDeclinableOfferWithNothingEligibleFizzlesTheEffectItGates() {
-        MainWindow mw = new MainWindow();
-        mw.gameState.getP2Hand().add(makeForward("Not a Summon", "Fire", 2, 5000));
-        GameContext ctx = mw.buildGameContext(false);
-        ctx.resetEffectProgress();
-        ctx.mayDiscardCardOfTypeFromHand("summon");
-
-        assertFalse(ctx.effectMadeProgress(), "no Summon in hand, so the payoff must not run");
-        assertEquals(1, mw.gameState.getP2Hand().size(), "and the hand is untouched");
     }
 
     // =========================================================================================
@@ -92327,5 +92313,280 @@ public class CardBehaviorTest {
 		assertEquals(1, mw.castCostFor(first, false));
 		assertTrue(cpuCasts(mw, first, second));
 		assertEquals(3, mw.castCostFor(second, false));
+	}
+
+	// =========================================================================================
+	// Opus 7 sweep. (Board behaviour.) A Forward's attack as a Backup sees it (7-033R Snow, 4-066R
+	// Nono); "your opponent selects 1 Forward he/she controls. Dull it and Freeze it." (7-025H Cu
+	// Chaspel); Forwards that are Monsters too (7-004C Fritt and its family, 12-096H Quacho Queen);
+	// a Monster turned Forward for good with a trait (7-006R Varuna); triggers on battle damage wait
+	// for what the battle breaks (7-018L Lann); an EX Burst that offers a discard (7-063C Rem,
+	// 17-003C, 19-007C) or is printed without its tag (10-053C Sylph and fourteen more); "when a
+	// Forward opponent controls becomes dull" (7-091H The Emperor); discards counted by the board
+	// (7-032R Jihl Nabaat, 22-024L Kurasame); "Return Ninja to your hand" beside another Ninja
+	// (7-118C); a revealed Summon cast for its cost (7-127L Yuna).
+	// =========================================================================================
+
+	@Test
+	void aBackupSeesAForwardOfItsPlayerAttack() {
+		String text = "When a Forward you control attacks, choose 1 Forward opponent controls. Dull it.";
+		for (String type : List.of("Backup", "Monster", "Forward"))
+			for (boolean own : new boolean[] {true, false}) {
+				MainWindow mw = p2MainPhase();
+				CardData foe = makeForward("Foe", "Fire", 5, 9000), mine = makeForward("Mine", "Fire", 1, 1000);
+				placeP1Forward(mw, foe);
+				placeP2Forward(mw, mine);
+				CardData snow = dealt("Snow", "Ice", type, 4, 5000, "Commando", "XIII", text);
+				switch (type) {
+					case "Backup"  -> placeBackup(mw, snow, false);
+					case "Monster" -> placeP2Monster(mw, snow);
+					default        -> placeP2Forward(mw, snow);
+				}
+				mw.autoAbilityTriggers.triggerAutoAbilitiesForAttack(own ? mine : foe, !own);
+				resolveStack(mw);
+				assertEquals(own ? CardState.DULL : CardState.ACTIVE, mw.p1ForwardStates.get(0), type + ", its own side's attack: " + own);
+			}
+	}
+
+	@Test
+	void cuChaspelsOpponentPicksTheForwardDulledAndFrozen() {
+		MainWindow mw = new MainWindow();                                          // P1's ability, so the CPU picks
+		placeP2Forward(mw, makeForward("Cheap", "Fire", 1, 1000));
+		placeP2Forward(mw, makeForward("Dear", "Fire", 9, 9000));
+		abilityOf(mw, makePlainBackup("Cu Chaspel", "Ice", 2), true, "your opponent selects 1 Forward he/she controls. Dull it and Freeze it.");
+		int dulled = mw.p2ForwardStates.indexOf(CardState.DULL);
+		assertEquals(1, Collections.frequency(mw.p2ForwardStates, CardState.DULL));
+		assertEquals(1, Collections.frequency(mw.p2ForwardFrozen, true));
+		assertTrue(mw.p2ForwardFrozen.get(dulled), "the one dulled is the one frozen");
+	}
+
+	private static CardData alsoAMonster(String name, int cost) {
+		return dealt(name, "Fire", "Forward", cost, 4000, null, null, name + " is also a Monster in all situations.");
+	}
+
+	@Test
+	void aForwardThatIsAMonsterTooIsChosenAsEither() {
+		for (String type : List.of("Monster", "Forward", "Backup")) {
+			MainWindow mw = p2MainPhase();
+			placeP1Forward(mw, alsoAMonster("Fritt", 2));
+			abilityOf(mw, makeForward("Source", "Fire", 1, 1000), false, "Choose 1 " + type + " opponent controls. Dull it.");
+			assertEquals(type.equals("Backup") ? CardState.ACTIVE : CardState.DULL, mw.p1ForwardStates.get(0), type);
+		}
+		assertTrue(alsoAMonster("Fritt", 2).countsAsMonster());
+		assertFalse(makeForward("Fritt", "Fire", 2, 4000).countsAsMonster());
+	}
+
+	@Test
+	void aForwardThatIsAMonsterTooIsOneOffTheFieldAsWell() {
+		for (boolean also : new boolean[] {true, false}) {
+			CardData card = also ? alsoAMonster("Fritt", 2) : makeForward("Fritt", "Fire", 2, 4000);
+			MainWindow mw = p2MainPhase();
+			p2BreakZone(mw, card);
+			abilityOf(mw, makeForward("Source", "Fire", 1, 1000), false, "Choose 1 Monster in your Break Zone. Add it to your hand.");
+			assertEquals(also ? List.of(card) : List.of(), mw.gameState.getP2Hand());
+
+			mw = p2MainPhase();
+			placeP2Forward(mw, dealt("Watcher", "Fire", "Forward", 9, 5000, null, null, "If you control a Monster, Watcher gains +1000 power."));
+			placeP2Forward(mw, card);
+			assertEquals(also ? 6000 : 5000, mw.effectiveP2ForwardPower(0));
+		}
+	}
+
+	@Test
+	void varunaKeepsItsPowerAndBraveAsAForward() {
+		MainWindow mw = p2MainPhase();
+		CardData varuna = placeP2Monster(mw, dealt("Varuna", "Fire", "Monster", 2, 8000, "Varuna", "XI", "When a Forward you control deals "
+				+ "damage to your opponent, if Varuna is not a Forward, Varuna also becomes a Forward with 8000 power and Brave. (This effect does "
+				+ "not end at the end of the turn. This ability will not trigger if Varuna is a Forward.)"));
+		CardData hitter = makeForward("Hitter", "Fire", 1, 1000);
+		placeP2Forward(mw, hitter);
+		assertFalse(mw.actsAsForward(varuna, false));
+		mw.autoAbilityTriggers.triggerWatchersForDamageToOpponent(List.of(hitter), false, false);
+		resolveStack(mw);
+		for (int turn = 0; turn < 2; turn++) {
+			assertTrue(mw.actsAsForward(varuna, false));
+			assertEquals(8000, mw.p2MonsterForwardPower(0));
+			assertTrue(mw.effectiveMonsterHasTrait(false, 0, CardData.Trait.BRAVE));
+			mw.fireEndOfTurnEffects(false);
+		}
+	}
+
+	@Test
+	void lannAimsPastTheForwardHisBattleBreaks() {
+		for (int run = 0; run < 4; run++) {                                        // the CPU breaks ties at random
+			MainWindow mw = p2MainPhase();
+			CardData blocker = makeForward("Blocker", "Fire", 1, 1000), other = makeForward("Other", "Fire", 5, 8000);
+			placeP1Forward(mw, blocker);
+			placeP1Forward(mw, other);
+			CardData lann = dealt("Lann", "Fire", "Forward", 4, 8000, "Mirage Keeper", "WOFF", "When Lann deals damage to your opponent or to a "
+					+ "Forward, choose 1 Forward. You may pay 《Fire》《Fire》《Fire》《1》. If you do so, deal it damage equal to Lann's power.");
+			placeP2Forward(mw, lann);
+			payers(mw, false, "Fire", "Fire", "Fire", "Fire");
+			mw.resolveCombat(lann, false, 0, blocker, true, 0);
+			resolveStack(mw);
+			assertEquals(List.of(), mw.p1ForwardCards);
+			assertEquals(List.of(lann), mw.p2ForwardCards);
+		}
+	}
+
+	@Test
+	void anArrivalThatAsksForADiscardFirstAsksOnItsBurstToo() {
+		String rem = "[[ex]]EX BURST[[/]] When Rem enters the field, you may discard 1 card. If you do so, search for 1 Job Class Zero Cadet and "
+				+ "add it to your hand.";
+		for (boolean burst : new boolean[] {false, true})
+			for (boolean holding : new boolean[] {false, true}) {
+				MainWindow mw = p2MainPhase();
+				p2Deck(mw, 3, "Fire", 1);
+				CardData cadet = dealt("Ace", "Fire", "Forward", 1, 1000, "Class Zero Cadet", null, ""), held = makeForward("Held", "Fire", 1, 1000);
+				mw.gameState.getIdentity().put(cadet, false);
+				mw.gameState.getP2MainDeck().addLast(cadet);
+				if (holding) p2Holds(mw, held);
+				CardData card = dealt("Rem", "Wind", "Forward", 2, 5000, "Class Zero Cadet", "TYPE-0", rem);
+				mw.gameState.getIdentity().put(card, false);
+				if (burst) mw.autoAbilityTriggers.triggerExBurst(card, false);
+				else       placeP2Forward(mw, card);
+				resolveStack(mw);
+				String row = "as a burst: " + burst + ", holding a card: " + holding;
+				assertEquals(holding ? List.of(cadet) : List.of(), mw.gameState.getP2Hand(), row);
+				assertEquals(holding ? List.of(held) : List.of(), mw.gameState.getP2BreakZone(), row);
+			}
+	}
+
+	@Test
+	void aBurstPrintedWithoutItsTagIsRead() {
+		record Row(String type, String text, String burst) {}
+		for (Row row : List.of(
+				new Row("Summon", "EX BURST Choose 1 Forward. Deal it 3000 damage. Draw 1 card.", "Choose 1 Forward. Deal it 3000 damage. Draw 1 card."),
+				new Row("Backup", "EX BURST When Card enters the field, draw 1 card.[[br]]   《Dull》: Draw 2 cards.", "draw 1 card."),
+				new Row("Backup", "[[ex]]EX BURST[[/]] When Card enters the field, draw 1 card.", "draw 1 card."),
+				new Row("Backup", "When Card enters the field, draw 1 card.", ""))) {
+			CardData c = dealt("Card", "Wind", row.type(), 2, 0, null, null, row.text());
+			assertEquals(row.burst(), c.exBurstEffect(), row.text());
+			assertEquals(0, c.exBurstDamageThreshold());
+		}
+		MainWindow mw = p2MainPhase();
+		placeP1Forward(mw, makeForward("Foe", "Water", 5, 9000));
+		CardData sylph = dealt("Sylph", "Wind", "Summon", 2, 0, null, null, "EX BURST Choose 1 Forward. Deal it 3000 damage. Draw 1 card.");
+		mw.gameState.getIdentity().put(sylph, false);
+		p2Deck(mw, 3, "Fire", 1);
+		int held = mw.gameState.getP2Hand().size();
+		mw.autoAbilityTriggers.triggerExBurst(sylph, false);
+		resolveStack(mw);
+		assertEquals(3000, mw.p1ForwardDamage.get(0));
+		assertEquals(held + 1, mw.gameState.getP2Hand().size());
+	}
+
+	@Test
+	void theEmperorAnswersAnOpposingForwardDulledOnHisTurn() {
+		String text = "During your turn, when a Forward opponent controls becomes dull, choose 1 active Forward opponent controls. Deal it 3000 damage.";
+		record Row(boolean onHisTurn, boolean theirs, int damage) {}
+		for (Row row : List.of(new Row(true, true, 3000), new Row(true, false, 0), new Row(false, true, 0))) {
+			MainWindow mw = row.onHisTurn() ? p2MainPhase() : new MainWindow();
+			if (!row.onHisTurn()) advanceTo(mw, GameState.Player.P1, GameState.GamePhase.MAIN_1);
+			placeP1Forward(mw, makeForward("Dulled", "Fire", 1, 1000));
+			placeP1Forward(mw, makeForward("Active", "Fire", 5, 9000));
+			placeP2Forward(mw, dealt("The Emperor", "Lightning", "Forward", 5, 9000, "Emperor", "II", text));
+			placeP2Forward(mw, makeForward("Ally", "Fire", 1, 1000));
+			asAbilityOf(mw, makePlainBackup("Duller", "Ice", 1), false, () -> mw.buildGameContext(false)
+					.dullTarget(new ForwardTarget(row.theirs(), row.theirs() ? 0 : 1, ForwardTarget.CardZone.FORWARD)));
+			resolveStack(mw);
+			assertEquals(row.damage(), mw.p1ForwardDamage.get(1), row.toString());
+		}
+	}
+
+	@Test
+	void aDiscardCountedByTheBoardTakesThatMany() {
+		record Row(String text, int held, int left) {}
+		for (Row row : List.of(
+				new Row("For each Job PSICOM you control, your opponent discards 1 card from his/her hand.", 4, 2),
+				new Row("Your opponent discards 1 card for each Ice Backup you control.", 4, 1),
+				new Row("Your opponent discards 1 card for each Ice Backup you control.", 2, 0),
+				new Row("Your opponent discards 1 card for each Wind Backup you control.", 4, 4),
+				new Row("Your opponent discards 1 card.", 4, 3))) {
+			MainWindow mw = new MainWindow();                                      // P1's ability, so the CPU discards
+			payers(mw, true, "Ice", "Ice", "Ice", "Fire");
+			for (int i = 0; i < 2; i++) placeP1Forward(mw, dealt("Psicom " + i, "Ice", "Forward", 1, 1000, "PSICOM", "XIII", ""));
+			for (int i = 0; i < row.held(); i++) p2Holds(mw, makeForward("Held " + i, "Fire", 1, 1000));
+			abilityOf(mw, makePlainBackup("Source", "Ice", 4), true, row.text());
+			assertEquals(row.left(), mw.gameState.getP2Hand().size(), row.toString());
+		}
+	}
+
+	@Test
+	void theCpuPicksJihlsDamageWhenThereIsNoHandToDiscardFrom() {
+		MainWindow mw = p2MainPhase();
+		placeP1Forward(mw, makeForward("Dull", "Fire", 5, 9000));
+		mw.p1ForwardStates.set(0, CardState.DULL);
+		p2Enters(mw, dealt("Jihl Nabaat", "Ice", "Backup", 4, 0, "PSICOM", "XIII", "When Jihl Nabaat enters the field, select 1 of the 2 following "
+				+ "actions.[[br]] \"For each Job PSICOM you control, your opponent discards 1 card from his/her hand.\"[[br]] \"Deal 4000 damage to all "
+				+ "the dull Forwards opponent controls.\""));
+		assertEquals(4000, mw.p1ForwardDamage.get(0));
+	}
+
+	@Test
+	void aCardThatReturnsItselfIsTheOneReturned() {
+		for (String text : List.of("Return Ninja to your hand.", "Return Ninja to its owner's hand."))
+			for (int user : new int[] {0, 1}) {
+				MainWindow mw = p2MainPhase();
+				CardData[] ninjas = { makePlainBackup("Ninja", "Water", 2), makePlainBackup("Ninja", "Water", 2) };
+				for (CardData c : ninjas) placeBackup(mw, c, false);
+				abilityOf(mw, ninjas[user], false, text);
+				assertSame(ninjas[user], mw.gameState.getP2Hand().get(0), text);
+				assertEquals(1, mw.gameState.getP2Hand().size(), text);
+				assertSame(ninjas[1 - user], mw.p2BackupCards[1 - user], text);
+			}
+	}
+
+	private static final String YUNA_7_127L = "Reveal the top card of your deck. If it is a Summon, you may pay the cost and cast it.";
+
+	/** P2 with {@code top} on its deck and {@code backups} Ice Backups, after Yuna's reveal has resolved. */
+	private static MainWindow yunaReveals(CardData top, int backups) {
+		MainWindow mw = p2MainPhase();
+		placeP1Forward(mw, makeForward("Foe", "Water", 5, 9000));
+		p2Deck(mw, 2, "Fire", 1);
+		mw.gameState.getIdentity().put(top, false);
+		mw.gameState.getP2MainDeck().addFirst(top);
+		mw.gameState.getP2Hand().clear();
+		payers(mw, false, Collections.nCopies(backups, "Ice").toArray(String[]::new));
+		abilityOf(mw, makeForward("Yuna", "Light", 2, 6000), false, YUNA_7_127L);
+		resolveStack(mw);
+		return mw;
+	}
+
+	@Test
+	void yunaCastsTheRevealedSummonForItsCost() {
+		for (int backups : new int[] {2, 3, 4}) {
+			CardData summon = dealt("Shiva", "Ice", "Summon", 3, 0, null, null, "Choose 1 Forward. Deal it 5000 damage.");
+			MainWindow mw = yunaReveals(summon, backups);
+			boolean paid = backups >= 3;
+			assertEquals(paid ? 5000 : 0, mw.p1ForwardDamage.get(0), backups + " Backups");
+			assertEquals(paid ? 3 : 0, Arrays.stream(mw.p2BackupStates).filter(s -> s == CardState.DULL).count(), backups + " Backups");
+			assertEquals(!paid, mw.gameState.getP2MainDeck().peekFirst() == summon, "unpaid, it goes back on top");
+			assertEquals(paid, mw.gameState.getP2BreakZone().contains(summon));
+		}
+		CardData forward = makeForward("Forward", "Ice", 1, 1000);
+		assertSame(forward, yunaReveals(forward, 4).gameState.getP2MainDeck().peekFirst(), "not a Summon");
+	}
+
+	@Test
+	void aRevealedCardIsPlayedOnlyIfItsPlayerSaysSo() {
+		for (boolean yes : new boolean[] {true, false}) {
+			List<Boolean> asked = new ArrayList<>();
+			MainWindow mw = new MainWindow() {
+				@Override boolean decideYesNo(boolean chooserIsP1, String waitPrompt, BooleanSupplier localAsk, BooleanSupplier cpuAnswer) {
+					asked.add(chooserIsP1);
+					return yes;
+				}
+			};
+			CardData top = makeForward("Top", "Fire", 1, 1000);
+			mw.gameState.getIdentity().put(top, false);
+			mw.gameState.getP2MainDeck().clear();
+			mw.gameState.getP2MainDeck().addFirst(top);
+			abilityOf(mw, makeForward("Source", "Fire", 1, 1000), false,
+					"Reveal the top card of your deck. If it is a Forward, you may play it onto the field.");
+			assertEquals(List.of(false), asked, "P2 is asked, once");
+			assertEquals(yes ? List.of(top) : List.of(), mw.p2ForwardCards);
+			assertEquals(yes ? 0 : 1, mw.gameState.getP2MainDeck().size());
+		}
 	}
 }

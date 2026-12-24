@@ -4589,28 +4589,25 @@ final class ActionResolverChoose {
             };
         }
 
-        // --- "You may discard 1 [type]" with the payoff in the next sentence (7-040C Yunalesca) ---
-        // Must follow the branch above, which reads the whole followup while this one reads only
-        // its first sentence: checked first, this claimed 1-190S Bahamut Fury's opening clause
-        // and dropped the two damage branches that give the offer its point.
+        // --- "You may discard 1 [type]. If you do so, dull it and Freeze it." (7-040C Yunalesca) ---
         // The card's own optionality, printed mid-ability: CardData's youMay flag is set only from
-        // a leading "you may", so nothing above this honours it. Left unhandled, the choose logged
-        // an unimplemented followup and the "If you do so" payoff ran with no discard demanded.
-        Matcher mayDiscardTypeM = FOLLOWUP_MAY_DISCARD_TYPE_BARE.matcher(primaryFollowup.trim());
-        if (mayDiscardTypeM.matches()) {
+        // a leading "you may", so nothing above this honours it.
+        Matcher mayDiscardTypeM = FOLLOWUP_MAY_DISCARD_TYPE_THEN.matcher(followup.trim());
+        BiConsumer<GameContext, List<ForwardTarget>> discardBuys =
+                mayDiscardTypeM.matches() ? parseTargetAction(mayDiscardTypeM.group("payoff"), 0) : null;
+        if (discardBuys != null) {
             final String discardType = mayDiscardTypeM.group("cardtype")
                     .toLowerCase(java.util.Locale.ROOT).replaceAll("s$", "");
             return ctx -> {
-                ctx.logChooseHeader(choosePrefix + " — may discard 1 " + discardType);
+                ctx.logChooseHeader(choosePrefix + " — may discard 1 " + discardType
+                        + ", if so " + mayDiscardTypeM.group("payoff"));
                 List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters,
                         jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
                 if (ts.isEmpty()) return;
-                // Last, so the fizzle it marks on a declined offer is the one the enclosing
-                // "When you do so, …" reads.
-                ctx.mayDiscardCardOfTypeFromHand(discardType);
-                if (secondary != null) secondary.accept(ctx);
+                ctx.adviseOptionalHarm(ts);
+                ctx.mayDiscardCardOfTypeFromHandOrElse(discardType, ctx2 -> discardBuys.accept(ctx2, ts), ctx2 -> {});
             };
         }
 
@@ -9694,6 +9691,18 @@ final class ActionResolverChoose {
                 sortedByIdxDesc(ts, true) .forEach(ctx::forceTargetToBreakZone);
                 sortedByIdxDesc(ts, false).forEach(ctx::forceTargetToBreakZone);
                 if (tail != null) tail.accept(ctx);
+            };
+        }
+
+        // Must precede the plain Dull, which finds its own text at the front of this one (7-025H Cu Chaspel).
+        if (OPP_SELECTS_DULL_AND_FREEZE.matcher(followup).matches()) {
+            return ctx -> {
+                ctx.logEntry(prefix + " — Dull and Freeze");
+                List<ForwardTarget> ts = ctx.opponentSelectsOwnCharacters(count, upTo,
+                        condition, element, excludeElem, costVal, costCmp,
+                        inclForwards, inclBackups, inclMonsters, what);
+                sortedByIdxDesc(ts, true) .forEach(ctx::dullAndFreezeTarget);
+                sortedByIdxDesc(ts, false).forEach(ctx::dullAndFreezeTarget);
             };
         }
 

@@ -127,6 +127,16 @@ final class AutoAbilityTriggers {
 	}
 
 	/**
+	 * Runs {@code event} — battle damage and the breaks it causes — with every trigger it fires held
+	 * until it is over. They go on the Stack together once the broken cards have left the field, so
+	 * none of them is aimed at a card that is already on its way out (7-018L Lann).
+	 */
+	void asOneEvent(Runnable event) {
+		withBatch(event);
+		mw.showStackWindowIfNeeded();
+	}
+
+	/**
 	 * Splits the batch by controller relative to the active player, has a human controller order
 	 * each side of two or more (the local player in the dialog, a remote one over the wire), then
 	 * executes each ability in the chosen order.
@@ -237,7 +247,8 @@ final class AutoAbilityTriggers {
 				.thenComparing(it -> Objects.toString(it.ability().trigger(), ""))
 				.thenComparing(it -> Objects.toString(it.ability().effectText(), ""))
 				.thenComparing(it -> it.triggerCard() == null ? "" : it.triggerCard().name())
-				.thenComparing(it -> it.enteredCard() == null ? "" : it.enteredCard().name()));
+				.thenComparing(it -> it.enteredCard() == null ? "" : it.enteredCard().name())
+				.thenComparing(StackOrderingDialog.Item::damage));
 		return out;
 	}
 
@@ -250,15 +261,18 @@ final class AutoAbilityTriggers {
 		return -1;
 	}
 
-	/** Runs one collected trigger with the arriving card it was collected under standing again. */
+	/** Runs one collected trigger with the arriving card and the damage it was collected under standing again. */
 	private void runBatchItem(StackOrderingDialog.Item it) {
 		CardData previousEntered = mw.triggeringEnteredCard;
+		int      previousDamage  = mw.lastDealtDamageAmount;
 		mw.triggeringEnteredCard = it.enteredCard();
+		mw.lastDealtDamageAmount = it.damage();
 		try {
 			executeAutoAbilityImpl(it.ability(), it.source(), it.controllerIsP1(), it.paidExtraCost(),
 					it.triggerCard());
 		} finally {
 			mw.triggeringEnteredCard = previousEntered;
+			mw.lastDealtDamageAmount = previousDamage;
 		}
 	}
 
@@ -2750,7 +2764,7 @@ final class AutoAbilityTriggers {
 		// "a [Type]" — match by card type
 		String s = subject.toLowerCase(java.util.Locale.ROOT).replaceAll("^(?:a|an)\\s+", "");
 		switch (s) {
-			case "monster", "monsters"     -> { return enteringCard.isMonster(); }
+			case "monster", "monsters"     -> { return enteringCard.countsAsMonster(); }
 			case "forward", "forwards"     -> { return enteringCard.isForward(); }
 			case "backup", "backups"       -> { return enteringCard.isBackup(); }
 			case "summon", "summons"       -> { return enteringCard.isSummon(); }
@@ -2764,7 +2778,7 @@ final class AutoAbilityTriggers {
 		return switch (type.toLowerCase(java.util.Locale.ROOT).replaceAll("s$", "")) {
 			case "forward"   -> c.isForward();
 			case "backup"    -> c.isBackup();
-			case "monster"   -> c.isMonster();
+			case "monster"   -> c.countsAsMonster();
 			case "character" -> c.isForward() || c.isBackup() || c.isMonster();
 			default          -> false;
 		};
@@ -3181,13 +3195,15 @@ final class AutoAbilityTriggers {
 					for (AutoAbility fa : mw.effectiveAutoAbilities(watcherCard))
 						if (fa.trigger().equals("opponent forward attacks")) executeAutoAbility(fa, watcherCard, !isP1);
 			}
-			// "When a Forward other than [watcherCard] you control attacks" — watcher on same-side field
-			// cards. On the Stack as the watcher's own ability, with the attacker as the card whose
-			// event fired it: "it gains +1000 power" (1-187S Cloud) is the attacker, which goes on
-			// the Stack as that entry's target (see attackerTarget).
+			// "When a Forward [other than watcherCard] you control attacks" — watcher on same-side field
+			// cards of every row (7-033R Snow is a Backup). On the Stack as the watcher's own ability,
+			// with the attacker as the card whose event fired it: "it gains +1000 power" (1-187S Cloud)
+			// is the attacker, which goes on the Stack as that entry's target (see attackerTarget).
 			if (card.isForward() || mw.actsAsForward(card, isP1)) {
-				List<CardData> watchFwds = new ArrayList<>(isP1 ? mw.p1ForwardCards : mw.p2ForwardCards);
-				for (CardData watcherCard : watchFwds) {
+				List<CardData> watchers = new ArrayList<>(isP1 ? mw.p1ForwardCards : mw.p2ForwardCards);
+				for (CardData c : isP1 ? mw.p1BackupCards : mw.p2BackupCards) if (c != null) watchers.add(c);
+				watchers.addAll(isP1 ? mw.p1MonsterCards : mw.p2MonsterCards);
+				for (CardData watcherCard : watchers) {
 					if (mw.lostAbilitiesCards.contains(watcherCard)) continue;
 					for (AutoAbility fa : mw.effectiveAutoAbilities(watcherCard)) {
 						if (!fa.trigger().equals("other forward attacks")) continue;
@@ -4136,12 +4152,18 @@ final class AutoAbilityTriggers {
 			String yes, String no, BooleanSupplier cpuAnswer) {
 		if (!fa.youMay() && !fa.opponentMay()) return true;
 		boolean chooserIsP1 = fa.youMay() ? controllerIsP1 : !controllerIsP1;
+		return mw.decideYesNo(chooserIsP1, "Waiting for your opponent to decide: " + question,
+				() -> mw.showEffectOptionDialog(question, "Auto Ability", new Object[]{yes, no}) == 0,
+				weighedByCpu(fa, chooserIsP1, source, question, cpuAnswer));
+	}
+
+	/** {@code cpuAnswer} to {@code fa}'s offer, as {@link CPUOptional} weighs it on {@code chooserIsP1}'s board. */
+	private BooleanSupplier weighedByCpu(AutoAbility fa, boolean chooserIsP1, CardData source, String question,
+			BooleanSupplier cpuAnswer) {
 		CPUOptional.Offer offer = new CPUOptional.Offer(CPUOptional.costOf(fa.effectText(), source), question,
 				CPUOptional.drawsIn(fa.effectText()), CPUOptional.millsIn(fa.effectText()),
 				CPUOptional.selfDamageIn(fa.effectText()), cpuAnswer);
-		return mw.decideYesNo(chooserIsP1, "Waiting for your opponent to decide: " + question,
-				() -> mw.showEffectOptionDialog(question, "Auto Ability", new Object[]{yes, no}) == 0,
-				CPUOptional.ask(offer, () -> boardOf(chooserIsP1, fa, source), mw::logEntry));
+		return CPUOptional.ask(offer, () -> boardOf(chooserIsP1, fa, source), mw::logEntry);
 	}
 
 	/** What {@link CPUOptional#decide} reads of {@code isP1}'s side, for {@code source}'s offer {@code fa}. */
@@ -4467,7 +4489,7 @@ final class AutoAbilityTriggers {
 				.filter(c -> switch (type) {
 					case "backup"  -> c.isBackup();
 					case "forward" -> c.isForward();
-					case "monster" -> c.isMonster();
+					case "monster" -> c.countsAsMonster();
 					default        -> c.isForward() || c.isBackup() || c.isMonster();
 				})
 				.filter(c -> elem == null || mw.effectiveContainsElement(c, elem))
@@ -5684,11 +5706,12 @@ final class AutoAbilityTriggers {
 	}
 
 	/**
-	 * The self-naming half of the dull event, split out of
-	 * {@link #triggerAutoAbilitiesForBecomesDull} so
-	 * {@link #triggerAutoAbilitiesForBecomesDullByEffect} can gather it and the watcher half inside
-	 * a single {@link #withBatch} — they are simultaneous triggers on one event, and two batches
-	 * would ask their controller to order them in two separate dialogs.
+	 * The half of the dull event that does not ask what caused it: the card's own abilities, and the
+	 * watchers of either side ("when a Forward opponent controls becomes dull", 7-091H The Emperor).
+	 * Split out of {@link #triggerAutoAbilitiesForBecomesDull} so
+	 * {@link #triggerAutoAbilitiesForBecomesDullByEffect} can gather it and the by-effect watchers
+	 * inside a single {@link #withBatch} — they are simultaneous triggers on one event, and two
+	 * batches would ask their controller to order them in two separate dialogs.
 	 */
 	private void collectBecomesDullTriggers(CardData card, boolean isP1) {
 		for (AutoAbility fa : mw.effectiveAutoAbilities(card)) {
@@ -5696,6 +5719,15 @@ final class AutoAbilityTriggers {
 			if (!fa.triggerCard().equalsIgnoreCase(card.name())) continue;
 			executeAutoAbility(fa, card, isP1);
 		}
+		for (boolean side : new boolean[] { isP1, !isP1 })
+			for (CardData watcher : fieldCards(side))
+				for (AutoAbility fa : mw.effectiveAutoAbilities(watcher)) {
+					if (!fa.trigger().equals("becomes dull")) continue;
+					// A subject naming its side is a watcher's; one without is a card's own name.
+					if (!STATE_CHANGE_SUBJECT_SIDE.matcher(fa.triggerCard()).find()) continue;
+					if (matchesStateChangeSubject(fa.triggerCard(), card, isP1, watcher, side))
+						executeAutoAbility(fa, watcher, side);
+				}
 	}
 
 	/**
@@ -5880,9 +5912,19 @@ final class AutoAbilityTriggers {
 		if (card.extraCost() != null)
 			effect = ActionResolver.stripExtraCostClause(effect);
 		Consumer<GameContext> fn = ActionResolver.parse(effect, card);
+		AutoAbility discardOffer = fn == null ? discardOfferOf(card, effect) : null;
+		if (discardOffer != null) fn = ActionResolver.parse(discardOffer.effectText(), card);
 		if (fn == null) {
 			mw.logEntry("[EX BURST] Effect not yet implemented: " + effect);
 			return;
+		}
+		if (discardOffer != null) {
+			int price = ActionResolver.youMayDiscardCount(discardOffer.effectText());
+			int held = (isP1 ? mw.gameState.getP1Hand() : mw.gameState.getP2Hand()).size();
+			if (held < price) {
+				mw.logEntry("[EX BURST] " + card.name() + " — need " + price + " card(s) to discard, have " + held);
+				return;
+			}
 		}
 		// Lit from here rather than from the top of the method: a burst with no effect this engine
 		// can run resolves to a log line, and a glow that blinks on and straight off reads as a
@@ -5890,12 +5932,16 @@ final class AutoAbilityTriggers {
 		// Heard from here for the same reason, on either side: a burst that does nothing is not one.
 		SoundEffects.play(Sound.EX_BURST);
 		if (isP1) mw.startExBurstGlow(exBurstDamageSlot(card));
-		// Asked of the damaged player, whoever holds that seat; the AI always activates.
+		// Asked of the damaged player, whoever holds that seat; the AI always activates, but for a
+		// discard it would not make for the same offer on the Stack.
 		String shownEffect = effect;
+		BooleanSupplier cpuPays = discardOffer == null ? () -> true
+				: weighedByCpu(discardOffer, isP1, card, card.name() + " — " + effect, () -> aiAccepts("EX Burst"));
 		boolean activate = mw.decideYesNoAs(isP1, shufflingway.net.ChoiceKind.EX_BURST,
 				"Waiting for your opponent to decide on " + card.name() + "'s EX Burst...",
 				() -> askExBurst(card, shownEffect),
 				() -> {
+					if (!cpuPays.getAsBoolean()) return false;
 					mw.logEntry("[EX BURST] [AI] " + card.name() + " — auto-activates");
 					return true;
 				});
@@ -5911,6 +5957,19 @@ final class AutoAbilityTriggers {
 		if (card.isSummon()) { mw.currentResolutionIsSummon = true; mw.currentSummonSource = card; }
 		try { fn.accept(ctx); } finally { mw.currentResolutionIsSummon = false; mw.currentSummonSource = null; }
 		triggerAutoAbilitiesForOpponentUsesExBurst(isP1);
+	}
+
+	/**
+	 * The printed ability behind an EX Burst reading "you may discard … . If you do so, …" (7-063C Rem,
+	 * 17-003C Elfe, 19-007C Dajh), its effect without the "you may": using the burst is the yes, since
+	 * nothing in it comes before the discard. {@code null} for any other burst.
+	 */
+	private static AutoAbility discardOfferOf(CardData card, String effect) {
+		if (!effect.regionMatches(true, 0, "you may discard ", 0, 16)) return null;
+		String taken = effect.substring(8).trim();
+		for (AutoAbility fa : card.autoAbilities())
+			if (fa.youMay() && fa.effectText().trim().equalsIgnoreCase(taken)) return fa;
+		return null;
 	}
 
 	/** An EX Burst effect whose first words are "you may search". */
@@ -6210,7 +6269,7 @@ final class AutoAbilityTriggers {
 		}
 		if (pendingBatch != null) {
 			pendingBatch.add(new StackOrderingDialog.Item(fa, source, isP1, paidExtraCost, triggerCard,
-					mw.triggeringEnteredCard));
+					mw.triggeringEnteredCard, mw.lastDealtDamageAmount));
 			return;
 		}
 		executeAutoAbilityImpl(fa, source, isP1, paidExtraCost, triggerCard);

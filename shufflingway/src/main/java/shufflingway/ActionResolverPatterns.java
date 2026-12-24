@@ -1044,6 +1044,10 @@ final class ActionResolverPatterns {
         "(?i)^Deal\\s+(?<splash>\\d+)\\s+damage\\s+to\\s+all\\s+the\\s+other\\s+Forwards\\s+" +
         "(?:your\\s+)?opponent\\s+controls[.!]?$"
     );
+    /** "Dull it and Freeze it." — the whole followup to an opponent's selection (7-025H Cu Chaspel). */
+    static final Pattern OPP_SELECTS_DULL_AND_FREEZE = Pattern.compile(
+        "(?i)^Dull\\s+(?:it|them)\\s+and\\s+Freeze\\s+(?:it|them)[.!]?$"
+    );
     /**
      * "Dull and Freeze all the other Forwards opponent controls." — 18-033R Yuna, the sibling of
      * {@link #OPP_SELECTS_SPLASH_OTHER_OPP_FORWARDS} with a different verb on the same complement.
@@ -1133,18 +1137,19 @@ final class ActionResolverPatterns {
      * handler can pass it straight through.
      */
     /**
-     * Matches "You may discard 1 [type] [from your hand]." standing alone as a choose followup —
-     * 7-040C Yunalesca, whose payoff is spelled by the "If you do so, …" sentence that follows
-     * rather than by this clause.
-     *
-     * <p>Its sibling {@link #FOLLOWUP_MAY_DISCARD_NAMED_DEAL_DAMAGE} carries its own payoff and so
-     * cannot match this text; this one is anchored at both ends for the same reason, so it cannot
-     * take a prefix of that one.
+     * "You may discard 1 [type] [from your hand]. If you do so, dull it and Freeze it." as a whole
+     * choose followup — 7-040C Yunalesca. {@code payoff} is what becomes of the chosen card, which is
+     * why the sentences are read together: apart, the second has no "it" left to act on.
      */
-    static final Pattern FOLLOWUP_MAY_DISCARD_TYPE_BARE = Pattern.compile(
+    static final Pattern FOLLOWUP_MAY_DISCARD_TYPE_THEN = Pattern.compile(
         "(?i)^you\\s+may\\s+discard\\s+1\\s+" +
         "(?<cardtype>card|Forwards?|Backups?|Monsters?|Characters?|Summons?)" +
-        "(?:\\s+from\\s+your\\s+hand)?[.!]?$"
+        "(?:\\s+from\\s+your\\s+hand)?\\.\\s+If\\s+you\\s+do\\s+so,\\s+" +
+        "(?<payoff>dull\\s+it\\s+and\\s+Freeze\\s+it|break\\s+it)[.!]?$"
+    );
+    /** A choice of one sentence followed by {@link #FOLLOWUP_MAY_DISCARD_TYPE_THEN}: the whole of 7-040C Yunalesca's effect. */
+    static final Pattern CHOOSE_THEN_MAY_DISCARD = Pattern.compile(
+        "(?i)^choose\\s+[^.]+\\.\\s+" + FOLLOWUP_MAY_DISCARD_TYPE_THEN.pattern().replaceFirst("^\\(\\?i\\)\\^", "")
     );
     static final Pattern FOLLOWUP_MAY_DISCARD_NAMED_DEAL_DAMAGE = Pattern.compile(
         "(?i)^you\\s+may\\s+discard\\s+1\\s+" +
@@ -7136,6 +7141,18 @@ final class ActionResolverPatterns {
     static final Pattern OPPONENT_DISCARD = Pattern.compile(
         "(?i)Your\\s+opponent\\s+(?:also\\s+)?discards?\\s+(\\d+)\\s+cards?" +
         "(?:\\s+from\\s+(?:his/her|his|her|their)\\s+hand)?[.!]?"
+    );
+    /**
+     * "Your opponent discards N card(s)" at a rate over what this player controls, the rate on either
+     * side of it: "For each Job PSICOM you control, …" (7-032R Jihl Nabaat), "… for each Ice Backup you
+     * control" (22-024L Kurasame). Groups with a {@code 2} belong to the trailing form.
+     */
+    static final Pattern OPPONENT_DISCARD_FOR_EACH = Pattern.compile(
+        "(?i)^(?:For\\s+each\\s+(?:Job\\s+(?<job>[^,]+?)|(?:(?<element>Fire|Ice|Wind|Earth|Lightning|Water|Light|Dark)\\s+)?" +
+        "(?<type>Forward|Backup|Monster|Character))\\s+you\\s+control,\\s*)?" +
+        "Your\\s+opponent\\s+discards?\\s+(?<count>\\d+)\\s+cards?(?:\\s+from\\s+(?:his/her|his|her|their)\\s+hand)?" +
+        "(?:\\s+for\\s+each\\s+(?:Job\\s+(?<job2>[^,.]+?)|(?:(?<element2>Fire|Ice|Wind|Earth|Lightning|Water|Light|Dark)\\s+)?" +
+        "(?<type2>Forward|Backup|Monster|Character))\\s+you\\s+control)?[.!]?$"
     );
     /** Matches "Each player discards N card(s) [from his/her/their hand]". Group {@code count} = N. */
     static final Pattern EACH_PLAYER_DISCARD = Pattern.compile(

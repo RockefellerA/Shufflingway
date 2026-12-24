@@ -55,19 +55,20 @@ public final class StackOrderingDialog {
 	 *
 	 * <p>{@code enteredCard} is the card whose arrival fired an enters-the-field watcher, carried for
 	 * the same reason: the watcher sets it only around its own collection, and the batch resolves
-	 * after that has been undone.
+	 * after that has been undone. {@code damage} is the size of the damage that fired an "is dealt
+	 * damage" trigger, carried likewise; 0 for any other.
 	 */
 	public record Item(AutoAbility ability, CardData source, boolean controllerIsP1, boolean paidExtraCost,
-			CardData triggerCard, CardData enteredCard) {
+			CardData triggerCard, CardData enteredCard, int damage) {
 
 		/** The common case: a trigger whose effect refers to no card but its own source. */
 		public Item(AutoAbility ability, CardData source, boolean controllerIsP1, boolean paidExtraCost) {
-			this(ability, source, controllerIsP1, paidExtraCost, null, null);
+			this(ability, source, controllerIsP1, paidExtraCost, null, null, 0);
 		}
 
 		public Item(AutoAbility ability, CardData source, boolean controllerIsP1, boolean paidExtraCost,
 				CardData triggerCard) {
-			this(ability, source, controllerIsP1, paidExtraCost, triggerCard, null);
+			this(ability, source, controllerIsP1, paidExtraCost, triggerCard, null, 0);
 		}
 
 		String displayEffect() {

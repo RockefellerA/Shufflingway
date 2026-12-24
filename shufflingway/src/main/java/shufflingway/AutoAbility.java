@@ -174,6 +174,18 @@ public record AutoAbility(
     }
 
     /**
+     * A copy of this ability with {@link #yourTurnOnly()} set — The Emperor 7-091H's "During your
+     * turn," prefix, lifted off as {@link #withOpponentTurnOnly()} lifts off the opponent's.
+     */
+    public AutoAbility withYourTurnOnly() {
+        return yourTurnOnly ? this
+                : new AutoAbility(triggerCard, trigger, youMay, opponentMay, effectText,
+                        oncePerTurn, true, opponentTurnOnly, attackPhaseOnly, rfpConditionCard, bzConditionCard, bzConditionJob,
+                        castPaymentMinElements, castOnly, warpOnly, altCostOnly, damageThreshold,
+                        partyMinCount, partyCategory, partyJob, partyCardNames);
+    }
+
+    /**
      * A copy of this ability with {@link #opponentTurnOnly()} and {@link #attackPhaseOnly()} set —
      * Edward 11-028R's "During your opponent's Attack Phase," prefix, lifted off as
      * {@link #withOpponentTurnOnly()} lifts off the whole-turn one.

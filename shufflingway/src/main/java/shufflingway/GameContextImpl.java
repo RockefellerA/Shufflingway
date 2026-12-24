@@ -170,6 +170,8 @@ final class GameContextImpl implements GameContext {
 	/** What the next optional price buys in damage — see {@link GameContext#adviseOptionalDamage}. */
 	private record OptionalDamage(List<ForwardTarget> chosen, String chooseText, int ifDone, int ifNot) {}
 	private OptionalDamage optionalDamageAdvice = null;
+	/** Whom the next optional discard is bad for — see {@link GameContext#adviseOptionalHarm}. */
+	private List<ForwardTarget> optionalHarmAdvice = null;
 	/**
 	 * Budget the selection about to be made must keep its chosen Forwards' printed costs within,
 	 * or {@code -1} when the selection is unbounded. Set for the length of one call by
@@ -475,7 +477,7 @@ final class GameContextImpl implements GameContext {
 			if (c == null) continue;
 			boolean typeOk = (inclForwards && c.isForward())
 					|| (inclBackups  && c.isBackup())
-					|| (inclMonsters && c.isMonster())
+					|| (inclMonsters && c.countsAsMonster())
 					|| (inclSummons  && c.isSummon());
 			if (!typeOk) continue;
 			if (elementFilter != null && !c.containsElement(elementFilter)) continue;
@@ -528,7 +530,7 @@ final class GameContextImpl implements GameContext {
 					? (c.isForward() || c.isBackup() || c.isMonster())
 					: "Forward".equalsIgnoreCase(type) ? c.isForward()
 					: "Backup".equalsIgnoreCase(type)  ? c.isBackup()
-					: "Monster".equalsIgnoreCase(type) ? c.isMonster()
+					: "Monster".equalsIgnoreCase(type) ? c.countsAsMonster()
 					: false;
 			if (typeOk && meetsCategoryFilter(c, category)) count++;
 		}
@@ -2208,8 +2210,9 @@ final class GameContextImpl implements GameContext {
 						}
 					} else {
 						// P2 is targeting P1's cards — check "cannot be chosen" protection
-						if (inclForwards) for (int i = 0; i < mw.p1ForwardCards.size(); i++) {
+						if (inclForwards || inclMonsters) for (int i = 0; i < mw.p1ForwardCards.size(); i++) {
 							CardData card = p1Forward(i);
+							if (!inclForwards && !card.alsoCountsAsMonster()) continue;
 							if (immuneOpp.contains(card)) continue;
 							if (element != null && !mw.effectiveContainsElement(card, element)) continue;
 							if (!meetsElementExclusion(card, excludeElement)) continue;
@@ -3181,8 +3184,18 @@ final class GameContextImpl implements GameContext {
 			}
 			@Override public void boostTargetPermanently(ForwardTarget target, int amount,
 					EnumSet<CardData.Trait> traits) {
-				// Forward row only — see the interface note: nothing reads permanentPowerBoost for
-				// the other rows, so recording one there would be a boost that never shows up.
+				// A Monster's traits are read in every row it acts from (7-006R Varuna's Brave). Its power
+				// is not: nothing reads permanentPowerBoost there, so a boost recorded would never show.
+				if (target.zone() == ForwardTarget.CardZone.MONSTER && !traits.isEmpty()) {
+					List<CardData> mons = target.isP1() ? mw.p1MonsterCards : mw.p2MonsterCards;
+					if (target.idx() < 0 || target.idx() >= mons.size()) return;
+					CardData mon = mons.get(target.idx());
+					mw.permanentTraits.computeIfAbsent(mon, k -> EnumSet.noneOf(CardData.Trait.class)).addAll(traits);
+					logEntry((target.isP1() ? "" : "[P2] ") + mon.name() + " gains "
+							+ ActionResolver.traitNamesOnly(traits) + " (does not end at end of turn)");
+					mw.refreshFieldSlotFor(mon, target.isP1());
+					return;
+				}
 				if (target.zone() != ForwardTarget.CardZone.FORWARD) return;
 				boolean tgtP1 = target.isP1();
 				List<CardData> fwds = tgtP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
@@ -4484,7 +4497,7 @@ final class GameContextImpl implements GameContext {
 					boolean inclMonsters, String categoryFilter) {
 				int n = 0;
 				for (CardData c : mw.turn(isP1).charactersEnteredThisTurn)
-					if (((inclForwards && c.isForward()) || (inclBackups && c.isBackup()) || (inclMonsters && c.isMonster()))
+					if (((inclForwards && c.isForward()) || (inclBackups && c.isBackup()) || (inclMonsters && c.countsAsMonster()))
 							&& meetsCategoryFilter(c, categoryFilter)) n++;
 				return n;
 			}
@@ -5140,14 +5153,12 @@ final class GameContextImpl implements GameContext {
 				CardData card = deck.pollFirst();
 				logEntry(p + "Revealed from " + deckLabel + ": " + card.name() + " (" + card.type() + ")");
 
-				// P2 AI auto-accepts castSummonFree and mayPlayOntoField; P1 is prompted via dialog below
 				boolean castFreeApplicable = (card.isSummon() &&
 						clauses.stream().anyMatch(c -> "castSummonFree".equals(c.cardOp())))
 						|| clauses.stream().anyMatch(c -> "mayPlayOntoField".equals(c.cardOp())
 								&& c.condition().test(card));
-				boolean[] activated = {!isP1};
-
-				if (isP1) {
+				boolean[] activated = {false};
+				BooleanSupplier shownHere = () -> {
 					JDialog dlg = new JDialog(mw.frame, "Reveal", true);
 					dlg.setResizable(false);
 					dlg.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
@@ -5208,7 +5219,14 @@ final class GameContextImpl implements GameContext {
 					dlg.pack();
 					dlg.setLocationRelativeTo(mw.frame);
 					dlg.setVisible(true); // modal — blocks until dismissed
-				}
+					return activated[0];
+				};
+				// The offer to play the card or cast it for free is its controller's, whichever client they
+				// sit at; the CPU takes it. With nothing to decide, the card is only shown.
+				boolean taken = castFreeApplicable
+						? mw.decideYesNo(isP1, "Waiting for your opponent to decide on " + card.name() + "...",
+								shownHere, () -> true)
+						: isP1 && shownHere.getAsBoolean();
 
 				// Every matching clause resolves, in printed order: the "If it is …" sentences are
 				// independent, and a multi-Element card can meet two of them — 28-029C Shantotto's
@@ -5239,7 +5257,7 @@ final class GameContextImpl implements GameContext {
 					if (clause.cardOp() != null) {
 						switch (clause.cardOp()) {
 							case "playOntoField", "mayPlayOntoField" -> {
-								if ("mayPlayOntoField".equals(clause.cardOp()) && !activated[0]) {
+								if ("mayPlayOntoField".equals(clause.cardOp()) && !taken) {
 									logEntry(card.name() + " — play declined, returned to top of deck");
 									deck.addFirst(card);
 									mw.noteKnownInDeck(card);
@@ -5303,7 +5321,7 @@ final class GameContextImpl implements GameContext {
 								if (isP1) mw.refreshP1BreakLabel(); else mw.refreshP2BreakLabel();
 							}
 							case "castSummonFree" -> {
-								if (!activated[0]) {
+								if (!taken) {
 									logEntry(card.name() + " — free cast declined, returned to top of deck");
 									deck.addFirst(card);
 									mw.noteKnownInDeck(card);
@@ -5312,6 +5330,17 @@ final class GameContextImpl implements GameContext {
 								}
 								logEntry(p + card.name() + " — cast for free from reveal");
 								mw.showFreeSummonOnStack(card, isP1);
+							}
+							case "castSummonPaid" -> {
+								if (!payForRevealedSummon(card)) {
+									logEntry(p + card.name() + " — not cast, returned to top of deck");
+									deck.addFirst(card);
+									mw.noteKnownInDeck(card);
+									refreshDeck.run();
+									return;
+								}
+								logEntry(p + card.name() + " — cast from reveal");
+								mw.showSummonOnStack(card, isP1);
 							}
 						}
 						refreshDeck.run();
@@ -5334,6 +5363,35 @@ final class GameContextImpl implements GameContext {
 				deck.addFirst(card);
 				mw.noteKnownInDeck(card);
 				refreshDeck.run();
+			}
+
+			/**
+			 * Offers this context's player {@code card}, a Summon just revealed, to cast at its cost
+			 * (7-127L Yuna), and reports whether they paid. Never offered while they may not cast it.
+			 * The CPU pays when it has something to aim at, with at most one card from its hand.
+			 */
+			private boolean payForRevealedSummon(CardData card) {
+				if ((isP1 ? mw.p1CastLimitReached() : mw.p2CastLimitReached())
+						|| mw.summonCastBlocked(card, isP1) || !mw.castRestrictionMet(card, isP1)) {
+					logEntry((isP1 ? "" : "[P2] ") + card.name() + " cannot be cast now");
+					return false;
+				}
+				BooleanSupplier cpuWants = () -> !(mw.opponent instanceof ComputerPlayer cpu) || cpu.summonHasSomethingToHit(card);
+				int cost = mw.castCostFor(card, isP1);
+				if (cost <= 0)
+					return mw.decideYesNo(isP1, "Waiting for your opponent to decide on " + card.name() + "...",
+							() -> mw.showEffectOptionDialog("Cast " + card.name() + " (cost 0)?", "Reveal",
+									new Object[]{"Cast", "Decline"}) == 0, cpuWants);
+				Map<String, Integer> needs = new LinkedHashMap<>();
+				if (!card.isLightOrDark() && !mw.isAnyElementCast(card, isP1))
+					for (String e : card.elements()) needs.put(e, 1);
+				boolean[] paid = {false};
+				mw.autoAbilityTriggers.payCpAtResolution(card.name(), cost, cost, isP1, 0, needs, null, () -> {
+					if (!cpuWants.getAsBoolean()) return null;
+					AutoAbilityTriggers.CpPlan plan = mw.autoAbilityTriggers.aiPlanCp(isP1, cost, needs, null, true);
+					return plan != null && plan.discards().size() <= 1 ? plan : null;
+				}, cp -> paid[0] = true, null);
+				return paid[0];
 			}
 
 			@Override public void revealTopDeckCostParityEffect(java.util.function.Consumer<GameContext> onEven,
@@ -5743,7 +5801,7 @@ final class GameContextImpl implements GameContext {
 					boolean inclMonsters, int costVal, String costCmp, int costVal2, String jobFilter,
 					String cardNameFilter, String categoryFilter, String elementFilter, String excludeName,
 					String excludeElement, String withTrait, boolean asPlayed) {
-				if (card.isForward()  && !inclForwards) return false;
+				if (card.isForward()  && !inclForwards && !(inclMonsters && card.alsoCountsAsMonster())) return false;
 				if (card.isBackup()   && !inclBackups)  return false;
 				if (card.isMonster()  && !inclMonsters) return false;
 				if (card.isSummon()) return false;
@@ -5975,7 +6033,7 @@ final class GameContextImpl implements GameContext {
 					List<Integer> eligible = new ArrayList<>();
 					for (int i = 0; i < hand.size(); i++) {
 						CardData c = hand.get(i);
-						if (c.isForward()  && !inclForwards) continue;
+						if (c.isForward()  && !inclForwards && !(inclMonsters && c.alsoCountsAsMonster())) continue;
 						if (c.isBackup()   && !inclBackups)  continue;
 						if (c.isMonster()  && !inclMonsters) continue;
 						if (c.isSummon()) continue;
@@ -7060,7 +7118,7 @@ final class GameContextImpl implements GameContext {
 				List<CardData> p1Bz = mw.gameState.getP1BreakZone();
 				List<CardData> p2Bz = mw.gameState.getP2BreakZone();
 				java.util.function.Predicate<CardData> eligibleCard = c ->
-						  c.isForward() ? fwds
+						  c.isForward() ? fwds || mons && c.alsoCountsAsMonster()
 						: c.isBackup()  ? bkps
 						: c.isMonster() ? mons
 						:                 smns;
@@ -7134,7 +7192,7 @@ final class GameContextImpl implements GameContext {
 				List<ForwardTarget> eligible = new ArrayList<>();
 				for (int i = 0; i < bz.size(); i++) {
 					CardData c = bz.get(i);
-					if (c.isForward() && !fwds) continue;
+					if (c.isForward() && !fwds && !(mons && c.alsoCountsAsMonster())) continue;
 					if (c.isBackup()  && !bkps) continue;
 					if (c.isMonster() && !mons) continue;
 					ForwardTarget.CardZone cz = c.isBackup()  ? ForwardTarget.CardZone.BACKUP
@@ -10740,13 +10798,23 @@ final class GameContextImpl implements GameContext {
 			@Override public boolean returnCardToOwnersHandIfOnField(CardData card) {
 				if (card == null) return false;
 				for (boolean side : new boolean[] { true, false }) {
-					ForwardTarget slot = mw.findFieldSlot(card, side);
+					ForwardTarget slot = mw.currentFieldTargetOf(card, side, -1);
 					if (slot == null) continue;
 					ActionResolver.returnTargetsToOwnersHand(this, List.of(slot));
 					return true;
 				}
 				logEntry(card.name() + " is no longer on the field — not returned");
 				return false;
+			}
+
+			/**
+			 * The ability's own card when {@code cardName} is its name: the one card "return Ninja to your
+			 * hand" means (7-118C), whatever other copies stand beside it. {@code null} for a Summon, and
+			 * for an effect naming another card.
+			 */
+			private CardData ownCardCalled(String cardName) {
+				CardData own = mw.currentResolutionIsSummon ? null : mw.currentAbilitySource;
+				return own != null && own.name().equalsIgnoreCase(cardName) ? own : null;
 			}
 
 			@Override public void returnNamedCardToOwnersHand(String cardName) {
@@ -10756,6 +10824,11 @@ final class GameContextImpl implements GameContext {
 						&& mw.currentSummonSource.name().equalsIgnoreCase(cardName)) {
 					mw.pendingSummonReturnToP1Hand = mw.gameState.getIdentity()
 							.getOrDefault(mw.currentSummonSource, mw.currentSummonSourceIsP1);
+					return;
+				}
+				CardData own = ownCardCalled(cardName);
+				if (own != null) {
+					if (!isMovedOwnCard(own)) returnCardToOwnersHandIfOnField(own);
 					return;
 				}
 				for (int i = 0; i < mw.p1ForwardCards.size(); i++) {
@@ -10850,19 +10923,25 @@ final class GameContextImpl implements GameContext {
 					mw.pendingSummonReturnToP1Hand = mw.currentSummonSourceIsP1;
 					return;
 				}
-				List<CardData> forwards = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
+				CardData own = ownCardCalled(cardName);
+				if (own != null && isMovedOwnCard(own)) return;
+				if (own != null && mw.currentFieldTargetOf(own, isP1, -1) != null) {
+					returnCardToOwnersHandIfOnField(own);
+					return;
+				}
+				List<CardData> forwards = own != null ? List.of() : isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
 				for (int i = 0; i < forwards.size(); i++) {
 					if (!forwards.get(i).name().equalsIgnoreCase(cardName)) continue;
 					if (isP1) returnP1ForwardToHand(i); else returnP2ForwardToHand(i);
 					return;
 				}
 				CardData[] backups = isP1 ? mw.p1BackupCards : mw.p2BackupCards;
-				for (int i = 0; i < backups.length; i++) {
+				for (int i = 0; own == null && i < backups.length; i++) {
 					if (backups[i] == null || !backups[i].name().equalsIgnoreCase(cardName)) continue;
 					if (isP1) returnP1BackupToHand(i); else returnP2BackupToHand(i);
 					return;
 				}
-				List<CardData> monsters = isP1 ? mw.p1MonsterCards : mw.p2MonsterCards;
+				List<CardData> monsters = own != null ? List.of() : isP1 ? mw.p1MonsterCards : mw.p2MonsterCards;
 				for (int i = 0; i < monsters.size(); i++) {
 					if (!monsters.get(i).name().equalsIgnoreCase(cardName)) continue;
 					if (isP1) returnP1MonsterToHand(i); else returnP2MonsterToHand(i);
@@ -10871,7 +10950,7 @@ final class GameContextImpl implements GameContext {
 				// Fallback: search the Break Zone (for break-zone-origin abilities)
 				List<CardData> bz = isP1 ? mw.gameState.getP1BreakZone() : mw.gameState.getP2BreakZone();
 				for (int i = bz.size() - 1; i >= 0; i--) {
-					if (bz.get(i).name().equalsIgnoreCase(cardName)) {
+					if (own != null ? bz.get(i) == own : bz.get(i).name().equalsIgnoreCase(cardName)) {
 						CardData c = bz.remove(i);
 						(isP1 ? mw.gameState.getP1Hand() : mw.gameState.getP2Hand()).add(c);
 						logEntry(cardName + " Break Zone → " + (isP1 ? "P1's" : "P2's") + " hand");
@@ -11008,13 +11087,14 @@ final class GameContextImpl implements GameContext {
 					java.util.function.Consumer<GameContext> ifNot) {
 				// No markEffectFizzled() here, unlike selfDiscardByType: declining is not a dead
 				// end for these cards, it is the branch ifNot spells out.
-				if (offerDiscardOfType(cardType, takeOptionalDamageAdvice())) ifDiscarded.accept(this);
-				else                                                           ifNot.accept(this);
+				List<ForwardTarget> harmed = optionalHarmAdvice;
+				optionalHarmAdvice = null;
+				BooleanSupplier cpuWants = () -> harmed == null || harmed.stream().anyMatch(t -> t.isP1() != isP1);
+				if (offerDiscardOfType(cardType, takeOptionalDamageAdvice(), cpuWants)) ifDiscarded.accept(this);
+				else                                                                    ifNot.accept(this);
 			}
 
-			@Override public void mayDiscardCardOfTypeFromHand(String cardType) {
-				if (!offerDiscardOfType(cardType, null)) markEffectFizzled();
-			}
+			@Override public void adviseOptionalHarm(List<ForwardTarget> chosen) { optionalHarmAdvice = List.copyOf(chosen); }
 
 			@Override public void discardCardOfTypeFromHandThenIfDidSo(String cardType,
 					java.util.function.Consumer<GameContext> ifDiscarded) {
@@ -11040,12 +11120,10 @@ final class GameContextImpl implements GameContext {
 			 * <p>Eligibility is checked before the offer so a player holding nothing is not asked a
 			 * question with one answer.
 			 *
-			 * <p>P2's AI takes every offer it can afford, which is {@code discardOneFromHandByType}'s
-			 * existing behaviour and is left alone here: whether a card is worth the upgrade
-			 * (7000 damage rather than 5000) is a valuation question, not part of making the offer
-			 * declinable.
+			 * <p>The AI weighs {@code advice} when the caller has some (the damage the discard adds), and
+			 * otherwise accepts whenever {@code cpuWants} holds.
 			 */
-			private boolean offerDiscardOfType(String cardType, OptionalDamage advice) {
+			private boolean offerDiscardOfType(String cardType, OptionalDamage advice, BooleanSupplier cpuWants) {
 				List<CardData> hand = mw.playerHand(isP1);
 				boolean anyEligible = hand.stream().anyMatch(c -> matchesDiscardType(c, cardType));
 				if (!anyEligible) {
@@ -11053,7 +11131,7 @@ final class GameContextImpl implements GameContext {
 					return false;
 				}
 				String src = mw.currentAbilitySource != null ? mw.currentAbilitySource.name() : "Ability";
-				boolean taken = advice == null ? offerOptionalDiscard("Discard 1 " + cardType + " from hand?")
+				boolean taken = advice == null ? offerOptionalDiscard("Discard 1 " + cardType + " from hand?", cpuWants)
 						: mayDoAdvised(CPUOptional.Cost.DISCARD, src + " — Discard 1 " + cardType + " from hand?",
 								"You May Discard", "Discard", "Pass", () -> true, advice, () -> true);
 				if (!taken) {
@@ -11065,16 +11143,15 @@ final class GameContextImpl implements GameContext {
 
 			/**
 			 * Asks this context's player whether to take up an optional discard — the "you may?" that
-			 * comes before the picker, which cannot itself be declined. The AI takes every offer it
-			 * can afford: whether a card is worth the upgrade is a valuation question, not part of
-			 * making the offer declinable.
+			 * comes before the picker, which cannot itself be declined. The AI accepts when
+			 * {@code cpuWants} holds.
 			 */
-			private boolean offerOptionalDiscard(String question) {
+			private boolean offerOptionalDiscard(String question, BooleanSupplier cpuWants) {
 				String src = mw.currentAbilitySource != null ? mw.currentAbilitySource.name() : "Ability";
 				return mw.decideYesNo(isP1, "Waiting for your opponent to decide whether to discard...",
 						() -> mw.showEffectOptionDialog(src + " — " + question,
 								"You May Discard", new Object[]{"Discard", "Pass"}) == 0,
-						CPUOptional.ask(CPUOptional.Cost.DISCARD, src + " — " + question, () -> true, this::logEntry));
+						CPUOptional.ask(CPUOptional.Cost.DISCARD, src + " — " + question, cpuWants, this::logEntry));
 			}
 
 			/**
@@ -11099,7 +11176,7 @@ final class GameContextImpl implements GameContext {
 					markEffectFizzled();
 					return;
 				}
-				if (!offerOptionalDiscard("Discard 1 Job " + jobName + " from hand?")) {
+				if (!offerOptionalDiscard("Discard 1 Job " + jobName + " from hand?", () -> true)) {
 					logEntry("[Effect] Declined to discard a Job " + jobName);
 					markEffectFizzled();
 					return;
@@ -13068,7 +13145,7 @@ final class GameContextImpl implements GameContext {
 				for (CardData c : oppBz) {
 					if (c.isForward() && inclForwards) candidates.add(c);
 					else if (c.isBackup() && inclBackups) candidates.add(c);
-					else if (c.isMonster() && inclMonsters) candidates.add(c);
+					else if (c.countsAsMonster() && inclMonsters) candidates.add(c);
 				}
 				if (candidates.isEmpty()) {
 					logEntry("No eligible card in opponent's Break Zone — effect fizzles");
@@ -13310,7 +13387,7 @@ final class GameContextImpl implements GameContext {
 				boolean matches = switch (type.toLowerCase(java.util.Locale.ROOT)) {
 					case "forward"   -> top.isForward();
 					case "backup"    -> top.isBackup();
-					case "monster"   -> top.isMonster();
+					case "monster"   -> top.countsAsMonster();
 					case "summon"    -> top.isSummon();
 					case "character" -> top.isForward() || top.isBackup() || top.isMonster();
 					default          -> false;
@@ -13433,8 +13510,8 @@ final class GameContextImpl implements GameContext {
 			@Override public int countSelfFieldCardsExcluding(boolean inclForwards,
 					boolean inclBackups, boolean inclMonsters, CardData excluded) {
 				int count = 0;
-				if (inclForwards) for (CardData c : isP1 ? mw.p1ForwardCards : mw.p2ForwardCards)
-					if (c != excluded) count++;
+				if (inclForwards || inclMonsters) for (CardData c : isP1 ? mw.p1ForwardCards : mw.p2ForwardCards)
+					if (c != excluded && (inclForwards || c.alsoCountsAsMonster())) count++;
 				if (inclBackups) for (CardData c : isP1 ? mw.p1BackupCards : mw.p2BackupCards)
 					if (c != null && c != excluded) count++;
 				if (inclMonsters) for (CardData c : isP1 ? mw.p1MonsterCards : mw.p2MonsterCards)
@@ -13468,7 +13545,8 @@ final class GameContextImpl implements GameContext {
 			@Override public int countP1FieldCards(boolean inclForwards, boolean inclBackups,
 					boolean inclMonsters, String jobFilter, String cardNameFilter, String categoryFilter, String elementFilter, int costFilter) {
 				int count = 0;
-				if (inclForwards) for (CardData c : mw.p1ForwardCards) {
+				if (inclForwards || inclMonsters) for (CardData c : mw.p1ForwardCards) {
+					if (!inclForwards && !c.alsoCountsAsMonster()) continue;
 					if (!mw.meetsJobFilterEffective(c, jobFilter)) continue;
 					if (!meetsCardNameFilter(c, cardNameFilter)) continue;
 					if (!meetsCategoryFilter(c, categoryFilter)) continue;
@@ -13595,7 +13673,8 @@ final class GameContextImpl implements GameContext {
 			@Override public int countP2FieldCards(boolean inclForwards, boolean inclBackups,
 					boolean inclMonsters, String jobFilter, String cardNameFilter, String categoryFilter, String elementFilter, int costFilter) {
 				int count = 0;
-				if (inclForwards) for (CardData c : mw.p2ForwardCards) {
+				if (inclForwards || inclMonsters) for (CardData c : mw.p2ForwardCards) {
+					if (!inclForwards && !c.alsoCountsAsMonster()) continue;
 					if (!mw.meetsJobFilterEffective(c, jobFilter)) continue;
 					if (!meetsCardNameFilter(c, cardNameFilter)) continue;
 					if (!meetsCategoryFilter(c, categoryFilter)) continue;
@@ -14697,7 +14776,7 @@ final class GameContextImpl implements GameContext {
 
 			private boolean meetsRevealTypeFilter(CardData c, String type) {
 				return switch (type.toLowerCase()) {
-					case "monster"   -> c.isMonster();
+					case "monster"   -> c.countsAsMonster();
 					case "forward"   -> c.isForward();
 					case "backup"    -> c.isBackup();
 					case "character" -> c.isForward() || c.isBackup() || c.isMonster();

@@ -4011,15 +4011,6 @@ public interface GameContext {
             java.util.function.Consumer<GameContext> ifNot);
 
     /**
-     * Offers the ability user one optional discard of a card matching {@code cardType}, and marks
-     * the effect fizzled when none happens — so a following "When you do so, …" clause does not
-     * run. The type-filtered twin of {@link #mayDiscardCardOfJobFromHand}, and the branchless
-     * sibling of {@link #mayDiscardCardOfTypeFromHandOrElse}: for 7-040C Yunalesca the payoff is
-     * spelled by the sentence that follows rather than by an {@code ifDiscarded} argument.
-     */
-    void mayDiscardCardOfTypeFromHand(String cardType);
-
-    /**
      * Discards exactly 1 card matching {@code cardType} from the ability user's hand and runs
      * {@code ifDiscarded} only when one actually went to the Break Zone — "Discard 1 card from
      * your hand. If you do so, deal it 5000 damage." (11-007R Zack).
@@ -4029,9 +4020,8 @@ public interface GameContext {
      * an empty hand is the only way out — which is exactly what "If you do so" is there to cover,
      * so it is the sole reason {@code ifDiscarded} is skipped.
      *
-     * <p>Marks the effect fizzled when nothing was discarded, as
-     * {@link #mayDiscardCardOfTypeFromHand} does: there is no second branch here for a following
-     * clause to read, so a failed discard has to read as nothing having happened.
+     * <p>Marks the effect fizzled when nothing was discarded: there is no second branch here for a
+     * following clause to read, so a failed discard has to read as nothing having happened.
      */
     void discardCardOfTypeFromHandThenIfDidSo(String cardType,
             java.util.function.Consumer<GameContext> ifDiscarded);
@@ -4376,6 +4366,13 @@ public interface GameContext {
      * declining would not (CPUOptional decision 15). Advisory, read by the next offer only.
      */
     default void adviseOptionalDamage(List<ForwardTarget> chosen, String chooseText, int ifDone, int ifNot) {}
+
+    /**
+     * Tells this context that the next optional discard buys something bad for {@code chosen}, for the
+     * CPU's answer: 7-040C Yunalesca's Summon, which dulls and Freezes the Forward she chose. The CPU
+     * discards only when that is one of its opponent's. Advisory, read by the next offer only.
+     */
+    default void adviseOptionalHarm(List<ForwardTarget> chosen) {}
 
     /**
      * Discards all cards from the ability user's hand to their Break Zone.  No CP is generated.

@@ -19,7 +19,9 @@ import java.util.regex.Pattern;
  *       chooses its targets as the menu goes on the Stack, before any of them acts, so another
  *       option's "Choose up to 2 Characters. Dull them …" cannot supply one.</li>
  *   <li>A dulling option needs an active opposing Character of the kind it names.</li>
- *   <li>"Your opponent discards …" or "… reveals their hand …" needs cards in the opponent's hand.</li>
+ *   <li>"Your opponent discards …" or "… reveals their hand …" needs cards in the opponent's hand,
+ *       also when the number is counted ("For each Job PSICOM you control, your opponent discards 1
+ *       card from his/her hand." 7-032R Jihl Nabaat).</li>
  *   <li>"… your next Summon is reduced …" needs a Summon in the AI's own hand.</li>
  *   <li>Removing from the opponent's Break Zone is preferred when it holds cards and dropped when
  *       it is empty, since then it could only hit the AI's own.</li>
@@ -121,7 +123,8 @@ final class CPUActionPicker {
 
     /** Also "Each player discards 1 card." (8-041H Palom): with the opponent's hand empty, only the AI pays. */
     private static final Pattern OPP_DISCARDS = Pattern.compile(
-            "(?i)^(?:Your\\s+opponent\\s+(?:(?:randomly\\s+)?discards|reveals\\s+their\\s+hand)|Each\\s+player\\s+discards)\\b");
+            "(?i)^(?:For\\s+each\\s+[^.,]+,\\s*)?(?:Your\\s+opponent\\s+(?:(?:randomly\\s+)?discards|reveals\\s+their\\s+hand)"
+            + "|Each\\s+player\\s+discards)\\b");
 
     private static final Pattern SUMMON_DISCOUNT = Pattern.compile(
             "(?i)\\bcost\\s+required\\s+to\\s+cast\\s+your\\s+next\\s+Summon\\s+is\\s+reduced\\b");
@@ -215,6 +218,8 @@ final class CPUActionPicker {
         // play whose cost is counted ("… equal to the number of Job X you control") is still a play.
         if (PLAYS_FROM_HAND.matcher(a).find()) return Kind.PLAYS_FROM_HAND;
         if (GIVES_UP_OWN.matcher(a).matches()) return Kind.GIVES_UP_OWN;
+        // Likewise a discard counted by what the AI controls: it is the opponent's hand that has to hold a card.
+        if (OPP_DISCARDS.matcher(a).find())    return Kind.OPP_DISCARDS;
         // Options aimed at the AI's own side are not about opposing targets; take them at face value.
         if (a.toLowerCase(Locale.ROOT).contains("you control")) return Kind.OTHER;
         // So are the ones that only help what they choose (17-138S Rosa's "Choose 1 Forward. Activate
@@ -240,7 +245,6 @@ final class CPUActionPicker {
         if (CHOOSES_FORWARD.matcher(a).find()) return Kind.CHOOSES_FORWARD;
         m = HITS_ALL.matcher(a);
         if (m.find()) return kindHitting(m);
-        if (OPP_DISCARDS.matcher(a).find())    return Kind.OPP_DISCARDS;
         if (SUMMON_DISCOUNT.matcher(a).find()) return Kind.SUMMON_DISCOUNT;
         return Kind.OTHER;
     }

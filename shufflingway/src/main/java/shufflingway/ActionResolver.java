@@ -1941,6 +1941,10 @@ public class ActionResolver {
         result = tryParseEffectThenOpponentDiscard(effectText, source);
         if (result != null) return claim("EffectThenOpponentDiscard", result);
 
+        // Must precede OpponentDiscard, which declines a rate and would leave these unread.
+        result = tryParseOpponentDiscardForEach(effectText);
+        if (result != null) return claim("OpponentDiscardForEach", result);
+
         result = tryParseOpponentDiscard(effectText);
         if (result != null) return claim("OpponentDiscard", result);
 
@@ -3267,12 +3271,6 @@ public class ActionResolver {
                 && reduceAndGainM.group("self").trim().equalsIgnoreCase(source.name()))     return "PowerReduceUntilAndSelfGains";
         if (FOLLOWUP_POWER_REDUCE_UNTIL.matcher(followupText).find())                 return "PowerReduceUntil";
         if (OPPONENT_DISCARD.matcher(followupText).find())                            return "OpponentDiscard";
-        // Mirrors the choose chain, which reads this off the primary followup: the offer whose
-        // payoff is the sentence after it, as opposed to MayDiscardNamedDealDamage's self-contained
-        // form (named on the whole followup, in the ChooseCharacter block of fullDescription).
-        // Read from rawFollowup — after the "You may " strip this text is a plain order to discard,
-        // which is a different effect and reaches a different primitive.
-        if (FOLLOWUP_MAY_DISCARD_TYPE_BARE.matcher(rawFollowup).matches())             return "MayDiscardType";
         if (source != null) {
             Matcher selfM = SELF_POWER_BOOST.matcher(followupText);
             if (selfM.find() && selfM.group("selfsubject").trim().equalsIgnoreCase(source.name()))
@@ -3935,6 +3933,8 @@ public class ActionResolver {
             }
             if (FOLLOWUP_DAMAGE_SELF_POWER_DOUBLED_IF_SUMMON_DISCARD.matcher(followup).matches())
                 return "ChooseCharacter / DamageSelfPowerDoubledIfSummonDiscard";
+            if (FOLLOWUP_MAY_DISCARD_TYPE_THEN.matcher(followup.trim()).matches())
+                return "ChooseCharacter / MayDiscardTypeThen";
             if (FOLLOWUP_MAY_DISCARD_NAMED_DEAL_DAMAGE.matcher(followup).matches())
                 return "ChooseCharacter / MayDiscardNamedDealDamage";
             // Beside it, and read off the whole followup for the same reason: after the ". " split
@@ -6917,10 +6917,12 @@ public class ActionResolver {
         //
         // Scoped to this one wording rather than to every bare target action. The trigger form of
         // these words (13-109R Hope, whose whole ability is "Freeze it.") is a single sentence and
-        // never reaches this parser, while "dull it and Freeze it" and "break that Character" are
-        // resolved here today and do mean the preloaded card — 7-040C Yunalesca and 5-130R
-        // Tonberry both break if this declines for them.
+        // never reaches this parser, while "break that Character" is resolved here and does mean the
+        // preloaded card — 5-130R Tonberry breaks if this declines for it.
         if (FOLLOWUP_FREEZE_BARE.matcher(m.group("followup").trim()).matches()) return null;
+        // "choose 1 Forward. You may discard 1 Summon from your hand. If you do so, dull it and
+        // Freeze it." (7-040C Yunalesca) — the same reference past an offer of its own.
+        if (CHOOSE_THEN_MAY_DISCARD.matcher(text.trim()).matches()) return null;
         // Declined for the same reason when the payoff names "the chosen" card: the choice is in
         // the primary, and resolving the halves apart loses it — 6-119C Chime's "return the chosen
         // Forward" was read as a card named "the chosen Forward". The Choose chain reads it whole.
@@ -8262,6 +8264,8 @@ public class ActionResolver {
         if (lo.contains("field"))  return "playOntoField";
         if (lo.contains("hand"))   return "addToHand";
         if (lo.contains("break"))  return "putToBreakZone";
+        // "you may pay the cost and cast it" (7-127L Yuna) — not free, unlike "without paying the cost".
+        if (lo.contains("cast") && lo.contains("pay the cost")) return "castSummonPaid";
         if (lo.contains("cast") && lo.contains("cost")) return "castSummonFree";
         return null;
     }

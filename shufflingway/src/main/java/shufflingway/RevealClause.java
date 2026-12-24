@@ -10,7 +10,8 @@ import java.util.function.Predicate;
  * <ul>
  *   <li>{@code cardOp} — the revealed card is placed according to the op code
  *       ("playOntoField", "mayPlayOntoField", "playOntoFieldDull", "addToHand", "putToBreakZone",
- *       "castSummonFree"). The two optional ops offer the controller a Decline.</li>
+ *       "castSummonFree", "castSummonPaid"). The may-play and the casts offer the controller a
+ *       Decline.</li>
  *   <li>{@code effect} — the revealed card is returned to the top of the deck,
  *       then this standalone effect fires.</li>
  * </ul>

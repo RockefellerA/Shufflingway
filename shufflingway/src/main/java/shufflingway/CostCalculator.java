@@ -109,7 +109,8 @@ class CostCalculator {
 		boolean all = type == null || "Character".equalsIgnoreCase(type);
 		boolean fwd = "Forward".equalsIgnoreCase(type);
 		List<CardData> out = new ArrayList<>();
-		if (all || fwd) out.addAll(isP1 ? mw.p1ForwardCards : mw.p2ForwardCards);
+		for (CardData f : isP1 ? mw.p1ForwardCards : mw.p2ForwardCards)
+			if (all || fwd || "Monster".equalsIgnoreCase(type) && f.alsoCountsAsMonster()) out.add(f);
 		for (CardData b : isP1 ? mw.p1BackupCards : mw.p2BackupCards)
 			if (b != null && (all || "Backup".equalsIgnoreCase(type) || fwd && mw.actsAsForward(b, isP1))) out.add(b);
 		for (CardData m : isP1 ? mw.p1MonsterCards : mw.p2MonsterCards)
@@ -494,7 +495,7 @@ class CostCalculator {
 				boolean found = switch (requiredType) {
 					case "Forward" -> bz.stream().anyMatch(CardData::isForward);
 					case "Backup"  -> bz.stream().anyMatch(CardData::isBackup);
-					case "Monster" -> bz.stream().anyMatch(CardData::isMonster);
+					case "Monster" -> bz.stream().anyMatch(CardData::countsAsMonster);
 					case "Summon"  -> bz.stream().anyMatch(CardData::isSummon);
 					default        -> false;
 				};
