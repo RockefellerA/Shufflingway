@@ -6654,6 +6654,10 @@ final class ActionResolverPatterns {
         "(?i)(?<name>[A-Z][A-Za-z''\\-\\s()]+?)\\s+cannot\\s+be\\s+chosen\\s+by\\s+(?:your\\s+)?opponent's\\s+" +
         "(?<scope>Summons?(?:\\s+or\\s+abilities)?|abilities)\\s*\\.?"
     );
+    /** What follows {@link #STANDALONE_NAMED_CANNOT_BE_CHOSEN} in 2-103H Kain's: the shield outlasts the turn. */
+    static final Pattern UNTIL_YOUR_NEXT_TURN_BEGINS = Pattern.compile(
+        "(?i)\\s*until\\s+the\\s+beginning\\s+of\\s+your\\s+next\\s+turn\\b"
+    );
     /**
      * "During this turn, [Self] cannot be chosen by your opponent's Summons or abilities and the next
      * damage dealt to him becomes 0 instead." — 3-051R Eight's Phantom Rush. Anchored end to end:
@@ -8455,9 +8459,10 @@ final class ActionResolverPatterns {
             "\\s+" +
         "|" +
             // Written card name without brackets — ends at type word, "of cost", or "and"
+            // (2-016R Palom puts a comma ahead of the "and").
             "Card\\s+Name\\s+(?<cardname>.+?)" +
-            "(?=\\s+of\\s+cost|\\s+(?:Forwards?|Backups?|Monsters?|Summons?|Characters?|card)\\b|\\s+other\\b|\\s+and\\b)" +
-            "\\s+" +
+            "(?=\\s+of\\s+cost|\\s+(?:Forwards?|Backups?|Monsters?|Summons?|Characters?|card)\\b|\\s+other\\b|,?\\s+and\\b)" +
+            ",?\\s+" +
         "|" +
             // "Category X [Type] and/or Job Y" — OR logic. Must precede the plain Category
             // alternative below: that one's lazy group cannot stop at "FFL" here, because the
@@ -9203,6 +9208,11 @@ final class ActionResolverPatterns {
         "(?i)Deal\\s+(?:it|them)\\s+(?<perunit>\\d+)\\s+damage\\s+" +
         "for\\s+each\\s+card\\s+you\\s+discarded\\s+to\\s+(?:cast|play)\\s+.+?[.!]?$",
         Pattern.DOTALL
+    );
+    /** "For each Job Moogle you control, it gains +1000 power until the end of the turn." (2-086C Sorbet): the count first. */
+    static final Pattern COUNT_FIRST_POWER_BOOST = Pattern.compile(
+        "(?i)^For\\s+each\\s+(?<count>[^,.]+?\\s+you\\s+control),\\s+" +
+        "(?<gain>(?:it|they)\\s+gains?\\s+\\+\\d+\\s+power)(?=\\s+until\\s+the\\s+end\\s+of\\s+the\\s+turn)"
     );
     /**
      * Matches "it gains +N power for each [Job (name)] / Job name [Type] you control until end of turn"
@@ -13196,6 +13206,14 @@ final class ActionResolverPatterns {
         "(?i)^play\\s+(?:it|them)\\s+onto\\s+the\\s+field[.!]?$"
     );
     /**
+     * "When it is put from the field into the Break Zone this turn, …" — what the pick's own fall later in
+     * the turn sets off (2-092C Phantasmal Harlequin breaks itself with the Manikin it boosted). It is
+     * done to other cards, so it says nothing of whether the pick is helped.
+     */
+    static final Pattern CHOOSE_FOLLOWUP_ON_PICKS_FALL = Pattern.compile(
+        "(?i)\\bWhen\\s+(?:it|that\\s+Forward|the\\s+chosen\\s+(?:Forward|Character))\\s+is\\s+put\\s+from\\s+the\\s+field\\s+" +
+        "into\\s+the\\s+Break\\s+Zone\\s+this\\s+turn,[^.]*\\.?");
+    /**
      * "It gains "…"" where the quoted ability is one its controller wants: an attack or damage
      * trigger (12-013C Ninja, 27-104C), an action ability (12-057C Machinist), a protection, a second
      * attack. A granted curse — "This Forward cannot block.", "When this Forward is dealt damage,
@@ -13222,6 +13240,8 @@ final class ActionResolverPatterns {
         + "|becomes?\\s+active)\\b|\\bActivate\\s+(?:it|them)\\b"
         // 13-100R Leviathan: a shield on the chosen card; 24-099C Siren's zeroes it.
         + "|\\bthe\\s+next\\s+damage\\s+dealt\\s+to\\s+(?:it|them)\\s+(?:(?:is|are)\\s+reduced|becomes?\\s+0)\\b"
+        // 2-144C Rosa: the same shield, worded as an instruction.
+        + "|\\breduce\\s+the\\s+next\\s+damage\\s+dealt\\s+to\\s+(?:it|them)\\b"
         // 15-007C Samurai, 5-010C Manasvin Warmech: the damage the chosen card deals goes up.
         + "|\\bif\\s+(?:it|they)\\s+deals?\\s+damage\\b[^.]*,\\s+"
         + "(?:the\\s+damage\\s+increases|increase\\s+the\\s+damage)\\s+by\\s+\\d+\\b"

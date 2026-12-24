@@ -2468,6 +2468,22 @@ final class GameContextImpl implements GameContext {
 				return Stream.concat(picked.stream(), rest.stream()).toList();
 			}
 
+			/** The ones of {@code pool} whose costs add up to the most without passing {@code budget}; of two such sets, the larger. */
+			private List<ForwardTarget> aiMostWithinBudget(List<ForwardTarget> pool, int budget) {
+				Map<Integer, List<ForwardTarget>> bySpent = new HashMap<>();
+				bySpent.put(0, List.of());
+				for (ForwardTarget t : pool.stream().sorted(Comparator.comparingInt(
+						(ForwardTarget x) -> cardAtTarget(x).cost()).reversed()).toList()) {
+					int cost = cardAtTarget(t).cost();
+					for (var e : List.copyOf(bySpent.entrySet())) {
+						if (e.getKey() + cost > budget) continue;
+						List<ForwardTarget> with = Stream.concat(e.getValue().stream(), Stream.of(t)).toList();
+						bySpent.merge(e.getKey() + cost, with, (was, now) -> now.size() > was.size() ? now : was);
+					}
+				}
+				return bySpent.get(Collections.max(bySpent.keySet()));
+			}
+
 			/** The cards the AI would rather choose, which may be fewer than an exact count asks for. */
 			private List<ForwardTarget> aiPreferredCharacters(List<ForwardTarget> eligible, int maxCount,
 					boolean upTo, boolean opponentOnly, boolean selfOnly) {
@@ -2476,24 +2492,11 @@ final class GameContextImpl implements GameContext {
 				if (upTo && most >= 0) maxCount = Math.min(maxCount, most);
 				if (eligible.isEmpty() || maxCount == 0) return List.of();
 				// A budgeted selection spends rather than counts, so it gets its own pick: the
-				// opponent's Forwards, most expensive first, taking each one the budget still
-				// covers. Most expensive first because the budget is spent in printed cost and
-				// the effect that asks for it is a break -- the dearest board presence the
-				// allowance reaches is the one worth removing.
+				// opponent's Forwards whose costs use up the most of the allowance, since the effect
+				// that asks for it is a break.
 				if (totalCostBudget >= 0) {
-					List<ForwardTarget> byCostDesc = eligible.stream()
-							.filter(t -> t.isP1() != isP1)
-							.sorted(java.util.Comparator.comparingInt(
-									(ForwardTarget t) -> cardAtTarget(t).cost()).reversed())
-							.toList();
-					List<ForwardTarget> affordable = new ArrayList<>();
-					int spent = 0;
-					for (ForwardTarget t : byCostDesc) {
-						int cost = cardAtTarget(t).cost();
-						if (spent + cost > totalCostBudget) continue;
-						affordable.add(t);
-						spent += cost;
-					}
+					List<ForwardTarget> affordable = aiMostWithinBudget(eligible.stream()
+							.filter(t -> t.isP1() != isP1).toList(), totalCostBudget);
 					affordable.forEach(t -> logEntry("[AI] chose " + cardAtTarget(t).name()));
 					return affordable;
 				}
@@ -3319,6 +3322,9 @@ final class GameContextImpl implements GameContext {
 				if (isP1()) mw.p2Turn.forwardCannotBlockInferiorPower = true;
 				else        mw.p1Turn.forwardCannotBlockInferiorPower = true;
 				logEntry("Effect: Opponent Forwards cannot block Forwards with power inferior to their own this turn");
+			}
+			@Override public void barForwardsThisTurn(boolean fromAttacking, int cost, String costCmp) {
+				mw.forwardBansThisTurn.add(new MainWindow.ForwardBan(fromAttacking, cost, costCmp));
 			}
 			@Override public void setAllForwardsCannotBeBlockedByHigherCostThisTurn() {
 				mw.allForwardsCannotBeBlockedByHigherCostThisTurn = true;
@@ -15258,6 +15264,8 @@ final class GameContextImpl implements GameContext {
 							if (prevElem != null) mw.elementOverrideMap.put(source, prevElem);
 							else                  mw.elementOverrideMap.remove(source);
 						});
+						// "becomes": the Jobs it had are gone while it lasts.
+						if (mw.jobReplacedCards.add(source)) mw.endOfTurnEffects.add(x -> mw.jobReplacedCards.remove(source));
 						List<String> tempJobs = p1s ? mw.p1ForwardTempJobs : mw.p2ForwardTempJobs;
 						final int idx = i;
 						final String prevJob = idx < tempJobs.size() ? tempJobs.get(idx) : null;

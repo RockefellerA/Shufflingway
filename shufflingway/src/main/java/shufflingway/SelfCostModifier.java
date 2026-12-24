@@ -251,6 +251,8 @@ public record SelfCostModifier(
         EACH_DAMAGE_RECEIVED,
         /** Scales by the count of cards named {@code param1} in the controller's Break Zone. */
         EACH_NAME_IN_BZ,
+        /** Scales by the number of different names among the Job {@code param1} cards in the controller's Break Zone (Golbez 2-109H). */
+        EACH_DISTINCT_NAME_OF_JOB_IN_BZ,
         /** Scales by {@code floor(BreakZone.size() / Integer.parseInt(param1))}. */
         PER_N_BZ_CARDS,
         /**

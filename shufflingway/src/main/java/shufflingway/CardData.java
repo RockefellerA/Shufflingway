@@ -1937,16 +1937,16 @@ public record CardData(
         /**
          * True when {@code c} is inside the protected set, using the shared field-filter rules.
          *
-         * @param jobsStripped whether {@code c} has lost its Jobs for the turn (Exdeath 3-100L)
+         * @param jobsNow      {@code c}'s Jobs when they are not the printed ones ({@code MainWindow#jobsNow}), else {@code null}
          */
-        boolean appliesToCard(CardData c, boolean jobsStripped) {
+        boolean appliesToCard(CardData c, Set<String> jobsNow) {
             if (c == null) return false;
             boolean typeOk = (inclForwards && c.isForward())
                           || (inclBackups  && c.isBackup())
                           || (inclMonsters && (c.isMonster() || c.alsoCountsAsMonster()));
             return typeOk
                 && CardFilters.meetsElementFilter(c, element)
-                && CardFilters.meetsJobFilter(c, job, jobsStripped)
+                && CardFilters.meetsJobFilter(c, job, jobsNow)
                 && CardFilters.meetsCategoryFilter(c, category)
                 && CardFilters.meetsCardNameFilter(c, cardName);
         }
@@ -5298,10 +5298,11 @@ public record CardData(
         textForSearch = textForSearch.replaceAll(
                 "(?i)(\\bWhen\\s+an?\\s+[^,.]+?)\\s+you\\s+control\\s+other\\s+than\\s+([^,.]+?)(?=\\s+(?:is|enters|attacks|blocks|leaves)\\b)",
                 "$1 other than $2 you control");
-        // "one of your Water Characters other than Ceodore enters the field" (3-138H) is the watcher
-        // every other printing words "a Water Character … enters your field".
+        // "one of your Water Characters other than Ceodore enters the field" (3-138H, and 2-065L
+        // Balthier's "Whenever one of your Backups …") is the watcher every other printing words
+        // "a Water Character … enters your field".
         textForSearch = textForSearch.replaceAll(
-                "(?i)(\\bWhen\\s+)(?:one|1)\\s+of\\s+your\\s+([^,.]*?)(Forward|Backup|Monster|Character)s\\b([^,.]*?)\\s+enters\\s+the\\s+field(?=,)",
+                "(?i)(\\bWhen(?:ever)?\\s+)(?:one|1)\\s+of\\s+your\\s+([^,.]*?)(Forward|Backup|Monster|Character)s\\b([^,.]*?)\\s+enters\\s+the\\s+field(?=,)",
                 "$1a $2$3$4 enters your field");
 
         // Split "When A, or when B, [effect]" into one sentence per trigger. Must precede
@@ -7949,7 +7950,7 @@ public record CardData(
     private static final Pattern ALL_THE_GRANT_PREFIX = Pattern.compile("(?i)^All\\s+the\\s+");
 
     /**
-     * A same-side power grant with a damage rider attached: "The Forwards other than Cecil you
+     * A same-side power grant with a damage rider attached: "All the Forwards other than Cecil you
      * control gain +1000 power, and if they are dealt damage by a Summon or an ability, the damage
      * becomes 0 instead." (Cecil 2-129L, the only printing of this shape.)
      *
@@ -7958,7 +7959,7 @@ public record CardData(
      * leading "if" already consumed.
      */
     private static final Pattern GRANT_WITH_DAMAGE_RIDER = Pattern.compile(
-        "(?i)^(?<grant>The\\s+(?<targets>Forwards?|Backups?|Monsters?|Characters?)\\s+" +
+        "(?i)^(?<grant>(?:All\\s+)?The\\s+(?<targets>Forwards?|Backups?|Monsters?|Characters?)\\s+" +
         "(?:other\\s+than\\s+(?<except>[A-Z][A-Za-z''\\-]+(?:\\s+[A-Za-z''\\-]+)*)\\s+)?" +
         "you\\s+control\\s+gains?\\s+\\+\\d+\\s+power)" +
         ",\\s+and\\s+if\\s+they\\s+are\\s+(?<rider>dealt\\s+damage.+?)\\s+instead[.!]?$"
@@ -12554,7 +12555,8 @@ public record CardData(
         ")?" +
         "The\\s+cost\\s+" +
         "(?:" +
-            "required\\s+to\\s+" +
+            // "the cost to play Drace onto the field" (2-113R, 2-109H Golbez) leaves "required" out.
+            "(?:required\\s+)?to\\s+" +
             "(?:play\\s+(?<name1>.+?)\\s+onto\\s+the\\s+field|cast\\s+(?<name2>.+?))" +
             "|for\\s+playing\\s+(?<name3>.+?)\\s+onto\\s+the\\s+field" +
         ")" +
@@ -12761,6 +12763,11 @@ public record CardData(
     );
     private static final Pattern SELF_SCALE_EACH_NAME_BZ = Pattern.compile(
         "(?i)^for\\s+each\\s+Card\\s+Name\\s+(?<name>.+?)\\s+in\\s+your\\s+Break\\s+Zone$"
+    );
+    /** "for each Job Archfiend of different name put into your Break Zone" (Golbez 2-109H): two of one name count once. */
+    private static final Pattern SELF_SCALE_EACH_JOB_DISTINCT_NAME_BZ = Pattern.compile(
+        "(?i)^for\\s+each\\s+Job\\s+(?<job>.+?)\\s+(?:of|with)\\s+(?:a\\s+)?different\\s+names?\\s+" +
+        "(?:put\\s+into|in)\\s+your\\s+Break\\s+Zone$"
     );
     /** Matches "for every N [Element] Types in your Break Zone" — element is optional. */
     private static final Pattern SELF_SCALE_PER_N_FILTERED_BZ = Pattern.compile(
@@ -13301,6 +13308,15 @@ public record CardData(
                         mod = new SelfCostModifier(amount, minCost, isIncrease,
                                 SelfCostModifier.ScalingType.EACH_NAME_IN_BZ,
                                 sm.group("name").trim(), null);
+                    }
+                }
+
+                if (mod == null) {
+                    sm = SELF_SCALE_EACH_JOB_DISTINCT_NAME_BZ.matcher(sc);
+                    if (sm.find()) {
+                        mod = new SelfCostModifier(amount, minCost, isIncrease,
+                                SelfCostModifier.ScalingType.EACH_DISTINCT_NAME_OF_JOB_IN_BZ,
+                                sm.group("job").trim(), null);
                     }
                 }
 

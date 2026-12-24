@@ -61,6 +61,34 @@ class CombatTrickTest {
 	}
 
 	@Test
+	void aShieldAgainstPartOfTheNextDamageSaysHowMuch() {
+		// 2-144C Rosa, 6-114C Templar, 13-041C White Mage.
+		for (String shield : new String[] {"Reduce the next damage dealt to it this turn by 2000.",
+				"During this turn, the next damage dealt to it is reduced by 2000 instead.",
+				"During this turn, the next damage dealt to it is reduced by 2000 instead. You can only use this ability once per turn."}) {
+			CombatTrick trick = CombatTrick.of("Choose 1 Forward. " + shield);
+			assertEquals(2000, trick.reduces(), shield);
+			assertFalse(trick.shield(), shield);
+		}
+		// 21-080R Runda's stops no damage a battle deals.
+		assertNull(CombatTrick.of("Choose 1 Forward you control. During this turn, the next damage dealt to it by Summons or abilities is "
+				+ "reduced by 3000 instead."));
+	}
+
+	@Test
+	void aShieldACardPutsOnItselfIsReadForThatCardAlone() {
+		// 7-077L Noctis, 3-051R Eight, 11-107C Izayoi.
+		assertTrue(CombatTrick.ofSelfShield("During this turn, the next damage dealt to Noctis becomes 0 instead.", "Noctis").shield());
+		assertTrue(CombatTrick.ofSelfShield("During this turn, Eight cannot be chosen by your opponent's Summons or abilities and the next "
+				+ "damage dealt to him becomes 0 instead.", "Eight").shield());
+		assertEquals(2000, CombatTrick.ofSelfShield("During this turn, the next damage dealt to Izayoi is reduced by 2000 instead.", "Izayoi").reduces());
+		assertNull(CombatTrick.ofSelfShield("During this turn, the next damage dealt to Noctis becomes 0 instead.", "Prompto"));
+		// 16-082H Mont Leonis's stops none from a battle.
+		assertNull(CombatTrick.ofSelfShield("During this turn, the next damage dealt to Mont Leonis by a Summon or an ability, becomes 0 instead.",
+				"Mont Leonis"));
+	}
+
+	@Test
 	void aGrantOfCannotBeBrokenIsAShieldWithWhateverPowerComesWithIt() {
 		// 11-066C Antlion, as his ability is on the Stack: where it is used from is no part of the trick.
 		CombatTrick antlion = CombatTrick.of("Choose 1 Forward you control. Dull it. Until the end of the turn, it gains +2000 power "

@@ -59,13 +59,13 @@ class FieldGrantCalculator {
             EnumSet<CardData.Trait> out) {
         if (mw.lostAbilitiesCards.contains(src)) return;
         for (IfControlBoost icb : src.ifControlBoosts())
-            if (icb.appliesToCard(target, src, actsFwd, mw.jobsStripped(target))
+            if (icb.appliesToCard(target, src, actsFwd, mw.jobsNow(target))
                     && mw.categoryStands(icb, target) && mw.icbConditionsMetFor(icb, isP1, src))
                 out.addAll(icb.grantedTraits());
         for (FieldPowerGrant fpg : src.fieldPowerGrants())
             if (!fpg.affectsOpponent()
                     && fpg.appliesToCard(target, src, actsFwd, mw.fpgTargetTraits(fpg, target, isP1),
-                            mw.jobsStripped(target))
+                            mw.jobsNow(target))
                     && mw.categoryStands(fpg.categoryFilter(), target)
                     && mw.fpgBzConditionMet(fpg, isP1)
                     && mw.fpgPartyConditionMet(fpg, src, target, isP1)
@@ -84,7 +84,7 @@ class FieldGrantCalculator {
             String granted = CardData.selfGrantedFieldAbility(text, src.name());
             if (granted != null) text = granted;
             CardData.NonDmgBreakShieldGrant g = CardData.parseFieldNonDmgBreakShieldGrant(text);
-            if (g != null && g.appliesToCard(target, mw.jobsStripped(target))
+            if (g != null && g.appliesToCard(target, mw.jobsNow(target))
                     && mw.categoryStands(g.category(), target))
                 out.add(CardData.Trait.CANNOT_BE_BROKEN_BY_NON_DMG);
         }

@@ -1,6 +1,7 @@
 package shufflingway;
 
 import java.util.List;
+import java.util.Set;
 
 /**
  * A field ability that grants CP production ability to matching Backups.
@@ -30,11 +31,11 @@ public record BackupCpGrant(String jobFilter, String categoryFilter, String elem
     /**
      * Returns true if this grant applies to {@code backup}.
      *
-     * @param jobsStripped whether {@code backup} has lost its Jobs for the turn (Exdeath 3-100L),
-     *                     which the board knows and the card does not
+     * @param jobsNow {@code backup}'s Jobs when they are not the printed ones, else {@code null}
+     *                ({@code MainWindow#jobsNow}): the board knows them and the card does not
      */
-    public boolean appliesTo(CardData backup, boolean jobsStripped) {
-        return CardFilters.meetsJobFilter(backup, jobFilter, jobsStripped)
+    public boolean appliesTo(CardData backup, Set<String> jobsNow) {
+        return CardFilters.meetsJobFilter(backup, jobFilter, jobsNow)
             && CardFilters.meetsCategoryFilter(backup, categoryFilter)
             && CardFilters.meetsElementFilter(backup, elementFilter);
     }

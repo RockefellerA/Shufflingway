@@ -1012,7 +1012,8 @@ final class ActionResolverDamage {
     /**
      * Parses "If you have received N points of damage, put [CardName] into the Break Zone."
      * The returned consumer checks {@link GameContext#selfDamageCount()} at fire time against the threshold;
-     * callers should invoke it whenever the controlling player's damage zone grows.
+     * callers should invoke it whenever the controlling player's damage zone grows, and as the card enters
+     * the field.
      */
     static Consumer<GameContext> tryParseIfSelfDamagePointsPutToBreakZone(String text, CardData source) {
         if (source == null) return null;
@@ -1025,6 +1026,12 @@ final class ActionResolverDamage {
             ctx.logEntry("Effect: " + source.name() + " — Break Zone (received " + threshold + " damage)");
             ctx.putSourceIntoBreakZone(source);
         };
+    }
+    /** As above, or {@code null} too while {@code received} is short of the threshold. */
+    static Consumer<GameContext> tryParseIfSelfDamagePointsPutToBreakZone(String text, CardData source, int received) {
+        Matcher m = IF_SELF_DAMAGE_POINTS_PUT_TO_BREAK_ZONE.matcher(text.trim());
+        return m.matches() && received >= Integer.parseInt(m.group("points"))
+                ? tryParseIfSelfDamagePointsPutToBreakZone(text, source) : null;
     }
     /**
      * Parses "Choose 1 auto-ability. Cancel its effect. If the cancelled auto-ability triggered

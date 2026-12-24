@@ -140,8 +140,7 @@ final class ActionResolverRestriction {
         if (!STANDALONE_ALL_FORWARDS_CANNOT_BLOCK.matcher(text).matches()) return null;
         return ctx -> {
             ctx.logEntry("Effect: All Forwards cannot block this turn");
-            for (int i = 0; i < ctx.p1ForwardCount(); i++) ctx.setP1ForwardCannotBlock(i);
-            for (int i = 0; i < ctx.p2ForwardCount(); i++) ctx.setP2ForwardCannotBlock(i);
+            ctx.barForwardsThisTurn(false, -1, null);
         };
     }
     static Consumer<GameContext> tryParseStandaloneCannotBeBlocked(String text, CardData source) {
@@ -287,10 +286,14 @@ final class ActionResolverRestriction {
             String nm   = nameM.group("name").trim();
             boolean bs  = nameM.group("scope").toLowerCase(java.util.Locale.ROOT).contains("summon");
             boolean ba  = nameM.group("scope").toLowerCase(java.util.Locale.ROOT).contains("abilit");
+            // 2-103H Kain's lasts "until the beginning of your next turn": the opponent's turn is the one it is for.
+            boolean nextTurn = UNTIL_YOUR_NEXT_TURN_BEGINS.matcher(text.substring(nameM.end())).lookingAt();
             if (nm.equalsIgnoreCase(source.name()))
                 return ctx -> {
+                    ForwardTarget own = nextTurn ? ctx.fieldSlotOf(source) : null;
+                    if (own != null) { ctx.shieldCannotBeChosenUntilYourNextTurn(own, bs, ba); return; }
                     ctx.logEntry("Effect: " + nm + " cannot be chosen by opponent");
-                    ctx.shieldNamedCardCannotBeChosen(nm, bs, ba);
+                    if (!nextTurn) ctx.shieldNamedCardCannotBeChosen(nm, bs, ba);
                 };
         }
 

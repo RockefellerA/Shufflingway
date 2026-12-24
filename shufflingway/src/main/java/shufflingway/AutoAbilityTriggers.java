@@ -1260,6 +1260,18 @@ final class AutoAbilityTriggers {
 	);
 
 	/**
+	 * "The Forwards [of cost N or more/less] opponent controls won't activate at the controller's Active
+	 * Phase." — Vayne 2-026L and his B-022 printing, a standing lock on the other side's Forwards that
+	 * {@code MainWindow.blockedFromActivating} reads off the card laying it. Groups {@code cost} and
+	 * {@code costcmp} are absent when it holds them all.
+	 */
+	static final Pattern FA_OPPONENT_FORWARDS_NEVER_ACTIVATE = Pattern.compile(
+		"(?i)^The\\s+Forwards(?:\\s+of\\s+cost\\s+(?<cost>\\d+)(?:\\s+or\\s+(?<costcmp>more|less))?)?\\s+" +
+		"(?:your\\s+)?opponent\\s+controls\\s+(?:won't|(?:will|do)\\s+not)\\s+activate\\s+(?:at|during)\\s+" +
+		"(?:the|their)\\s+controller's\\s+Active\\s+Phase[.!]?$"
+	);
+
+	/**
 	 * "If you don't control any Forwards, [Self] does not activate during your Active Phase." —
 	 * Aria (III) 10-108R, the one printing of {@link #FA_SELF_NEVER_ACTIVATES} that names a
 	 * condition, and the price her 《Dull》 power pump pays for costing 1.
@@ -1614,9 +1626,9 @@ final class AutoAbilityTriggers {
 		/**
 		 * True when {@code c} is inside the filtered set, using the shared field-filter rules.
 		 *
-		 * @param jobsStripped whether {@code c} has lost its Jobs for the turn (Exdeath 3-100L)
+		 * @param jobsNow      {@code c}'s Jobs when they are not the printed ones ({@code MainWindow#jobsNow}), else {@code null}
 		 */
-		boolean coversCard(CardData c, boolean jobsStripped) {
+		boolean coversCard(CardData c, Set<String> jobsNow) {
 			if (c == null) return false;
 			boolean typeOk = (inclForwards && c.isForward())
 			              || (inclBackups  && c.isBackup())
@@ -1624,7 +1636,7 @@ final class AutoAbilityTriggers {
 			return typeOk
 				&& CardFilters.meetsCardNameFilter(c, cardName)
 				&& CardFilters.meetsCategoryFilter(c, category)
-				&& CardFilters.meetsJobFilter(c, job, jobsStripped);
+				&& CardFilters.meetsJobFilter(c, job, jobsNow);
 		}
 	}
 
@@ -3248,7 +3260,7 @@ final class AutoAbilityTriggers {
 				if (mw.lostAbilitiesCards.contains(owner)) continue;
 				for (IfControlBoost icb : owner.ifControlBoosts()) {
 					if (icb.specialText().isEmpty()) continue;
-					if (!icb.appliesToCard(card, owner, mw.actsAsForward(card, isP1), mw.jobsStripped(card))
+					if (!icb.appliesToCard(card, owner, mw.actsAsForward(card, isP1), mw.jobsNow(card))
 							|| !mw.categoryStands(icb, card)) continue;
 					if (!mw.icbConditionsMetFor(icb, isP1, owner)) continue;
 					String special = icb.specialText().trim();

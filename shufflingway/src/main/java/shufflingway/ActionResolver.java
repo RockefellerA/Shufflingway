@@ -3811,7 +3811,7 @@ public class ActionResolver {
         if (site.equals("ChooseCharacter") && chooseM.find()) {
             // Split as the choose chain splits it: "it gains +N power and "<grant>"" is two sentences.
             String followup      = ActionResolverChoose.splitTwoQuotedGrants(ActionResolverChoose.splitPowerAndQuotedGrant(
-                    restorePeriodInName(chooseM.group("followup").trim(), source)));
+                    ActionResolverChoose.countLast(restorePeriodInName(chooseM.group("followup").trim(), source))));
             // Mirrors the choose chain's cast-payment gate, which is settled ahead of every
             // followup parser: the condition sits between the choose and its followup, so name
             // the followup with the gate around it rather than as an effect that always happens.
@@ -6075,11 +6075,13 @@ public class ActionResolver {
      * it did not — damage, a break, a dull or freeze, a power loss ({@link #CHOOSE_FOLLOWUP_HARMS_TARGET}).
      * Broad by design: it is what a mixed effect is kept from being read as a buff by. What an
      * ability granted to the pick goes on to do ("When this Forward attacks, … Deal it 5000 damage.")
-     * is done to another card, and is not counted ({@link #CHOOSE_FOLLOWUP_GRANTS_ABILITY}).
+     * is done to another card, and is not counted ({@link #CHOOSE_FOLLOWUP_GRANTS_ABILITY}); nor is
+     * what its own fall sets off ({@link #CHOOSE_FOLLOWUP_ON_PICKS_FALL}).
      */
     static boolean chooseEffectHarmsTarget(String effectText) {
         return effectText != null && CHOOSE_FOLLOWUP_HARMS_TARGET.matcher(
-                CHOOSE_FOLLOWUP_GRANTS_ABILITY.matcher(effectText).replaceAll("")).find();
+                CHOOSE_FOLLOWUP_ON_PICKS_FALL.matcher(
+                        CHOOSE_FOLLOWUP_GRANTS_ABILITY.matcher(effectText).replaceAll("")).replaceAll("")).find();
     }
 
     /**

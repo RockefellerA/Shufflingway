@@ -1028,6 +1028,24 @@ public class MainWindow {
 	final Map<CardData, Integer> incomingDmgIncreaseMap   = stayScoped(new IdentityHashMap<>());
 	int globalForwardIncomingDmgIncrease = 0; // flat increase applied to ALL Forwards' incoming damage this turn
 	boolean allForwardsCannotBeBlockedByHigherCostThisTurn = false;
+	/**
+	 * "No Forward of cost 3 or less can attack this turn." (2-033C Black Mage), "All Forwards cannot
+	 * block this turn." (3-113R Exdeath): a rule of the turn, so it is asked of each Forward as it would
+	 * attack or block, one that reached the field afterwards included. {@code cost} is -1 for any.
+	 */
+	record ForwardBan(boolean fromAttacking, int cost, String costCmp) {
+		boolean bars(CardData card) { return cost < 0 || ActionResolver.meetsCostFilter(card.cost(), cost, costCmp); }
+		String reason() {
+			return "Forwards" + (cost < 0 ? "" : " of cost " + cost + (costCmp == null ? "" : " or " + costCmp))
+					+ " cannot " + (fromAttacking ? "attack" : "block") + " this turn.";
+		}
+	}
+	final List<ForwardBan> forwardBansThisTurn = new ArrayList<>();
+	/** The ban of this turn that keeps {@code card} from attacking or from blocking, or {@code null}. */
+	private ForwardBan forwardBanOn(CardData card, boolean fromAttacking) {
+		for (ForwardBan b : forwardBansThisTurn) if (b.fromAttacking() == fromAttacking && b.bars(card)) return b;
+		return null;
+	}
 	/** Damage from the opponent's Summons and abilities becomes 0 (5-138C Moogle Knight); its own controller's still lands. */
 	final Set<CardData>          nullifyAbilityDmgSet     = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
 	final Set<CardData>          nullifyAbilityOnlyDmgSet = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
@@ -1241,8 +1259,9 @@ public class MainWindow {
 	}
 
 	/**
-	 * Whether {@code card} is held out of the Active Phase -- by its own printed text, by a warden
-	 * that is still on the field, or by a one-shot skip it has not yet spent.
+	 * Whether {@code card} is held out of the Active Phase -- by its own printed text, by a standing
+	 * lock an opposing card prints, by a warden that is still on the field, or by a one-shot skip it
+	 * has not yet spent.
 	 *
 	 * <p>The warden entry is dropped as soon as it is found stale, so a warden that has left cannot
 	 * lock anything again by coming back later -- the two are different cards once the first has
@@ -1253,6 +1272,7 @@ public class MainWindow {
 		if (card == null) return false;
 		if (skipNextActivePhase.contains(card)) return true;
 		if (selfHeldOutOfActivePhase(card)) return true;
+		if (heldOutByOpposingField(card)) return true;
 		if (nonActivatingWhileWardenOnField.isEmpty()) return false;
 		CardData warden = nonActivatingWhileWardenOnField.get(card);
 		if (warden == null) return false;
@@ -1281,6 +1301,21 @@ public class MainWindow {
 		if (!AutoAbilityTriggers.hasSelfNeverActivatesWithoutForwards(card)) return false;
 		if (identityIndexOf(fieldCards(true), card) >= 0)  return p1ForwardCards.isEmpty();
 		if (identityIndexOf(fieldCards(false), card) >= 0) return p2ForwardCards.isEmpty();
+		return false;
+	}
+
+	/** Whether an opposing card's "The Forwards … opponent controls won't activate …" holds {@code card} (Vayne 2-026L). */
+	private boolean heldOutByOpposingField(CardData card) {
+		Boolean side = fieldSideOf(card);
+		if (side == null || !isFieldForward(card, side)) return false;
+		for (CardData src : fieldCards(!side)) {
+			if (lostAbilitiesCards.contains(src)) continue;
+			for (FieldAbility fa : effectiveFieldAbilities(src)) {
+				Matcher m = AutoAbilityTriggers.FA_OPPONENT_FORWARDS_NEVER_ACTIVATE.matcher(fa.effectText().trim());
+				if (m.matches() && (m.group("cost") == null || ActionResolver.meetsCostFilter(card.cost(),
+						Integer.parseInt(m.group("cost")), m.group("costcmp")))) return true;
+			}
+		}
 		return false;
 	}
 
@@ -8243,7 +8278,7 @@ public class MainWindow {
 		if (lostAbilitiesCards.contains(src)) return base;
 		for (FieldPowerGrant fpg : src.fieldPowerGrants())
 			if (fpg.basePowerSet() > 0 && !fpg.affectsOpponent()
-					&& fpg.appliesToCard(target, src, actsFwd, jobsStripped(target)) && categoryStands(fpg.categoryFilter(), target))
+					&& fpg.appliesToCard(target, src, actsFwd, jobsNow(target)) && categoryStands(fpg.categoryFilter(), target))
 				return fpg.basePowerSet();
 		if (src == target)
 			for (CounterGrant cg : src.counterGrants())
@@ -8861,20 +8896,20 @@ public class MainWindow {
 		boolean attActsFwd = actsAsForward(attCard, true);
 		for (CardData src : p1ForwardCards)
 			for (IfControlBoost icb : src.ifControlBoosts())
-				if (icb.cannotBeBlockedByCost() != null && icb.appliesToCard(attCard, src, attActsFwd, jobsStripped(attCard)) && categoryStands(icb, attCard)
+				if (icb.cannotBeBlockedByCost() != null && icb.appliesToCard(attCard, src, attActsFwd, jobsNow(attCard)) && categoryStands(icb, attCard)
 						&& icbConditionsMetFor(icb, true, src)
 						&& blockerCostExcluded(blockerCost, icb.cannotBeBlockedByCost()))
 					return true;
 		for (CardData bkp : p1BackupCards)
 			if (bkp != null)
 				for (IfControlBoost icb : bkp.ifControlBoosts())
-					if (icb.cannotBeBlockedByCost() != null && icb.appliesToCard(attCard, bkp, attActsFwd, jobsStripped(attCard)) && categoryStands(icb, attCard)
+					if (icb.cannotBeBlockedByCost() != null && icb.appliesToCard(attCard, bkp, attActsFwd, jobsNow(attCard)) && categoryStands(icb, attCard)
 							&& icbConditionsMetFor(icb, true, bkp)
 							&& blockerCostExcluded(blockerCost, icb.cannotBeBlockedByCost()))
 						return true;
 		for (CardData mon : p1MonsterCards)
 			for (IfControlBoost icb : mon.ifControlBoosts())
-				if (icb.cannotBeBlockedByCost() != null && icb.appliesToCard(attCard, mon, attActsFwd, jobsStripped(attCard)) && categoryStands(icb, attCard)
+				if (icb.cannotBeBlockedByCost() != null && icb.appliesToCard(attCard, mon, attActsFwd, jobsNow(attCard)) && categoryStands(icb, attCard)
 						&& icbConditionsMetFor(icb, true, mon)
 						&& blockerCostExcluded(blockerCost, icb.cannotBeBlockedByCost()))
 					return true;
@@ -9037,6 +9072,8 @@ public class MainWindow {
 	private Set<String> cannotAttackReasons(boolean isP1, CardData card) {
 		Set<String> r = new LinkedHashSet<>();
 		if ((isP1 ? p1CannotAttack : p2CannotAttack).contains(card)) r.add("Cannot attack this turn.");
+		ForwardBan ban = forwardBanOn(card, true);
+		if (ban != null) r.add(ban.reason());
 		if ((isP1 ? p1CannotAttackPersistent : p2CannotAttackPersistent).contains(card))
 			r.add("Cannot attack until the end of its controller's turn.");
 		if (stillPrints(card, CardData::cannotAttackOrBlock)) r.add("Cannot attack or block.");
@@ -9051,6 +9088,8 @@ public class MainWindow {
 	private Set<String> cannotBlockReasons(boolean isP1, CardData card) {
 		Set<String> r = new LinkedHashSet<>();
 		if ((isP1 ? p1CannotBlock : p2CannotBlock).contains(card)) r.add("Cannot block this turn.");
+		ForwardBan ban = forwardBanOn(card, false);
+		if (ban != null) r.add(ban.reason());
 		if ((isP1 ? p1CannotBlockPersistent : p2CannotBlockPersistent).contains(card))
 			r.add("Cannot block until the end of its controller's turn.");
 		if (stillPrints(card, CardData::cannotBlockAtAll)) r.add("Cannot block.");
@@ -12315,7 +12354,7 @@ public class MainWindow {
 			// "Zangan and …" — by identity, since a card naming itself means that copy.
 			if (src == target && g.selfName() != null
 					&& g.selfName().equalsIgnoreCase(src.name())) return true;
-			if (g.coversCard(target, jobsStripped(target)) && categoryStands(g.category(), target)) return true;
+			if (g.coversCard(target, jobsNow(target)) && categoryStands(g.category(), target)) return true;
 		}
 		return false;
 	}
@@ -12470,7 +12509,7 @@ public class MainWindow {
 		}
 		for (CardData src : autoAbilityTriggers.fieldCards(isP1)) {
 			BackupCpGrant grant = src.backupCpGrant();
-			if (grant == null || !backupCpAbilityOn(src, isP1) || !grant.appliesTo(backup, jobsStripped(backup))) continue;
+			if (grant == null || !backupCpAbilityOn(src, isP1) || !grant.appliesTo(backup, jobsNow(backup))) continue;
 			if (grant.isAnyElementGrant()) return Elements.ALL;
 			out.addAll(grant.grantedElements());
 		}
@@ -19438,6 +19477,7 @@ public class MainWindow {
 
 	boolean meetsJobFilterEffective(CardData card, String jobFilter) {
 		if (jobFilter != null && jobsStripped(card)) return false;
+		if (jobFilter != null && jobReplacedCards.contains(card)) return hasTempJob(card, jobFilter);
 		if (meetsJobFilter(card, jobFilter, effectiveExtraJob(card))) return true;
 		return hasTempJob(card, jobFilter) || hasJobOfControlledForward(card, jobFilter);
 	}
@@ -19490,9 +19530,29 @@ public class MainWindow {
 		return jobsLostCards.contains(card);
 	}
 
+	/**
+	 * The Jobs {@code card} has on the board, in lower case, when they are not just the printed ones: some
+	 * lost, gained or replaced. {@code null} when they are. What the field-grant records are handed.
+	 */
+	Set<String> jobsNow(CardData card) {
+		if (jobsStripped(card)) return Set.of();
+		if (jobReplacedCards.contains(card)) return effectiveJobs(card);
+		if (card.hasAllJobs()) return null;
+		return permanentExtraJobMap.containsKey(card) || tempJob(card) != null || card.hasJobsOfControlledForwards()
+				? effectiveJobs(card) : null;
+	}
+
+	/**
+	 * Cards that have "become" a Job until the end of the turn (2-138L Yuna's Spherechange): the one in
+	 * {@code p1/p2ForwardTempJobs} stands in place of their own rather than beside them.
+	 */
+	final Set<CardData> jobReplacedCards =
+			stayScoped(java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>()));
+
 	boolean meetsJobFilterEffective(CardData card, String jobFilter,
 			List<CardData> controlledForwards) {
 		if (jobFilter != null && jobsStripped(card)) return false;
+		if (jobFilter != null && jobReplacedCards.contains(card)) return hasTempJob(card, jobFilter);
 		if (meetsJobFilter(card, jobFilter, controlledForwards)) return true;
 		if (hasTempJob(card, jobFilter)) return true;
 		String extra = effectiveExtraJob(card);
@@ -19660,7 +19720,7 @@ public class MainWindow {
 		FieldPowerGrant filter = icb.targetFilter();
 		if (filter == null) return CardFilters.meetsCardNameFilter(target, icb.targetCardName());
 		return Boolean.valueOf(isP1).equals(fieldSideOf(target))
-				&& icb.appliesToCard(target, fpgTargetTraits(filter, target, isP1), jobsStripped(target)) && categoryStands(icb, target);
+				&& icb.appliesToCard(target, fpgTargetTraits(filter, target, isP1), jobsNow(target)) && categoryStands(icb, target);
 	}
 
 	/** Returns {@code true} when all conditions of {@code icb} are satisfied for the given player. */
@@ -19981,7 +20041,7 @@ public class MainWindow {
 			if (lostAbilitiesCards.contains(src)) continue;
 			for (FieldPowerGrant fpg : src.fieldPowerGrants())
 				if (fpg.grantedTraits().contains(shield) && !fpg.affectsOpponent()
-						&& fpg.appliesToCard(target, src, actsFwd, jobsStripped(target)) && categoryStands(fpg.categoryFilter(), target)
+						&& fpg.appliesToCard(target, src, actsFwd, jobsNow(target)) && categoryStands(fpg.categoryFilter(), target)
 						&& fpgBzConditionMet(fpg, isP1) && fpgTurnWindowOpen(fpg, isP1))
 					return true;
 		}
@@ -20126,7 +20186,7 @@ public class MainWindow {
 		for (FieldPowerGrant fpg : src.fieldPowerGrants())
 			// isP1 is the *source's* side here, so the target's traits are read from the other side.
 			if (fpg.affectsOpponent()
-					&& fpg.appliesToCard(target, src, actsFwd, fpgTargetTraits(fpg, target, !isP1), jobsStripped(target)) && categoryStands(fpg.categoryFilter(), target)
+					&& fpg.appliesToCard(target, src, actsFwd, fpgTargetTraits(fpg, target, !isP1), jobsNow(target)) && categoryStands(fpg.categoryFilter(), target)
 					&& fpgBzConditionMet(fpg, isP1)
 					&& (!fpg.attackingOnly() || isDeclaredAttacker(target, !isP1)))
 				sum += fpg.powerBonus();
@@ -20134,7 +20194,7 @@ public class MainWindow {
 		// on the source's side.
 		for (IfControlBoost icb : src.ifControlBoosts())
 			if (icb.powerBonus() != 0 && icb.aimsAtOpponent()
-					&& icb.appliesToCard(target, src, actsFwd, jobsStripped(target)) && categoryStands(icb, target)
+					&& icb.appliesToCard(target, src, actsFwd, jobsNow(target)) && categoryStands(icb, target)
 					&& icbConditionsMetFor(icb, isP1, src))
 				sum += icb.powerBonus();
 		if (target.isForward() || actsFwd)
@@ -20209,7 +20269,7 @@ public class MainWindow {
 		for (int i = 0; i < boosts.size(); i++) {
 			IfControlBoost icb = boosts.get(i);
 			if (icb.powerBonus() == 0 || icb.aimsAtOpponent()
-					|| !icb.appliesToCard(target, src, actsFwd, jobsStripped(target)) || !categoryStands(icb, target)) continue;
+					|| !icb.appliesToCard(target, src, actsFwd, jobsNow(target)) || !categoryStands(icb, target)) continue;
 			// A power-gated boost is never read off its own condition here: that condition asks for
 			// powers this very calculation is producing (settledPowerGates).
 			boolean on = icb.readsPower() ? powerGateOn(new PowerGate(src, isP1, i)) : icbConditionsMetFor(icb, isP1, src);
@@ -20217,7 +20277,7 @@ public class MainWindow {
 		}
 		for (FieldPowerGrant fpg : src.fieldPowerGrants())
 			if (!fpg.affectsOpponent()
-					&& fpg.appliesToCard(target, src, actsFwd, fpgTargetTraits(fpg, target, isP1), jobsStripped(target)) && categoryStands(fpg.categoryFilter(), target)
+					&& fpg.appliesToCard(target, src, actsFwd, fpgTargetTraits(fpg, target, isP1), jobsNow(target)) && categoryStands(fpg.categoryFilter(), target)
 					&& fpgBzConditionMet(fpg, isP1)
 					&& (!fpg.attackingOnly() || isDeclaredAttacker(target, isP1))
 					&& fpgPartyConditionMet(fpg, src, target, isP1)
@@ -20375,6 +20435,11 @@ public class MainWindow {
 	Set<String> effectiveJobs(CardData card) {
 		if (jobsLostCards.contains(card)) return Set.of();
 		Set<String> jobs = new java.util.HashSet<>();
+		if (jobReplacedCards.contains(card)) {
+			String temp = tempJob(card);
+			if (temp != null && !temp.isBlank()) jobs.add(temp.toLowerCase(java.util.Locale.ROOT));
+			return jobs;
+		}
 		for (String j : card.jobs()) jobs.add(j.toLowerCase(java.util.Locale.ROOT));
 		for (String extra : new String[] { permanentExtraJobMap.get(card), tempJob(card) })
 			if (extra != null && !extra.isBlank()) jobs.add(extra.toLowerCase(java.util.Locale.ROOT));
@@ -20511,10 +20576,11 @@ public class MainWindow {
 		for (CardData card : new ArrayList<>(mons)) fireFieldSelfDamagePointsAbilitiesForCard(card, ctx);
 	}
 
+	/** As above for one card: also asked as it enters the field, the damage being there already. */
 	private void fireFieldSelfDamagePointsAbilitiesForCard(CardData card, GameContext ctx) {
 		for (FieldAbility fa : card.fieldAbilities()) {
 			Consumer<GameContext> effect =
-					ActionResolverDamage.tryParseIfSelfDamagePointsPutToBreakZone(fa.effectText(), card);
+					ActionResolverDamage.tryParseIfSelfDamagePointsPutToBreakZone(fa.effectText(), card, ctx.selfDamageCount());
 			if (effect != null) {
 				logEntry("[Field] " + card.name() + ": " + fa.effectText());
 				effect.accept(ctx);
@@ -20593,6 +20659,7 @@ public class MainWindow {
 		cannotBeChosenByElement.clear();
 		forwardsCannotBeChosenByExBurstThisTurn = false;
 		allForwardsCannotBeBlockedByHigherCostThisTurn = false;
+		forwardBansThisTurn.clear();
 		for (PlayerTurnState side : new PlayerTurnState[] { p1Turn, p2Turn }) {
 			side.fwdBoostSuppressedThisTurn = false;
 			side.forwardsCannotBeChosenByExBurstThisTurn = false;
@@ -21116,7 +21183,7 @@ public class MainWindow {
 			for (FieldAbility fa : effectiveFieldAbilities(src)) {
 				CardData.FilteredAbilityGrant g =
 						CardData.parseFilteredAbilityGrant(fa.effectText());
-				if (g == null || !g.filter().appliesToCard(card, src, actsAsForward(card, side), jobsStripped(card)) || !categoryStands(g.filter().categoryFilter(), card)) continue;
+				if (g == null || !g.filter().appliesToCard(card, src, actsAsForward(card, side), jobsNow(card)) || !categoryStands(g.filter().categoryFilter(), card)) continue;
 				if (out == null) out = new ArrayList<>();
 				out.addAll(g.abilities());
 			}
@@ -21257,7 +21324,7 @@ public class MainWindow {
 			for (FieldAbility fa : effectiveFieldAbilities(src)) {
 				CardData.FilteredMaxAttacksGrant g =
 						CardData.parseFilteredMaxAttacksGrant(fa.effectText());
-				if (g != null && g.filter().appliesToCard(card, src, actsAsForward(card, side), jobsStripped(card)) && categoryStands(g.filter().categoryFilter(), card))
+				if (g != null && g.filter().appliesToCard(card, src, actsAsForward(card, side), jobsNow(card)) && categoryStands(g.filter().categoryFilter(), card))
 					best = Math.max(best, g.maxAttacks());
 			}
 		}
@@ -22714,6 +22781,7 @@ public class MainWindow {
 		syncBzForwardPlayables(true);
 		sendToBreakZoneByUniquenessRule(card, true);
 		fireOppNoForwardsFieldAbilitiesForCard(card, true);
+		if (fieldSideOf(card) != null) fireFieldSelfDamagePointsAbilitiesForCard(card, buildGameContext(true));
 	}
 
 	/** Adds a Monster card to P1's monster zone (right side of forward zone, newest leftmost). */
@@ -23370,8 +23438,8 @@ public class MainWindow {
 	// -------------------------------------------------------------------------
 
 	/**
-	 * Returns {@code true} when a board-wide cost-gated block lock currently bars {@code blocker}
-	 * from blocking — Edea 2-100H's "Forwards of cost 5 or more cannot block."
+	 * Returns {@code true} when a board-wide block lock currently bars {@code blocker} from blocking —
+	 * Edea 2-100H's "Forwards of cost 5 or more cannot block.", or a {@link ForwardBan} of this turn.
 	 *
 	 * <p>The text names no controller, so both fields are searched and the lock catches its own
 	 * controller's Forwards as readily as the opponent's. It is read per block-legality check rather
@@ -23382,7 +23450,7 @@ public class MainWindow {
 	 * since a Forward is what the restriction speaks about however it got to be one.
 	 */
 	boolean blockBarredByFieldCostLock(CardData blocker) {
-		return fieldCostLockSource(blocker) != null;
+		return blocker != null && forwardBanOn(blocker, false) != null || fieldCostLockSource(blocker) != null;
 	}
 
 	/** The card whose cost-gated block lock bars {@code blocker}, or {@code null} when none does. */
@@ -23424,7 +23492,8 @@ public class MainWindow {
 	 * of whether it is active, has attacked already, or came onto the field this turn.
 	 */
 	boolean barredFromAttacking(CardData card, boolean isP1) {
-		return (isP1 ? p1CannotAttack : p2CannotAttack).contains(card) || barredFromAttackingPastThisTurn(card, isP1);
+		return (isP1 ? p1CannotAttack : p2CannotAttack).contains(card) || forwardBanOn(card, true) != null
+				|| barredFromAttackingPastThisTurn(card, isP1);
 	}
 
 	/** The bars of {@link #barredFromAttacking} that do not end with the turn. */
@@ -23540,7 +23609,7 @@ public class MainWindow {
 		if (fwd.canFormPartyAnyElement()) return true;
 		if (turn(isP1).partyAnyElementThisTurn) return true;
 		for (FieldPartyAnyElement g : partyAnyElementGrants(isP1))
-			if (g.partnerJob() == null && g.appliesToCard(fwd, jobsStripped(fwd)) && categoryStands(g.categoryFilter(), fwd)) return true;
+			if (g.partnerJob() == null && g.appliesToCard(fwd, jobsNow(fwd)) && categoryStands(g.categoryFilter(), fwd)) return true;
 		return false;
 	}
 
@@ -23555,12 +23624,12 @@ public class MainWindow {
 		CardData fwd = partyMemberBaseCard(isP1, code);
 		if (fwd == null) return false;
 		for (FieldPartyAnyElement g : partyAnyElementGrants(isP1)) {
-			if (g.partnerJob() == null || !g.appliesToCard(fwd, jobsStripped(fwd)) || !categoryStands(g.categoryFilter(), fwd)) continue;
+			if (g.partnerJob() == null || !g.appliesToCard(fwd, jobsNow(fwd)) || !categoryStands(g.categoryFilter(), fwd)) continue;
 			boolean allPartners = true;
 			for (int other : indices) {
 				if (other == code || canFormPartyWithAnyForward(isP1, other)) continue;
 				CardData partner = partyMemberBaseCard(isP1, other);
-				if (partner != null && !CardFilters.meetsJobFilter(partner, g.partnerJob(), jobsStripped(partner)))
+				if (partner != null && !CardFilters.meetsJobFilter(partner, g.partnerJob(), jobsNow(partner)))
 					allPartners = false;
 			}
 			if (allPartners) return true;
@@ -24024,7 +24093,7 @@ public class MainWindow {
 		boolean actsFwd = actsAsForward(attacker, attackerIsP1);
 		for (CardData src : fieldCardsFor(attackerIsP1))
 			for (IfControlBoost icb : src.ifControlBoosts())
-				if (icb.cannotBeBlocked() && icb.appliesToCard(attacker, src, actsFwd, jobsStripped(attacker)) && categoryStands(icb, attacker)
+				if (icb.cannotBeBlocked() && icb.appliesToCard(attacker, src, actsFwd, jobsNow(attacker)) && categoryStands(icb, attacker)
 						&& icbConditionsMetFor(icb, attackerIsP1, src))
 					return true;
 		return false;
@@ -24208,7 +24277,7 @@ public class MainWindow {
 			for (CardData src : p2FieldCards())
 				for (IfControlBoost icb : src.ifControlBoosts())
 					if (icb.cannotBeBlockedByCost() != null
-							&& icb.appliesToCard(attacker, src, actsAsForward(attacker, false), jobsStripped(attacker)) && categoryStands(icb, attacker)
+							&& icb.appliesToCard(attacker, src, actsAsForward(attacker, false), jobsNow(attacker)) && categoryStands(icb, attacker)
 							&& icbConditionsMetFor(icb, false, src)
 							&& blockerCostExcluded(blockerCost, icb.cannotBeBlockedByCost()))
 						return true;
@@ -27644,6 +27713,7 @@ public class MainWindow {
 		syncBzForwardPlayables(false);
 		sendToBreakZoneByUniquenessRule(card, false);
 		fireOppNoForwardsFieldAbilitiesForCard(card, false);
+		if (fieldSideOf(card) != null) fireFieldSelfDamagePointsAbilitiesForCard(card, buildGameContext(false));
 	}
 
 	void placeP2CardInFirstBackupSlot(CardData card) {

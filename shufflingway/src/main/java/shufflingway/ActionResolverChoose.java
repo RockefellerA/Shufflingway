@@ -2158,6 +2158,11 @@ final class ActionResolverChoose {
         return null;
     }
 
+    /** {@code followup} with the count of {@link #COUNT_FIRST_POWER_BOOST} moved behind the power it counts for. */
+    static String countLast(String followup) {
+        return COUNT_FIRST_POWER_BOOST.matcher(followup).replaceFirst("${gain} for each ${count}");
+    }
+
     /**
      * "[Until the end of the turn, ]it gains "&lt;A&gt;" and "&lt;B&gt;"[ until the end of the turn]."
      * anywhere in a choose followup, as one sentence per grant — so each reaches the branch that
@@ -3249,8 +3254,8 @@ final class ActionResolverChoose {
         // "During this turn, if <cond>, …" asks the condition now, so the lead-in says nothing the
         // gate readers need; left on, they missed the "If" and 15-122L Mog (VI)'s return ran with
         // its "drawn 4 or more cards" dropped.
-        String  followup     = splitTwoQuotedGrants(splitPowerAndQuotedGrant(LEADING_DURING_THIS_TURN_IF.matcher(!trailingUse ? printed
-                             : sansUse.matches("(?s).*[.!]") ? sansUse : sansUse + ".").replaceFirst("")));
+        String  followup     = splitTwoQuotedGrants(splitPowerAndQuotedGrant(countLast(LEADING_DURING_THIS_TURN_IF.matcher(!trailingUse ? printed
+                             : sansUse.matches("(?s).*[.!]") ? sansUse : sansUse + ".").replaceFirst(""))));
         boolean unreduced    = CANNOT_BE_REDUCED_PATTERN.matcher(followup).find();
 
         // If the followup contains ". " (sentence boundary), split into a primary effect
@@ -9538,10 +9543,7 @@ final class ActionResolverChoose {
                 int n = ctx.selectNumber(0, 11, "Select a number:");
                 ctx.logEntry("Effect: Select number " + n
                         + " — all Forwards of cost " + n + " cannot attack this turn");
-                for (int i = 0; i < ctx.p1ForwardCount(); i++)
-                    if (ctx.p1Forward(i).cost() == n) ctx.setP1ForwardCannotAttack(i);
-                for (int i = 0; i < ctx.p2ForwardCount(); i++)
-                    if (ctx.p2Forward(i).cost() == n) ctx.setP2ForwardCannotAttack(i);
+                ctx.barForwardsThisTurn(true, n, null);
             };
         }
 

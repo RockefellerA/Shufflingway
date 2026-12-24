@@ -498,8 +498,8 @@ public record FieldPowerGrant(
      * {@link #attackingOnly}, which needs the board's declared attackers: {@code MainWindow} gates
      * on that separately, so a grant that passes this test may still be dormant.
      */
-    public boolean appliesToCard(CardData card, boolean jobsStripped) {
-        return appliesToCard(card, card.traits(), jobsStripped);
+    public boolean appliesToCard(CardData card, Set<String> jobsNow) {
+        return appliesToCard(card, card.traits(), jobsNow);
     }
 
     /**
@@ -511,17 +511,17 @@ public record FieldPowerGrant(
      * delta over the printed one.
      */
     public boolean appliesToCard(CardData card, Set<CardData.Trait> currentTraits,
-            boolean jobsStripped) {
-        return appliesToCard(card, null, false, currentTraits, jobsStripped);
+            Set<String> jobsNow) {
+        return appliesToCard(card, null, false, currentTraits, jobsNow);
     }
 
-    /** {@link #appliesToCard(CardData, CardData, boolean, Set, boolean)} against {@code card}'s printed traits. */
-    public boolean appliesToCard(CardData card, CardData source, boolean actsAsForward, boolean jobsStripped) {
-        return appliesToCard(card, source, actsAsForward, card.traits(), jobsStripped);
+    /** {@link #appliesToCard(CardData, CardData, boolean, Set, Set)} against {@code card}'s printed traits. */
+    public boolean appliesToCard(CardData card, CardData source, boolean actsAsForward, Set<String> jobsNow) {
+        return appliesToCard(card, source, actsAsForward, card.traits(), jobsNow);
     }
 
     /**
-     * The runtime form of {@link #appliesToCard(CardData, Set, boolean)}, for a caller that knows
+     * The runtime form of {@link #appliesToCard(CardData, Set, Set)}, for a caller that knows
      * the board around the grant.
      *
      * <p>{@code source} is the card printing the grant. "Other than [its own name]" names that card
@@ -539,7 +539,7 @@ public record FieldPowerGrant(
      * Forwards you control" reaches as it reaches any Forward.
      */
     public boolean appliesToCard(CardData card, CardData source, boolean actsAsForward,
-            Set<CardData.Trait> currentTraits, boolean jobsStripped) {
+            Set<CardData.Trait> currentTraits, Set<String> jobsNow) {
         if (excludes(card, source)) return false;
         if (CardFilters.namesSource(inclCardName, source) && card != source) return false;
         if (!traitFilter.isEmpty() && Collections.disjoint(traitFilter, currentTraits)) return false;
@@ -561,7 +561,7 @@ public record FieldPowerGrant(
         // means either, and no card is both, so ANDing them granted nothing. The same rule the
         // board selections and the deck search use. A filter left null is "any", so the
         // single-filter and no-filter cases stay a plain conjunction.
-        boolean jobOk  = CardFilters.meetsJobFilter(card, jobFilter, jobsStripped);
+        boolean jobOk  = CardFilters.meetsJobFilter(card, jobFilter, jobsNow);
         boolean nameOk = CardFilters.meetsCardNameFilter(card, inclCardName);
         boolean identityOk = jobFilter != null && inclCardName != null ? jobOk || nameOk : jobOk && nameOk;
         return CardFilters.meetsElementFilter(card, elementFilter)
@@ -569,7 +569,7 @@ public record FieldPowerGrant(
             && identityOk;
     }
 
-    /** Whether the "other than X" clause leaves {@code card} out; see {@link #appliesToCard(CardData, CardData, boolean, Set, boolean)}. */
+    /** Whether the "other than X" clause leaves {@code card} out; see {@link #appliesToCard(CardData, CardData, boolean, Set, Set)}. */
     private boolean excludes(CardData card, CardData source) {
         if (exceptCardName.isEmpty()) return false;
         if (CardFilters.namesSource(exceptCardName, source)) return card == source;

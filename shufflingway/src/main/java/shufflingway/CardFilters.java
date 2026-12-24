@@ -1,6 +1,8 @@
 package shufflingway;
 
+import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -126,19 +128,22 @@ public final class CardFilters {
     }
 
     /**
-     * Like {@link #meetsJobFilter(CardData, String)}, but for a card whose Jobs may have been
-     * stripped for the turn — Exdeath 3-100L.
+     * Like {@link #meetsJobFilter(CardData, String)}, but for a card whose Jobs on the board may not be
+     * the printed ones — stripped (Exdeath 3-100L), gained (2-087R Hashmal, 3-065L Bartz) or replaced
+     * (2-138L Yuna). {@code jobsNow} is {@code MainWindow#jobsNow}: {@code null} for the printed ones,
+     * otherwise all it has, in lower case.
      *
      * <p>The board holds that fact, not the card, so the caller supplies it. This is the same
-     * arrangement {@link FieldPowerGrant#appliesToCard(CardData, java.util.Set, boolean)} makes
+     * arrangement {@link FieldPowerGrant#appliesToCard(CardData, Set, Set)} makes
      * for a trait filter: what the card is printed with is not what it currently has, and only
      * the caller can tell the two apart.
      *
      * <p>A null filter is "any Job, or none", which a card with no Jobs left still answers.
      */
-    public static boolean meetsJobFilter(CardData card, String jobFilter, boolean jobsStripped) {
-        if (jobFilter == null) return true;
-        return !jobsStripped && meetsJobFilter(card, jobFilter);
+    public static boolean meetsJobFilter(CardData card, String jobFilter, Set<String> jobsNow) {
+        if (jobsNow == null || jobFilter == null) return meetsJobFilter(card, jobFilter);
+        for (String j : jobFilter.split("\\|")) if (jobsNow.contains(j.trim().toLowerCase(Locale.ROOT))) return true;
+        return false;
     }
 
     /**

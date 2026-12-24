@@ -9,6 +9,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -175,6 +176,8 @@ class CostCalculator {
 						.filter(c -> CardFilters.meetsCardNameFilter(c, name))
 						.count();
 			}
+			case EACH_DISTINCT_NAME_OF_JOB_IN_BZ -> (int) bz.stream().filter(c -> c.hasJob(mod.param1()))
+						.map(c -> c.name().toLowerCase(Locale.ROOT)).distinct().count();
 			case PER_N_BZ_CARDS -> {
 				int n = Integer.parseInt(mod.param1());
 				yield bz.size() / n;

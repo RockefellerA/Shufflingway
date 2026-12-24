@@ -25,15 +25,22 @@ import java.util.regex.Pattern;
  *                    lethal damage — "the next damage becomes 0" stops only the damage
  * @param turns       whether the next damage dealt to the Forward is dealt to an opposing one instead
  *                    (22-037R Alexander), chosen with {@link #FOE_CHOICE}: in a battle, the one it fights
+ * @param reduces     how much less the next damage dealt to the Forward is (2-144C Rosa): in a battle, as
+ *                    good as that much more power to outlast it by, and none to deal
  */
 record CombatTrick(String subject, int power, boolean firstStrike, boolean shield, boolean dulls, boolean unbreakable,
-		boolean turns) {
+		boolean turns, int reduces) {
 
 	/** The second choice of a trick that {@link #turns} damage, as a text {@link ActionResolver#targetSpec} reads. */
 	static final String FOE_CHOICE = "Choose 1 Forward opponent controls. The next damage is dealt to it.";
 
 	/** The first choice of such a trick, as a text {@link ActionResolver#targetSpec} reads. */
 	String ownChoice() { return subject + " The next damage is not dealt to it."; }
+
+	/** A trick that reduces no damage. */
+	CombatTrick(String subject, int power, boolean firstStrike, boolean shield, boolean dulls, boolean unbreakable, boolean turns) {
+		this(subject, power, firstStrike, shield, dulls, unbreakable, turns, 0);
+	}
 
 	/** A trick that turns no damage. */
 	CombatTrick(String subject, int power, boolean firstStrike, boolean shield, boolean dulls, boolean unbreakable) {
@@ -68,6 +75,17 @@ record CombatTrick(String subject, int power, boolean firstStrike, boolean shiel
 	/** "… During this turn, the next damage dealt to it becomes 0 instead." (24-099C Siren) */
 	private static final Pattern CHOSEN_NEXT_DAMAGE_ZERO = Pattern.compile("(?is)^" + OWN_CHOICE
 			+ "(?:during\\s+this\\s+turn,\\s+)?the\\s+next\\s+damage\\s+dealt\\s+to\\s+it\\s+becomes\\s+0\\s+instead\\s*\\.(?<rest>.*)$");
+
+	/** How the wordings that lessen the next damage end, with a note of when the ability can be used (13-041C White Mage). */
+	private static final String REDUCED_TAIL = "\\s*\\.(?:\\s*You\\s+can\\s+only\\s+use\\s+this\\s+ability\\s+[^.]*\\.)?(?<rest>.*)$";
+
+	/**
+	 * "Choose 1 Forward. During this turn, the next damage dealt to it is reduced by 2000 instead." (6-114C
+	 * Templar) and "… Reduce the next damage dealt to it this turn by 1000." (2-144C Rosa)
+	 */
+	private static final Pattern CHOSEN_NEXT_DAMAGE_REDUCED = Pattern.compile("(?is)^" + OWN_CHOICE
+			+ "(?:(?:during\\s+this\\s+turn,\\s+)?the\\s+next\\s+damage\\s+dealt\\s+to\\s+it\\s+is\\s+reduced\\s+by\\s+(?<n1>\\d+)\\s+instead"
+			+ "|reduce\\s+the\\s+next\\s+damage\\s+dealt\\s+to\\s+it\\s+this\\s+turn\\s+by\\s+(?<n2>\\d+))" + REDUCED_TAIL);
 
 	/** "Choose 1 Forward you control. Dull it. It cannot be broken this turn." (1-110C Titan) */
 	private static final Pattern CHOSEN_DULL_UNBREAKABLE = Pattern.compile("(?is)^" + OWN_CHOICE
@@ -117,6 +135,10 @@ record CombatTrick(String subject, int power, boolean firstStrike, boolean shiel
 		}
 		m = CHOSEN_NEXT_DAMAGE_ZERO.matcher(text);
 		if (m.matches() && harmless(m.group("rest"))) return new CombatTrick(subject(m), 0, false, true, false);
+		m = CHOSEN_NEXT_DAMAGE_REDUCED.matcher(text);
+		if (m.matches() && harmless(m.group("rest")))
+			return new CombatTrick(subject(m), 0, false, false, false, false, false,
+					Integer.parseInt(m.group("n1") != null ? m.group("n1") : m.group("n2")));
 		m = CHOSEN_DULL_UNBREAKABLE.matcher(text);
 		if (m.matches() && harmless(m.group("rest")))
 			return new CombatTrick(subject(m), 0, false, true, m.group("dull") != null, true);
@@ -150,6 +172,24 @@ record CombatTrick(String subject, int power, boolean firstStrike, boolean shiel
 		if (!m.matches() || !harmless(m.group("rest"))) return null;
 		String granted = m.group("g1") != null ? m.group("g1") : m.group("g2");
 		return RATE.matcher(granted).find() ? null : gains(null, granted);
+	}
+
+	/**
+	 * The shield {@code effectText} puts on the card it is printed on, named {@code selfName}: "During this
+	 * turn, the next damage dealt to Noctis becomes 0 instead." (7-077L), "… is reduced by 2000 instead."
+	 * (11-107C Izayoi), with or without "[self] cannot be chosen …" ahead of it (3-051R Eight). {@code
+	 * subject} is {@code null}: nothing is chosen, so the caller has to be asking about that very card.
+	 */
+	static CombatTrick ofSelfShield(String effectText, String selfName) {
+		if (effectText == null || selfName == null) return null;
+		String self = Pattern.quote(selfName);
+		Matcher m = Pattern.compile("(?is)^(?:during\\s+this\\s+turn,\\s+)?(?:" + self + "\\s+cannot\\s+be\\s+chosen\\s+by\\s+[^.\"]+?\\s+and\\s+)?"
+				+ "the\\s+next\\s+damage\\s+dealt\\s+to\\s+(?:" + self + "|him|her|it)(?:\\s+by\\s+a\\s+Forward)?\\s+"
+				+ "(?:becomes\\s+0(?:\\s+instead|\\s+this\\s+turn)|is\\s+reduced\\s+by\\s+(?<n>\\d+)\\s+instead)" + REDUCED_TAIL)
+				.matcher(effectText.trim());
+		if (!m.matches() || !harmless(m.group("rest"))) return null;
+		return m.group("n") == null ? new CombatTrick(null, 0, false, true, false)
+				: new CombatTrick(null, 0, false, false, false, false, false, Integer.parseInt(m.group("n")));
 	}
 
 	/** What a "gains …" clause grants; {@code null} when it grants nothing a battle turns on. */

@@ -4718,6 +4718,13 @@ public interface GameContext {
     /** Marks all opponent Forwards as unable to block Forwards with power inferior to their own this turn. */
     void setOppForwardsCannotBlockInferiorPowerThisTurn();
 
+    /**
+     * Bars every Forward of the cost, on either side, from attacking ({@code fromAttacking}) or from blocking
+     * for the rest of the turn, those that enter the field later in it included. {@code cost} is -1 for all
+     * Forwards; {@code costCmp} is "more", "less" or {@code null} for exactly that cost.
+     */
+    void barForwardsThisTurn(boolean fromAttacking, int cost, String costCmp);
+
     /** Sets a global rule this turn: every Forward can only be blocked by a Forward with cost ≤ its own. */
     void setAllForwardsCannotBeBlockedByHigherCostThisTurn();
 

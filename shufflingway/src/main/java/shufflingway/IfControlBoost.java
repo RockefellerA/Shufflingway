@@ -412,11 +412,11 @@ public record IfControlBoost(
     /**
      * Returns {@code true} when {@code card} is a valid target of this boost.
      *
-     * @param jobsStripped whether {@code card} has lost its Jobs for the turn (Exdeath 3-100L);
-     *                     a name-targeted boost ignores it, a Job-filtered one stops applying
+     * @param jobsNow {@code card}'s Jobs when they are not the printed ones, else {@code null}
+     *                ({@code MainWindow#jobsNow}); a name-targeted boost ignores it
      */
-    public boolean appliesToCard(CardData card, boolean jobsStripped) {
-        if (targetFilter != null) return targetFilter.appliesToCard(card, jobsStripped);
+    public boolean appliesToCard(CardData card, Set<String> jobsNow) {
+        if (targetFilter != null) return targetFilter.appliesToCard(card, jobsNow);
         return targetCardName != null && targetCardName.equalsIgnoreCase(card.name());
     }
 
@@ -427,8 +427,8 @@ public record IfControlBoost(
      * and stop covering one whose Brave was stripped.
      */
     public boolean appliesToCard(CardData card, java.util.Set<CardData.Trait> currentTraits,
-            boolean jobsStripped) {
-        if (targetFilter != null) return targetFilter.appliesToCard(card, currentTraits, jobsStripped);
+            Set<String> jobsNow) {
+        if (targetFilter != null) return targetFilter.appliesToCard(card, currentTraits, jobsNow);
         return targetCardName != null && targetCardName.equalsIgnoreCase(card.name());
     }
 
@@ -441,9 +441,9 @@ public record IfControlBoost(
      * Multicard each boost themselves, not each other as well.
      */
     public boolean appliesToCard(CardData card, CardData source, boolean actsAsForward,
-            java.util.Set<CardData.Trait> currentTraits, boolean jobsStripped) {
+            java.util.Set<CardData.Trait> currentTraits, Set<String> jobsNow) {
         if (targetFilter != null)
-            return targetFilter.appliesToCard(card, source, actsAsForward, currentTraits, jobsStripped);
+            return targetFilter.appliesToCard(card, source, actsAsForward, currentTraits, jobsNow);
         if (CardFilters.namesSource(targetCardName, source)) return card == source;
         return targetCardName != null && targetCardName.equalsIgnoreCase(card.name());
     }
@@ -457,8 +457,8 @@ public record IfControlBoost(
         return targetFilter != null && targetFilter.affectsOpponent();
     }
 
-    /** {@link #appliesToCard(CardData, CardData, boolean, java.util.Set, boolean)} against printed traits. */
-    public boolean appliesToCard(CardData card, CardData source, boolean actsAsForward, boolean jobsStripped) {
-        return appliesToCard(card, source, actsAsForward, card.traits(), jobsStripped);
+    /** {@link #appliesToCard(CardData, CardData, boolean, java.util.Set, java.util.Set)} against printed traits. */
+    public boolean appliesToCard(CardData card, CardData source, boolean actsAsForward, Set<String> jobsNow) {
+        return appliesToCard(card, source, actsAsForward, card.traits(), jobsNow);
     }
 }

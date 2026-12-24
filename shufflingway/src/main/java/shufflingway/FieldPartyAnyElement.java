@@ -1,5 +1,7 @@
 package shufflingway;
 
+import java.util.Set;
+
 /**
  * A passive always-on grant: while this card is on the field, Forwards matching the
  * filter that are controlled by the same player may form a party with Forwards of any Element,
@@ -25,9 +27,9 @@ public record FieldPartyAnyElement(
      * Returns {@code true} if this grant applies to {@code card}.
      * Callers must ensure the card and the grant source belong to the same player.
      */
-    public boolean appliesToCard(CardData card, boolean jobsStripped) {
+    public boolean appliesToCard(CardData card, Set<String> jobsNow) {
         if (!card.isForward()) return false;
-        if (!CardFilters.meetsJobFilter(card, jobFilter, jobsStripped)) return false;
+        if (!CardFilters.meetsJobFilter(card, jobFilter, jobsNow)) return false;
         if (!CardFilters.meetsCategoryFilter(card, categoryFilter)) return false;
         if (!CardFilters.meetsCardNameFilter(card, cardNameFilter)) return false;
         return true;

@@ -2384,6 +2384,7 @@ class ComputerPlayer implements OpponentController {
 		/** With {@code t} played on it; one that {@link CombatTrick#turns} damage, onto the one it fights. */
 		Fighter with(CombatTrick t) {
 			Fighter f = raised(t.power(), t.firstStrike(), t.shield());
+			if (t.reduces() > 0) f = new Fighter(f.power, f.damage - t.reduces(), f.firstStrike, f.shielded, f.cover, f.across);
 			return t.turns() ? f.turnedOnto(FOE) : f;
 		}
 
@@ -2740,6 +2741,7 @@ class ComputerPlayer implements OpponentController {
 			for (ActionAbility ability : card.actionAbilities()) {
 				String text = ability.effectText();
 				CombatTrick trick = CombatTrick.of(text);
+				if (trick == null && slot.equals(aimedAt)) trick = CombatTrick.ofSelfShield(text, card.name());
 				List<String> declare = null;
 				if (trick == null) {
 					// A menu with a trick among its options (17-138S Rosa's +1000): that option, declared alone.
@@ -5066,6 +5068,7 @@ class ComputerPlayer implements OpponentController {
 				}
 			}
 			CardData aim = worth.aim() == null ? null : mw.autoAbilityTriggers.fieldCardData(worth.aim());
+			if (aim == null && AbilityTiming.stripsFirstStrike(ability.effectText())) aim = p1FirstStriker();
 
 			// A shot that breaks nothing alone was kept only for the shots that break a Forward
 			// together (shotsBreakTogether); it goes at that Forward, as the ones after it will.
@@ -5113,6 +5116,7 @@ class ComputerPlayer implements OpponentController {
 		// block, a battle, a dodge. Swept up here, 17-138S Rosa activated herself, already active.
 		// The readying section and the combat tricks choose that moment instead.
 		if (readiesOrBoostsOnly(own, card)) return true;
+		if (paysAtTheWrongMoment(ability, card) || findsNothing(ability, card)) return true;
 		// A deck put into the Break Zone as a cost is not there to draw from: 11-134S Don Corneo's 15
 		// cards would run P2 out of it, and out of the game, for one Forward.
 		if (own.selfMillCost() > 0
@@ -5199,6 +5203,79 @@ class ComputerPlayer implements OpponentController {
 		// wasted S + Dull cost) when none other than Mimic itself has been used yet. Asked of the
 		// ability itself, which is what the special abilities used this turn are compared with.
 		return ActionResolver.isUseSpecialAbilityUsedThisTurnEffect(text) && !hasMimicableSpecialAbility(ability);
+	}
+
+	/**
+	 * Whether what {@code ability} does waits on something P2's own Main Phase has yet to bring: a battle, an
+	 * effect of P1's, P1's attack ({@link AbilityTiming}). A combat trick is played in the battle it decides
+	 * ({@link #playOwnCombatTrick}, {@link #playCombatTrick}), so one that does nothing before damage is dealt
+	 * ({@link CombatTrick#shield}, {@link CombatTrick#reduces}) or that costs a card is not spent ahead of it,
+	 * save for Haste, which has to come before the attack.
+	 */
+	private boolean paysAtTheWrongMoment(ActionAbility ability, CardData card) {
+		String text = ability.effectText();
+		CombatTrick trick = CombatTrick.of(text);
+		boolean spendsACard = ability.isSpecial() || !ability.breakZoneCosts().isEmpty() || !ability.discardCosts().isEmpty();
+		if (trick != null && (trick.power() == 0 && !trick.firstStrike() || spendsACard && !text.contains("Haste"))) return true;
+		if (AbilityTiming.onlyShields(text) || AbilityTiming.onlyBarsAttacks(text) || AbilityTiming.breaksWithItsFoe(text)) return true;
+		if (AbilityTiming.onlyRaisesDamage(text)) return spendsACard;
+		if (AbilityTiming.onlyRenamesItself(text)) return spendsACard || !ability.cpCost().isEmpty();
+		if (AbilityTiming.onlyStripsKeywords(text))
+			return !AbilityTiming.stripsFirstStrike(text) || p1FirstStriker() == null || !attacksAfter(ability, card);
+		return false;
+	}
+
+	/**
+	 * Whether {@code ability} acts on cards P2 can see are not there: a search its deck has no card for ({@link
+	 * SearchProbe} — any player may count what is left in their own), a Summon to cast from a hand without
+	 * one, a hand of P1's that is empty, a dull of no active Forward of P1's.
+	 */
+	private boolean findsNothing(ActionAbility ability, CardData card) {
+		String text = ability.effectText();
+		if (AbilityTiming.opensOpponentsHand(text)) return mw.gameState.getP1Hand().isEmpty();
+		if (AbilityTiming.CASTS_A_SUMMON_FROM_HAND.matcher(text).find()) {
+			Matcher m = CASTS_A_SUMMON_OF_COST.matcher(text);
+			int most = m.find() ? Integer.parseInt(m.group(1)) : Integer.MAX_VALUE;
+			return bestFreeSummon(c -> c.cost() <= most) == null;
+		}
+		if (SEARCHES_FIRST.matcher(text).find() && !ability.hasXCost()) {
+			SearchProbe.Found found = SearchProbe.finds(mw, text, card, false);
+			return found != null && found.cards().isEmpty();
+		}
+		Matcher all = AbilityTiming.DULLS_ALL.matcher(text.trim());
+		return all.matches() && (!attacksAfter(ability, card) || !dullsMoreOfP1s(all));
+	}
+
+	/** Whether P2 has an attack to come this turn with a Forward the cost of {@code ability} on {@code card} leaves it. */
+	private boolean attacksAfter(ActionAbility ability, CardData card) {
+		boolean without = ability.requiresDull() || costSpendsSource(ability, card);
+		return attacksToCome() && p2AttackSlots().stream().anyMatch(t -> !without || mw.autoAbilityTriggers.fieldCardData(t) != card);
+	}
+
+	private static final Pattern CASTS_A_SUMMON_OF_COST = Pattern.compile("(?i)\\bof\\s+cost\\s+(\\d+)\\s+or\\s+less\\b");
+	private static final Pattern SEARCHES_FIRST = Pattern.compile("(?i)^Search\\s+for\\s+");
+
+	/** Whether the mass dull {@code all} read ({@link AbilityTiming#DULLS_ALL}) dulls more active Forwards of P1's than of P2's. */
+	private boolean dullsMoreOfP1s(Matcher all) {
+		String job = all.group("job");
+		int cost = job == null ? -1
+				: (int) mw.fieldCards(false).stream().filter(c -> mw.meetsJobFilterEffective(c, job)).count();
+		boolean keyword = all.group("keyword") != null;
+		int theirs = (int) p1Combatants().stream().filter(t -> mw.fieldSlotStateAt(t) == CardState.ACTIVE
+				&& (cost < 0 || costOf(t) == cost)
+				&& (!keyword || Stream.of(CardData.Trait.HASTE, CardData.Trait.FIRST_STRIKE, CardData.Trait.BRAVE)
+						.anyMatch(k -> mw.fieldForwardTrait(true, t.zone(), t.idx(), k)))).count();
+		int ours = job == null ? 0 : (int) p2ForwardSlots().stream()
+				.filter(t -> mw.fieldSlotStateAt(t) == CardState.ACTIVE && costOf(t) == cost).count();
+		return theirs > ours;
+	}
+
+	/** The strongest active Forward of P1's with First Strike, which could block with it, or {@code null}. */
+	private CardData p1FirstStriker() {
+		return p1Combatants().stream().filter(t -> mw.fieldSlotStateAt(t) == CardState.ACTIVE
+						&& mw.fieldForwardTrait(true, t.zone(), t.idx(), CardData.Trait.FIRST_STRIKE))
+				.max(Comparator.comparingInt(t -> mw.fieldForwardPower(true, t.zone(), t.idx())))
+				.map(mw.autoAbilityTriggers::fieldCardData).orElse(null);
 	}
 
 	/**

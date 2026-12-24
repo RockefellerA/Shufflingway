@@ -199,6 +199,12 @@ class DamageResolver {
 			mw.logEntry(source.name() + " — its damage becomes 0 this turn");
 			return 0;
 		}
+		// "If [card] deals damage … while dull, the damage becomes 0 instead" (2-124H Cagnazzo), here
+		// for damage of an ability; outgoingCombatDamageBecomesZero asks it of battle damage.
+		if (fromAbility && mw.damageZeroedWhileDull(source)) {
+			mw.logEntry(source.name() + " is dull — its damage becomes 0");
+			return 0;
+		}
 		// "The next damage it deals to a Forward becomes 0" (6-060H Lezaford) is spent by whichever comes
 		// first, battle damage (outgoingCombatDamageBecomesZero) or that of an ability of its own.
 		if (fromAbility && source != null && mw.nextOutgoingDmgZeroSet.remove(source)) {
@@ -1352,6 +1358,7 @@ class DamageResolver {
 	 * covers ability damage as readily as combat — still answers.
 	 */
 	Integer abilityDamageToOpponentOverride(CardData attacker) {
+		if (mw.damageZeroedWhileDull(attacker)) return 0;
 		return damageToOpponentOverride(attacker, true);
 	}
 

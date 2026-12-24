@@ -35,10 +35,7 @@ final class ActionResolverCost {
                     ? "cost " + costVal + (costCmp != null ? " or " + costCmp : "")
                     : "any cost";
             ctx.logEntry("Effect: No Forward of " + label + " can attack this turn");
-            for (int i = 0; i < ctx.p1ForwardCount(); i++)
-                if (meetsCostFilter(ctx.p1Forward(i).cost(), costVal, costCmp)) ctx.setP1ForwardCannotAttack(i);
-            for (int i = 0; i < ctx.p2ForwardCount(); i++)
-                if (meetsCostFilter(ctx.p2Forward(i).cost(), costVal, costCmp)) ctx.setP2ForwardCannotAttack(i);
+            ctx.barForwardsThisTurn(true, costVal, costCmp);
         };
     }
     /**
@@ -74,15 +71,10 @@ final class ActionResolverCost {
         Matcher m = STANDALONE_FORWARDS_OF_COST_CANNOT_BLOCK.matcher(text);
         if (!m.matches()) return null;
         int costVal = Integer.parseInt(m.group("costval"));
-        boolean orLess = m.group("cmp").equalsIgnoreCase("less");
+        String cmp = m.group("cmp").toLowerCase(Locale.ROOT);
         return ctx -> {
-            ctx.logEntry("Effect: All Forwards of cost " + costVal + " or " + (orLess ? "less" : "more") + " cannot block this turn");
-            for (int i = 0; i < ctx.p1ForwardCount(); i++)
-                if (orLess ? ctx.p1Forward(i).cost() <= costVal : ctx.p1Forward(i).cost() >= costVal)
-                    ctx.setP1ForwardCannotBlock(i);
-            for (int i = 0; i < ctx.p2ForwardCount(); i++)
-                if (orLess ? ctx.p2Forward(i).cost() <= costVal : ctx.p2Forward(i).cost() >= costVal)
-                    ctx.setP2ForwardCannotBlock(i);
+            ctx.logEntry("Effect: All Forwards of cost " + costVal + " or " + cmp + " cannot block this turn");
+            ctx.barForwardsThisTurn(false, costVal, cmp);
         };
     }
     static Consumer<GameContext> tryParseAllFwdsBlockedOnlyByLowerCostThisTurn(String text) {
