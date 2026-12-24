@@ -2004,6 +2004,32 @@ class OpponentTurnWindowTest {
 		assertEquals(1, mw.gameState.getP2DamageZone().size(), "unblocked, the attacker's point lands");
 	}
 
+	// ---- Priming, in the Main Phase the CPU plays out -----------------------------------------
+
+	@Test
+	void theCpusMainPhasePrimesAndCastsBesideIt() throws Exception {
+		MainWindow mw = p2sMainPhaseWith(0);
+		CardData hugo = dealt("Hugo", "Earth", "Forward", 4, 8000, "Priming \"Titan\" -- 《Earth》");
+		placeP2Forward(mw, hugo);
+		for (int i = 0; i < 3; i++) placeP2Backup(mw, makeBackup("Aide " + i, "Earth", 1));
+		CardData titan = dealt("Titan", "Earth", "Forward", 5, 9000, "When Hugo primes into Titan, draw 1 card.");
+		for (CardData c : List.of(makeForward("A", "Ice", 9, 1000), makeForward("B", "Ice", 9, 1000), makeForward("C", "Ice", 9, 1000),
+				makeForward("D", "Ice", 9, 1000), titan)) {
+			mw.gameState.getIdentity().put(c, false);
+			mw.gameState.getP2MainDeck().addLast(c);
+		}
+		CardData cast = makeForward("Cast", "Earth", 2, 5000);
+		p2Holds(mw, cast, 0);
+
+		ComputerPlayer cpu = new ComputerPlayer(mw);
+		mw.opponent = cpu;
+		onEdt(() -> cpu.doMainPhase(() -> { }));
+		playOut(mw, () -> mw.p2ForwardCards.contains(cast) && mw.gameState.getStack().isEmpty(), "the CPU to cast");
+
+		assertEquals(titan, mw.p2ForwardPrimedTop.get(mw.p2ForwardCards.indexOf(hugo)));
+		assertTrue(mw.gameLogText().contains("[P2] Primed: \"Hugo\" topped with \"Titan\""));
+	}
+
 	// ---- Readying: 17-138S Rosa ---------------------------------------------------------------
 
 	/** 17-138S Rosa as printed: free, once a turn, activate a Forward or give one +1000 power. */
@@ -2184,6 +2210,65 @@ class OpponentTurnWindowTest {
 		assertTrue(mw.gameState.getP1BreakZone().contains(attacker), "9000 breaks the 8000 attacker");
 		assertTrue(mw.p2ForwardCards.contains(guard));
 		assertTrue(mw.gameState.getP2DamageZone().isEmpty());
+	}
+
+	/**
+	 * Sherlotta, dull, and 2-130C Astrologian beside 1 Water Backup: 《Water》《Water》《Dull》 activates a Forward
+	 * only if she is broken for the second CP. Returns her.
+	 */
+	private static CardData readiesByBreakingSherlotta(MainWindow mw) {
+		CardData sherlotta = dealt("Sherlotta", "Wind", "Backup", 2, 0,
+				"If you pay a CP, you may put Sherlotta into the Break Zone to produce 1 CP of any Element. (You can dull Sherlotta to pay the CP.)");
+		placeP2Backup(mw, sherlotta);
+		mw.p2BackupStates[0] = CardState.DULL;
+		placeP2Backup(mw, dealt("Astrologian", "Water", "Backup", 2, 0, "《Water》《Water》《Dull》: Choose 1 Forward. Activate it."));
+		placeP2Backup(mw, makeBackup("Aide", "Water", 1));
+		return sherlotta;
+	}
+
+	@Test
+	void sherlottaBreaksToReadyABlockerWorthMoreThanSheIs() throws Exception {
+		record Row(int attackerCost, int guardPower, int damage, boolean blocks) {}
+		for (Row row : List.of(
+				new Row(6, 9000, 0, true),
+				new Row(2, 9000, 0, false),                                       // she is worth more than the attacker
+				new Row(2, 9000, 6, true),                                        // the game is worth more than she is
+				new Row(6, 5000, 6, true),                                        // even for a Forward the block breaks
+				new Row(6, 5000, 3, false))) {
+			MainWindow mw = p1sTurnAt(GameState.GamePhase.ATTACK);
+			mw.attackSubStep = 1;
+			CardData attacker = makeForward("Attacker", "Water", row.attackerCost(), 8000);
+			placeP1Forward(mw, attacker);
+			mw.p1ForwardPlayedOnTurn.set(0, 0);
+			p2DullForward(mw, "Guard", row.guardPower());
+			CardData sherlotta = readiesByBreakingSherlotta(mw);
+			for (int i = 0; i < row.damage(); i++) mw.gameState.getP2DamageZone().add(makeForward("Damage " + i, "Fire", 1, 1000));
+			mw.opponent = new ScriptedCpu(mw);
+
+			p1AttacksWith(mw);
+
+			assertEquals(row.blocks(), mw.gameState.getP2BreakZone().contains(sherlotta), row.toString());
+			assertEquals(row.blocks(), mw.gameLogText().contains("[P2] Astrologian's ability readies Guard so it can block Attacker"), row.toString());
+			assertEquals(row.damage() + (row.blocks() ? 0 : 1), mw.gameState.getP2DamageZone().size(), row.toString());
+		}
+	}
+
+	@Test
+	void sherlottaBreaksToReadyTheForwardYourSummonChoseWhenItIsWorthMore() throws Exception {
+		for (int cost : new int[] {6, 1}) {
+			MainWindow mw = p1sTurnAt(GameState.GamePhase.MAIN_1);
+			CardData guard = makeForward("Guard", "Fire", cost, 7000);
+			placeP2Forward(mw, guard);
+			mw.p2ForwardStates.set(0, CardState.DULL);
+			CardData sherlotta = readiesByBreakingSherlotta(mw);
+			mw.opponent = new ScriptedCpu(mw);
+
+			p1CastsAt(mw, dullBreaker(), p2Slot(mw, guard));
+			playOut(mw, () -> mw.gameState.getStack().isEmpty(), "the Stack to empty");
+
+			assertEquals(cost == 6, mw.p2ForwardCards.contains(guard), "cost " + cost);
+			assertEquals(cost == 6, mw.gameState.getP2BreakZone().contains(sherlotta), "cost " + cost);
+		}
 	}
 
 	@Test

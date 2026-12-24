@@ -2489,6 +2489,13 @@ final class GameContextImpl implements GameContext {
 					if (upTo && others.isEmpty()) return List.of();
 					if (upTo || others.size() >= Math.min(maxCount, pool.size())) pool = others;
 				}
+				// Nor one that an entry of this side's own, waiting on the Stack, is about to take off it:
+				// both of 8-082R Prompto's triggers choose before either resolves. An aim already settled stands.
+				if (mw.aiAimedTarget == null && aiMenuAim == null) {
+					Set<ForwardTarget> leaving = aiTargetsLeaving();
+					List<ForwardTarget> others = pool.stream().filter(t -> !leaving.contains(t)).toList();
+					if (others.size() >= Math.min(maxCount, pool.size())) pool = others;
+				}
 				// The payoff only reaches a pick within the cost ceiling (setAiCostCeiling). A harm
 				// to the opponent, or a help to itself, is aimed inside it: 11-107C Izayoi chooses
 				// a Forward his Ninja count can bounce, not the dearest one on the board. A harm
@@ -2579,9 +2586,10 @@ final class GameContextImpl implements GameContext {
 				// A removal aimed at the opponent — broken, put into the Break Zone, removed from the
 				// game — takes their dearest card: the most board it removes for the same effect, and
 				// the pick CPUOptional's break chance is judged on (26-031H Cid Raines' family).
-				// So does a payoff gated on the pick's cost or power, once the pool is what it reaches
-				// (12-124L Thancred's "If its cost is equal to or less than …, break it.").
-				boolean gated = (aiCostIsGated() || aiPowerCeiling >= 0) && aiTargetStateHint == null;
+				// So does a payoff gated on the pick, once the pool is what it reaches (12-124L Thancred's
+				// "If its cost is equal to or less than …, break it.").
+				boolean gated = (aiCostIsGated() || aiPowerCeiling >= 0 || aiPickCondition != null)
+						&& aiTargetStateHint == null;
 				boolean orderByCost = !orderByPower && (aiOwnPick == AiOwnPick.SPEND || gated)
 						&& pool.stream().allMatch(t -> t.isP1() != isP1);
 				// A dull or a lone freeze aimed at the opponent goes where it changes something
@@ -2633,9 +2641,22 @@ final class GameContextImpl implements GameContext {
 
 			/** What this side's entries waiting on the Stack have chosen for an effect that wants its pick in {@code state}. */
 			private Set<ForwardTarget> aiTargetsSpokenFor(CardState state) {
+				return ownWaitingPicks(entry -> ActionResolver.aiTargetStateOf(entry.effectText()) == state);
+			}
+
+			/** The opponent's cards that this side's entries waiting on the Stack are going to take off the field. */
+			private Set<ForwardTarget> aiTargetsLeaving() {
+				Set<ForwardTarget> out = ownWaitingPicks(entry ->
+						ActionResolver.willSpendItsPick(mw.resolvingEffectText(entry), entry.source(), this));
+				out.removeIf(t -> t.isP1() == isP1);
+				return out;
+			}
+
+			/** The picks of this side's entries waiting on the Stack that {@code which} admits, where they are now. */
+			private Set<ForwardTarget> ownWaitingPicks(Predicate<StackEntry> which) {
 				Set<ForwardTarget> out = new HashSet<>();
 				for (StackEntry entry : mw.gameState.getStack()) {
-					if (entry.isP1() != isP1 || ActionResolver.aiTargetStateOf(entry.effectText()) != state) continue;
+					if (entry.isP1() != isP1 || !which.test(entry)) continue;
 					List<ForwardTarget> chosen = mw.liveTargets(entry, false);
 					if (chosen != null) out.addAll(chosen);
 				}
@@ -4024,10 +4045,12 @@ final class GameContextImpl implements GameContext {
 								spec.inclSummons(), count)
 						+ formatCostFilterLabel(spec.costVal(), spec.costCmp())
 						+ " in " + (spec.opponentZone() ? "opponent's" : "your") + " Break Zone";
-				// The AI takes as many as the gate allows, the first in zone order, as a Break Zone
-				// removal does.
-				Supplier<List<ForwardTarget>> cpuPick = () -> g.largestPick(eligible.stream()
-						.map(t -> bz.get(t.idx())).toList(), count).stream().map(eligible::get).toList();
+				// The AI takes as many as the gate allows: of its own cards, where the effect spends them, those
+				// it will miss least, as a Break Zone removal does; else the first in zone order.
+				Supplier<List<ForwardTarget>> cpuPick = () -> {
+					List<ForwardTarget> ordered = aiOwnPick == AiOwnPick.SPEND && !isP1 ? leastMissedFirst(eligible) : eligible;
+					return g.largestPick(ordered.stream().map(t -> bz.get(t.idx())).toList(), count).stream().map(ordered::get).toList();
+				};
 				List<ForwardTarget> picked = mw.selectBreakZoneTargets(ChoiceKind.BREAK_ZONE_TARGETS,
 						isP1, eligible, bz, count, spec.upTo(), g, title,
 						"Waiting for your opponent to choose from a Break Zone...", cpuPick);
@@ -4074,6 +4097,18 @@ final class GameContextImpl implements GameContext {
 				return best;
 			}
 
+			/**
+			 * Break Zone {@code targets} in the order the CPU, P2, gives the cards up: P1's as they stand, then its
+			 * own, those it will miss least first ({@link BreakZoneWants}).
+			 */
+			private List<ForwardTarget> leastMissedFirst(List<ForwardTarget> targets) {
+				List<ForwardTarget> out = new ArrayList<>(targets.stream().filter(ForwardTarget::isP1).toList());
+				List<CardData> own = mw.gameState.getP2BreakZone();
+				Comparator<CardData> missed = new BreakZoneWants(mw).leastMissedFirst();
+				targets.stream().filter(t -> !t.isP1()).sorted(Comparator.comparing(t -> own.get(t.idx()), missed)).forEach(out::add);
+				return out;
+			}
+
 			/** The AI's pick among {@code eligible}: up to {@code maxCount}, at random. */
 			private List<ForwardTarget> randomPicks(List<ForwardTarget> eligible, int maxCount) {
 				List<ForwardTarget> copy = new ArrayList<>(eligible);
@@ -4082,7 +4117,7 @@ final class GameContextImpl implements GameContext {
 			}
 
 			/**
-			 * The AI's Break Zone picks: the dearest cards, or the cheapest of its own when the
+			 * The AI's Break Zone picks: the dearest cards, or the least missed of its own when the
 			 * effect spends them ({@link AiOwnPick#SPEND}). One that could not stay on the field is
 			 * passed over for one that could, whether it comes back to the field or to the hand.
 			 *
@@ -4112,8 +4147,8 @@ final class GameContextImpl implements GameContext {
 				if (!spendsOwn && staying.size() >= maxCount) within = new ArrayList<>(staying);
 				if (within.isEmpty()) return randomPicks(eligible, maxCount);
 				java.util.Collections.shuffle(within);
-				Comparator<ForwardTarget> byCost = Comparator.comparingInt((ForwardTarget t) -> cardAtTarget(t).cost());
-				within.sort(spendsOwn ? byCost : byCost.reversed());
+				if (spendsOwn && !isP1) within = leastMissedFirst(within);
+				else within.sort(Comparator.comparingInt((ForwardTarget t) -> cardAtTarget(t).cost()).reversed());
 				return List.copyOf(within.subList(0, Math.min(maxCount, within.size())));
 			}
 
@@ -5276,7 +5311,7 @@ final class GameContextImpl implements GameContext {
 									return;
 								}
 								logEntry(p + card.name() + " — cast for free from reveal");
-								mw.showSummonOnStack(card, isP1);
+								mw.showFreeSummonOnStack(card, isP1);
 							}
 						}
 						refreshDeck.run();
@@ -6067,7 +6102,7 @@ final class GameContextImpl implements GameContext {
 				mw.lastCardWasCast = true;
 				logEntry((isP1 ? "" : "[P2] ") + "Cast \"" + card.name() + "\" from hand for free"
 						+ (returnToHandAfterUse ? " (return to hand after use)" : ""));
-				mw.showSummonOnStack(card, isP1);
+				mw.showFreeSummonOnStack(card, isP1);
 				mw.lastCardWasCast = false;
 			}
 
@@ -6110,7 +6145,7 @@ final class GameContextImpl implements GameContext {
 				mw.noteDoublecastSummonCast(isP1, revealed);
 				mw.lastCardWasCast = true;
 				logEntry((isP1 ? "" : "[P2] ") + "Cast \"" + revealed.name() + "\" from hand for free");
-				mw.showSummonOnStack(revealed, isP1);
+				mw.showFreeSummonOnStack(revealed, isP1);
 				mw.lastCardWasCast = false;
 			}
 
@@ -6247,7 +6282,7 @@ final class GameContextImpl implements GameContext {
 					mw.noteDoublecastSummonCast(isP1, picked);
 					mw.lastCardWasCast = true;
 					logEntry((isP1 ? "" : "[P2] ") + "Cast \"" + picked.name() + "\" from deck search for free");
-					mw.showSummonOnStack(picked, isP1);
+					mw.showFreeSummonOnStack(picked, isP1);
 					mw.lastCardWasCast = false;
 					return picked.cost();
 				}
@@ -9018,7 +9053,7 @@ final class GameContextImpl implements GameContext {
 					if (picked.isSummon()) {
 						mw.noteDoublecastSummonCast(isP1, picked);
 						mw.lastCardWasCast = true;
-						mw.showSummonOnStack(picked, isP1);
+						mw.showFreeSummonOnStack(picked, isP1);
 						mw.lastCardWasCast = false;
 					} else {
 						mw.borrowedCastArriving = true;
@@ -10409,7 +10444,7 @@ final class GameContextImpl implements GameContext {
 
 			/**
 			 * Removes up to {@code maxCount} of {@code eligible} from the game, prompting P1 with
-			 * {@code title} and letting the AI take the first legal run.
+			 * {@code title} and letting the AI take a largest legal run, of its own the cards it will miss least.
 			 *
 			 * <p>Split out of {@link #removeCardsFromBreakZoneFromGame} so the union-pool variant
 			 * beside it can reuse every part of a removal that is not the building of the pool —
@@ -10458,11 +10493,13 @@ final class GameContextImpl implements GameContext {
 							return codes;
 						})
 						.byCpu(() -> {
-							// The AI takes as many as the gate allows, the first in zone order.
+							// The AI takes as many as the gate allows.
+							List<ForwardTarget> ordered = leastMissedFirst(eligible);
+							List<CardData> cards = ordered.stream().map(t -> (t.isP1() ? p1bz : p2bz).get(t.idx())).toList();
 							List<Integer> codes = new ArrayList<>();
-							for (int i : g.largestPick(pool, cap)) {
-								codes.add(eligible.get(i).choiceCode());
-								logEntry("[AI] removes " + pool.get(i).name() + " from the game");
+							for (int i : g.largestPick(cards, cap)) {
+								codes.add(ordered.get(i).choiceCode());
+								logEntry("[AI] removes " + cards.get(i).name() + " from the game");
 							}
 							return codes;
 						})
@@ -12736,6 +12773,17 @@ final class GameContextImpl implements GameContext {
 				// Schedule to fire when the OTHER player ends their turn.
 				if (isP1) mw.scheduledForP2EndTurn.add(asQueuedBy(effect));
 				else      mw.scheduledForP1EndTurn.add(asQueuedBy(effect));
+			}
+
+			@Override public void addEndOfOpponentNextTurnEffect(Consumer<GameContext> effect) {
+				if ((mw.gameState.getCurrentPlayer() == GameState.Player.P1) == isP1) {
+					addEndOfOpponentTurnEffect(effect);
+					return;
+				}
+				// Queued as this turn ends, once what was due with it has been taken.
+				Consumer<GameContext> later = asQueuedBy(effect);
+				mw.endOfTurnEffects.add(ending ->
+						(isP1 ? mw.scheduledForP2EndTurn : mw.scheduledForP1EndTurn).add(later));
 			}
 
 			@Override public boolean promptYouMay(String prompt) {

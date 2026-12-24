@@ -1665,7 +1665,8 @@ public record CardData(
      * <ul>
      *   <li>Summons — everything after the {@code [[ex]]…[[/]]} tag, markup cleaned.</li>
      *   <li>Forwards / Backups / Monsters — the first {@code [[br]]}-delimited segment after
-     *       the tag, with any leading "When [trigger]," clause stripped.</li>
+     *       the tag, with any leading "When [trigger]," clause stripped. "Select 1 of the 2
+     *       following actions." (8-010H Amarant) brings the quoted options on the lines below it.</li>
      * </ul>
      * Returns an empty string if the card has no EX Burst tag or no parseable effect.
      */
@@ -1677,7 +1678,12 @@ public record CardData(
 
         if (!isSummon()) {
             int brIdx = after.toLowerCase(Locale.ROOT).indexOf("[[br]]");
-            if (brIdx >= 0) after = after.substring(0, brIdx).trim();
+            if (brIdx >= 0) {
+                String line = after.substring(0, brIdx);
+                Matcher options = BURST_OPTION_LINES.matcher(after).region(brIdx, after.length());
+                after = (line.toLowerCase(Locale.ROOT).contains("following action") && options.lookingAt()
+                        ? line + options.group() : line).trim();
+            }
             // Strip "When [CardName] [trigger], " so the bare effect text is left
             after = after.replaceFirst("(?i)^When\\s+[^,]+,\\s*", "").trim();
         }
@@ -1687,6 +1693,9 @@ public record CardData(
         after = after.replaceAll("(?i)\\(\\s*This\\s+ability\\s+may\\s+only\\s+be\\s+used\\s+as\\s+an\\s+EX\\s+Burst\\.?\\s*\\)", " ");
         return after.replaceAll("\\s+", " ").trim();
     }
+
+    /** The options of a "following actions" menu, each quoted on a line of its own. */
+    private static final Pattern BURST_OPTION_LINES = Pattern.compile("(?i)(?:\\s*\\[\\[br\\]\\]\\s*\"[^\"]*\")+");
 
     /**
      * The "Damage N --" printed in front of this card's EX Burst (17-080R Ewen and six others): the
@@ -3728,6 +3737,11 @@ public record CardData(
      */
     private static final Pattern CONTROL_COUNT_JOB_AND_OR_NAME = Pattern.compile(
         "(?i)^\\d+\\s+or\\s+more\\s+Job\\s+.+?\\s+(?:and/)?or\\s+Card\\s+Name\\s+.+$"
+    );
+
+    /** The second article of "a Job Dragoon or a Card Name Dragoon" (8-126H Freya). */
+    private static final Pattern CONTROL_JOB_OR_A_NAME = Pattern.compile(
+        "(?i)^(?<job>an?\\s+Job\\s+(?:(?!\\s+(?:or|and)\\s).)+\\s+or)\\s+an?(?=\\s+Card\\s+Name\\s)"
     );
 
     /** "a Card Name X or a Job Y" (2-091C Yang). Groups: {@code name}, {@code job}. */
@@ -11513,6 +11527,10 @@ public record CardData(
         // "N or more Job X and/or Card Name Y" is count mode's "Job X or Card Name Y", counted.
         if (CONTROL_COUNT_JOB_AND_OR_NAME.matcher(cond).matches())
             return parseCountControlCondition(cond.replaceFirst("(?i)\\s+and/or\\s+Card\\s+Name\\s+", " or Card Name "));
+
+        // Must precede named mode, which would keep the name and drop the Job.
+        if (CONTROL_JOB_OR_A_NAME.matcher(cond).find())
+            return parseCountControlCondition(CONTROL_JOB_OR_A_NAME.matcher(cond).replaceFirst("${job}"));
 
         // "a Card Name Monk or a Job Monk" (2-091C Yang) is count mode's "a Job Y or Card Name X" with
         // the halves swapped; named mode would look for a card called "Monk or a Job Monk".

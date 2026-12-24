@@ -941,7 +941,7 @@ class WireProtocolTest {
         // One deck, one stream, on both clients — as a match hands them out.
         tx.p1DeckRandom = new java.util.Random(5);
 
-        tx.priming.executePriming(primer, 0, new ArrayList<>(), new ArrayList<>());
+        tx.priming.executePriming(primer, 0, new ArrayList<>(), new ArrayList<>(), Map.of());
         assertEquals("Ifrit", tx.p1ForwardPrimedTop.get(0).name(), "primed locally, as before");
 
         GameAction arrived = next();
@@ -961,6 +961,51 @@ class WireProtocolTest {
     }
 
     @Test
+    void aBackupBrokenToPayForAPrimingBreaksOnTheOpponentsBoardToo() throws InterruptedException {
+        MainWindow tx = sendingWindow(), rx = receiverOfPriming();
+        rx.p2ForwardCards.set(0, payingPrimer());
+        rx.gameState.getIdentity().put(rx.p2ForwardCards.get(0), false);
+        CardData primer = payingPrimer(), sherlotta = sherlotta(), theirs = sherlotta();
+        tx.gameState.getIdentity().put(primer, true);
+        tx.placeCardInForwardZone(primer);
+        tx.gameState.getIdentity().put(sherlotta, true);
+        tx.p1BackupCards[2] = sherlotta;
+        rx.gameState.getIdentity().put(theirs, false);
+        rx.p2BackupCards[2] = theirs;
+        for (MainWindow mw : List.of(tx, rx)) (mw == tx ? mw.p1BackupStates : mw.p2BackupStates)[2] = CardState.ACTIVE;
+        for (String n : PRIMING_DECK) {
+            CardData c = forward(n);
+            tx.gameState.getIdentity().put(c, true);
+            tx.gameState.getP1MainDeck().add(c);
+        }
+        tx.p1DeckRandom = new java.util.Random(5);
+        rx.p2DeckRandom = new java.util.Random(5);
+
+        // Dulled for one CP and broken for the other.
+        tx.priming.executePriming(primer, 0, List.of(), List.of(2), Map.of(2, "Fire"));
+        new RemoteOpponent(rx, null, new MatchSetup(1, List.of("h1"), "Deck", "Host", 7L, false, false))
+                .onActionReceived(next());
+
+        assertFalse(rx.desyncReported);
+        assertNull(tx.p1BackupCards[2]);
+        assertNull(rx.p2BackupCards[2]);
+        assertTrue(rx.gameState.getP2BreakZone().contains(theirs));
+        assertEquals("Ifrit", rx.p2ForwardPrimedTop.get(0).name());
+        assertEquals(0, rx.gameState.getP2CpForElement("Fire"));
+    }
+
+    /** A Forward that primes into Ifrit for 《Fire》《1》. */
+    private static CardData payingPrimer() {
+        return MainWindow.buildCardData(new DeckCardDetail(null, "Primer", "Fire", 3, 7000, "Forward",
+                false, 0, false, "Priming \"Ifrit\" -- 《Fire》《1》", false, null, null, null));
+    }
+
+    private static CardData sherlotta() {
+        return MainWindow.buildCardData(new DeckCardDetail(null, "Sherlotta", "Wind", 2, 0, "Backup",
+                false, 0, false, "If you pay a CP, you may put Sherlotta into the Break Zone to produce 1 CP of any Element.", false, null, null, null));
+    }
+
+    @Test
     void aPrimingThatFindsNothingStillSendsTheShuffledDeck() throws InterruptedException {
         MainWindow tx = sendingWindow();
         CardData primer = primer("Primer", "Shiva");
@@ -968,7 +1013,7 @@ class WireProtocolTest {
         tx.placeCardInForwardZone(primer);
         for (String n : PRIMING_DECK) tx.gameState.getP1MainDeck().add(forward(n));
 
-        tx.priming.executePriming(primer, 0, new ArrayList<>(), new ArrayList<>());
+        tx.priming.executePriming(primer, 0, new ArrayList<>(), new ArrayList<>(), Map.of());
 
         GameAction arrived = next();
         assertEquals(-1, arrived.payload().getInt("found"));
@@ -986,7 +1031,7 @@ class WireProtocolTest {
         theirs.add(forward("Filler E"));
         List<CardData> after = new ArrayList<>(theirs);
         after.remove(1);
-        GameAction action = RemoteOpponent.primeAction(primer("Primer", "Ifrit"), 0, List.of(), List.of(),
+        GameAction action = RemoteOpponent.primeAction(primer("Primer", "Ifrit"), 0, List.of(), List.of(), Map.of(),
                 theirs, after);
 
         new RemoteOpponent(rx, null, new MatchSetup(1, List.of("h1"), "Deck", "Host", 7L, false, false))

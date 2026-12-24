@@ -2320,7 +2320,7 @@ final class ActionResolverChoose {
      * source, or null — and null too for the variants that ask about a chosen or entering card,
      * or about a named card's power, which a test of the board alone cannot answer.
      */
-    private static DamageInsteadCondition boardStateCondition(String cond, CardData source) {
+    static DamageInsteadCondition boardStateCondition(String cond, CardData source) {
         DamageInsteadCondition c = bindConditionToSource(parseDamageInsteadCondition(cond), source);
         return c == null || c instanceof DamageInsteadCondition.TargetIsActive
                 || c instanceof DamageInsteadCondition.TargetIsMultiElement
@@ -3002,9 +3002,12 @@ final class ActionResolverChoose {
             cardNameFilter = cardNamePart.replaceAll("(?i)\\s+(?:Forwards?|Backups?|Monsters?|Characters?)$", "").trim();
             String jobPart = targets.substring(orJobIdx + " or job ".length()).trim();
             jobFilter    = jobPart.replaceAll("(?i)\\s+(?:Forwards?|Backups?|Monsters?|Characters?)$", "").trim();
-            inclForwards = tgtLower.contains("forward");
-            inclBackups  = tgtLower.contains("backup");
-            inclMonsters = tgtLower.contains("monster");
+            // With no type noun ("Card Name Rufus or Job Member of the Turks", 8-108R Rude) every row is eligible.
+            Matcher typeM = UNION_TYPE_NOUN.matcher(targets);
+            boolean anyRow = !typeM.find() || tgtLower.contains("character");
+            inclForwards = anyRow || tgtLower.contains("forward");
+            inclBackups  = anyRow || tgtLower.contains("backup");
+            inclMonsters = anyRow || tgtLower.contains("monster");
         } else if (tgtLower.startsWith("card name ")) {
             // Support "Card Name X" and "Card Name X or Card Name Y [or …]"
             String rest = targets.substring("Card Name ".length());
@@ -10410,18 +10413,20 @@ final class ActionResolverChoose {
         if (!m.find()) return null;
 
         final boolean upTo = m.group("upto") != null;
+        final boolean nextTurn = m.group("next") != null;
         final int count = Integer.parseInt(m.group("count"));
+        final String cond = m.group("cond") != null ? m.group("cond").toLowerCase(Locale.ROOT) : null;
         final String actionText = m.group("action").trim();
 
         BiConsumer<GameContext, List<ForwardTarget>> action = parseTargetAction(actionText, xValue);
         if (action == null) return null;
 
         return ctx -> {
-            ctx.logEntry("Choose " + (upTo ? "up to " : "") + count
+            ctx.logEntry("Choose " + (upTo ? "up to " : "") + count + (cond != null ? " " + cond : "")
                     + " Forward(s) opponent controls — " + actionText
-                    + " at the end of your opponent's turn");
+                    + " at the end of your opponent's " + (nextTurn ? "next " : "") + "turn");
             List<ForwardTarget> chosen = List.copyOf(selectTargets(ctx, count, upTo, true, false,
-                    null, null, null, false, false, -1, null, -1, null,
+                    cond, null, null, false, false, -1, null, -1, null,
                     true, false, false, null, null, null, null, false, null, false));
             if (chosen.isEmpty()) {
                 ctx.logEntry("End-of-opponent-turn effect: nothing chosen — not queued");
@@ -10429,10 +10434,12 @@ final class ActionResolverChoose {
             }
             // By the card, not the slot: a whole turn passes, and the opponent's row moves in it.
             List<CardRef> held = ctx.holdForLater(chosen);
-            ctx.addEndOfOpponentTurnEffect(later -> {
+            Consumer<GameContext> delayed = later -> {
                 List<ForwardTarget> now = later.slotsNowOf(held);
                 if (!now.isEmpty()) action.accept(later, now);
-            });
+            };
+            if (nextTurn) ctx.addEndOfOpponentNextTurnEffect(delayed);
+            else          ctx.addEndOfOpponentTurnEffect(delayed);
         };
     }
 }

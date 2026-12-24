@@ -1009,7 +1009,8 @@ final class ActionResolverGate {
     static Consumer<GameContext> tryParseIfOppControlsNOrMoreCondTypeGate(String text, CardData source, int xValue) {
         Matcher m = IF_OPP_CONTROLS_N_OR_MORE_COND_TYPE_GATE.matcher(text.trim());
         if (!m.matches()) return null;
-        int    threshold = Integer.parseInt(m.group("count"));
+        // "any dull Forwards" (8-035H Squall) is one or more.
+        int    threshold = m.group("count") != null ? Integer.parseInt(m.group("count")) : 1;
         String cond      = m.group("cond").toLowerCase();
         String typeRaw   = m.group("type");
         String normType  = Character.toUpperCase(typeRaw.charAt(0))

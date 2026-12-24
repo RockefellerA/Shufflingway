@@ -4135,9 +4135,9 @@ public class MainWindow {
 		return ec != null && (card.isSummon() || ec.type() == ExtraCost.Type.CP_FIXED) ? ec : null;
 	}
 
-	/** "Play (Extra Cost: …)": the card and its extra cost can both be paid now. */
+	/** "Play (Extra Cost: …)": the card and its extra cost can both be paid now, and it is not cast without paying its cost. */
 	private boolean canPayExtraCostFromHand(CardData card, int handIdx, ExtraCost ec) {
-		return castTimingWindowOpen(card) && !summonCastBlocked(card, true)
+		return castTimingWindowOpen(card) && !summonCastBlocked(card, true) && !costs.doublecastsFree(card, true)
 				&& canAffordCard(card, handIdx) && canAffordExtraCost(card, handIdx, ec) && !p1CastLimitReached();
 	}
 
@@ -4312,7 +4312,7 @@ public class MainWindow {
 					}
 					hideZoom();
 					dlg.dispose();
-					showBzPlayPaymentDialog(cd, cost);
+					startBorrowedCast(cd, cost);
 				}
 			});
 			final int delta = cd.cost() - cost;
@@ -5326,7 +5326,7 @@ public class MainWindow {
 			}
 			public String abilityMenuHtml(ActionAbility ability) { return buildAbilityMenuLabelHtml(ability); }
 			public String abilityMenuText(ActionAbility ability) { return buildAbilityMenuLabel(ability); }
-			public void onBzPlay(CardData card, int cost)        { showBzPlayPaymentDialog(card, cost); }
+			public void onBzPlay(CardData card, int cost)        { startBorrowedCast(card, cost); }
 			public void onBzAbility(ActionAbility ability, CardData card) {
 				autoAbilityTriggers.showBzAbilityPaymentDialog(ability, card, true);
 			}
@@ -7237,7 +7237,7 @@ public class MainWindow {
 			noteDoublecastSummonCast(isP1, card);
 			lastCardWasCast = true;
 			logEntry((isP1 ? "" : "[P2] ") + "Cast \"" + card.name() + "\" for free");
-			showSummonOnStack(card, isP1);
+			showFreeSummonOnStack(card, isP1);
 			lastCardWasCast = false;
 		}
 	}
@@ -12460,13 +12460,20 @@ public class MainWindow {
 	 * belongs to.
 	 */
 	private void showExtraCostPlayDialog(CardData card, int handIdx, ExtraCost ec) {
+		showExtraCostPlayDialog(card, ec, extra -> showPaymentDialog(card, handIdx, extra));
+	}
+
+	/** As above, for a cast from any zone: {@code payTheRest} opens the CP payment for what was picked. */
+	private void showExtraCostPlayDialog(CardData card, ExtraCost ec, Consumer<ExtraPayment> payTheRest) {
 		switch (ec.type()) {
 			case BZ_REMOVE -> {
+				// Never the card itself: one cast out of the Break Zone has left it for the Stack by the
+				// time its costs are paid (rule 11.3.2).
 				List<CardData> bz = gameState.getP1BreakZone();
-				List<CardData> eligible = bz.stream().filter(ec::matches).collect(Collectors.toList());
+				List<CardData> eligible = bz.stream().filter(c -> c != card && ec.matches(c)).collect(Collectors.toList());
 				new ExtraCostBzSelectDialog(frame, card, ec, eligible,
 						this::showZoomAt, this::hideZoom,
-						selectedCards -> showPaymentDialog(card, handIdx,
+						selectedCards -> payTheRest.accept(
 								ExtraPayment.bzRemovals(indexesOf(bz, selectedCards)))).show();
 			}
 			case DISCARD_HAND -> {
@@ -12476,7 +12483,7 @@ public class MainWindow {
 				handChoices.remove(card);
 				new ExtraCostBzSelectDialog(frame, card, ec, handChoices,
 						this::showZoomAt, this::hideZoom,
-						selectedCards -> showPaymentDialog(card, handIdx,
+						selectedCards -> payTheRest.accept(
 								ExtraPayment.handDiscards(indexesOf(hand, selectedCards)))).show();
 			}
 			case CP_X -> {
@@ -12486,11 +12493,11 @@ public class MainWindow {
 						new Object[]{"Pay how much extra CP (X)?", spinner},
 						"Extra Cost: " + card.name(), JOptionPane.OK_CANCEL_OPTION);
 				if (result != JOptionPane.OK_OPTION) return;
-				showPaymentDialog(card, handIdx, ExtraPayment.cpX((int) spinner.getValue()));
+				payTheRest.accept(ExtraPayment.cpX((int) spinner.getValue()));
 			}
 			// Fixed amount, nothing to choose: the menu item already said what it costs, and the
 			// payment dialog asks for it.
-			case CP_FIXED -> showPaymentDialog(card, handIdx, ExtraPayment.cpFixed());
+			case CP_FIXED -> payTheRest.accept(ExtraPayment.cpFixed());
 			case CRYSTAL -> {
 				// Crystals are not CP, so the payment dialog below never sees them: confirm here,
 				// then pay the printed cost as usual and spend the Crystals with it.
@@ -12498,7 +12505,7 @@ public class MainWindow {
 						"Pay " + ec.description() + " to cast " + card.name() + " with its extra cost?",
 						"Extra Cost: " + card.name(), JOptionPane.OK_CANCEL_OPTION);
 				if (result != JOptionPane.OK_OPTION) return;
-				showPaymentDialog(card, handIdx, ExtraPayment.crystals(ec.count()));
+				payTheRest.accept(ExtraPayment.crystals(ec.count()));
 			}
 		}
 	}
@@ -13191,7 +13198,7 @@ public class MainWindow {
 
 	/**
 	 * The Break Zone indices that would pay {@code removals} — one card per entry, the first that
-	 * leaves the rest payable, and the cheapest for P2 — or {@code null} when that Break Zone cannot
+	 * leaves the rest payable, and the least missed for P2 ({@link BreakZoneWants}) — or {@code null} when that Break Zone cannot
 	 * pay them all: a Fire/Wind card pays for one of 21-123H Darkness Manifest's "1 Fire, 1 Wind", not both.
 	 *
 	 * <p>Resolved ahead of being spent, rather than matched again as each card is removed, because
@@ -13202,13 +13209,14 @@ public class MainWindow {
 	List<Integer> selectAltBzRemovals(boolean isP1, List<String> removals) {
 		List<CardData> bz = isP1 ? gameState.getP1BreakZone() : gameState.getP2BreakZone();
 		List<List<Integer>> slots = new ArrayList<>();
+		Comparator<CardData> cheapestLoss = isP1 || removals.isEmpty() ? null : new BreakZoneWants(this).leastMissedFirst();
 		for (String req : removals) {
 			String[] parts = req.split(" ", 2);
 			String elem = parts[0], type = parts.length > 1 ? parts[1] : "";
 			List<Integer> matching = new ArrayList<>();
 			for (int i = 0; i < bz.size(); i++)
 				if (bz.get(i).containsElement(elem) && matchesAltBzType(bz.get(i), type)) matching.add(i);
-			if (!isP1) matching.sort(Comparator.comparingInt(i -> bz.get(i).cost()));
+			if (cheapestLoss != null) matching.sort(Comparator.comparing(bz::get, cheapestLoss));
 			slots.add(matching);
 		}
 		Set<Integer> picked = new LinkedHashSet<>();
@@ -13878,24 +13886,69 @@ public class MainWindow {
 	 *   - A multi-element card still needs at least 1 CP of each of its elements.
 	 */
 	/**
+	 * Starts P1's cast of the borrowed {@code card}, which costs {@code reducedCost}: asks whether to pay
+	 * its extra cost when it prints one that can be paid now ({@link #canPayBorrowedExtraCost}), then opens
+	 * the payment.
+	 */
+	private void startBorrowedCast(CardData card, int reducedCost) {
+		ExtraCost ec = offeredExtraCost(card);
+		if (ec == null || !canPayBorrowedExtraCost(card, reducedCost)) {
+			showBzPlayPaymentDialog(card, reducedCost, null);
+			return;
+		}
+		int choice = showEffectOptionDialog("Cast \"" + card.name() + "\" with its extra cost?", "Extra Cost",
+				new Object[]{"Cast", "Cast (Extra Cost: " + ec.description() + ")"});
+		if (choice == 0) showBzPlayPaymentDialog(card, reducedCost, null);
+		if (choice == 1) showExtraCostPlayDialog(card, ec, extra -> showBzPlayPaymentDialog(card, reducedCost, extra));
+	}
+
+	/**
+	 * Whether P1 may pay the extra cost of the borrowed {@code card}, which costs {@code reducedCost}: not when
+	 * it is cast without paying its cost (official FAQ, 18-005C), and only with what P1 holds to pay it. The CP
+	 * is counted without regard to Elements, which the payment dialog asks for.
+	 */
+	boolean canPayBorrowedExtraCost(CardData card, int reducedCost) {
+		ExtraCost ec = card.extraCost();
+		PlayableEntry entry = bzPlayableP1.get(card);
+		if (ec == null || entry == null || entry.freeCast()) return false;
+		int hand = gameState.getP1Hand().size(), cp = reducedCost;
+		switch (ec.type()) {
+			case BZ_REMOVE    -> { if (gameState.getP1BreakZone().stream().filter(c -> c != card && ec.matches(c)).count() < ec.count()) return false; }
+			case DISCARD_HAND -> { if (hand < ec.count()) return false; hand -= ec.count(); }
+			case CRYSTAL      -> { if (playerCrystals(true) < ec.count()) return false; }
+			case CP_FIXED     -> cp += ec.cpElements().size();
+			case CP_X         -> cp++;
+		}
+		int backups = 0;
+		for (int i = 0; i < p1BackupCards.length; i++)
+			if (p1BackupCards[i] != null && p1BackupStates[i] == CardState.ACTIVE && !p1BackupFrozen[i]) backups++;
+		return backups + breakForCpBackupSlots(true).size() + 2 * hand >= cp;
+	}
+
+	/**
 	 * Opens the standard payment dialog for a card being cast from P1's Break Zone (via
 	 * "Choose 1 Summon in your Break Zone, you can cast it this turn" effects).  Reuses
 	 * {@link StandardPaymentDialog} with {@code handIdx = -1} so no hand card is excluded
 	 * from the discard list, and routes the confirm callback to {@link #executePlayFromBzP1}.
+	 * {@code extra} is folded in as {@link #showPaymentDialog(CardData, int, ExtraPayment)} does.
 	 */
-	private void showBzPlayPaymentDialog(CardData card, int reducedCost) {
-		if (reducedCost <= 0) {
-			executePlayFromBzP1(card, List.of(), List.of(), Map.of());
+	private void showBzPlayPaymentDialog(CardData card, int reducedCost, ExtraPayment extra) {
+		ExtraCost ec = extra == null ? null : card.extraCost();
+		int cost = Math.max(0, reducedCost) + (ec == null ? 0 : extra.extraCp(ec));
+		if (cost <= 0) {
+			executePlayFromBzP1(card, List.of(), List.of(), Map.of(), Map.of(), extra);
 			return;
 		}
+		String[] extraElems = ec == null || extra.type() != ExtraCost.Type.CP_FIXED ? null
+				: ec.cpElements().stream().filter(e -> !e.isEmpty()).toArray(String[]::new);
 		PlayableEntry entry = bzPlayableP1.get(card);
 		boolean anyElement = isAnyElementCast(card) || (entry != null && entry.anyElement());
-		new StandardPaymentDialog(frame, card, -1, reducedCost,
+		new StandardPaymentDialog(frame, card, -1, cost,
 				gameState.getP1Hand(), cpPayableBackupCards(true), p1BackupStates, p1BackupUrls,
 				this::showZoomAt, this::hideZoom,
 				(discards, backups, overrides, breaks) ->
-						executePlayFromBzP1(card, discards, backups, overrides, breaks),
-				anyElement, null, lightDarkDiscardGrants(true), b -> cpElementsOf(b, true, card),
+						executePlayFromBzP1(card, discards, backups, overrides, breaks, extra),
+				anyElement, extraElems, lightDarkDiscardGrants(true), b -> cpElementsOf(b, true, card),
 				breakForCpBackupSlots(true))
 			.show();
 	}
@@ -14395,6 +14448,8 @@ public class MainWindow {
 		// stood when it was chosen, and this play is about to move cards through both.
 		List<CardData> extraBzCards   = resolveExtraPaymentCards(isP1, extra, true);
 		List<CardData> extraHandCards = resolveExtraPaymentCards(isP1, extra, false);
+		// Asked before the cast is noted below, which moves Doublecast's ceiling to this card's own cost.
+		boolean castFree = costs.doublecastsFree(card, isP1);
 		String[] elems = card.elements();
 		boolean  isLD  = card.isLightOrDark();
 		CardData[]     backupCards = isP1 ? p1BackupCards  : p2BackupCards;
@@ -14519,52 +14574,10 @@ public class MainWindow {
 
 		// Spend the surcharge this cast chose, on the payer's own zones. The cards were resolved
 		// at the top of this method, before the payment above moved anything through either zone.
-		String logSide = isP1 ? "" : "[P2] ";
-		boolean paidExtraCost = extra != null && extra.counts();
-		int extraCostRemovedPower = 0;
-		int extraCostXVal = 0;
-		if (extra != null) {
-			List<CardData> bz = isP1 ? gameState.getP1BreakZone() : gameState.getP2BreakZone();
-			if (!extraBzCards.isEmpty()) {
-				extraCostRemovedPower = extraBzCards.get(0).power();
-				for (CardData rm : extraBzCards) {
-					bz.remove(rm);
-					gameState.addToPermanentRfp(rm, isP1);
-					logEntry(logSide + "Extra Cost: \"" + rm.name() + "\" removed from game");
-				}
-			}
-			if (!extraHandCards.isEmpty()) {
-				List<CardData> payerHand = isP1 ? gameState.getP1Hand() : gameState.getP2Hand();
-				for (CardData dc : extraHandCards) {
-					payerHand.remove(dc);
-					bz.add(dc);
-					currentExtraCostDiscardedCardCost = dc.cost();
-					logEntry(logSide + "Extra Cost: discarded \"" + dc.name() + "\" (cost " + dc.cost() + ")");
-				}
-				if (isP1) refreshP1HandLabel(); else refreshP2HandCountLabel();
-			}
-			if (extra.xValue() > 0) {
-				extraCostXVal = extra.xValue();
-				logEntry(logSide + "Extra Cost: paid 《" + extraCostXVal + "》 extra CP");
-			}
-			if (extra.type() == ExtraCost.Type.CP_FIXED && card.extraCost() != null)
-				logEntry(logSide + "Extra Cost: paid " + card.extraCost().description());
-			if (extra.crystals() > 0) {
-				// Guarded rather than assumed: the Crystal count can have moved between opening the
-				// menu and confirming the payment, and an unaffordable surcharge simply goes unpaid.
-				if (playerCrystals(isP1) >= extra.crystals()) {
-					playerSpendCrystals(isP1, extra.crystals());
-					refreshCrystalDisplays();
-					logEntry(logSide + "Extra Cost: paid " + ExtraCost.crystals(extra.crystals()).description());
-				} else {
-					paidExtraCost = false;
-					logEntry(logSide + "Extra Cost: not enough Crystals — surcharge unpaid");
-				}
-			}
-		}
+		ExtraCharge charge = chargeExtraCost(isP1, card, extra, extraBzCards, extraHandCards);
 
 		lastCardWasCast = true;
-		boolean paidExtra = paidExtraCost;
+		boolean paidExtra = charge.paid() || castFree && freeCastHasExtraActions(card);
 		if (card.isBackup()) {
 			placeFromHandWithAnim(card, isP1, handOrigin, () -> {
 				if (isP1) placeCardInFirstBackupSlot(card, paidExtra); else placeP2CardInFirstBackupSlot(card, paidExtra);
@@ -14583,7 +14596,7 @@ public class MainWindow {
 			// no PLAY_CARD, so its targets have to go out as the CHOICE after all.
 			choiceTravelsWithThePlay = !castInsideResolution;
 			try {
-				showSummonOnStack(card, isP1, extraCostRemovedPower, extraCostXVal, paidExtraCost,
+				showSummonOnStack(card, isP1, charge.removedPower(), charge.discardedCost(), charge.x(), paidExtra,
 						replayedSummonTargets, targetsAreReplayed);
 			} finally {
 				choiceTravelsWithThePlay = false;
@@ -14592,6 +14605,78 @@ public class MainWindow {
 		lastCardWasCast = false;
 
 		if (isP1) refreshP1BreakLabel(); else refreshP2BreakLabel();
+	}
+
+	/**
+	 * What a cast's extra cost came to: whether it was paid, and what the effect reads of it — the power of
+	 * the card removed (18-136S Titan), the cost of the card discarded (24-065H Fenrir), the 《X》
+	 * (24-038H Valefor).
+	 */
+	private record ExtraCharge(boolean paid, int removedPower, int discardedCost, int x) {
+		static final ExtraCharge NONE = new ExtraCharge(false, 0, 0, 0);
+	}
+
+	/**
+	 * Spends {@code extra} on {@code isP1}'s own zones, its CP aside, for a cast of {@code card} from any
+	 * zone. {@code fromBz} and {@code fromHand} are the cards it names, resolved
+	 * ({@link #resolveExtraPaymentCards}) before the CP was paid.
+	 */
+	private ExtraCharge chargeExtraCost(boolean isP1, CardData card, ExtraPayment extra,
+			List<CardData> fromBz, List<CardData> fromHand) {
+		if (extra == null) return ExtraCharge.NONE;
+		String logSide = isP1 ? "" : "[P2] ";
+		boolean paid = extra.counts();
+		int removedPower = 0, discardedCost = 0;
+		List<CardData> bz = isP1 ? gameState.getP1BreakZone() : gameState.getP2BreakZone();
+		if (!fromBz.isEmpty()) {
+			removedPower = fromBz.get(0).power();
+			for (CardData rm : fromBz) {
+				bz.remove(rm);
+				gameState.addToPermanentRfp(rm, isP1);
+				logEntry(logSide + "Extra Cost: \"" + rm.name() + "\" removed from game");
+			}
+		}
+		if (!fromHand.isEmpty()) {
+			List<CardData> payerHand = isP1 ? gameState.getP1Hand() : gameState.getP2Hand();
+			for (CardData dc : fromHand) {
+				payerHand.remove(dc);
+				bz.add(dc);
+				discardedCost = dc.cost();
+				logEntry(logSide + "Extra Cost: discarded \"" + dc.name() + "\" (cost " + dc.cost() + ")");
+			}
+			if (isP1) refreshP1HandLabel(); else refreshP2HandCountLabel();
+		}
+		if (extra.xValue() > 0)
+			logEntry(logSide + "Extra Cost: paid 《" + extra.xValue() + "》 extra CP");
+		if (extra.type() == ExtraCost.Type.CP_FIXED && card.extraCost() != null)
+			logEntry(logSide + "Extra Cost: paid " + card.extraCost().description());
+		if (extra.crystals() > 0) {
+			// Guarded rather than assumed: the Crystal count can have moved between opening the
+			// menu and confirming the payment, and an unaffordable surcharge simply goes unpaid.
+			if (playerCrystals(isP1) >= extra.crystals()) {
+				playerSpendCrystals(isP1, extra.crystals());
+				refreshCrystalDisplays();
+				logEntry(logSide + "Extra Cost: paid " + ExtraCost.crystals(extra.crystals()).description());
+			} else {
+				paid = false;
+				logEntry(logSide + "Extra Cost: not enough Crystals — surcharge unpaid");
+			}
+		}
+		return new ExtraCharge(paid, removedPower, discardedCost, extra.xValue());
+	}
+
+	/**
+	 * Whether {@code card}, cast without paying its cost, may select the actions its Crystals buy: "If you
+	 * selected 2 actions, the cost required to cast Brynhildr is increased by 《C》" asks nothing of a cast that
+	 * pays no cost (official FAQ, 28-018H). Any other extra cost cannot be paid for such a cast (18-005C).
+	 */
+	private static boolean freeCastHasExtraActions(CardData card) {
+		return card.extraCost() != null && card.extraCost().type() == ExtraCost.Type.CRYSTAL;
+	}
+
+	/** {@link #showSummonOnStack} for a Summon cast without paying its cost. */
+	void showFreeSummonOnStack(CardData card, boolean isP1) {
+		showSummonOnStack(card, isP1, 0, 0, 0, freeCastHasExtraActions(card), null, false);
 	}
 
 	/**
@@ -14604,27 +14689,28 @@ public class MainWindow {
 	void executePlayFromBzP1(CardData card,
 			List<Integer> discardIndices, List<Integer> backupDullIndices,
 			Map<Integer, String> backupElementOverrides) {
-		executePlayFromBzP1(card, discardIndices, backupDullIndices, backupElementOverrides, Map.of());
+		executePlayFromBzP1(card, discardIndices, backupDullIndices, backupElementOverrides, Map.of(), null);
 	}
 
 	/**
 	 * @param backupBreaks Backups put into the Break Zone for CP as part of this payment, slot to
 	 *                     the Element each produces (Sherlotta 8-053H) — spent in the same window
 	 *                     {@code executePlay} spends them in.
+	 * @param extra        the extra cost paid beside the CP, or {@code null}; never for a free cast
 	 */
 	private void executePlayFromBzP1(CardData card,
 			List<Integer> discardIndices, List<Integer> backupDullIndices,
-			Map<Integer, String> backupElementOverrides, Map<Integer, String> backupBreaks) {
+			Map<Integer, String> backupElementOverrides, Map<Integer, String> backupBreaks, ExtraPayment extra) {
 		// Sent from the commit point, before anything is spent: the source is still where it was
 		// and every payment index still addresses the zone it was picked from. A Summon's targets
 		// are chosen later, as it goes on the Stack, and follow as an ordinary CHOSEN_TARGETS.
 		BorrowedSource from = borrowedSourceOf(card, true);
 		if (from != null)
 			sendToOpponent(RemoteOpponent.borrowedPlayAction(card, from, discardIndices,
-					backupDullIndices, backupElementOverrides, backupBreaks));
+					backupDullIndices, backupElementOverrides, backupBreaks, extra));
 		else if (opponent instanceof RemoteOpponent)
 			reportDesync("\"" + card.name() + "\" is not in a Break Zone or Removed From Game here");
-		executePlayFromBz(true, card, discardIndices, backupDullIndices, backupElementOverrides, backupBreaks);
+		executePlayFromBz(true, card, discardIndices, backupDullIndices, backupElementOverrides, backupBreaks, extra);
 	}
 
 	/**
@@ -14660,12 +14746,18 @@ public class MainWindow {
 	 * — the local player's cast, and a networked opponent's replayed from its {@code BORROWED_PLAY}.
 	 * One method for both, so the two clients spend the same payment by the same rule.
 	 *
-	 * <p>The CPU plans its payment differently and pays through {@link #executePlayFromBzP2}; the
-	 * two meet again in {@link #completeBorrowedPlay}.
+	 * <p>The CPU pays here too when its cast has an extra cost or breaks a Backup for CP. Its other
+	 * borrowed casts pay through {@link #executePlayFromBzP2}; the two meet again in
+	 * {@link #completeBorrowedPlay}.
+	 *
+	 * @param extra the extra cost paid beside the CP, or {@code null}; its indices address the caster's
+	 *              hand and Break Zone as they stand on entry
 	 */
 	void executePlayFromBz(boolean isP1, CardData card,
 			List<Integer> discardIndices, List<Integer> backupDullIndices,
-			Map<Integer, String> backupElementOverrides, Map<Integer, String> backupBreaks) {
+			Map<Integer, String> backupElementOverrides, Map<Integer, String> backupBreaks, ExtraPayment extra) {
+		List<CardData> extraBzCards   = resolveExtraPaymentCards(isP1, extra, true);
+		List<CardData> extraHandCards = resolveExtraPaymentCards(isP1, extra, false);
 		String[] elems = card.elements();
 		boolean  isLD  = card.isLightOrDark();
 		CardData[]     backupCards  = playerBackupCards(isP1);
@@ -14751,7 +14843,7 @@ public class MainWindow {
 		lastCastPaymentDiscards.clear();
 		lastCastPaymentDiscards.addAll(discardedForCost);
 
-		completeBorrowedPlay(isP1, card);
+		completeBorrowedPlay(isP1, card, () -> chargeExtraCost(isP1, card, extra, extraBzCards, extraHandCards));
 	}
 
 	/**
@@ -14761,8 +14853,10 @@ public class MainWindow {
 	 *
 	 * <p>Shared by the standard-payment path and the CPU's, which used to carry a copy each. The
 	 * copies had drifted: the CPU's never consumed a one-shot cost reduction its cast had used.
+	 *
+	 * @param extraCost spends the extra cost, once the card has left the zone it was borrowed from
 	 */
-	private void completeBorrowedPlay(boolean isP1, CardData card) {
+	private void completeBorrowedPlay(boolean isP1, CardData card, Supplier<ExtraCharge> extraCost) {
 		Map<CardData, PlayableEntry> playable = isP1 ? bzPlayableP1 : bzPlayableP2;
 		// Read before the card leaves its zone, which ends every leave it held there (forgetZoneStay).
 		PlayableEntry borrowEntry = playable.get(card);
@@ -14791,6 +14885,9 @@ public class MainWindow {
 			if (isP1) refreshHandCardStates();
 		}
 		logEntry((isP1 ? "" : "[P2] ") + "Played \"" + card.name() + "\" from " + sourceLabel);
+		ExtraCharge charge = extraCost.get();
+		boolean paidExtra = charge.paid()
+				|| borrowEntry != null && borrowEntry.freeCast() && freeCastHasExtraActions(card);
 		// "When you cast a card removed from the game" (29-008L Zidane). The zone the card came
 		// out of is what the trigger names, so it is asked here where that is still known — a
 		// borrowed cast out of a Break Zone reaches the same code and is not this event.
@@ -14807,10 +14904,11 @@ public class MainWindow {
 		Runnable placement = () -> {
 			borrowedCastArriving = !card.isSummon();
 			try {
-				if (card.isBackup())       { if (isP1) placeCardInFirstBackupSlot(card); else placeP2CardInFirstBackupSlot(card); }
-				else if (card.isForward()) { if (isP1) placeCardInForwardZone(card);     else placeP2CardInForwardZone(card); }
+				if (card.isBackup())       { if (isP1) placeCardInFirstBackupSlot(card, paidExtra); else placeP2CardInFirstBackupSlot(card, paidExtra); }
+				else if (card.isForward()) { if (isP1) placeCardInForwardZone(card, paidExtra);     else placeP2CardInForwardZone(card, paidExtra); }
 				else if (card.isMonster()) { if (isP1) placeCardInMonsterZone(card);     else placeP2CardInMonsterZone(card); }
-				else if (card.isSummon())  showSummonOnStack(card, isP1);
+				else if (card.isSummon())
+					showSummonOnStack(card, isP1, charge.removedPower(), charge.discardedCost(), charge.x(), paidExtra, null, false);
 			} finally {
 				borrowedCastArriving = false;
 			}
@@ -14969,7 +15067,7 @@ public class MainWindow {
 			for (String e : elems) gameState.clearP2Cp(e);
 		}
 
-		completeBorrowedPlay(false, card);
+		completeBorrowedPlay(false, card, () -> ExtraCharge.NONE);
 	}
 
 	// -------------------------------------------------------------------------
@@ -15115,7 +15213,7 @@ public class MainWindow {
 
 	/** Pushes a Summon onto the stack and opens the stack overlay, choosing its targets first. */
 	void showSummonOnStack(CardData card, boolean isP1) {
-		showSummonOnStack(card, isP1, 0, 0, false, null, false);
+		showSummonOnStack(card, isP1, 0, 0, 0, false, null, false);
 	}
 
 	/** Pushes a Summon cast with extra cost onto the stack (no X value). */
@@ -15125,7 +15223,7 @@ public class MainWindow {
 
 	/** Pushes a Summon cast with extra cost onto the stack, including an X value for 《X》 costs (e.g. Valefor). */
 	void showSummonOnStack(CardData card, boolean isP1, int extraCostRemovedCardPower, int xValue) {
-		showSummonOnStack(card, isP1, extraCostRemovedCardPower, xValue, true, null, false);
+		showSummonOnStack(card, isP1, extraCostRemovedCardPower, 0, xValue, true, null, false);
 	}
 
 	/**
@@ -15135,9 +15233,9 @@ public class MainWindow {
 	 *                     other client's play, where the choice was already made by its owner and
 	 *                     must not be made again here. {@code false} means choose now.
 	 */
-	private void showSummonOnStack(CardData card, boolean isP1, int extraCostRemovedCardPower,
+	private void showSummonOnStack(CardData card, boolean isP1, int extraCostRemovedCardPower, int extraCostDiscardedCardCost,
 			int xValue, boolean paidExtraCost, List<ForwardTarget> preTargets, boolean targetsKnown) {
-		pushSummonOnStack(card, isP1, extraCostRemovedCardPower, xValue, paidExtraCost,
+		pushSummonOnStack(card, isP1, extraCostRemovedCardPower, extraCostDiscardedCardCost, xValue, paidExtraCost,
 				preTargets, targetsKnown);
 		showStackWindow();
 	}
@@ -15163,11 +15261,29 @@ public class MainWindow {
 	 */
 	void pushSummonOnStack(CardData card, boolean isP1, int extraCostRemovedCardPower,
 			int xValue, boolean paidExtraCost, List<ForwardTarget> preTargets, boolean targetsKnown) {
+		pushSummonOnStack(card, isP1, extraCostRemovedCardPower, 0, xValue, paidExtraCost, preTargets, targetsKnown);
+	}
+
+	/** @param extraCostDiscardedCardCost what the card discarded for the extra cost costs (Fenrir 24-065H); {@code 0} for none */
+	private void pushSummonOnStack(CardData card, boolean isP1, int extraCostRemovedCardPower, int extraCostDiscardedCardCost,
+			int xValue, boolean paidExtraCost, List<ForwardTarget> preTargets, boolean targetsKnown) {
 		aiSummonDamageBoost = !isP1 && opponent instanceof ComputerPlayer cpu ? cpu.summonDamageBoostReady() : 0;
+		// The choices made here read the extra cost as the resolution will: a paid Crystal menu declares
+		// one action more (28-087H Bahamut SIN). Put back after, for a cast made inside a resolution.
+		boolean paidBefore      = currentSummonPaidExtraCost;
+		int     removedBefore   = currentExtraCostRemovedCardPower;
+		int     discardedBefore = currentExtraCostDiscardedCardCost;
+		currentSummonPaidExtraCost        = paidExtraCost;
+		currentExtraCostRemovedCardPower  = extraCostRemovedCardPower;
+		currentExtraCostDiscardedCardCost = extraCostDiscardedCardCost;
 		try {
-			pushSummonChoosing(card, isP1, extraCostRemovedCardPower, xValue, paidExtraCost, preTargets, targetsKnown);
+			pushSummonChoosing(card, isP1, extraCostRemovedCardPower, extraCostDiscardedCardCost, xValue, paidExtraCost,
+					preTargets, targetsKnown);
 		} finally {
 			aiSummonDamageBoost = 0;
+			currentSummonPaidExtraCost        = paidBefore;
+			currentExtraCostRemovedCardPower  = removedBefore;
+			currentExtraCostDiscardedCardCost = discardedBefore;
 		}
 	}
 
@@ -15178,7 +15294,7 @@ public class MainWindow {
 	int aiSummonDamageBoost = 0;
 
 	/** The body of {@link #pushSummonOnStack}. */
-	private void pushSummonChoosing(CardData card, boolean isP1, int extraCostRemovedCardPower,
+	private void pushSummonChoosing(CardData card, boolean isP1, int extraCostRemovedCardPower, int extraCostDiscardedCardCost,
 			int xValue, boolean paidExtraCost, List<ForwardTarget> preTargets, boolean targetsKnown) {
 		int depth = gameState.stackSize();
 		// Before the choice, which reads it. An alternate cast raises lastCardCastViaAltCost around
@@ -15203,7 +15319,8 @@ public class MainWindow {
 		List<Integer> division = targets == null ? null
 				: whileChoosingForStack(() -> settleSummonDivision(card, isP1, paidExtraCost, xValue, declared, targets));
 		StackEntry entry = paidExtraCost
-				? new StackEntry(card, null, null, isP1, xValue, false, targets, false, true, extraCostRemovedCardPower, 0)
+				? new StackEntry(card, null, null, isP1, xValue, false, targets, false, true, extraCostRemovedCardPower, 0,
+						null, null, extraCostDiscardedCardCost)
 				: new StackEntry(card, null, null, isP1, xValue, false, targets, false, false, 0, 0);
 		gameState.insertStack(depth, entry);
 		if (declared != null) declaredSelectActions.put(entry, declared);
@@ -15604,7 +15721,7 @@ public class MainWindow {
 				// Propagate extra cost context so GameContextImpl can expose it.
 				currentSummonPaidExtraCost          = entry.paidExtraCost();
 				currentExtraCostRemovedCardPower     = entry.extraCostRemovedCardPower();
-				currentExtraCostDiscardedCardCost    = 0;
+				currentExtraCostDiscardedCardCost    = entry.extraCostDiscardedCardCost();
 
 				String effectText = entry.effectText();
 				// Strip extra cost clause from EX Burst stack entries (extra cost cannot be paid via EX Burst).
@@ -21097,10 +21214,16 @@ public class MainWindow {
 	 * Re-read per call: the Character count moves during the turn, and a discount that lapsed
 	 * between opening the menu and confirming the dialog must lapse for the payment too.
 	 *
-	 * <p>A card stripped of its abilities prints no discount, so it pays the printed cost.
+	 * <p>A card stripped of its abilities prints no discount, so it pays the printed cost. Where CP of any
+	 * Element pays it ({@link CostCalculator#primingCostAnyElement}), every entry is a generic one.
 	 */
 	List<String> effectivePrimingCost(CardData card, boolean isP1) {
 		if (card == null) return List.of();
+		List<String> cost = primingCostNow(card, isP1);
+		return costs.primingCostAnyElement(card, isP1) ? Collections.nCopies(cost.size(), "") : cost;
+	}
+
+	private List<String> primingCostNow(CardData card, boolean isP1) {
 		if (lostAbilitiesCards.contains(card)) return card.primingCost();
 		for (FieldAbility fa : effectiveFieldAbilities(card)) {
 			CardData.PrimingCostDiscount discount =
@@ -26097,14 +26220,15 @@ public class MainWindow {
 
 	/**
 	 * The {@code count} of {@code eligible}, one side's own cards, its AI hands a buff to: what is
-	 * in battle first — the grant can decide that fight — then the strongest by current power. For
-	 * "Activate it." ({@code activate}) a dull card comes before anything else, since an active one
-	 * gains nothing.
+	 * in battle first — the grant can decide that fight — then an active card, which can still use
+	 * it, then the strongest by current power. For "Activate it." ({@code activate}) a dull card
+	 * comes before anything else, since an active one gains nothing.
 	 */
 	List<ForwardTarget> aiBestOwnBuffTargets(List<ForwardTarget> eligible, int count, boolean activate) {
 		List<ForwardTarget> order = new ArrayList<>(eligible);
 		order.sort(Comparator.comparing((ForwardTarget t) -> activate && fieldSlotStateAt(t) != CardState.DULL)
 				.thenComparing(t -> !inBattle(t))
+				.thenComparing(t -> !activate && fieldSlotStateAt(t) == CardState.DULL)
 				.thenComparing(Comparator.comparingInt((ForwardTarget t) ->
 						fieldForwardPower(t.isP1(), t.zone(), t.idx())).reversed()));
 		return List.copyOf(order.subList(0, Math.min(count, order.size())));
@@ -26588,10 +26712,7 @@ public class MainWindow {
 
 	/** Whether the P1 Forward at {@code idx} can be primed right now — its Priming button. */
 	private boolean canPrimeP1Forward(int idx) {
-		CardData fwd = p1ForwardCards.get(idx);
-		return fwd.hasPriming() && p1ForwardPrimedTop.get(idx) == null
-				&& priming.primingTimingWindowOpen() && priming.canAffordPrimingCost(fwd)
-				&& !priming.primingTargetOnField(fwd.primingTarget(), true);
+		return priming.mayPrime(idx, true) && priming.canAffordPrimingCost(p1ForwardCards.get(idx));
 	}
 
 	// -------------------------------------------------------------------------

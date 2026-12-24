@@ -144,7 +144,8 @@ public enum ActionType {
                     //   No "alt" or "extra": nothing in the corpus prints a Warp cost alongside
                     //   an alternate cost or a surcharge, and they are separate menu items.
     PRIME,          // payload: { "slot": n, "card": "...", "discards": [idx, ...], "backups": [slot, ...],
-                    //            "found": n, "chosen": "...", "deck": [n, ...] }
+                    //            "backupBreaks": { "slot": "Fire" }, "found": n, "chosen": "...",
+                    //            "deck": [n, ...] }
                     //   The sender primed their Forward in "slot" (named "card" as a check). The
                     //   payment indices address their hand and Backup row as they stood before it.
                     //   "found" is the position, in their main deck as it stood before the search,
@@ -155,7 +156,8 @@ public enum ActionType {
                     //   "deck"; both already hold the deck, so it reveals nothing.
     BORROWED_PLAY,  // payload: { "zone": "BREAK_ZONE"|"RFP", "own": bool, "idx": n, "card": "...",
                     //            "discards": [idx, ...], "backups": [slot, ...],
-                    //            "backupElements": { "slot": "Fire" }, "backupBreaks": { "slot": "Fire" } }
+                    //            "backupElements": { "slot": "Fire" }, "backupBreaks": { "slot": "Fire" },
+                    //            "extra": { … } }
                     //   A card the sender cast "as though they owned it" out of a Break Zone or a
                     //   Removed From Game zone — a permission an effect granted on both clients.
                     //   "own" says whether that zone is the sender's; "idx" is the card's place in
@@ -163,6 +165,7 @@ public enum ActionType {
                     //   the payment spends anything, so the payment indices address the hand and
                     //   Backup row as they stood. A Summon's targets are not here: it chooses them
                     //   as it goes on the Stack, and they follow as a CHOICE of kind CHOSEN_TARGETS.
+                    //   "extra" is PLAY_CARD's, present only when the cast paid the card's extra cost.
     ACTIVATE_ABILITY, // payload: { "zone": "FORWARD"|"BACKUP"|"MONSTER"|"BREAK_ZONE"|"HAND",
                     //             "idx": n, "opponentsCard": bool, "primedTop": bool, "card": "...",
                     //             "ability": n, "abilityText": "...",

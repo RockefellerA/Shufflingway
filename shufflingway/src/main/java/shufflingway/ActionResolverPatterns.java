@@ -1581,13 +1581,14 @@ final class ActionResolverPatterns {
      * here rather than delegated, and {@code action} goes through
      * {@link ActionResolver#parseTargetAction}.
      *
-     * <p>Scoped to "[up to] N Forward(s) opponent controls", which is the whole of this family in
-     * the corpus (Gi Nattak, both Azuls, Antlion, Dadaluma, Faris).
+     * <p>Scoped to "[up to] N [dull | active] Forward(s) opponent controls", which is the whole of
+     * this family in the corpus (Gi Nattak, both Azuls, Antlion, Dadaluma, Faris, and Ark Angel TT
+     * 8-067R, whose {@code next} turn is never the one under way).
      */
     static final Pattern CHOOSE_THEN_END_OF_OPP_TURN_ACTION = Pattern.compile(
-        "(?is)^choose\\s+(?<upto>up\\s+to\\s+)?(?<count>\\d+)\\s+Forwards?\\s+" +
+        "(?is)^choose\\s+(?<upto>up\\s+to\\s+)?(?<count>\\d+)\\s+(?:(?<cond>dull|active)\\s+)?Forwards?\\s+" +
         "(?:your\\s+)?opponent\\s+controls[.!]\\s+" +
-        "At\\s+the\\s+end\\s+of\\s+your\\s+opponent'?s?\\s+turn,\\s*(?<action>.+?)\\s*[.!]?$"
+        "At\\s+the\\s+end\\s+of\\s+your\\s+opponent'?s?\\s+(?<next>next\\s+)?turn,\\s*(?<action>.+?)\\s*[.!]?$"
     );
     /**
      * <p>"Break that Character" is admitted alongside the dull-and-freeze forms despite the
@@ -4570,6 +4571,10 @@ final class ActionResolverPatterns {
      */
     static final Pattern GRANTED_CLAUSE_SELF_SUBJECT = Pattern.compile(
         "(?i)^(?:this\\s+(?:Forward|Character|Backup|Monster)|it)$");
+    /** "It cannot attack or block this turn." and nothing else — an action clause of its own. */
+    static final Pattern TARGET_ACTION_CANNOT_ATTACK_OR_BLOCK = Pattern.compile(
+        "(?i)^(?:it|they)\\s+cannot\\s+attack\\s+or\\s+block\\s+this\\s+turn[.!]?$"
+    );
     /**
      * Matches "it/they cannot attack or block this turn", and the quoted-grant wording —
      * 17-044R Onion Knight and 17-096H Man in Black's {\\code It gains "This Forward cannot
@@ -13161,12 +13166,15 @@ final class ActionResolverPatterns {
         "(?i)^choose\\s[^.]*\\.\\s+(?:dull|freeze|break)\\s+(?:it|them)\\b(?!\\s+or\\b)");
     /**
      * A "choose …" whose very next sentence spends the pick: "Break it.", "Put it into the Break
-     * Zone." or "Remove it from the game.", with or without "You may" in front (Fordola 8-147S).
+     * Zone." or "Remove it from the game.", with or without "You may" in front (Fordola 8-147S), or
+     * a condition on the game (8-082R Prompto), group {@code cond}. One that asks something of the
+     * pick itself ("If its cost is 3 or less, break it.") is left out: which card it wants is told
+     * by the condition ({@code GameContext.setAiCostCeiling}, {@code setAiPickCondition}).
      * Only the sentence straight after the choice counts, so a later "break it" belonging to a
      * second choice in the same text does not. See {@code ActionResolver.chooseEffectSpendsTarget}.
      */
     static final Pattern CHOOSE_FOLLOWUP_SPENDS_TARGET = Pattern.compile(
-        "(?i)\\bchoose\\s[^.]*\\.\\s+(?:you\\s+may\\s+)?(?:break\\s+(?:it|them)"
+        "(?i)\\bchoose\\s[^.]*\\.\\s+(?:you\\s+may\\s+|if\\s+(?<cond>(?!(?:it|its|that)\\b)[^.,]*),\\s+)?(?:break\\s+(?:it|them)"
         + "|put\\s+(?:it|them)\\s+into\\s+the\\s+Break\\s+Zone|remove\\s+(?:it|them)\\s+from\\s+the\\s+game)\\b");
     /**
      * A card coming back onto the field later in the same ability: "Then, play the removed
@@ -13203,9 +13211,12 @@ final class ActionResolverPatterns {
     static final Pattern CHOOSE_FOLLOWUP_SHIELDS_TARGET = Pattern.compile(
         "(?i)\\bchoose\\s[^.]*\\.\\s+.*?(?:cannot\\s+be\\s+broken|damage\\s+becomes\\s+0"
         + "|cannot\\s+be\\s+chosen\\s+by\\s+your\\s+opponent's|next\\s+damage\\s+dealt\\s+to\\s+(?:it|them))");
-    /** A "choose …" whose next sentence activates the pick: "Activate it." */
+    /**
+     * A "choose …" whose next sentence activates the pick: "Activate it.", with or without a
+     * condition in front: "If any cards you own are removed from the game, activate them." (Bartz 24-050C).
+     */
     static final Pattern CHOOSE_FOLLOWUP_ACTIVATES_TARGET = Pattern.compile(
-        "(?i)\\bchoose\\s[^.]*\\.\\s+activate\\s+(?:it|them)\\b");
+        "(?i)\\bchoose\\s[^.]*\\.\\s+(?:if\\s[^.]*,\\s+)?activate\\s+(?:it|them)\\b");
     /**
      * A "choose …" whose next sentence dulls the pick: "Dull it.", "Dull them.", "Dull it and Freeze
      * it." (Yazoo 11-040C), with or without a condition in front: "If the number of Forwards your
@@ -14022,9 +14033,9 @@ final class ActionResolverPatterns {
         "(?<type>Forwards?|Monsters?|Backups?|Characters?),\\s+" +
         "(?<effect>.+)$"
     );
-    /** Matches "If your opponent controls N or more [cond] [type], [effect]." */
+    /** Matches "If your opponent controls [N or more | any] [cond] [type], [effect]." */
     static final Pattern IF_OPP_CONTROLS_N_OR_MORE_COND_TYPE_GATE = Pattern.compile(
-        "(?i)^[Ii]f\\s+your\\s+opponent\\s+controls\\s+(?<count>\\d+)\\s+or\\s+more\\s+" +
+        "(?i)^[Ii]f\\s+your\\s+opponent\\s+controls\\s+(?:(?<count>\\d+)\\s+or\\s+more|any)\\s+" +
         "(?<cond>dull|damaged|active|attacking|blocking)\\s+" +
         "(?<type>Forwards?|Monsters?|Backups?|Characters?),\\s+" +
         "(?<effect>.+)$"

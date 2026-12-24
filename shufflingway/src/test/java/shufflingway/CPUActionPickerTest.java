@@ -207,4 +207,23 @@ class CPUActionPickerTest {
         assertEquals(List.of(), CPUActionPicker.pick(menu, 1, true, neither));
         assertEquals(List.of(salvage), CPUActionPicker.pick(menu, 1, false, neither), "an exact count is met regardless");
     }
+
+    // Palom 8-041H.
+    @Test
+    void anOptionOnAllOfThemNeedsOneToReach() {
+        String backups = "Dull all the Backups opponent controls.", each = "Each player discards 1 card from his/her hand.",
+                freeze = "Choose 1 Forward. Freeze it.";
+        List<String> palom = List.of(each, backups, freeze);
+        assertEquals(List.of(freeze), CPUActionPicker.pick(palom, 1, false, board(1, 0, 0, 0, false)));
+        assertEquals(List.of(each), CPUActionPicker.pick(palom, 1, false, board(1, 0, 0, 2, false)));
+        CPUActionPicker.Board withBackup = new CPUActionPicker.Board(true, forwards(1, 0), 2, 0, 1, 0, false);
+        assertEquals(List.of(backups), CPUActionPicker.pick(palom, 1, false, withBackup));
+
+        String hitAll = "Deal 5000 damage to all the Forwards opponent controls.", hitDull = "Deal 4000 damage to all the dull Forwards opponent controls.",
+                draw = "Draw 1 card.";
+        assertEquals(List.of(draw), CPUActionPicker.pick(List.of(hitAll, draw), 1, false, board(0, 0, 2, 0, false)));
+        assertEquals(List.of(hitAll), CPUActionPicker.pick(List.of(hitAll, draw), 1, false, board(1, 0, 0, 0, false)));
+        assertEquals(List.of(draw), CPUActionPicker.pick(List.of(hitDull, draw), 1, false, board(1, 0, 0, 0, false)));
+        assertEquals(List.of(hitDull), CPUActionPicker.pick(List.of(hitDull, draw), 1, false, board(0, 1, 0, 0, false)));
+    }
 }

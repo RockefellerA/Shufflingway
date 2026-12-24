@@ -617,9 +617,7 @@ class DamageResolver {
 			if (mw.lostAbilitiesCards.contains(protector)) continue;
 			for (FieldAbility fa : mw.effectiveFieldAbilities(protector)) {
 				Matcher m = AutoAbilityTriggers.FA_SELF_OR_PARTY_DAMAGE_REDUCTION.matcher(fa.effectText());
-				if (!m.matches() || !m.group("card").trim().equalsIgnoreCase(protector.name())
-						|| !m.group("partner").trim().equalsIgnoreCase(protector.name())) continue;
-				if (protector != card && !(mw.isFormingParty(protector, isP1) && mw.isFormingParty(card, isP1))) continue;
+				if (!m.matches() || !partyReductionCovers(m, protector, card, isP1)) continue;
 				reduced.add("Damage is reduced by " + m.group("amount")
 						+ (protector == card ? "." : " (" + protector.name() + ")."));
 			}
@@ -765,7 +763,8 @@ class DamageResolver {
 	 * alone. Chocobo 5-060C and Paladin 12-102C protect only themselves, so their printing has to be
 	 * on {@code card} and name it twice over. Chelinka 20-049R protects every Forward in the party,
 	 * so any member's printing covers {@code card} — including Chelinka's own copy, which is why the
-	 * carrier is not excluded from the walk.
+	 * carrier is not excluded from the walk. Knight 1-165C protects the others in its party and not
+	 * itself ({@link AutoAbilityTriggers#FA_PARTY_DAMAGE_PROTECTION}).
 	 *
 	 * <p>Field abilities are read through {@code effectiveFieldAbilities}, so a granted copy of
 	 * either printing is honoured exactly as a printed one is.
@@ -784,6 +783,9 @@ class DamageResolver {
 				Matcher m = AutoAbilityTriggers.FA_PARTY_SELF_DAMAGE_NULLIFY.matcher(fa.effectText());
 				if (m.matches() && m.group("wholeparty") != null
 						&& m.group("card").trim().equalsIgnoreCase(member.name())) return true;
+				Matcher others = AutoAbilityTriggers.FA_PARTY_DAMAGE_PROTECTION.matcher(fa.effectText());
+				if (member != card && others.matches()
+						&& others.group("source").trim().equalsIgnoreCase(member.name())) return true;
 			}
 		}
 		return false;
@@ -801,23 +803,29 @@ class DamageResolver {
 	 * the party-conditioned power grants agree about when a party exists.
 	 *
 	 * <p>Both name captures are checked against the protector, so a quoted copy of the sentence
-	 * carried by somebody else does not protect that card's party.
+	 * carried by somebody else does not protect that card's party. Moogle Knight 8-086C prints the
+	 * party arm alone and gives itself nothing.
 	 */
 	private int selfOrPartyDamageReduction(CardData card, boolean isP1) {
 		int reduction = 0;
 		for (CardData protector : mw.fieldCards(isP1)) {
 			if (mw.lostAbilitiesCards.contains(protector)) continue;
-			boolean self = protector == card;
 			for (FieldAbility fa : mw.effectiveFieldAbilities(protector)) {
 				Matcher m = AutoAbilityTriggers.FA_SELF_OR_PARTY_DAMAGE_REDUCTION.matcher(fa.effectText());
-				if (!m.matches()) continue;
-				if (!m.group("card").trim().equalsIgnoreCase(protector.name())) continue;
-				if (!m.group("partner").trim().equalsIgnoreCase(protector.name())) continue;
-				if (!self && !(mw.isFormingParty(protector, isP1) && mw.isFormingParty(card, isP1))) continue;
-				reduction += Integer.parseInt(m.group("amount"));
+				if (m.matches() && partyReductionCovers(m, protector, card, isP1))
+					reduction += Integer.parseInt(m.group("amount"));
 			}
 		}
 		return reduction;
+	}
+
+	/** Whether {@code protector}'s matched {@link AutoAbilityTriggers#FA_SELF_OR_PARTY_DAMAGE_REDUCTION} covers {@code card}. */
+	private boolean partyReductionCovers(Matcher m, CardData protector, CardData card, boolean isP1) {
+		String self = m.group("card");
+		if (self != null && !self.trim().equalsIgnoreCase(protector.name())) return false;
+		if (!m.group("partner").trim().equalsIgnoreCase(protector.name())) return false;
+		if (protector == card) return self != null;
+		return mw.isFormingParty(protector, isP1) && mw.isFormingParty(card, isP1);
 	}
 
 	/**

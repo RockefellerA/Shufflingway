@@ -10,8 +10,10 @@ import java.awt.Image;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -31,6 +33,7 @@ import javax.swing.SwingWorker;
 
 import static shufflingway.CpPaymentUtils.contributingElement;
 import static shufflingway.CpPaymentUtils.matchesAnyElement;
+import shufflingway.dialog.BreakForCpEntries;
 import shufflingway.dialog.CardGridPane;
 import shufflingway.graphics.CardAnimation;
 import static shufflingway.graphics.CardAnimation.CARD_H;
@@ -97,8 +100,12 @@ class Priming {
 		return false;
 	}
 
-	/** Each distinct version of {@code targetName} in {@code isP1}'s main deck, one per printing. */
+	/**
+	 * Each distinct version of {@code targetName} in {@code isP1}'s main deck, one per printing; none while an
+	 * effect keeps that player from searching.
+	 */
 	private List<CardData> deckVersions(String targetName, boolean isP1) {
+		if (mw.turn(isP1).cannotSearchThisTurn) return List.of();
 		return MainWindow.distinctVersions(isP1
 				? mw.gameState.findMatchingNamesInP1MainDeck(targetName)
 				: mw.gameState.findMatchingNamesInP2MainDeck(targetName));
@@ -122,6 +129,11 @@ class Priming {
 		return out;
 	}
 
+	/** The cards in {@code isP1}'s main deck {@code primer} could be topped with now, one per printing. */
+	List<CardData> primableTops(CardData primer, boolean isP1) {
+		return primableVersions(deckVersions(primer.primingTarget(), isP1), isP1);
+	}
+
 	/** {@code isP1}'s Forwards and the primed top cards on them — what a primed card could clash with. */
 	private List<CardData> fieldCards(boolean isP1) {
 		List<CardData> bases = isP1 ? mw.p1ForwardCards     : mw.p2ForwardCards;
@@ -135,21 +147,29 @@ class Priming {
 	boolean canAffordPrimingCost(CardData card) { return mw.costs.canAffordPrimingCost(card); }
 
 	/**
-	 * True when P1 currently holds a window in which they may prime. Priming is a Main Phase action:
+	 * True when {@code isP1} currently holds a window in which they may prime. Priming is a Main Phase action:
 	 * it may be taken only during its controller's own Main Phase 1 or Main Phase 2, and only while
 	 * the Stack is empty.
 	 *
 	 * <p>All three conditions are load-bearing and the phase alone is not enough — the phase is a
 	 * property of the game, not of a player, so P2's Main Phase reads as a Main Phase to P1 too.
-	 * Checking it by itself let P1 prime during the opponent's turn at any priority window they were
+	 * Checking it by itself would let P1 prime during the opponent's turn at any priority window they were
 	 * handed. This is the same shape as {@link MainWindow#castTimingWindowOpen} reduced to its
 	 * non-Summon-speed arm, which is what a Main Phase action is.
 	 */
-	boolean primingTimingWindowOpen() {
+	boolean primingTimingWindowOpen(boolean isP1) {
 		GameState.GamePhase phase = mw.gameState.getCurrentPhase();
 		return (phase == GameState.GamePhase.MAIN_1 || phase == GameState.GamePhase.MAIN_2)
-				&& mw.gameState.getCurrentPlayer() == GameState.Player.P1
+				&& mw.gameState.getCurrentPlayer() == (isP1 ? GameState.Player.P1 : GameState.Player.P2)
 				&& mw.gameState.getStack().isEmpty();
+	}
+
+	/** Whether {@code isP1} may prime its Forward at {@code idx} right now, paying for it aside. */
+	boolean mayPrime(int idx, boolean isP1) {
+		CardData forward = (isP1 ? mw.p1ForwardCards : mw.p2ForwardCards).get(idx);
+		return forward != null && forward.hasPriming()
+				&& (isP1 ? mw.p1ForwardPrimedTop : mw.p2ForwardPrimedTop).get(idx) == null
+				&& primingTimingWindowOpen(isP1) && !primingTargetOnField(forward.primingTarget(), isP1);
 	}
 
 	/**
@@ -190,7 +210,7 @@ class Priming {
 
 		// If cost is empty, no dialog needed — go straight to execution
 		if (totalCost == 0) {
-			executePriming(card, slotIdx, new ArrayList<>(), new ArrayList<>());
+			executePriming(card, slotIdx, new ArrayList<>(), new ArrayList<>(), Map.of());
 			return;
 		}
 
@@ -206,12 +226,15 @@ class Priming {
 		List<Integer> selectedBackups  = new ArrayList<>();
 		List<Integer> selectedDiscards = new ArrayList<>();
 
+		CardData[] payers = mw.cpPayableBackupCards(true);
 		List<Integer> eligibleBackupSlots = new ArrayList<>();
-		for (int i = 0; i < mw.p1BackupCards.length; i++) {
-			if (mw.p1BackupCards[i] != null && mw.p1BackupStates[i] == CardState.ACTIVE
-					&& (genericNeeded > 0 || matchesAnyElement(mw.cpElementsOf(mw.p1BackupCards[i], true, null)::contains, elems)))
+		for (int i = 0; i < payers.length; i++) {
+			if (payers[i] != null && mw.p1BackupStates[i] == CardState.ACTIVE
+					&& (genericNeeded > 0 || matchesAnyElement(mw.cpElementsOf(payers[i], true, null)::contains, elems)))
 				eligibleBackupSlots.add(i);
 		}
+		BreakForCpEntries breaks = new BreakForCpEntries(mw.breakForCpBackupSlots(true), payers, mw.p1BackupUrls,
+				mw::showZoomAt, mw::hideZoom);
 
 		JLabel cpLabel = new JLabel();
 		cpLabel.setFont(FontLoader.loadPixelFont(11));
@@ -240,6 +263,8 @@ class Priming {
 					cpByElem.merge(contributingElement(hand.get(idx), elems, cpByElem, costByElem), 2, Integer::sum);
 				else extraCp += 2;
 			}
+			extraCp += breaks.contribute(cpByElem, null);
+			breaks.refresh();
 			int total      = cpByElem.values().stream().mapToInt(Integer::intValue).sum() + extraCp;
 			// Any amount of CP may be produced when paying a cost; excess beyond the cost is wasted.
 			boolean canAddBackup = true;
@@ -269,8 +294,9 @@ class Priming {
 		JPanel centerPanel = new JPanel();
 		centerPanel.setLayout(new BoxLayout(centerPanel, BoxLayout.Y_AXIS));
 
-		if (!eligibleBackupSlots.isEmpty()) {
-			JLabel hdr = new JLabel("Backups — dull for 1 CP each:");
+		if (!eligibleBackupSlots.isEmpty() || !breaks.isEmpty()) {
+			JLabel hdr = new JLabel("Backups — dull for 1 CP each"
+					+ (breaks.isEmpty() ? "" : BreakForCpEntries.headerSuffix()) + ":");
 			hdr.setFont(FontLoader.loadPixelFont(9)); hdr.setAlignmentX(Component.LEFT_ALIGNMENT);
 			JPanel bp = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 6)); bp.setAlignmentX(Component.LEFT_ALIGNMENT);
 			for (int slot : eligibleBackupSlots) {
@@ -300,6 +326,7 @@ class Priming {
 				}.execute();
 				backupLbls.add(lbl); backupSlots.add(slot); bp.add(lbl);
 			}
+			breaks.addTo(bp, updateAll);
 			centerPanel.add(hdr); centerPanel.add(bp);
 		}
 
@@ -352,7 +379,7 @@ class Priming {
 		cancelBtn.addActionListener(ev -> dlg.dispose());
 		confirmBtn.addActionListener(ev -> {
 			dlg.dispose();
-			executePriming(card, slotIdx, new ArrayList<>(selectedDiscards), new ArrayList<>(selectedBackups));
+			executePriming(card, slotIdx, new ArrayList<>(selectedDiscards), new ArrayList<>(selectedBackups), breaks.selection());
 		});
 
 		JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 12, 6));
@@ -390,18 +417,21 @@ class Priming {
 	 * into the hand and Backup row as they stood before it was taken, and the deck as it stood
 	 * before the search, which the chosen card's position and the new order are read against.
 	 */
-	private record LocalPriming(List<Integer> discards, List<Integer> backups, List<CardData> deckBefore) {}
+	private record LocalPriming(List<Integer> discards, List<Integer> backups, Map<Integer, String> backupBreaks,
+			List<CardData> deckBefore) {}
 
 	/**
 	 * Pays the Priming cost, searches the main deck for the target card, and if
 	 * found places it as the top card of the primed forward.  The deck is shuffled
 	 * after the search regardless of whether the card was found.
+	 *
+	 * @param backupBreaks Backups put into the Break Zone for CP (Sherlotta 8-053H), slot to the Element each makes
 	 */
-	void executePriming(CardData card, int slotIdx,
-			List<Integer> discardIndices, List<Integer> backupDullIndices) {
+	void executePriming(CardData card, int slotIdx, List<Integer> discardIndices,
+			List<Integer> backupDullIndices, Map<Integer, String> backupBreaks) {
 		LocalPriming sent = new LocalPriming(List.copyOf(discardIndices), List.copyOf(backupDullIndices),
-				new ArrayList<>(mw.gameState.getP1MainDeck()));
-		payPrimingCost(true, card, discardIndices, backupDullIndices);
+				Map.copyOf(backupBreaks), new ArrayList<>(mw.gameState.getP1MainDeck()));
+		payPrimingCost(true, card, discardIndices, backupDullIndices, backupBreaks);
 
 		// Search deck — find all versions of the target card.  Multiple copies of the same
 		// printing are one choice, not several, so only distinct versions reach the dialog, and
@@ -421,12 +451,12 @@ class Priming {
 	}
 
 	/**
-	 * Pays {@code card}'s Priming cost for {@code isP1}: dulls the Backups, discards the hand
-	 * cards for CP, and spends and clears the bank. The same for both seats, so the opponent's
-	 * client pays a replicated Priming exactly as the player who chose it did.
+	 * Pays {@code card}'s Priming cost for {@code isP1}: dulls the Backups, breaks those broken for CP,
+	 * discards the hand cards for CP, and spends and clears the bank. The same for both seats, so the
+	 * opponent's client pays a replicated Priming exactly as the player who chose it did.
 	 */
-	private void payPrimingCost(boolean isP1, CardData card,
-			List<Integer> discardIndices, List<Integer> backupDullIndices) {
+	private void payPrimingCost(boolean isP1, CardData card, List<Integer> discardIndices,
+			List<Integer> backupDullIndices, Map<Integer, String> backupBreaks) {
 		// Re-read rather than passed in from the dialog: the discount is a board condition, and the
 		// board can have moved between the dialog opening and the payment being confirmed.
 		List<String> rawCost = mw.effectivePrimingCost(card, isP1);
@@ -444,6 +474,9 @@ class Priming {
 					? contributingElement(backupCards[bi], elems) : (elems.length > 0 ? elems[0] : "");
 			if (!cpElem.isEmpty()) mw.addCp(isP1, cpElem, 1);
 		}
+		// After the dulls, so a Backup paying both ways is still on the field for its own.
+		Set<String> toClear = new LinkedHashSet<>(Arrays.asList(elems));
+		toClear.addAll(mw.breakBackupsForCp(isP1, backupBreaks).keySet());
 		List<Integer> discardOrder = new ArrayList<>(discardIndices);
 		discardOrder.sort(Collections.reverseOrder());
 		for (int di : discardOrder) {
@@ -453,7 +486,7 @@ class Priming {
 			if (!cpElem.isEmpty()) mw.addCp(isP1, cpElem, 2);
 			mw.playerBreakFromHand(isP1, di);
 		}
-		for (String e : elems) { mw.spendCp(isP1, e, mw.cpForElement(isP1, e)); mw.clearCp(isP1, e); }
+		for (String e : toClear) { mw.spendCp(isP1, e, mw.cpForElement(isP1, e)); mw.clearCp(isP1, e); }
 	}
 
 	/**
@@ -468,7 +501,7 @@ class Priming {
 		if (chosen != null) mw.gameState.removeFromP1MainDeck(chosen);
 		mw.shuffleDeck(true);
 		mw.sendToOpponent(RemoteOpponent.primeAction(card, slotIdx, sent.discards(), sent.backups(),
-				sent.deckBefore(), new ArrayList<>(mw.gameState.getP1MainDeck())));
+				sent.backupBreaks(), sent.deckBefore(), new ArrayList<>(mw.gameState.getP1MainDeck())));
 		if (chosen != null) applyPrimedCard(chosen, card, slotIdx, true);
 		else mw.logEntry("Priming: \"" + card.primingTarget() + "\" not found in deck — no card placed");
 		mw.refreshP1HandLabel();
@@ -486,9 +519,9 @@ class Priming {
 	 * the next search shuffles the same way on both sides. {@code sentDeckOrder} is then the
 	 * check — a different order means the two copies had already drifted apart.
 	 */
-	void executeRemotePriming(CardData card, int slotIdx, List<Integer> discardIndices,
-			List<Integer> backupDullIndices, CardData chosen, List<CardData> sentDeckOrder) {
-		payPrimingCost(false, card, new ArrayList<>(discardIndices), new ArrayList<>(backupDullIndices));
+	void executeRemotePriming(CardData card, int slotIdx, List<Integer> discardIndices, List<Integer> backupDullIndices,
+			Map<Integer, String> backupBreaks, CardData chosen, List<CardData> sentDeckOrder) {
+		payPrimingCost(false, card, new ArrayList<>(discardIndices), new ArrayList<>(backupDullIndices), backupBreaks);
 		java.util.Deque<CardData> deck = mw.gameState.getP2MainDeck();
 		if (chosen != null) deck.removeIf(c -> c == chosen);
 		mw.shuffleDeck(false);
@@ -503,6 +536,21 @@ class Priming {
 		}
 		if (chosen != null) applyPrimedCard(chosen, card, slotIdx, false);
 		else mw.logEntry("[P2] Priming: \"" + card.primingTarget() + "\" not found in deck — no card placed");
+		mw.refreshP2HandCountLabel();
+		mw.refreshP2BreakLabel();
+	}
+
+	/**
+	 * The CPU's Priming of its Forward in {@code slotIdx} into {@code chosen}, a card in its deck: the payment,
+	 * the search and the shuffle, and {@code chosen} on top.
+	 */
+	void executeCpuPriming(CardData card, int slotIdx, List<Integer> discardIndices, List<Integer> backupDullIndices,
+			Map<Integer, String> backupBreaks, CardData chosen) {
+		payPrimingCost(false, card, new ArrayList<>(discardIndices), new ArrayList<>(backupDullIndices), backupBreaks);
+		mw.gameState.getP2MainDeck().removeIf(c -> c == chosen);
+		mw.shuffleDeck(false);
+		mw.refreshP2DeckLabel();
+		applyPrimedCard(chosen, card, slotIdx, false);
 		mw.refreshP2HandCountLabel();
 		mw.refreshP2BreakLabel();
 	}

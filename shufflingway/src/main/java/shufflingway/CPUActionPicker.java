@@ -114,8 +114,14 @@ final class CPUActionPicker {
             + "(?:\\s+of\\s+cost\\s+(?<cost>\\d+)(?:\\s+or\\s+(?<cmp>less|more))?)?"
             + "(?:\\s+(?:your\\s+)?opponent\\s+controls)?\\.");
 
+    /** "Dull all the Backups opponent controls." — groups {@code verb}, {@code state} (dull or active) and {@code kind}. */
+    private static final Pattern HITS_ALL = Pattern.compile(
+            "(?i)^(?<verb>Dull|Freeze|Break|Return|Deal\\s+\\d+\\s+damage\\s+to)\\s+all\\s+the\\s+(?:(?<state>dull|active)\\s+)?"
+            + "(?<kind>Forward|Backup|Character)s\\s+(?:your\\s+)?opponent\\s+controls\\b");
+
+    /** Also "Each player discards 1 card." (8-041H Palom): with the opponent's hand empty, only the AI pays. */
     private static final Pattern OPP_DISCARDS = Pattern.compile(
-            "(?i)^Your\\s+opponent\\s+(?:(?:randomly\\s+)?discards|reveals\\s+their\\s+hand)\\b");
+            "(?i)^(?:Your\\s+opponent\\s+(?:(?:randomly\\s+)?discards|reveals\\s+their\\s+hand)|Each\\s+player\\s+discards)\\b");
 
     private static final Pattern SUMMON_DISCOUNT = Pattern.compile(
             "(?i)\\bcost\\s+required\\s+to\\s+cast\\s+your\\s+next\\s+Summon\\s+is\\s+reduced\\b");
@@ -232,9 +238,23 @@ final class CPUActionPicker {
                 default        -> Kind.REMOVES_CHARACTER;
             };
         if (CHOOSES_FORWARD.matcher(a).find()) return Kind.CHOOSES_FORWARD;
+        m = HITS_ALL.matcher(a);
+        if (m.find()) return kindHitting(m);
         if (OPP_DISCARDS.matcher(a).find())    return Kind.OPP_DISCARDS;
         if (SUMMON_DISCOUNT.matcher(a).find()) return Kind.SUMMON_DISCOUNT;
         return Kind.OTHER;
+    }
+
+    /** What has to be on the opponent's side for a matched {@link #HITS_ALL} option to do anything. */
+    private static Kind kindHitting(Matcher m) {
+        String kind = m.group("kind").toLowerCase(Locale.ROOT);
+        if (kind.equals("backup")) return Kind.REMOVES_BACKUP;
+        boolean forwards = kind.equals("forward");
+        if ("dull".equalsIgnoreCase(m.group("state")))
+            return forwards ? Kind.NEEDS_DULL_FORWARD : Kind.NEEDS_DULL_CHARACTER;
+        if ("active".equalsIgnoreCase(m.group("state")) || m.group("verb").equalsIgnoreCase("Dull"))
+            return forwards ? Kind.DULLS_FORWARD : Kind.DULLS_CHARACTER;
+        return forwards ? Kind.REMOVES_FORWARD : Kind.REMOVES_CHARACTER;
     }
 
     /** Whether {@code action} removes cards from a Break Zone the opponent's cards can be in. */

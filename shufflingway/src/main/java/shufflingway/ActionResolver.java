@@ -3653,7 +3653,11 @@ public class ActionResolver {
                         + describeOrName(cgi.group("base").trim(), source) + ")";
             }
         }
-        if (site.equals("IfOppControlsNOrMoreCondTypeGate")) return "IfOppControlsNOrMoreCondTypeDraw";
+        if (site.equals("IfOppControlsNOrMoreCondTypeGate")) {
+            Matcher gate = IF_OPP_CONTROLS_N_OR_MORE_COND_TYPE_GATE.matcher(effectText.trim());
+            if (gate.matches())
+                return "IfOppControlsNOrMoreCondType(" + describeOrName(gate.group("effect").trim(), source) + ")";
+        }
 
         String normalizedEffectText = ELEM_TYPE_OR_ELEM_TYPE.matcher(
                 CHOOSE_ELEM_TYPE_ANDOR_ELEM_TYPE.matcher(effectText).replaceAll("$1$2 or $4 $3"))
@@ -5273,6 +5277,11 @@ public class ActionResolver {
                 }
             };
 
+        // "It cannot attack or block this turn." behind "If your opponent doesn't pay 《3》, …"
+        // (8-071H Undead Princess, 5-088C Flandit, 7-081C Flan). Matched end to end for the reason above.
+        if (TARGET_ACTION_CANNOT_ATTACK_OR_BLOCK.matcher(t).matches())
+            return (ctx, ts) -> ts.forEach(ctx::setTargetCannotAttackOrBlockThisTurn);
+
         // "Deal it/them N damage." — the plainest action of all, and it was missing here, which
         // is what let Hugo 24-064R's damage escape its pay-or-else gate. Anchored, so it claims
         // only the bare clause; highest index first per side, because a Forward broken by the
@@ -6071,6 +6080,21 @@ public class ActionResolver {
         if (effectText == null) return false;
         return CHOOSE_FOLLOWUP_SPENDS_TARGET.matcher(effectText).find()
                 && !REMOVED_CARD_RETURNS_TO_FIELD.matcher(effectText).find();
+    }
+
+    /**
+     * Whether {@code effectText}, its one choice made and waiting on the Stack, is going to take that
+     * pick off the field: it spends what it picks, and the condition in front of that, if there is one,
+     * holds as the board stands in {@code ctx}. 8-082R Prompto's "If your opponent controls 4 or more
+     * Forwards, remove it from the game." leaves its pick where it is against three. A condition that
+     * cannot be read off the board counts as holding.
+     */
+    static boolean willSpendItsPick(String effectText, CardData source, GameContext ctx) {
+        if (!chooseEffectSpendsTarget(effectText) || !choosesOnce(effectText)) return false;
+        Matcher m = CHOOSE_FOLLOWUP_SPENDS_TARGET.matcher(effectText);
+        String cond = m.find() ? m.group("cond") : null;
+        DamageInsteadCondition read = cond == null ? null : ActionResolverChoose.boardStateCondition(cond, source);
+        return read == null || insteadConditionMet(ctx, read);
     }
 
     /**

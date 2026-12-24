@@ -794,7 +794,12 @@ final class ActionResolverHand {
         };
     }
 
+    /**
+     * "Your opponent discards N card(s)", wherever in {@code text} it stands. Declines a sentence
+     * opening on "If …": no condition parser has read it, and the discard must not go on without it.
+     */
     static Consumer<GameContext> tryParseOpponentDiscard(String text) {
+        if (text.trim().regionMatches(true, 0, "if ", 0, 3)) return null;
         Matcher m = OPPONENT_DISCARD.matcher(text);
         if (!m.find()) return null;
         int count = Integer.parseInt(m.group(1));
@@ -1934,6 +1939,7 @@ final class ActionResolverHand {
         final int revealCount = Integer.parseInt(m.group("count"));
         final String who = source != null ? source.name() : "Effect";
         return ctx -> {
+            ctx.adviseElementOfOpposingForwards();
             String elem = ctx.selectElement("Name 1 Element (" + who + " — your opponent then "
                     + "randomly reveals " + revealCount + "):");
             if (elem == null || elem.isBlank()) {

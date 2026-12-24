@@ -35,15 +35,22 @@ class CostCalculator {
 	 * is applied (modifiers stack only when multiple fire independently).
 	 */
 	int effectiveCastCost(CardData card) {
-		// Doublecast (Yuna): Summons with printed cost lower than the last Summon cast this turn cast free
-		if (card.isSummon() && mw.p1DoublecastFreeSummons
-				&& mw.p1DoublecastLastSummonCost >= 0 && card.cost() < mw.p1DoublecastLastSummonCost)
-			return 0;
+		if (doublecastsFree(card, true)) return 0;
 		int cost = castCostFor(card, true);
 		for (CostReductionModifier m : mw.activeCostReductions) {
 			if (m.matches(card)) return m.apply(cost);
 		}
 		return cost;
+	}
+
+	/**
+	 * Whether {@code isP1} casts {@code card} from hand without paying its cost under Doublecast (11-061L
+	 * Yuna): a Summon of printed cost lower than the last Summon cast this turn.
+	 */
+	boolean doublecastsFree(CardData card, boolean isP1) {
+		int last = isP1 ? mw.p1DoublecastLastSummonCost : mw.p2DoublecastLastSummonCost;
+		return card.isSummon() && (isP1 ? mw.p1DoublecastFreeSummons : mw.p2DoublecastFreeSummons)
+				&& last >= 0 && card.cost() < last;
 	}
 
 	/**
@@ -585,6 +592,7 @@ class CostCalculator {
 							&& backupMayPay(mw.p1BackupCards[i], backupElemOnly))
 						totalGenerate += 1;
 				}
+			totalGenerate += cpFromBreaking(true, b -> backupMayPay(b, backupElemOnly));
 			return totalExisting + totalGenerate >= totalCostNeeded;
 		}
 
@@ -623,6 +631,11 @@ class CostCalculator {
 				}
 			}
 		}
+		for (int n = cpFromBreaking(true, b -> backupMayPay(b, backupElemOnly)); n > 0; n--) {
+			totalGenerate += 1;
+			sources.add(Set.copyOf(List.of(elems)));
+			sourceCp.add(1);
+		}
 		// A list to pay from asks for so many of its Elements, not for each of them.
 		boolean eachElement = allowed.size() <= 1;
 		if (eachElement ? !CpPaymentUtils.distinctSourcesCover(unbanked, sources)
@@ -649,6 +662,18 @@ class CostCalculator {
 	boolean backupMayPay(CardData bkp, String backupElemOnly) {
 		return backupElemOnly == null || backupElemOnly.isEmpty()
 				|| mw.effectiveContainsElement(bkp, backupElemOnly);
+	}
+
+	/**
+	 * The CP {@code isP1} could make by putting Backups into the Break Zone for it — Sherlotta
+	 * 8-053H — each of any Element. It comes on top of dulling them, so neither a dulled Backup nor
+	 * one another part of the cost dulls is left out. {@code mayPay} is asked of each Backup.
+	 */
+	private int cpFromBreaking(boolean isP1, Predicate<CardData> mayPay) {
+		if (mw.backupCpSuppressed(isP1)) return 0;
+		CardData[] row = mw.playerBackupCards(isP1);
+		return mw.breakForCpBackupSlots(isP1).entrySet().stream()
+				.filter(e -> mayPay.test(row[e.getKey()])).mapToInt(Map.Entry::getValue).sum();
 	}
 
 	/** The elements of {@code elems} a CP source could pay, by {@code produces}. */
@@ -786,6 +811,10 @@ class CostCalculator {
 			sources.add(makes);
 			total += 1;
 		}
+		for (int n = cpFromBreaking(true, b -> handedOver.stream().noneMatch(s -> mw.p1BackupCards[s] == b)); n > 0; n--) {
+			sources.add(Set.of(elems));
+			total += 1;
+		}
 		List<CardData> hand  = mw.gameState.getP1Hand();
 		Set<String> ldGrants = mw.lightDarkDiscardGrants(true);
 		for (int i = 0; i < hand.size() && !card.altBackupOnlyCp(); i++) {
@@ -861,8 +890,10 @@ class CostCalculator {
 			}
 		}
 
-		for (boolean s : hasSrc) if (!s) return false;
-		return available >= total;
+		// The Backups that may be broken for CP make up what is missing, an Element included.
+		int breaking = cpFromBreaking(true, b -> true), unmet = 0;
+		for (boolean s : hasSrc) if (!s) unmet++;
+		return unmet <= breaking && available + breaking >= total;
 	}
 
 	/**
@@ -877,6 +908,15 @@ class CostCalculator {
 		for (CardData c : mw.playerMonsterCards(isP1))
 			if (c.warpCostAnyElement() && !mw.lostAbilitiesCards.contains(c)) return true;
 		return false;
+	}
+
+	/**
+	 * Whether a card {@code isP1} controls lets the Priming cost of {@code card} be paid with CP of any Element
+	 * (24-031R Torgal, 26-084H Vivian).
+	 */
+	boolean primingCostAnyElement(CardData card, boolean isP1) {
+		return mw.fieldCards(isP1).stream().anyMatch(c -> !mw.lostAbilitiesCards.contains(c)
+				&& c.fieldPrimingAnyElements().stream().anyMatch(grant -> grant.appliesToCard(card)));
 	}
 
 	/**
@@ -986,6 +1026,13 @@ class CostCalculator {
 			sourceCp.add(1);
 			available += 1;
 		}
+		// Only an ability's payment offers the break; a cost paid at resolution does not.
+		String backupElement = ability == null ? null : ability.cpBackupElement();
+		for (int n = ability == null ? 0 : cpFromBreaking(isP1, b -> backupMayPay(b, backupElement)); n > 0; n--) {
+			sources.add(Set.of(elems));
+			sourceCp.add(1);
+			available += 1;
+		}
 		Set<String> ldGrants = mw.lightDarkDiscardGrants(isP1);
 		for (CardData h : mw.playerHand(isP1)) {
 			if (!CpPaymentUtils.canDiscardForCp(h, ldGrants)) continue;
@@ -1039,7 +1086,9 @@ class CostCalculator {
 			available += 2;
 			for (int ei = 0; ei < elems.length; ei++) if (h.containsElement(elems[ei])) hasSrc[ei] = true;
 		}
-		for (boolean s : hasSrc) if (!s) return false;
-		return available >= total;
+		// CP from breaking a Backup is of any Element, so it stands in for one nothing else makes.
+		int breaking = cpFromBreaking(true, b -> true), unmet = 0;
+		for (boolean s : hasSrc) if (!s) unmet++;
+		return unmet <= breaking && available + breaking >= total;
 	}
 }

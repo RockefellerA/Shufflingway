@@ -980,10 +980,11 @@ final class AutoAbilityTriggers {
 	 * cannot ride the nullification path; and its first arm is unconditional — the carrier is
 	 * protected whether or not it is in a party, while the second arm needs one. Both name captures
 	 * are checked against the carrier by the caller, exactly as the neighbouring patterns require.
-	 * Groups: {@code card}, {@code partner}, {@code amount}.
+	 * Moogle Knight 8-086C prints the second arm alone, and protects only its party.
+	 * Groups: {@code card} (null when only the party is named), {@code partner}, {@code amount}.
 	 */
 	static final Pattern FA_SELF_OR_PARTY_DAMAGE_REDUCTION = Pattern.compile(
-		"(?i)^If\\s+(?<card>.+?)\\s+or\\s+a\\s+Forward\\s+forming\\s+a\\s+party\\s+with\\s+(?<partner>.+?)\\s+" +
+		"(?i)^If\\s+(?:(?<card>.+?)\\s+or\\s+)?a\\s+Forward\\s+forming\\s+a\\s+party\\s+with\\s+(?<partner>.+?)\\s+" +
 		"(?:receives|is\\s+dealt)\\s+damage,\\s+" +
 		"(?:the\\s+damage\\s+decreases\\s+by|reduce\\s+the\\s+damage\\s+by)\\s+(?<amount>\\d+)\\s+instead[.!]?$"
 	);
@@ -2974,12 +2975,8 @@ final class AutoAbilityTriggers {
 	}
 
 	void triggerAutoAbilitiesForPrimedInto(CardData primingCard, CardData primedCard, boolean primedCardIsP1) {
-		withBatch(() -> {
-			for (AutoAbility fa : mw.effectiveAutoAbilities(primedCard)) {
-				if (!fa.triggerCard().equalsIgnoreCase(primingCard.name())) continue;
-				if (fa.trigger().equals("primed into")) executeAutoAbility(fa, primedCard, primedCardIsP1);
-			}
-		});
+		withBatch(() -> primedInto(primingCard, primedCard)
+				.forEach(p -> executeAutoAbility(p.ability(), p.source(), primedCardIsP1)));
 		mw.showStackWindowIfNeeded();
 	}
 
@@ -2996,26 +2993,45 @@ final class AutoAbilityTriggers {
 	 * set just before this call, and its ability was still live at the instant it paid.
 	 */
 	void triggerAutoAbilitiesForPriming(CardData primingCard, boolean isP1) {
-		withBatch(() -> {
-			List<CardData> watchers = new ArrayList<>();
-			watchers.add(primingCard);
-			List<CardData> fwds = isP1 ? mw.p1ForwardCards     : mw.p2ForwardCards;
-			List<CardData> tops = isP1 ? mw.p1ForwardPrimedTop : mw.p2ForwardPrimedTop;
-			for (int i = 0; i < fwds.size(); i++) {
-				CardData top = i < tops.size() ? tops.get(i) : null;
-				CardData eff = top != null ? top : fwds.get(i);
-				if (eff != primingCard) watchers.add(eff);
-			}
-			for (CardData c : (isP1 ? mw.p1BackupCards : mw.p2BackupCards)) if (c != null) watchers.add(c);
-			watchers.addAll(isP1 ? mw.p1MonsterCards : mw.p2MonsterCards);
-
-			for (CardData watcher : watchers)
-				for (AutoAbility fa : mw.effectiveAutoAbilities(watcher))
-					if (fa.trigger().equals("is priming")
-							&& matchesPrimingSubject(fa.triggerCard(), watcher, primingCard))
-						executeAutoAbility(fa, watcher, isP1);
-		});
+		withBatch(() -> watchingPriming(primingCard, isP1).forEach(w -> executeAutoAbility(w.ability(), w.source(), isP1)));
 		mw.showStackWindowIfNeeded();
+	}
+
+	/** An auto ability and the card it is on. */
+	record SourcedAuto(CardData source, AutoAbility ability) {}
+
+	/** What priming {@code primingCard} into {@code primedCard} would trigger for {@code isP1}, its controller. */
+	List<SourcedAuto> triggeredByPriming(CardData primingCard, CardData primedCard, boolean isP1) {
+		List<SourcedAuto> out = new ArrayList<>(primedInto(primingCard, primedCard));
+		out.addAll(watchingPriming(primingCard, isP1));
+		return out;
+	}
+
+	private List<SourcedAuto> primedInto(CardData primingCard, CardData primedCard) {
+		return mw.effectiveAutoAbilities(primedCard).stream()
+				.filter(fa -> fa.trigger().equals("primed into") && fa.triggerCard().equalsIgnoreCase(primingCard.name()))
+				.map(fa -> new SourcedAuto(primedCard, fa)).toList();
+	}
+
+	private List<SourcedAuto> watchingPriming(CardData primingCard, boolean isP1) {
+		List<CardData> watchers = new ArrayList<>();
+		watchers.add(primingCard);
+		List<CardData> fwds = isP1 ? mw.p1ForwardCards     : mw.p2ForwardCards;
+		List<CardData> tops = isP1 ? mw.p1ForwardPrimedTop : mw.p2ForwardPrimedTop;
+		for (int i = 0; i < fwds.size(); i++) {
+			CardData top = i < tops.size() ? tops.get(i) : null;
+			CardData eff = top != null ? top : fwds.get(i);
+			if (eff != primingCard) watchers.add(eff);
+		}
+		for (CardData c : (isP1 ? mw.p1BackupCards : mw.p2BackupCards)) if (c != null) watchers.add(c);
+		watchers.addAll(isP1 ? mw.p1MonsterCards : mw.p2MonsterCards);
+
+		List<SourcedAuto> out = new ArrayList<>();
+		for (CardData watcher : watchers)
+			for (AutoAbility fa : mw.effectiveAutoAbilities(watcher))
+				if (fa.trigger().equals("is priming") && matchesPrimingSubject(fa.triggerCard(), watcher, primingCard))
+					out.add(new SourcedAuto(watcher, fa));
+		return out;
 	}
 
 	/**
@@ -3423,6 +3439,17 @@ final class AutoAbilityTriggers {
 		return broken.name().equalsIgnoreCase(subject);
 	}
 
+	/** Whether {@code subject} is a granted ability's name for the card carrying it — "this Forward" (13-090L Ovelia). */
+	private static boolean isThisCard(String subject) {
+		return subject.trim().matches("(?i)this\\s+(?:Forward|Character)");
+	}
+
+	/** Whether {@code fa}'s subject is its carrier or a filter — "Rufus or a Job Member of the Turks you control" (8-109L). */
+	private static boolean subjectOffersItsOwnCard(AutoAbility fa, CardData source) {
+		Matcher m = CardData.SELF_OR_FILTER_FORWARD_SUBJECT.matcher(fa.triggerCard().trim());
+		return m.matches() && m.group("self").trim().equalsIgnoreCase(source.name());
+	}
+
 	/**
 	 * True when {@code fa}'s break-zone subject names the card carrying it — "Dark Knight" on Dark
 	 * Knight 1-055C, "Chocobo forming a party" on Chocobo 25-045C.
@@ -3431,11 +3458,6 @@ final class AutoAbilityTriggers {
 	 * dispatched from the broken card in {@link #triggerAutoAbilitiesForBreakZone} rather than
 	 * from the board scan: no card still on the field can be the card that just left it.
 	 */
-	/** Whether {@code subject} is a granted ability's name for the card carrying it — "this Forward" (13-090L Ovelia). */
-	private static boolean isThisCard(String subject) {
-		return subject.trim().matches("(?i)this\\s+(?:Forward|Character)");
-	}
-
 	private static boolean subjectNamesItsOwnCard(AutoAbility fa, CardData source) {
 		String subject = fa.triggerCard().trim();
 		if (subject.equalsIgnoreCase(source.name()) || isThisCard(subject)) return true;
@@ -3485,7 +3507,7 @@ final class AutoAbilityTriggers {
 				}
 				if (!fa.trigger().equals("enters the field or put into break zone")
 						&& !fa.trigger().equals("put into break zone")) continue;
-				if (!subjectNamesItsOwnCard(fa, broken)) continue;
+				if (!subjectNamesItsOwnCard(fa, broken) && !subjectOffersItsOwnCard(fa, broken)) continue;
 				// The subject may still qualify how the card left — "Chocobo forming a party" only
 				// answers for a Chocobo that was in one — so it is put through the same matcher the
 				// board scan uses, with the broken card standing as its own source.
@@ -7946,7 +7968,7 @@ final class AutoAbilityTriggers {
 		payCpAtResolution(source.name(), fixedCost, maxCp, effectIsP1, 0, elementNeeds, cpSource,
 				() -> {
 					if (crystalBackups != null) return CpPlan.of(crystalBackups, List.of());
-					CpPlan plan = aiPlanCp(effectIsP1, aiTarget, elementNeeds, aiSource, false);
+					CpPlan plan = aiPlanCp(effectIsP1, aiTarget, elementNeeds, aiSource, !isXCost);
 					if (plan == null || plan.produced() < fixedCost) {
 						mw.logEntry("[AutoAbility] " + source.name() + " — [AI] could not pay " + costRun);
 						return null;
@@ -8244,7 +8266,8 @@ final class AutoAbilityTriggers {
 	/**
 	 * The payment {@link #aiPayCp(boolean, int, Map, Predicate, boolean)} would make, without
 	 * making it; {@code null} when it would pay nothing — an Element it cannot produce, or, with
-	 * {@code allOrNothing}, a plan short of {@code target}.
+	 * {@code allOrNothing}, a plan short of {@code target}. A cost paid all or nothing is a fixed one, so
+	 * nothing past it is spent; an 《X》 is made bigger by the CP over, and keeps it.
 	 */
 	CpPlan aiPlanCp(boolean payerIsP1, int target, Map<String, Integer> elementNeeds, Predicate<CardData> cpSource,
 			boolean allOrNothing) {
@@ -8288,6 +8311,10 @@ final class AutoAbilityTriggers {
 			mw.logEntry("[AI] Cannot cover 《" + target + "》 — pays nothing");
 			return null;
 		}
+		if (allOrNothing)
+			CpPaymentUtils.takeBackSpares(dulls, discards, () -> dulls.size() + 2 * discards.size() >= target
+					&& CpPaymentUtils.elementNeedsMet(dulls.stream().map(i -> bkpCards[i]).toList(),
+							discards.stream().map(hand::get).toList(), elementNeeds, b -> mw.cpElementsOf(b, payerIsP1, null)));
 		return CpPlan.of(dulls, discards);
 	}
 
@@ -9789,6 +9816,21 @@ final class AutoAbilityTriggers {
 		return result;
 	}
 
+	/** The cards the CPU takes out of its Break Zone to pay for {@code ability} of {@code source}'s: those it will miss least. */
+	List<CardData> cpuBreakZonePayment(ActionAbility ability, CardData source) {
+		List<CardData> bz = mw.gameState.getP2BreakZone();
+		Comparator<CardData> leastMissed = new BreakZoneWants(mw).leastMissedFirst();
+		Set<Integer> taken = new LinkedHashSet<>();
+		for (RemoveFromGameCost rfg : ability.removeFromGameCosts()) {
+			if (!"BREAK_ZONE".equals(rfg.zone())) continue;
+			List<Integer> payers = new ArrayList<>(eligibleRfgBzIndices(rfg, ability, source, false));
+			payers.removeAll(taken);
+			payers.sort(Comparator.comparing(bz::get, leastMissed));
+			taken.addAll(rfg.count() == -1 ? payers : payers.subList(0, Math.min(rfg.count(), payers.size())));
+		}
+		return taken.stream().map(bz::get).toList();
+	}
+
 	/**
 	 * The cards the CPU removes from its own field to pay {@code rfg} for an ability of {@code source}'s:
 	 * its cheapest, and of two as cheap a dull one, which has given this turn's CP already.
@@ -10312,6 +10354,12 @@ final class AutoAbilityTriggers {
 	 */
 	boolean executeP2AbilityActivation(ActionAbility ability, CardData source,
 			Runnable applyDull, List<Integer> backupDullIndices, List<Integer> discardIndices, int xValue) {
+		return executeP2AbilityActivation(ability, source, applyDull, backupDullIndices, discardIndices, xValue, Map.of());
+	}
+
+	/** As above, with the Backups in {@code backupBreaks} put into the Break Zone for CP, slot to the Element each makes. */
+	boolean executeP2AbilityActivation(ActionAbility ability, CardData source, Runnable applyDull,
+			List<Integer> backupDullIndices, List<Integer> discardIndices, int xValue, Map<Integer, String> backupBreaks) {
 		// Wakka 16-138S: counters on hand always buy the ability, as ComputerPlayer.p2PlanAbilityPayment plans.
 		CardData.SpecialCostCounterWaiver waiver = ability.isSpecial()
 				? mw.specialCostCounterWaiver(source, false) : null;
@@ -10322,7 +10370,7 @@ final class AutoAbilityTriggers {
 		}
 		List<ForwardTarget> bzTargets = autoResolveBzTargets(source, ability.breakZoneCosts(), false);
 		return executeAbilityPayment(ability, source, applyDull,
-				new AbilityPayment(discardIndices, backupDullIndices, bzTargets, xValue, -1, Map.of()),
+				new AbilityPayment(discardIndices, backupDullIndices, bzTargets, xValue, -1, backupBreaks),
 				false, settled -> {});
 	}
 
@@ -11101,7 +11149,9 @@ final class AutoAbilityTriggers {
 					slots = mw.selectOwnBreakZoneTargets(isP1, pool, bz, rfg.count(),
 							"Remove from game (cost)",
 							"Waiting for your opponent to choose what to remove from the game...",
-							() -> new ArrayList<>(pool.subList(0, rfg.count())))
+							// The CPU spends the cards it will miss least.
+							() -> pool.stream().sorted(Comparator.comparing((ForwardTarget t) -> bz.get(t.idx()),
+									new BreakZoneWants(mw).leastMissedFirst())).limit(rfg.count()).toList())
 						.stream().map(ForwardTarget::idx).toList();
 				}
 				List<Integer> descending = new ArrayList<>(slots);

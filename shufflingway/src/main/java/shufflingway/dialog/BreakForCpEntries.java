@@ -47,7 +47,7 @@ import static shufflingway.graphics.CardAnimation.CARD_W;
  * rule to drift. Each window differs only in how it banks CP, which {@link #contribute} takes as
  * an argument.
  */
-final class BreakForCpEntries {
+public final class BreakForCpEntries {
 
     /** Border colour of an unselected break copy — distinct from the yellow of a dull selection. */
     private static final Color BREAK_ORANGE = new Color(200, 120, 40);
@@ -69,7 +69,7 @@ final class BreakForCpEntries {
      * @param backupCards the row the slots index, as the window sees it — a slot the window has
      *                    blanked (backup CP suppressed, or a card being spent elsewhere) is skipped
      */
-    BreakForCpEntries(Map<Integer, Integer> slots, CardData[] backupCards, String[] backupUrls,
+    public BreakForCpEntries(Map<Integer, Integer> slots, CardData[] backupCards, String[] backupUrls,
             Consumer<String> onZoom, Runnable onZoomHide) {
         this.slots       = slots == null ? Map.of() : slots;
         this.backupCards = backupCards;
@@ -79,17 +79,17 @@ final class BreakForCpEntries {
     }
 
     /** Whether there is anything to offer; windows use it to decide whether to open a Backups row. */
-    boolean isEmpty() {
+    public boolean isEmpty() {
         return slots.isEmpty();
     }
 
     /** What the player selected, in the shape {@code MainWindow.breakBackupsForCp} takes. */
-    Map<Integer, String> selection() {
+    public Map<Integer, String> selection() {
         return new LinkedHashMap<>(chosen);
     }
 
     /** The line to append to a Backups row header when there is anything to offer. */
-    static String headerSuffix() {
+    public static String headerSuffix() {
         return ", or break the orange copy for CP of any Element";
     }
 
@@ -98,7 +98,7 @@ final class BreakForCpEntries {
      * the player picks. {@code updateAll} is the window's recalculation, run after every selection
      * change.
      */
-    void addTo(JPanel row, Runnable updateAll) {
+    public void addTo(JPanel row, Runnable updateAll) {
         addTo(row, StandardPaymentDialog.ALL_ELEMENTS, updateAll);
     }
 
@@ -158,7 +158,7 @@ final class BreakForCpEntries {
      *                      picked one
      * @return the CP that went to the generic pile, for the caller to add to its own running total
      */
-    int contribute(Map<String, Integer> cpByElem, String forcedElement) {
+    public int contribute(Map<String, Integer> cpByElem, String forcedElement) {
         int generic = 0;
         for (Map.Entry<Integer, String> br : chosen.entrySet()) {
             int amount = slots.getOrDefault(br.getKey(), 1);
@@ -181,7 +181,7 @@ final class BreakForCpEntries {
     }
 
     /** Repaints the break copies to match the current selection; called from the window's updateAll. */
-    void refresh() {
+    public void refresh() {
         for (int i = 0; i < labels.size(); i++) {
             JLabel lbl = labels.get(i);
             lbl.setBorder(chosen.containsKey(labelSlots.get(i))
@@ -194,6 +194,8 @@ final class BreakForCpEntries {
         JLabel lbl = new JLabel("...", SwingConstants.CENTER);
         lbl.setPreferredSize(new Dimension(CARD_W, CARD_H));
         lbl.setMinimumSize(new Dimension(CARD_W, CARD_H));
+        // The copy sits over its caption in a BoxLayout, which would otherwise shrink it to its text until the art loads.
+        lbl.setMaximumSize(new Dimension(CARD_W, CARD_H));
         lbl.setOpaque(true);
         lbl.setBackground(Color.DARK_GRAY);
         lbl.setForeground(Color.WHITE);

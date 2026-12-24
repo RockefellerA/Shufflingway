@@ -8,6 +8,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
@@ -229,6 +230,23 @@ public class CpPaymentUtils {
 		}
 		// Holding a source back never beats spending it on an Element still owed.
 		return !spent && coverFrom(at + 1, order, elems, left, sources, sourceCp);
+	}
+
+	/**
+	 * Takes back the sources a planned payment does not need. A discard makes 2 CP, so one added to
+	 * make up the last 1 CP leaves a Backup dulled for nothing; and one added for its Element can make
+	 * earlier sources needless. The hand cards go back first, then the Backups, each from the last
+	 * picked: the planners add what they would rather keep last.
+	 *
+	 * @param stillPays whether what {@code dulls} and {@code discards} hold as it is asked pays the cost;
+	 *                  a payment it refuses to begin with loses nothing
+	 */
+	static void takeBackSpares(List<Integer> dulls, List<Integer> discards, BooleanSupplier stillPays) {
+		for (List<Integer> from : List.of(discards, dulls))
+			for (int i = from.size() - 1; i >= 0; i--) {
+				Integer source = from.remove(i);
+				if (!stillPays.getAsBoolean()) from.add(i, source);
+			}
 	}
 
 	/** Returns true if {@code source} contains any element from {@code playedElems}. */

@@ -5490,6 +5490,13 @@ public interface GameContext {
     void addEndOfOpponentTurnEffect(Consumer<GameContext> effect);
 
     /**
+     * Schedules {@code effect} for the end of the opponent's <em>next</em> turn (8-067R Ark Angel
+     * TT): {@link #addEndOfOpponentTurnEffect}, except that an opponent's turn already under way is
+     * not the one meant.
+     */
+    void addEndOfOpponentNextTurnEffect(Consumer<GameContext> effect);
+
+    /**
      * Presents the active player with a yes/no "you may" prompt.
      * Asks the player this effect belongs to whether they take it up, and returns their answer.
      *

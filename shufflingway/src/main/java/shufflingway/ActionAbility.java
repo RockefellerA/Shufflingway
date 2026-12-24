@@ -383,8 +383,13 @@ public record ActionAbility(
         if (increase <= 0) return this;
         List<String> raised = new java.util.ArrayList<>(cpCost());
         for (int i = 0; i < increase; i++) raised.add("");
+        return withCpCost(raised);
+    }
+
+    /** A copy whose CP cost is exactly {@code cpCost}, an Element each or empty for any. */
+    ActionAbility withCpCost(List<String> cpCost) {
         return new ActionAbility(abilityName(), requiresDull(), isSpecial(), crystalCost(),
-                selfMillCost(), xCost(), raised, breakZoneCosts(), discardCosts(),
+                selfMillCost(), xCost(), cpCost, breakZoneCosts(), discardCosts(),
                 removeFromGameCosts(), returnToHandCosts(), counterCosts(), dullForwardCosts(),
                 yourTurnOnly(), opponentTurnOnly(), oncePerTurn(), mainPhaseOnly(),
                 whileCardAttacking(), whileCardBlocking(), whilePartyAttacking(), whileCardInHand(),
@@ -397,6 +402,8 @@ public record ActionAbility(
                 counterScaleName(), minCounterRequired(), minCounterType(), maxOpponentHandSize(),
                 requiresSourceIsForward(), maxCounterAllowed(), maxCounterType(),
                 inlineCostReductionJob(), inlineCostReductionExcludeName(), requiresOwnWarpCard(),
+                // Carried explicitly: routing through the compatibility constructor would silently
+                // drop the costs that follow from the copy.
                 usableByEitherPlayer(), requiresSelfPowerAtLeast(), bottomOfDeckCostCardName(), revealCost(),
                 requiresSelfDamageAtLeast());
     }
@@ -409,24 +416,7 @@ public record ActionAbility(
         if (toRemove == 0) return this;
         List<String> reduced = new java.util.ArrayList<>(orig);
         for (int i = 0; i < toRemove; i++) reduced.remove("");
-        return new ActionAbility(abilityName(), requiresDull(), isSpecial(), crystalCost(),
-                selfMillCost(), xCost(), reduced, breakZoneCosts(), discardCosts(),
-                removeFromGameCosts(), returnToHandCosts(), counterCosts(), dullForwardCosts(),
-                yourTurnOnly(), opponentTurnOnly(), oncePerTurn(), mainPhaseOnly(),
-                whileCardAttacking(), whileCardBlocking(), whilePartyAttacking(), whileCardInHand(),
-                hasBlockingTargetEffect(), effectText(), damageThreshold(), controlCondition(),
-                cpBackupElement(), cpAllowedElements(), sourceInBattle(), requiresOppDiscardedThisTurn(),
-                requiresCastSummonThisTurn(), requiresElementForwardEnteredThisTurn(),
-                requiresCardNameEnteredThisTurn(), breakZoneOnly(), requiresOpponentEmptyHand(),
-                requiresSelfEmptyHand(), requiresNamedCardTookDamageThisTurn(), requiresSelfReceivedDamageThisTurn(),
-                requiresForwardPutToBZThisTurn(), requiresJobPutToBZThisTurn(), blockerForAttacker(), ownBreakZoneNameRequired(),
-                counterScaleName(), minCounterRequired(), minCounterType(), maxOpponentHandSize(),
-                requiresSourceIsForward(), maxCounterAllowed(), maxCounterType(),
-                inlineCostReductionJob(), inlineCostReductionExcludeName(), requiresOwnWarpCard(),
-                usableByEitherPlayer(), requiresSelfPowerAtLeast(),
-                // Carried explicitly: routing through the compatibility constructor would silently
-                // drop the cost from the reduced copy.
-                bottomOfDeckCostCardName(), revealCost(), requiresSelfDamageAtLeast());
+        return withCpCost(reduced);
     }
 
     /** Creates an action ability whose sole cost is "Put {@code bzCardName} into the Break Zone." */

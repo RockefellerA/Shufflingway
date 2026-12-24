@@ -288,8 +288,19 @@ class RemoteOpponent implements OpponentController {
 		List<Integer> discards = indices(payload, "discards");
 		List<Integer> backups  = indices(payload, "backups");
 		if (!standardPaymentFits(discards, backups, card)) return;
+		ExtraPayment extra = null;
+		JSONObject rawExtra = payload.optJSONObject("extra");
+		if (rawExtra != null) {
+			extra = decodeExtraPayment(rawExtra);
+			if (extra == null) {
+				mw.reportDesync("opponent paid an extra cost of a kind this client does not know,"
+						+ " casting \"" + card.name() + "\"");
+				return;
+			}
+			if (!extraPaymentFits(extra, card)) return;
+		}
 		mw.executePlayFromBz(false, card, discards, backups,
-				stringMap(payload, "backupElements"), stringMap(payload, "backupBreaks"));
+				stringMap(payload, "backupElements"), stringMap(payload, "backupBreaks"), extra);
 	}
 
 	/**
@@ -529,7 +540,7 @@ class RemoteOpponent implements OpponentController {
 		for (int i : order) newOrder.add(before.get(i));
 
 		mw.priming.executeRemotePriming(primer, slot, indices(payload, "discards"),
-				indices(payload, "backups"), chosen, newOrder);
+				indices(payload, "backups"), stringMap(payload, "backupBreaks"), chosen, newOrder);
 	}
 
 	/**
@@ -1240,13 +1251,13 @@ class RemoteOpponent implements OpponentController {
 	static GameAction borrowedPlayAction(CardData card, MainWindow.BorrowedSource from,
 	                                     List<Integer> discards, List<Integer> backupDulls,
 	                                     Map<Integer, String> backupElements,
-	                                     Map<Integer, String> backupBreaks) {
+	                                     Map<Integer, String> backupBreaks, ExtraPayment extra) {
 		JSONObject overrides = new JSONObject();
 		backupElements.forEach((slot, element) -> overrides.put(String.valueOf(slot), element));
 		JSONObject breaks = new JSONObject();
 		if (backupBreaks != null)
 			backupBreaks.forEach((slot, element) -> breaks.put(String.valueOf(slot), element));
-		return GameAction.of(ActionType.BORROWED_PLAY, new JSONObject()
+		JSONObject payload = new JSONObject()
 				.put("zone", from.zone().name())
 				.put("own", from.own())
 				.put("idx", from.idx())
@@ -1254,7 +1265,9 @@ class RemoteOpponent implements OpponentController {
 				.put("discards", new JSONArray(discards))
 				.put("backups", new JSONArray(backupDulls))
 				.put("backupElements", overrides)
-				.put("backupBreaks", breaks));
+				.put("backupBreaks", breaks);
+		if (extra != null) payload.put("extra", encodeExtraPayment(extra));
+		return GameAction.of(ActionType.BORROWED_PLAY, payload);
 	}
 
 	/**
@@ -1512,8 +1525,8 @@ class RemoteOpponent implements OpponentController {
 	 * different cards — and the new order is written as positions in the old one.
 	 */
 	static GameAction primeAction(CardData primer, int slot, List<Integer> discards,
-	                              List<Integer> backupDulls, List<CardData> deckBefore,
-	                              List<CardData> deckAfter) {
+	                              List<Integer> backupDulls, Map<Integer, String> backupBreaks,
+	                              List<CardData> deckBefore, List<CardData> deckAfter) {
 		java.util.IdentityHashMap<CardData, Integer> position = new java.util.IdentityHashMap<>();
 		for (int i = 0; i < deckBefore.size(); i++) position.put(deckBefore.get(i), i);
 		JSONArray order = new JSONArray();
@@ -1521,11 +1534,14 @@ class RemoteOpponent implements OpponentController {
 		for (CardData c : deckAfter) { int i = position.get(c); order.put(i); kept.add(i); }
 		int found = -1;
 		for (int i = 0; i < deckBefore.size(); i++) if (!kept.contains(i)) { found = i; break; }
+		JSONObject breaks = new JSONObject();
+		backupBreaks.forEach((broken, element) -> breaks.put(String.valueOf(broken), element));
 		JSONObject payload = new JSONObject()
 				.put("slot", slot)
 				.put("card", primer.name())
 				.put("discards", new JSONArray(discards))
 				.put("backups", new JSONArray(backupDulls))
+				.put("backupBreaks", breaks)
 				.put("found", found)
 				.put("deck", order);
 		if (found >= 0) payload.put("chosen", deckBefore.get(found).name());

@@ -42,8 +42,20 @@ import java.util.List;
  *                                   the field" (18-139S Noctis); {@code null} otherwise. Carried for
  *                                   the same reason as {@code triggerCard}, and kept apart from it so
  *                                   an arrival is never read back as a departure.
+ * @param extraCostDiscardedCardCost printed cost of the card discarded for the extra cost (Fenrir
+ *                                   24-065H); {@code 0} otherwise. On the entry for the reason
+ *                                   {@code extraCostRemovedCardPower} is
  */
-public record StackEntry(CardData source, ActionAbility ability, AutoAbility autoAbility, boolean isP1, int xValue, boolean isExBurst, List<ForwardTarget> preSelectedTargets, boolean isWarpResolve, boolean paidExtraCost, int extraCostRemovedCardPower, int revealedForwardPower, CardData triggerCard, CardData enteredCard) {
+public record StackEntry(CardData source, ActionAbility ability, AutoAbility autoAbility, boolean isP1, int xValue, boolean isExBurst, List<ForwardTarget> preSelectedTargets, boolean isWarpResolve, boolean paidExtraCost, int extraCostRemovedCardPower, int revealedForwardPower, CardData triggerCard, CardData enteredCard, int extraCostDiscardedCardCost) {
+
+    /** Compatibility constructor for the entries whose extra cost discarded nothing. */
+    public StackEntry(CardData source, ActionAbility ability, AutoAbility autoAbility, boolean isP1,
+            int xValue, boolean isExBurst, List<ForwardTarget> preSelectedTargets,
+            boolean isWarpResolve, boolean paidExtraCost, int extraCostRemovedCardPower,
+            int revealedForwardPower, CardData triggerCard, CardData enteredCard) {
+        this(source, ability, autoAbility, isP1, xValue, isExBurst, preSelectedTargets,
+                isWarpResolve, paidExtraCost, extraCostRemovedCardPower, revealedForwardPower, triggerCard, enteredCard, 0);
+    }
 
     /** Compatibility constructor for the entries that carry no entering card. */
     public StackEntry(CardData source, ActionAbility ability, AutoAbility autoAbility, boolean isP1,
@@ -112,7 +124,7 @@ public record StackEntry(CardData source, ActionAbility ability, AutoAbility aut
     public StackEntry withPreSelectedTargets(List<ForwardTarget> newTargets) {
         return new StackEntry(source, ability, autoAbility, isP1, xValue, isExBurst,
                 newTargets, isWarpResolve, paidExtraCost, extraCostRemovedCardPower, revealedForwardPower,
-                triggerCard, enteredCard);
+                triggerCard, enteredCard, extraCostDiscardedCardCost);
     }
 
     public boolean isSummon()        { return ability == null && autoAbility == null && !isExBurst && !isWarpResolve; }
