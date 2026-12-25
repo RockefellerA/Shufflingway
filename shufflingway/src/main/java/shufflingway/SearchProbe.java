@@ -2,8 +2,13 @@ package shufflingway;
 
 import java.lang.reflect.Proxy;
 import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
+import java.util.regex.Pattern;
 
 /**
  * What a deck search would find, asked without searching.
@@ -31,20 +36,17 @@ final class SearchProbe {
 
 	/**
 	 * The cards in {@code isP1}'s deck that {@code effectText}'s search would find, or {@code null}
-	 * when the text asks for no search this reads.
+	 * when the text asks for no search this reads. A text that searches for one of each (19-109H Cherukiki)
+	 * finds what any of its searches does.
 	 */
 	static Found finds(MainWindow mw, String effectText, CardData source, boolean isP1) {
-		Object[] asked = new Object[1];
-		String[] primitive = new String[1];
+		Map<Object[], String> asked = new LinkedHashMap<>();
 		Consumer<GameContext> effect = ActionResolver.parse(effectText, source);
 		if (effect == null) return null;
 		GameContext standIn = (GameContext) Proxy.newProxyInstance(GameContext.class.getClassLoader(),
 				new Class<?>[]{GameContext.class}, (proxy, method, args) -> {
 					String name = method.getName();
-					if (name.startsWith("searchDeckFor") && primitive[0] == null) {
-						primitive[0] = name;
-						asked[0] = args;
-					}
+					if (name.startsWith("searchDeckFor")) asked.put(args, name);
 					// A "you may search" is taken, so the search behind it is reached.
 					if (name.equals("promptYouMay")) return true;
 					return nothingOf(method.getReturnType());
@@ -54,13 +56,24 @@ final class SearchProbe {
 		} catch (RuntimeException e) {
 			return null;   // a step the stand-in's empty answers cannot carry: no reading
 		}
-		if (primitive[0] == null) return null;
-		Object[] p = (Object[]) asked[0];
 		Collection<CardData> deck = isP1 ? mw.gameState.getP1MainDeck() : mw.gameState.getP2MainDeck();
+		Found all = null;
+		for (var search : asked.entrySet()) {
+			Found found = matching(mw, deck, search.getValue(), search.getKey());
+			if (found == null) continue;
+			Set<CardData> either = new LinkedHashSet<>(all == null ? List.of() : all.cards());
+			either.addAll(found.cards());
+			all = new Found(List.copyOf(either), all == null ? found.destination() : all.destination());
+		}
+		return all;
+	}
+
+	/** What one call to {@code primitive} with {@code p} finds in {@code deck}, or {@code null} for one this does not read. */
+	private static Found matching(MainWindow mw, Collection<CardData> deck, String primitive, Object[] p) {
 		boolean fwd = (boolean) p[0], bk = (boolean) p[1], mn = (boolean) p[2], sm = (boolean) p[3];
 		int cost = (int) p[4];
 		String cmp = (String) p[5];
-		return switch (primitive[0]) {
+		return switch (primitive) {
 			// (…, name, job, category, element, excludeName, excludeElem, destination, count, dull, trait[, riders])
 			case "searchDeckForCard", "searchDeckForCardWithRiders" -> new Found(mw.deckSearchMatches(deck,
 					fwd, bk, mn, sm, cost, cmp, -1, null, (String) p[6], (String) p[7], (String) p[8],
@@ -84,6 +97,30 @@ final class SearchProbe {
 			default -> null;
 		};
 	}
+
+	/**
+	 * What {@code effectText} takes off the cost of a card cast later this turn — "the cost required to cast your next
+	 * Summon is reduced by 1" (25-101L Meia) — where it begins with that, or {@code null}.
+	 */
+	static CostReductionModifier discountOf(String effectText, CardData source) {
+		if (!DISCOUNTS_FIRST.matcher(effectText.trim()).find()) return null;
+		Consumer<GameContext> effect = ActionResolver.parse(effectText, source);
+		if (effect == null) return null;
+		CostReductionModifier[] found = new CostReductionModifier[1];
+		GameContext standIn = (GameContext) Proxy.newProxyInstance(GameContext.class.getClassLoader(),
+				new Class<?>[]{GameContext.class}, (proxy, method, args) -> {
+					if (method.getName().equals("applyNextCastCostReduction") && found[0] == null) found[0] = (CostReductionModifier) args[0];
+					return nothingOf(method.getReturnType());
+				});
+		try {
+			effect.accept(standIn);
+		} catch (RuntimeException e) {
+			return null;
+		}
+		return found[0];
+	}
+
+	private static final Pattern DISCOUNTS_FIRST = Pattern.compile("(?i)^(?:During\\s+this\\s+turn,\\s+)?the\\s+cost\\s+required\\s+to\\s+(?:cast|play)\\s+your\\b");
 
 	/** The stand-in's answer to anything else: nothing — false, zero or {@code null}. */
 	private static Object nothingOf(Class<?> type) {

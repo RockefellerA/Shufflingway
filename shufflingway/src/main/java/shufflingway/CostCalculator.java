@@ -31,16 +31,18 @@ class CostCalculator {
 	}
 
 	/**
-	 * Returns the effective cast cost of {@code card} after applying any active
-	 * cost-reduction modifier that matches it.  Only the first matching modifier
-	 * is applied (modifiers stack only when multiple fire independently).
+	 * Returns the effective cast cost of {@code card} for P1: {@link #castCostFor}, less every "the cost
+	 * required to cast your next …" discount waiting for it. Each was its own ability resolving, so two
+	 * of them (19-131S Fang attacking twice) add up, and the one cast uses them all.
 	 */
 	int effectiveCastCost(CardData card) {
 		if (doublecastsFree(card, true)) return 0;
-		int cost = castCostFor(card, true);
-		for (CostReductionModifier m : mw.activeCostReductions) {
-			if (m.matches(card)) return m.apply(cost);
-		}
+		return withNextCastDiscounts(castCostFor(card, true), card, true);
+	}
+
+	/** {@code cost} of {@code card} less every discount {@code isP1} has waiting for its next cast that reaches it. */
+	private int withNextCastDiscounts(int cost, CardData card, boolean isP1) {
+		for (CostReductionModifier m : mw.activeCostReductions(isP1)) if (m.matches(card)) cost = m.apply(cost);
 		return cost;
 	}
 
@@ -88,10 +90,7 @@ class CostCalculator {
 		int cost = (setTo != null ? setTo : card.cost()) + selfInc - selfRed;
 		cost = Math.max(selfFloor, cost);
 		cost = mw.applyFieldReductions(cost, card, isP1);
-		if (!isP1)
-			for (CostReductionModifier m : mw.p2ActiveCostReductions)
-				if (m.matches(card)) return m.apply(cost);
-		return cost;
+		return isP1 ? cost : withNextCastDiscounts(cost, card, false);
 	}
 
 	/** Returns {@code true} if any card in P1's hand has self-cost modifiers that vary with game state. */

@@ -46,7 +46,7 @@ final class ChoiceRehearsal {
             "chooseAndMayRemoveWarpCounter", "putCardRemovedBySourceIntoBreakZone");
 
     /** Questions about the board, and the bookkeeping a selection does on its own context. */
-    private static final Set<String> PASSED_ON = Set.of("isP1", "p1Forward", "p2Forward", "p1ForwardCount",
+    static final Set<String> PASSED_ON = Set.of("isP1", "p1Forward", "p2Forward", "p1ForwardCount",
             "p2ForwardCount", "p1ForwardState", "p2ForwardState", "p1ForwardCurrentDamage", "p2ForwardCurrentDamage",
             "isP1ForwardAttacking", "isP2ForwardAttacking", "isP1ForwardBlocking", "isP2ForwardBlocking",
             "p1BreakZoneCard", "p2BreakZoneCard", "p1Monster", "p2Monster", "p1Backup", "p2Backup", "targetCard", "fieldSlotOf",
@@ -55,8 +55,8 @@ final class ChoiceRehearsal {
             "countSelfBreakZoneCards", "countSelfBreakZoneAndRfgCards", "countSelfBreakZoneMatching",
             "countSelfPutFromFieldToBzThisTurn", "lastRemovedFromGameCardCost", "cardsRemovedByThisAbilitysCost", "namedJob", "controlConditionMet",
             "recordChosenTargets", "lastChosenTargets", "setSelectionExclusions", "clearSelectionExclusions",
-            "setAiDamageTargetHint", "setAiPowerLossTargetHint", "setAiFight", "setAiPrefersOwnTargets", "setAiOwnPick", "setAiTargetStateHint", "setAiTargetOrder", "setAiPickCondition", "mayStillBlock", "ownBreakZoneHoldsCharacterNamed", "setAiHelpsSecondPick", "setAiAlsoActsOnSource", "setAiPicksCounters", "setAiGivesElement",
-            "setAiMostPicks", "aiLeastBackupsToBreak", "setAiCostCeiling",
+            "setAiDamageTargetHint", "setAiPowerLossTargetHint", "setAiFight", "setAiPrefersOwnTargets", "setAiOwnPick", "setAiTargetStateHint", "setAiTargetOrder", "setAiPickCondition", "setAiSearchesByPick", "setAiPickForTheRest", "setAiLossAimedAt", "mayStillBlock", "ownBreakZoneHoldsCharacterNamed", "setAiHelpsSecondPick", "setAiAlsoActsOnSource", "setAiPicksCounters", "setAiGivesElement", "setAiCountedHarm", "worthOfMakingBlock", "setAiPicksOneKind",
+            "setAiMostPicks", "aiLeastBackupsToBreak", "aiOpposingWorthHarming", "setAiCostCeiling",
             "setAiCostExactly", "setAiPowerCeiling", "setAiTotalPower", "setAiElementsWanted", "aiMostCp", "adviseDoSoPayoff", "adviseOptionalHarm", "hasStackChoices", "lacksChoice", "choosingOnlyOwnForward", "stackEntryChoosingOwn", "stackEntryChoosingOwnType", "stackEntryChoosing");
 
     /** What belongs to the resolution, not to the choice: skipped, and the run goes on. */

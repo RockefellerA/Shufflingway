@@ -2799,7 +2799,9 @@ final class AutoAbilityTriggers {
 		String s = subject.toLowerCase(java.util.Locale.ROOT).replaceAll("^(?:a|an)\\s+", "");
 		switch (s) {
 			case "monster", "monsters"     -> { return enteringCard.countsAsMonster(); }
-			case "forward", "forwards"     -> { return enteringCard.isForward(); }
+			case "forward", "forwards"     -> { return wasForward(enteringCard); }
+			// 26-102C Blue Mage, of one that has left the field.
+			case "monster that is also a forward" -> { return enteringCard.countsAsMonster() && wasForward(enteringCard); }
 			case "backup", "backups"       -> { return enteringCard.isBackup(); }
 			case "summon", "summons"       -> { return enteringCard.isSummon(); }
 			case "character", "characters" -> { return enteringCard.isForward() || enteringCard.isBackup() || enteringCard.isMonster(); }
@@ -2808,9 +2810,12 @@ final class AutoAbilityTriggers {
 		return CardFilters.meetsCardNameFilter(enteringCard, subject);
 	}
 
+	/** Whether {@code c} is a Forward by its type, or was one as it left the field ({@link MainWindow#forwardsOnLeaving}). */
+	private boolean wasForward(CardData c) { return c.isForward() || mw.forwardsOnLeaving.contains(c); }
+
 	private boolean meetsSubjectTypeFilter(CardData c, String type) {
 		return switch (type.toLowerCase(java.util.Locale.ROOT).replaceAll("s$", "")) {
-			case "forward"   -> c.isForward();
+			case "forward"   -> wasForward(c);
 			case "backup"    -> c.isBackup();
 			case "monster"   -> c.countsAsMonster();
 			case "character" -> c.isForward() || c.isBackup() || c.isMonster();
@@ -3375,7 +3380,11 @@ final class AutoAbilityTriggers {
 			if (!found) return false;
 		}
 		if (fa.partyMinCount() > 0) {
-			long qualifying = partyMembers.stream()
+			// "When Terra forms a party with a Category VI Forward" (20-034R): another one, whatever Terra is herself.
+			List<CardData> counted = new ArrayList<>(partyMembers);
+			if (!fa.partyCardNames().isEmpty())
+				counted.stream().filter(m -> meetsCardNameFilter(m, fa.triggerCard())).findFirst().ifPresent(counted::remove);
+			long qualifying = counted.stream()
 					.filter(m -> partyMemberMatchesCountFilter(m, fa))
 					.count();
 			if (qualifying < fa.partyMinCount()) return false;
@@ -3509,6 +3518,7 @@ final class AutoAbilityTriggers {
 	 */
 	void triggerAutoAbilitiesForBreakZone(CardData broken, boolean brokenIsP1,
 			Set<CardData> partyMembers) {
+		if (mw.forwardsOnLeaving.contains(broken)) mw.turn(brokenIsP1).forwardPutToBZThisTurn = true;
 		withBatch(() -> {
 			for (int pass = 0; pass < 2; pass++) {
 				boolean ownerIsP1 = (pass == 0);
@@ -3660,6 +3670,9 @@ final class AutoAbilityTriggers {
 	void triggerAutoAbilitiesForLeavesField(CardData departing, boolean isP1) {
 		// Already noted for a card on its way to the Break Zone, while it was still in its slot.
 		mw.noteAutoAbilitiesOnLeaving(departing);
+		// The Forward row counts its own as they go ({@code forwardsLeftFieldThisTurn}).
+		if (mw.forwardsOnLeaving.contains(departing))
+			mw.turn(mw.gameState.getCurrentPlayer() == GameState.Player.P1).forwardsLeftFieldThisTurn++;
 		// Fire the departing card's own triggers first — a granted one is still its ability while it
 		// is leaving — then drop everything an outlasts-the-turn effect had handed it.
 		withBatch(() -> {
@@ -4214,14 +4227,34 @@ final class AutoAbilityTriggers {
 
 	/** What {@link CPUOptional#decide} reads of {@code isP1}'s side, for {@code source}'s offer {@code fa}. */
 	private CPUOptional.Board boardOf(boolean isP1, AutoAbility fa, CardData source) {
-		String payoff = CPUOptional.payoffOf(fa.effectText());
 		CPUOptional.Cost cost = CPUOptional.costOf(fa.effectText(), source);
+		String payoff = cost == CPUOptional.Cost.SACRIFICE_SELF && CPUOptional.payoffOf(fa.effectText()) == null
+				? ownDepartureEffect(source) : CPUOptional.payoffOf(fa.effectText());
 		String idle = nothingToActOn(payoff, source, isP1);
+		if (idle == null && payoff != null && !CPUOptional.CARD_PRICES.contains(cost)) {
+			int[] sweep = sweepCosts(payoff, isP1);
+			if (sweep != null && sweep[0] <= sweep[1])
+				idle = "its sweep takes cost " + sweep[0] + " of the opponent's and " + sweep[1] + " of its own";
+		}
+		if (idle == null && Boolean.FALSE.equals(winsItsFight(payoff, source, isP1)))
+			idle = "its fight would take nothing worth what it loses";
 		// A card that puts itself into the Break Zone for damage pays only for damage that breaks, now
 		// or with a follow-up still to come this turn (decision 16).
-		if (idle == null && cost == CPUOptional.Cost.SACRIFICE_SELF
-				&& Boolean.FALSE.equals(sacrificedDamageFinishes(payoff, source, isP1, source)))
+		// Nor is a Counter, or a Forward's attack, worth less than that (20-061C Yuffie, 21-050H Sophia).
+		if (idle == null && (cost == CPUOptional.Cost.SACRIFICE_SELF || cost == CPUOptional.Cost.REMOVE_COUNTERS
+						|| cost == CPUOptional.Cost.DULL && String.valueOf(CPUOptional.priceOf(fa.effectText())).contains("Forward"))
+				&& Boolean.FALSE.equals(sacrificedDamageFinishes(payoff, source, isP1, cost == CPUOptional.Cost.SACRIFICE_SELF ? source : null)))
 			idle = "its damage would break nothing, and nothing it can still play this turn would finish the Forward";
+		if (idle == null && !isP1 && cost == CPUOptional.Cost.REMOVE_COUNTERS && payoff != null && PAYOFF_UNBREAKABLE.matcher(payoff.trim()).matches()
+				&& !mw.cpuSeat().aboutToBeBroken(source)) idle = "nothing on the Stack is about to break " + source.name();
+		if (idle == null && payoff != null && (cost == CPUOptional.Cost.REMOVE_OTHER || cost == CPUOptional.Cost.OTHER)) idle = whyNotSwapBackups(payoff, fa.effectText(), isP1);
+		if (idle == null && !isP1 && payoff != null && PAYOFF_CANCELS_THE_CHOICE.matcher(payoff.trim()).matches() && mw.cpuSeat().shrugsOffWhatChoosesIt())
+			idle = "what chose its card would only damage it";
+		if (idle == null && cost == CPUOptional.Cost.SACRIFICE_OTHER && payoff != null && payoff.trim().toLowerCase(Locale.ROOT).startsWith("play " + source.name().toLowerCase(Locale.ROOT) + " from the break zone")) {
+			Matcher price = PRICE_FIELD_CARDS.matcher(CPUOptional.priceOf(fa.effectText()).trim());
+			int given = price.matches() ? cheapestOwnFieldCost(price.group("what").trim(), Integer.parseInt(price.group("n")), isP1) : -1;
+			if (given > source.cost()) idle = "it would give up a card of cost " + given + " for one of cost " + source.cost();
+		}
 		if (idle == null) idle = whyNotMakeUpCount(payoff, fa.effectText(), cost, source, isP1);
 		if (idle == null && cost == CPUOptional.Cost.DULL) idle = whyNotDullForHaste(payoff, fa.effectText(), source, isP1);
 		return new CPUOptional.Board(
@@ -4231,6 +4264,54 @@ final class AutoAbilityTriggers {
 				idle,
 				breakTargetCost(payoff, source, isP1),
 				cardTrade(fa.effectText(), source, isP1, cost));
+	}
+
+	/** "cancel its effects", of what chose a card of its player's (20-117L Yuna). */
+	private static final Pattern PAYOFF_CANCELS_THE_CHOICE = Pattern.compile("(?i)^cancel\\s+(?:its|their)\\s+effects?\\.?$");
+
+	/** "Omega gains "Omega cannot be broken." until the end of the turn." (14-117L), paid for with a Counter as something chooses it. */
+	private static final Pattern PAYOFF_UNBREAKABLE = Pattern.compile(
+			"(?i)^(?<self>.+?)\\s+gains\\s+\"\\k<self>\\s+cannot\\s+be\\s+broken\\.?\"\\s+until\\s+the\\s+end\\s+of\\s+the\\s+turn\\.?$");
+
+	private static final Pattern PRICE_ONE_BACKUP = Pattern.compile(
+			"(?i)^remove\\s+1\\s+Backup(?<single>\\s+without\\s+《Multicard》)?\\s+you\\s+control\\s+from\\s+the\\s+game\\.?$");
+	private static final Pattern PAYOFF_PLAYS_A_BACKUP = Pattern.compile("(?i)^play\\s+1\\s+Backup\\s+from\\s+your\\s+hand\\s+onto\\s+the\\s+field\\b");
+
+	/**
+	 * Why {@code isP1} should not take {@code offer}, one of its Backups out of the game for another out of its hand (20-045C
+	 * Botanist), or {@code null} when the one it would play costs more than the one it would remove, or for any other offer.
+	 */
+	private String whyNotSwapBackups(String payoff, String offer, boolean isP1) {
+		String price = CPUOptional.priceOf(offer);
+		Matcher gives = price == null ? null : PRICE_ONE_BACKUP.matcher(price.trim());
+		if (gives == null || !gives.matches() || !PAYOFF_PLAYS_A_BACKUP.matcher(payoff.trim()).find()) return null;
+		int given = Arrays.stream(mw.playerBackupCards(isP1)).filter(Objects::nonNull)
+				.filter(c -> gives.group("single") == null || !c.multicard()).mapToInt(CardData::cost).min().orElse(0);
+		int played = mw.playerHand(isP1).stream().filter(CardData::isBackup).mapToInt(CardData::cost).max().orElse(-1);
+		return played > given ? null : "it would remove a Backup of cost " + given + " to play none that costs more";
+	}
+
+	/**
+	 * What {@code source}'s own "When [it] is put from the field into the Break Zone, …" does, for an offer to put it there
+	 * and nothing more (24-105R Malboro); {@code null} when it has none.
+	 */
+	private static String ownDepartureEffect(CardData source) {
+		return source.autoAbilities().stream().filter(a -> a.trigger().equals("put into break zone"))
+				.filter(a -> a.triggerCard() == null || a.triggerCard().isBlank() || a.triggerCard().trim().equalsIgnoreCase(source.name()))
+				.map(AutoAbility::effectText).findFirst().orElse(null);
+	}
+
+	/**
+	 * Whether the fight {@code effect} has {@code source} pick with one opposing Forward ("Morse and the chosen Forward deal
+	 * damage equal to their respective power to the other.", 24-068H) can break one worth no less than it loses
+	 * ({@link ComputerPlayer#fightEnd}); {@code null} for any other effect, or with no one to fight.
+	 */
+	Boolean winsItsFight(String effect, CardData source, boolean isP1) {
+		if (effect == null) return null;
+		GameContext.Fight fight = ActionResolver.aiFightOf(effect, source, new GameContextImpl(mw, isP1, false));
+		List<ForwardTarget> foes = fight == null ? List.of() : opposingChoiceTargets(effect, source, isP1);
+		return foes.isEmpty() ? null : foes.stream().map(t -> mw.cpuSeat().fightEnd(fight.striker(), t, fight.struckBack(), fight.boost()))
+				.anyMatch(end -> end.foeFalls() && end.gain() >= 0);
 	}
 
 	/**
@@ -4330,7 +4411,8 @@ final class AutoAbilityTriggers {
 
 	/** "deal N damage to all the Forwards opponent controls." — 9-048C Seven's arrival. */
 	private static final Pattern EFFECT_DAMAGES_ALL_OPPOSING = Pattern.compile(
-			"(?is)^deal\\s+(?<n>\\d+)\\s+damage\\s+to\\s+all\\s+the\\s+Forwards\\s+opponent\\s+controls\\s*\\.?$");
+			"(?is)^deal\\s+(?<n>\\d+)\\s+damage\\s+to\\s+all\\s+the\\s+Forwards\\s+opponent\\s+controls\\s*\\.?(?:\\s*This\\s+damage\\s+cannot\\s+be\\s+reduced\\.)?"
+			+ "(?:\\s*You\\s+can\\s+only\\s+use\\s+this\\s+ability\\s+[^.]*\\.)*$");
 
 	/** The N of an effect that is "deal N damage to all the Forwards opponent controls." and nothing else; 0 otherwise. */
 	static int damageToAllOpposing(String effect) {
@@ -4351,9 +4433,13 @@ final class AutoAbilityTriggers {
 		return out;
 	}
 
+	/** "choose 1 Forward opponent controls. Return it to its owner's hand." (21-112C Ninja) and nothing more. */
+	private static final Pattern PAYOFF_RETURNS_ONE = Pattern.compile(
+			"(?i)^choose\\s+1\\s+(?:(?!you\\s+control)[^.])*?\\bForward\\b(?:(?!you\\s+control)[^.])*\\.\\s+Return\\s+it\\s+to\\s+its\\s+owner's\\s+hand\\.?$");
+
 	/**
 	 * Whether {@code card}'s own enters-the-field ability is a removal of an opposing Forward, by its
-	 * wording alone: a lone break of a chosen one (18-116L Sephiroth), damage to a chosen one (8-100R
+	 * wording alone: a lone break (18-116L Sephiroth) or return to hand (21-112C Ninja) of a chosen one, damage to a chosen one (8-100R
 	 * Jinnai, 28-041C Edge), damage to all of them (9-048C Seven), power taken from the second of two
 	 * chosen (18-123L Sonon). The arrival use a Back Attack
 	 * Character is kept in hand for (HANDOFF-cpu-opponents-turn decision 4); {@link #arrivalRemoves}
@@ -4363,7 +4449,7 @@ final class AutoAbilityTriggers {
 		for (String e : ownArrivalEffects(card)) {
 			Matcher breaks = PAYOFF_BREAKS_ONE.matcher(e);
 			if (breaks.matches() && breaks.group("choice") != null) return true;
-			if (PAYOFF_DAMAGES_ONE.matcher(e).matches() || EFFECT_DAMAGES_ALL_OPPOSING.matcher(e).matches()
+			if (PAYOFF_RETURNS_ONE.matcher(e).matches() || PAYOFF_DAMAGES_ONE.matcher(e).matches() || EFFECT_DAMAGES_ALL_OPPOSING.matcher(e).matches()
 					|| ARRIVAL_LATTER_LOSES.matcher(e).find()) return true;
 		}
 		return false;
@@ -4381,6 +4467,11 @@ final class AutoAbilityTriggers {
 			if (breaks.matches() && breaks.group("choice") != null) {
 				int cost = breakTargetCost(e, card, isP1);
 				if (cost >= 0) return "its arrival breaks a cost-" + cost + " Forward";
+				continue;
+			}
+			if (PAYOFF_RETURNS_ONE.matcher(e).matches()) {
+				int cost = opposingChoiceTargets(e, card, isP1).stream().mapToInt(t -> fieldCardData(t).cost()).max().orElse(-1);
+				if (cost >= 0) return "its arrival returns a cost-" + cost + " Forward to hand";
 				continue;
 			}
 			Matcher one = PAYOFF_DAMAGES_ONE.matcher(e);
@@ -4505,6 +4596,16 @@ final class AutoAbilityTriggers {
 	 * whoever takes it ({@link DamageResolver#sweepBreaks}); power is lost by the Forward itself.
 	 */
 	private int[] sweepCosts(String payoff, boolean isP1) {
+		Matcher all = PAYOFF_SWEEP_ALL.matcher(payoff.trim());
+		if (all.matches()) {
+			int[] taken = new int[2];
+			for (boolean side : new boolean[] { isP1, !isP1 })
+				taken[side == isP1 ? 1 : 0] = Stream.concat(mw.playerForwardCards(side).stream(),
+								all.group("monsters") == null ? Stream.empty() : mw.playerMonsterCards(side).stream())
+						.filter(c -> c != null && (all.group("other") == null || !c.name().equalsIgnoreCase(all.group("other").trim())))
+						.mapToInt(CardData::cost).sum();
+			return taken;
+		}
 		Matcher m = PAYOFF_SWEEP_DAMAGE.matcher(payoff.trim());
 		boolean damage = m.matches();
 		if (!damage) m = PAYOFF_SWEEP_POWER_LOSS.matcher(payoff.trim());
@@ -4520,6 +4621,11 @@ final class AutoAbilityTriggers {
 			broken[t.isP1() == isP1 ? 1 : 0] += mw.fieldCardAt(t.isP1(), t.zone(), t.idx()).cost();
 		return broken;
 	}
+
+	/** "remove all the Forwards and Monsters other than Shantotto from the game." (22-118H) — both sides, whatever their power. */
+	private static final Pattern PAYOFF_SWEEP_ALL = Pattern.compile(
+			"(?is)^(?:break|remove)\\s+all\\s+the\\s+Forwards(?<monsters>\\s+and\\s+Monsters)?"
+			+ "(?:\\s+other\\s+than\\s+(?<other>.+?))?(?:\\s+from\\s+the\\s+game)?\\s*\\.?$");
 
 	/** The slots of {@code isP1}'s Forwards, but for any named {@code except} ({@code null}: none). */
 	private List<ForwardTarget> forwardSlots(boolean isP1, String except) {
@@ -4764,8 +4870,9 @@ final class AutoAbilityTriggers {
 				.max().orElse(-1);
 	}
 
-	/** "Your opponent discards …", which needs a card in the opponent's hand. */
-	private static final Pattern PAYOFF_OPPONENT_DISCARDS = Pattern.compile("(?i)^your\\s+opponent\\s+discards\\b");
+	/** "Your opponent discards …", "your opponent reveals their hand. …" (24-046R Leech Bat): it needs a card in the opponent's hand. */
+	private static final Pattern PAYOFF_OPPONENT_DISCARDS = Pattern.compile(
+			"(?i)^your\\s+opponent\\s+(?:(?:randomly\\s+)?discards|reveals\\s+their\\s+hand)\\b");
 
 	/** "gain 《C》…" — Crystals, which keep from turn to turn but are worth having only to spend. */
 	private static final Pattern PAYOFF_GAINS_CRYSTALS = Pattern.compile("(?i)^gain\\s+《C》");
@@ -4796,12 +4903,12 @@ final class AutoAbilityTriggers {
 	 * selects 1 Forward they control" (23-117L) and a sweep of "all the Forwards opponent controls"
 	 * (21-086C). The selection is read only where nothing else is selected beside the Forward —
 	 * 27-101L's "… and up to 1 Backup they control" is not. Group {@code dull}: only a dull one will
-	 * do (10-028L Cloud of Darkness).
+	 * do (10-028L Cloud of Darkness). Group {@code monsters}: a Monster will do as well (24-077H The Emperor).
 	 */
 	private static final Pattern PAYOFF_OPPOSING_FORWARDS = Pattern.compile(
 			"(?i)^(?:your\\s+opponent\\s+selects\\s+(?:up\\s+to\\s+)?\\d+\\s+(?<dull>dull\\s+)?Forwards?\\s+"
 			+ "(?:they|he/she)\\s+controls?(?=\\s*[.!]|\\s+for\\s+each\\b)"
-			+ "|[^.]*\\ball\\s+the\\s+Forwards\\s+opponent\\s+controls\\b)");
+			+ "|[^.]*\\ball\\s+the\\s+Forwards(?<monsters>\\s+and\\s+Monsters)?\\s+opponent\\s+controls\\b)");
 
 	/** 16-071C Gladiator's "until the end of the turn, all the Forwards you control gain +10000 power and Brave". */
 	private static final Pattern PAYOFF_OWN_FORWARDS = Pattern.compile("(?i)\\ball\\s+the\\s+Forwards\\s+you\\s+control\\b");
@@ -4811,6 +4918,10 @@ final class AutoAbilityTriggers {
 
 	/** "play 1 Card Name Paine from your hand onto the field" (28-050C), read by {@link ActionResolverHand#bestPlayableFromHand}. */
 	private static final Pattern PAYOFF_PLAYS_FROM_HAND = Pattern.compile("(?i)^play\\b[^.]*\\bfrom\\s+your\\s+hand\\b");
+
+	/** "remove all the cards in your opponent's Break Zone from the game" (27-120R Terra). */
+	private static final Pattern PAYOFF_EMPTIES_BREAK_ZONE = Pattern.compile(
+			"(?i)^remove\\s+all\\s+(?:the\\s+)?cards\\s+in\\s+your\\s+opponent's\\s+Break\\s+Zone\\s+from\\s+the\\s+game\\b");
 
 	/** "search for 1 Card Name Palom, and play it onto the field" (2-016R) — a copy the deck has to hold. */
 	private static final Pattern PAYOFF_SEARCHES_BY_NAME = Pattern.compile(
@@ -4845,6 +4956,9 @@ final class AutoAbilityTriggers {
 	 */
 	String nothingToActOn(String payoff, CardData source, boolean isP1) {
 		if (payoff == null) return null;
+		List<String> menu = ActionResolverChoose.singleOptionMenuOptions(payoff, source);
+		if (!menu.isEmpty() && payoff.trim().regionMatches(true, 0, "select ", 0, 7))
+			return new GameContextImpl(mw, isP1, false).aiFindsNothingIn(menu, source) ? "its payoff has " + IDLE_MENU : null;
 		List<String> parts = payoffParts(payoff);
 		if (!parts.isEmpty() && opposingChoiceFindsNothing(parts.get(0), source, isP1))
 			return "its payoff opens on a choice with no opposing card to choose, which cancels all of it";
@@ -4897,6 +5011,8 @@ final class AutoAbilityTriggers {
 		return true;
 	}
 
+	private static final String IDLE_MENU = "none of its actions with anything to do";
+
 	/** What {@code part} of a payoff lacks — "no opposing card to choose" — or {@code null}. */
 	private String partActsOnNothing(String part, CardData source, boolean isP1) {
 		if (PAYOFF_OPPONENT_DISCARDS.matcher(part).find())
@@ -4906,14 +5022,18 @@ final class AutoAbilityTriggers {
 			if (opposing.group("dull") != null)
 				return (isP1 ? mw.p2ForwardStates : mw.p1ForwardStates).contains(CardState.DULL)
 						? null : "no dull opposing Forward to reach";
-			return mw.playerForwardCards(!isP1).isEmpty() ? "no opposing Forward to reach" : null;
+			return mw.playerForwardCards(!isP1).isEmpty() && (opposing.group("monsters") == null || mw.playerMonsterCards(!isP1).isEmpty())
+					? "no opposing Forward to reach" : null;
 		}
+		List<String> menu = ActionResolverChoose.singleOptionMenuOptions(part, source);
+		if (!menu.isEmpty())
+			return new GameContextImpl(mw, isP1, false).aiFindsNothingIn(menu, source) ? IDLE_MENU : null;
 		if (PAYOFF_OWN_FORWARDS.matcher(part).find())
 			return mw.playerForwardCards(isP1).isEmpty() ? "no Forward of its own to reach" : null;
 		if (PAYOFF_GAINS_CRYSTALS.matcher(part).find())
 			return ownCardsUseCrystals(isP1) ? null : "no card of its own that spends Crystals";
 		if (PAYOFF_PLAYS_FROM_HAND.matcher(part).find()) {
-			Function<GameContext, CardData> play = ActionResolverHand.bestPlayableFromHand(part, 0);
+			Function<GameContext, CardData> play = ActionResolverHand.bestPlayableFromHand(part, c -> false);
 			return play != null && play.apply(new GameContextImpl(mw, isP1, false)) == null
 					? "no card in hand for it to play" : null;
 		}
@@ -4930,6 +5050,14 @@ final class AutoAbilityTriggers {
 			return (isP1 ? mw.gameState.getP1MainDeck() : mw.gameState.getP2MainDeck()).stream()
 					.noneMatch(c -> CardFilters.meetsCardNameFilter(c, name)) ? "no " + name + " left in the deck to find" : null;
 		}
+		if (PAYOFF_OPENS_ON_SEARCH.matcher(part).find()) {
+			SearchProbe.Found found = SearchProbe.finds(mw, part, source, isP1);
+			return found != null && found.cards().isEmpty() ? "nothing left in the deck for it to find" : null;
+		}
+		if (PAYOFF_EMPTIES_BREAK_ZONE.matcher(part).find())
+			return (isP1 ? mw.gameState.getP2BreakZone() : mw.gameState.getP1BreakZone()).stream().allMatch(c -> mw.bzCardProtectedFromOppRfg(c, !isP1)) ? "nothing in the opponent's Break Zone to remove" : null;
+		CostReductionModifier discount = SearchProbe.discountOf(part, source);
+		if (discount != null) return mw.playerHand(isP1).stream().noneMatch(discount::matches) ? "no card in hand for it to make cheaper" : null;
 		if (!PAYOFF_CHOICE.matcher(part).find()) return null;
 		// A cost measured in X (18-097R Rinoa's "of cost X or less") is read at the most X the seat
 		// could pay: nothing within that reach is nothing at any X.
@@ -4947,8 +5075,9 @@ final class AutoAbilityTriggers {
 	}
 
 	/**
-	 * Whether the choice {@code part} opens on has nothing there to choose: every group of it reaches
-	 * only opposing cards on the field, and finds none. 30-116H Yiazmat's "choose up to 1 Forward
+	 * Whether the choice {@code part} opens on has too few there to choose: every group of it reaches
+	 * only opposing cards on the field, and finds none, or fewer than the exact number it asks for
+	 * (23-084C G'raha Tia's "choose 2 Forwards opponent controls"). 30-116H Yiazmat's "choose up to 1 Forward
 	 * opponent controls and up to 1 Monster opponent controls" needs both a Forward and a Monster
 	 * missing. The engine cancels such a payoff whole (rule 11.11.2): {@link MainWindow#hasNoTargetLeft}
 	 * for a choice made as the payoff goes on the Stack, and
@@ -4982,7 +5111,8 @@ final class AutoAbilityTriggers {
 		for (String group : groups) {
 			TargetSpec spec = ActionResolver.targetSpec(group, source);
 			if (spec == null || !spec.opponentOnly() || spec.zone() != null) return false;
-			if (!mw.eligibleChoiceTargets(spec, source, isP1, false).isEmpty()) return false;
+			int needed = spec.upTo() || spec.maxCount() == Integer.MAX_VALUE ? 1 : spec.maxCount();
+			if (mw.eligibleChoiceTargets(spec, source, isP1, false).size() >= needed) return false;
 		}
 		return true;
 	}
@@ -5085,6 +5215,16 @@ final class AutoAbilityTriggers {
 	 */
 	Integer aiXFor(String payoff, CardData source, boolean isP1, int maxX) {
 		if (payoff == null || maxX < 0) return null;
+		Matcher pair = ActionResolverPatterns.DUAL_SEARCH_NAME_TO_FIELD_TYPE_TO_HAND.matcher(payoff.trim());
+		if (pair.matches()) return dearestPairX(pair.group("name").trim(), pair.group("type"), source, isP1, maxX);
+		Matcher several = PAYOFF_CHOOSES_X.matcher(payoff.trim());
+		if (several.find()) {
+			String reach = "choose up to " + Math.max(1, maxX) + payoff.trim().substring(several.end());
+			TargetSpec spec = ActionResolver.targetSpec(reach, source);
+			if (spec == null) return null;
+			long good = maxX < 1 ? 0 : mw.eligibleChoiceTargets(spec, source, isP1, false).stream().filter(choiceServes(reach, spec, isP1)).count();
+			return good == 0 ? -1 : (int) Math.min(maxX, good);
+		}
 		if (ActionResolverPatterns.CHOSEN_COST_IS_X.matcher(payoff).find()) {
 			if (!PAYOFF_OPENS_ON_CHOICE.matcher(payoff.trim()).find()) return null;
 			TargetSpec spec = ActionResolver.targetSpec(payoff, source);
@@ -5115,6 +5255,29 @@ final class AutoAbilityTriggers {
 		}
 		return null;
 	}
+
+	/**
+	 * The X at which 24-092R Gau's search for a card called {@code name} to play and a {@code type} for the hand, each of cost X,
+	 * finds the most printed cost in the deck, the least of equals; -1 where it finds nothing up to {@code maxX}. {@code source},
+	 * given up for it, is in nobody's way.
+	 */
+	private int dearestPairX(String name, String type, CardData source, boolean isP1, int maxX) {
+		Collection<CardData> deck = isP1 ? mw.gameState.getP1MainDeck() : mw.gameState.getP2MainDeck();
+		boolean clash = mw.fieldCards(isP1).stream().anyMatch(c -> c != null && c != source && c.name().equalsIgnoreCase(name));
+		int best = -1, most = 0;
+		for (int x = 0; x <= maxX; x++) {
+			int cost = x;
+			int found = (deck.stream().anyMatch(c -> c.cost() == cost && CardFilters.meetsCardNameFilter(c, name) && (c.multicard() || !clash)) ? 1 + x : 0)
+					+ (deck.stream().anyMatch(c -> c.cost() == cost && CardFilters.matchesDiscardType(c, type)) ? 1 + x : 0);
+			if (found <= most) continue;
+			most = found;
+			best = x;
+		}
+		return best;
+	}
+
+	/** "choose X dull Forwards. Break them." (25-057R Cutter) */
+	private static final Pattern PAYOFF_CHOOSES_X = Pattern.compile("(?i)^choose\\s+X(?=\\s)");
 
 	/** "Play 1 Character Card of cost X or less from your hand", "Cast 1 Summon of cost X or less from your hand". */
 	private static final Pattern PAYOFF_FROM_HAND_COST_X = Pattern.compile(
@@ -5158,6 +5321,18 @@ final class AutoAbilityTriggers {
 	/** "You may: …" or "Your opponent may: …", as the offer dialogs word it. */
 	private static String optionalPrompt(AutoAbility fa, String what) {
 		return (fa.youMay() ? "You may: " : "Your opponent may: ") + what;
+	}
+
+	private static final Pattern REMOVES_ITSELF_FOR = Pattern.compile(
+			"(?i)^remove\\s+(?<name>[^.]+?)\\s+from\\s+the\\s+game\\.\\s+(?:When|If)\\s+you\\s+do\\s+so,\\s+(?<payoff>choose\\b.*)$");
+
+	/** Whether {@code text} has {@code source} leave the game for a choice in a Break Zone that could take no other card (26-065L Vanille). */
+	private boolean removesItselfForNothing(String text, CardData source, boolean isP1) {
+		Matcher m = REMOVES_ITSELF_FOR.matcher(text.trim());
+		if (!m.matches() || !m.group("name").equalsIgnoreCase(source.name())) return false;
+		TargetSpec spec = ActionResolver.targetSpec(m.group("payoff"), source);
+		return spec != null && spec.zone() != null
+				&& mw.eligibleChoiceTargets(spec, source, isP1, false).stream().allMatch(t -> breakZoneCard(t) == source);
 	}
 
 	/** The AI's usual answer to an offer: it takes it, and says so. */
@@ -5982,15 +6157,6 @@ final class AutoAbilityTriggers {
 	private final Map<CardData, ActivatedCount> nOrMoreActivated = new java.util.IdentityHashMap<>();
 
 	/**
-	 * Fires "opponent uses ex burst" abilities on the field cards of the player whose opponent
-	 * just resolved an EX Burst. {@code exBurstIsP1} is the player whose damage zone received
-	 * the EX Burst card; the watchers belong to {@code !exBurstIsP1}.
-	 */
-	void triggerAutoAbilitiesForOpponentUsesExBurst(boolean exBurstIsP1) {
-		triggerAutoAbilitiesForEvent("opponent uses ex burst", !exBurstIsP1);
-	}
-
-	/**
 	 * Resolves the EX Burst effect on {@code card} for the player whose damage zone received it.
 	 * The controlling player may decline; if accepted the effect resolves immediately, bypassing
 	 * the stack so neither player can respond.
@@ -6067,9 +6233,19 @@ final class AutoAbilityTriggers {
 		// happens between that yes and the search's own prompt, so asking again could only repeat it.
 		// A "you may search" later in the effect stays a choice of its own, made after what comes first.
 		GameContext ctx = mw.buildAcceptedExBurstContext(isP1, OPENS_WITH_YOU_MAY_SEARCH.matcher(effect).find());
+		// Using the burst is what the other side's cards answer (26-030C Cid (WOFF)), so it is the cards
+		// on the field now that do, one the burst itself takes off the field included.
+		Map<CardData, List<AutoAbility>> watchers = new LinkedHashMap<>();
+		for (CardData c : fieldCards(!isP1)) watchers.put(c, List.copyOf(mw.effectiveAutoAbilities(c)));
 		if (card.isSummon()) { mw.currentResolutionIsSummon = true; mw.currentSummonSource = card; }
 		try { fn.accept(ctx); } finally { mw.currentResolutionIsSummon = false; mw.currentSummonSource = null; }
-		triggerAutoAbilitiesForOpponentUsesExBurst(isP1);
+		withBatch(() -> {
+			collectEventTriggers("opponent uses ex burst", !isP1);
+			watchers.keySet().removeAll(fieldCards(!isP1));
+			watchers.forEach((c, abilities) -> abilities.stream().filter(fa -> fa.trigger().equals("opponent uses ex burst"))
+					.forEach(fa -> executeAutoAbility(fa, c, !isP1)));
+		});
+		mw.showStackWindowIfNeeded();
 	}
 
 	/**
@@ -6172,20 +6348,14 @@ final class AutoAbilityTriggers {
 	}
 
 	/**
-	 * Fires "warp placed" field abilities on the warping player's field cards whose
-	 * {@code triggerCard} matches the card that was just moved from hand to the Warp zone.
+	 * Fires {@code warped}'s own "When [it] in your hand is removed from the game due to Warp, …" (19-111L
+	 * Prishe) as it goes from the hand to the Warp zone. A copy of it on the field watches for nothing.
 	 */
 	void triggerAutoAbilitiesForWarpPlaced(CardData warped, boolean isP1) {
 		withBatch(() -> {
-			List<CardData> all = new ArrayList<>();
-			all.addAll(isP1 ? mw.p1ForwardCards : mw.p2ForwardCards);
-			for (CardData c : (isP1 ? mw.p1BackupCards : mw.p2BackupCards)) if (c != null) all.add(c);
-			all.addAll(isP1 ? mw.p1MonsterCards : mw.p2MonsterCards);
-			for (CardData card : all)
-				for (AutoAbility fa : mw.effectiveAutoAbilities(card))
-					if (fa.trigger().equals("warp placed")
-							&& fa.triggerCard().equalsIgnoreCase(warped.name()))
-						executeAutoAbility(fa, card, isP1);
+			for (AutoAbility fa : mw.effectiveAutoAbilities(warped))
+				if (fa.trigger().equals("warp placed") && fa.triggerCard().equalsIgnoreCase(warped.name()))
+					executeAutoAbility(fa, warped, isP1);
 		});
 		mw.showStackWindowIfNeeded();
 	}
@@ -6808,6 +6978,8 @@ final class AutoAbilityTriggers {
 			if (!acceptsOptional(fa, isP1, source, source.name() + " — " + optionalPrompt(fa, fa.effectText()),
 					() -> CPUOptional.returnsItselfToHand(resolvedText, source)
 							? aiDeclines("optional ability", source.name() + " is worth more on the field")
+							: removesItselfForNothing(resolvedText, source, isP1)
+							? aiDeclines("optional ability", "nothing for it to choose once " + source.name() + " is gone")
 							: aiAccepts("optional ability"))) {
 				mw.logEntry("[AutoAbility] " + source.name() + " — optional effect declined");
 				// "You may search for …. Gain 《C》." (21-134S Bartz): the refusal covers the search, and
@@ -7599,7 +7771,10 @@ final class AutoAbilityTriggers {
 		// right already — the two differ only in whether the card put into the Break Zone is the
 		// source itself or one it selects.
 		if (!acceptsOptional(fa, isP1, source, source.name() + " — " + fa.effectText(),
-				"Put into Break Zone", "Decline", () -> aiAccepts("self-break for " + source.name()))) {
+				"Put into Break Zone", "Decline", () -> {
+					String why = selfBreakBuysTooLittle(subEffect, source);
+					return why == null ? aiAccepts("self-break for " + source.name()) : aiDeclines("self-break for " + source.name(), why);
+				})) {
 			mw.logEntry("[AutoAbility] " + source.name() + " — self-break declined");
 			return;
 		}
@@ -7626,6 +7801,25 @@ final class AutoAbilityTriggers {
 
 		runPayoff(followsWhenYouDoSo(fa.effectText(), m.start("sub")), source, isP1, effectIsP1, subEffect, 0, effect);
 	}
+
+	/**
+	 * Why putting {@code source} into the Break Zone is not worth {@code payoff} to the AI, or {@code null}: the card it would
+	 * take back to hand (26-058H Larsa) or break as it arrives (28-010R Jack Garland) is worth less than {@code source} is on
+	 * the field. Whether its damage breaks that card at all is {@link #sacrificedDamageFinishes}'s question.
+	 */
+	private String selfBreakBuysTooLittle(String payoff, CardData source) {
+		int worth = mw.cpuSeat().worthOnField(source);
+		if (TAKES_IT_BACK.matcher(payoff.trim()).matches()) {
+			CardData left = mw.triggeringBrokenCard;
+			return left != null && left.cost() < worth ? source.name() + " is worth more than " + left.name() : null;
+		}
+		Matcher em = SACRIFICE_PAYOFF_ON_ARRIVAL.matcher(payoff.trim().split("(?<=[.!])\\s+(?=[A-Z])", 2)[0].trim());
+		CardData arrived = mw.triggeringEnteredCard;
+		if (!em.matches() || arrived == null) return null;
+		return arrived.cost() < worth ? source.name() + " is worth more than " + arrived.name() : null;
+	}
+
+	private static final Pattern TAKES_IT_BACK = Pattern.compile("(?i)^add\\s+it\\s+to\\s+your\\s+hand\\.?$");
 
 	/**
 	 * The payoff of "put [Self] into the Break Zone. If/When you do so, [payoff]".
@@ -8121,7 +8315,7 @@ final class AutoAbilityTriggers {
 		// reached nothing, and a discard for it then paid 2 for nothing at all. A Crystal per unit
 		// is bought with every Backup the AI can spare (aiCrystalBackupsForX).
 		Integer xPick = null;
-		if (isXCost && PAYOFF_COST_X.matcher(subEffect).find()) {
+		if (isXCost && (PAYOFF_COST_X.matcher(subEffect).find() || PAYOFF_CHOOSES_X.matcher(subEffect.trim()).find())) {
 			int mostCp = aiPlanCp(effectIsP1, Integer.MAX_VALUE, elementNeeds, cpSource, false) instanceof CpPlan all
 					? Math.min(all.produced(), maxCp) : 0;
 			xPick = aiXFor(subEffect, source, effectIsP1, xBoughtBy(mostCp, fixedCost, xPerUnit));
@@ -8712,8 +8906,8 @@ final class AutoAbilityTriggers {
 	/**
 	 * Evaluates a simple auto-ability precondition such as
 	 * "you control a Job AVALANCHE Operative Forward".
-	 * Returns {@code true} when the condition is satisfied, or when the condition
-	 * text is not recognised (fail-open to avoid silently blocking abilities).
+	 * Returns {@code false} for a condition it cannot read: an ability is not carried out
+	 * without the condition printed in front of it.
 	 */
 	private boolean checkAutoAbilityCondition(String condition, boolean isP1) {
 		String lo = condition.toLowerCase(java.util.Locale.ROOT).trim();
@@ -8728,9 +8922,16 @@ final class AutoAbilityTriggers {
 			int oppHand   = (isP1 ? mw.gameState.getP2Hand() : mw.gameState.getP1Hand()).size();
 			return oppHand <= threshold;
 		}
-		mw.logEntry("[AutoAbility] Unrecognized condition (defaulting to true): " + condition);
-		return true;
+		Matcher elements = ELEMENTS_AMONG_CHARACTERS_CONDITION.matcher(lo);
+		if (elements.matches())
+			return mw.buildGameContext(isP1).selfDistinctElementCount(true, true, true) >= Integer.parseInt(elements.group("n"));
+		mw.logEntry("[AutoAbility] Unrecognized condition, ability not used: " + condition);
+		return false;
 	}
+
+	/** "there are 4 or more different Elements among Characters you control" (23-107L Frimelda). */
+	private static final Pattern ELEMENTS_AMONG_CHARACTERS_CONDITION = Pattern.compile(
+		"(?i)^there\\s+are\\s+(?<n>\\d+)\\s+or\\s+more\\s+different\\s+Elements\\s+among\\s+(?:the\\s+)?Characters\\s+you\\s+control$");
 
 	/** "your opponent has [no|N cards or less] cards in their hand" — {@code n} absent means "no cards" (0). */
 	private static final Pattern OPP_HAND_AT_MOST_CONDITION = Pattern.compile(
@@ -9182,8 +9383,7 @@ final class AutoAbilityTriggers {
 		if (ability.mainPhaseOnly() && mw.gameState.getCurrentPhase() == GameState.GamePhase.ATTACK) return false;
 		if (ability.crystalCost() > 0 && mw.playerCrystals(isP1) < ability.crystalCost()) return false;
 		if (!selfMillCostSatisfied(ability, isP1)) return false;
-		for (BreakZoneCost bz : ability.breakZoneCosts())
-			if (!bzCostSatisfied(bz, isP1)) return false;
+		if (!bzCostsSatisfied(ability, source, isP1)) return false;
 		if (!rfgCostsSatisfied(ability, source, isP1)) return false;
 		for (ReturnToHandCost rth : ability.returnToHandCosts())
 			if (!rfthCostSatisfied(rth, isP1)) return false;
@@ -9217,8 +9417,7 @@ final class AutoAbilityTriggers {
 		if (!UseConditions.met(mw, ability, source, isP1)) return false;
 		if (ability.crystalCost() > 0 && mw.playerCrystals(isP1) < ability.crystalCost()) return false;
 		if (!selfMillCostSatisfied(ability, isP1)) return false;
-		for (BreakZoneCost bz : ability.breakZoneCosts())
-			if (!bzCostSatisfied(bz, isP1)) return false;
+		if (!bzCostsSatisfied(ability, source, isP1)) return false;
 		if (!rfgCostsSatisfied(ability, source, isP1)) return false;
 		for (ReturnToHandCost rth : ability.returnToHandCosts())
 			if (!rfthCostSatisfied(rth, isP1)) return false;
@@ -9302,6 +9501,7 @@ final class AutoAbilityTriggers {
 	List<ForwardTarget> autoResolveBzTargets(CardData source, List<BreakZoneCost> bzCosts, boolean isP1) {
 		if (bzCosts.isEmpty()) return List.of();
 		List<ForwardTarget> result = new ArrayList<>();
+		ForwardTarget own = namesItself(source, bzCosts) ? findSourceOnField(source, isP1) : null;
 
 		for (BreakZoneCost bz : bzCosts) {
 			// "Put [self] into the Break Zone" — the card naming itself means this specific instance.
@@ -9309,7 +9509,7 @@ final class AutoAbilityTriggers {
 				ForwardTarget self = findSourceOnField(source, isP1);
 				if (self != null) { result.add(self); continue; }
 			}
-			List<ForwardTarget> eligible = eligibleBzFieldCards(bz, isP1);
+			List<ForwardTarget> eligible = eligibleBzFieldCards(bz, isP1).stream().filter(t -> !t.equals(own)).toList();
 			if (eligible.size() <= bz.count()) result.addAll(eligible);
 			else if (!isP1) result.addAll(mw.aiCheapestOwnTargets(eligible, bz.count(), source));
 			else {
@@ -9330,6 +9530,21 @@ final class AutoAbilityTriggers {
 	// =========================================================================================
 	boolean bzCostSatisfied(BreakZoneCost bz, boolean isP1) {
 		return eligibleBzFieldCards(bz, isP1).size() >= bz.count();
+	}
+
+	/**
+	 * Whether {@code isP1} has the cards {@code ability} of {@code source} puts into the Break Zone. "put Notsugo and 1
+	 * Monster into the Break Zone" (23-015C) is two cards, though Notsugo is a Monster itself.
+	 */
+	boolean bzCostsSatisfied(ActionAbility ability, CardData source, boolean isP1) {
+		ForwardTarget own = namesItself(source, ability.breakZoneCosts()) ? findSourceOnField(source, isP1) : null;
+		return ability.breakZoneCosts().stream().allMatch(bz -> own == null || !bz.name().isEmpty() ? bzCostSatisfied(bz, isP1)
+				: eligibleBzFieldCards(bz, isP1).stream().filter(t -> !t.equals(own)).count() >= bz.count());
+	}
+
+	/** Whether {@code source} is itself one of the cards {@code bzCosts} asks for by name. */
+	private static boolean namesItself(CardData source, List<BreakZoneCost> bzCosts) {
+		return bzCosts.stream().anyMatch(bz -> !bz.name().isEmpty() && meetsCardNameFilter(source, bz.name()));
 	}
 
 	/**
@@ -9591,7 +9806,7 @@ final class AutoAbilityTriggers {
 			if (targets.size() < dfc.count()) return null;
 			if (targets.size() == dfc.count()) return new ArrayList<>(targets);
 			List<ForwardTarget> picks = mw.selectOwnFieldTargets(isP1, targets, dfc.count(), false,
-					"Dull Cost", waitPrompt, () -> new ArrayList<>(targets.subList(0, dfc.count())));
+					"Dull Cost", waitPrompt, () -> new ArrayList<>(mw.aiDullsFirst(targets, dfc.count(), source)));
 			return picks.size() < dfc.count() ? null : picks;
 		}
 		// The CPU plans the whole set up front and answers each step from the plan.
@@ -9740,11 +9955,21 @@ final class AutoAbilityTriggers {
 		return payersAmong(discardCostCandidateIdxs(dc, hand, excludedIdxs), dc, hand);
 	}
 
-	/** {@link #discardCostPayerIdxs} for {@code ability} of {@code source}'s, whose cost may name the card itself. */
+	/**
+	 * {@link #discardCostPayerIdxs} for {@code ability} of {@code source}'s, whose cost may name the card itself; cards of the
+	 * Element its effect does more for come first.
+	 */
 	List<Integer> discardCostPayerIdxs(ActionAbility ability, CardData source, DiscardCost dc,
 			List<CardData> hand, Collection<Integer> excludedIdxs) {
-		return payersAmong(discardCostCandidateIdxs(ability, source, dc, hand, excludedIdxs), dc, hand);
+		List<Integer> eligible = new ArrayList<>(discardCostCandidateIdxs(ability, source, dc, hand, excludedIdxs));
+		Matcher more = DISCARD_ADDS_TO_IT.matcher(ability.effectText());
+		if (more.find()) eligible.sort(Comparator.comparing(i -> !hand.get(i).containsElement(more.group("element"))));
+		return payersAmong(eligible, dc, hand);
 	}
+
+	/** "If the discarded card is of Earth Element, deal it 6000 damage instead." (26-010C Onion Knight) */
+	private static final Pattern DISCARD_ADDS_TO_IT = Pattern.compile("(?i)\\bIf\\s+the\\s+discarded\\s+card\\s+is\\s+(?:of\\s+|an?\\s+)?"
+			+ "(?<element>Fire|Ice|Wind|Earth|Lightning|Water|Light|Dark)\\b");
 
 	private static List<Integer> payersAmong(List<Integer> eligible, DiscardCost dc, List<CardData> hand) {
 		if (!dc.eachDifferentType()) return eligible;

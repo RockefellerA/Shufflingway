@@ -11483,7 +11483,7 @@ public class CardBehaviorTest {
         GameContext ctx = mock(GameContext.class);
         fn.accept(ctx);
 
-        verify(ctx).lookAtTopDeck(new LookConfig(3, LookConfig.LookAction.TOP_OR_BOTTOM_ORDERED));
+        verify(ctx).lookAtTopDeck(new LookConfig(3, LookConfig.LookAction.TOP_OR_BOTTOM_ORDERED, "Water"));
 
         ArgumentCaptor<List<RevealClause>> clauses = ArgumentCaptor.forClass(List.class);
         verify(ctx).revealTopDeckCard(clauses.capture(), eq(false));
@@ -32232,12 +32232,12 @@ public class CardBehaviorTest {
 		ComputerPlayer cpu = new ComputerPlayer(mw);
 		placeP1Forward(mw, makeForward("Urianger", "Ice", 3, 5000));
 		mw.p1ForwardPowerBoost.set(0, 2000);
-		assertTrue(cpu.p2ShouldHoldDamageAbility(ability),
+		assertTrue(cpu.p2ShouldHoldDamageAbility(ability, blackMage),
 				"a card spent on damage the 7000-power Forward shrugs off changes nothing");
 
 		// A second Forward inside the hit, and the trade is worth making.
 		placeP1Forward(mw, makeForward("Papalymo", "Ice", 3, 5000));
-		assertFalse(cpu.p2ShouldHoldDamageAbility(ability));
+		assertFalse(cpu.p2ShouldHoldDamageAbility(ability, blackMage));
 	}
 
 	@Test
@@ -32251,18 +32251,18 @@ public class CardBehaviorTest {
 		// or an attack later in the same turn.
 		CardData dullOnly = makeTraitCard("Firion", "Fire", "Forward",
 				"《Dull》: Choose 1 Forward. Deal it 5000 damage.");
-		assertFalse(cpu.p2ShouldHoldDamageAbility(dullOnly.actionAbilities().get(0)));
+		assertFalse(cpu.p2ShouldHoldDamageAbility(dullOnly.actionAbilities().get(0), dullOnly));
 
 		// A break-zone cost aimed at P2's own board is not being held back for a better target.
 		CardData ownBoard = makeTraitCard("Selfharm", "Fire", "Backup",
 				"《Dull》, put Selfharm into the Break Zone: Choose 1 Forward you control. "
 				+ "Deal it 5000 damage.");
-		assertFalse(cpu.p2ShouldHoldDamageAbility(ownBoard.actionAbilities().get(0)));
+		assertFalse(cpu.p2ShouldHoldDamageAbility(ownBoard.actionAbilities().get(0), ownBoard));
 
 		// And an amount that is only known at resolution time is never second-guessed.
 		CardData computed = makeTraitCard("Titan", "Earth", "Backup",
 				"《Dull》, put Titan into the Break Zone: Choose 1 Forward. Deal it damage equal to its power.");
-		assertFalse(cpu.p2ShouldHoldDamageAbility(computed.actionAbilities().get(0)));
+		assertFalse(cpu.p2ShouldHoldDamageAbility(computed.actionAbilities().get(0), computed));
 	}
 
 	@Test
@@ -32270,14 +32270,17 @@ public class CardBehaviorTest {
 		// 27-008C Gladiator puts himself into the Break Zone for 2000 to each of P1's Forwards.
 		MainWindow mw = new MainWindow();
 		ComputerPlayer cpu = new ComputerPlayer(mw);
-		ActionAbility sweep = makeTraitCard("Gladiator", "Fire", "Backup",
-				"《Dull》, put Gladiator into the Break Zone: Deal 2000 damage to all the Forwards opponent controls.")
-				.actionAbilities().get(0);
+		CardData gladiator = makeTraitCard("Gladiator", "Fire", "Backup",
+				"《Dull》, put Gladiator into the Break Zone: Deal 2000 damage to all the Forwards opponent controls.");
+		ActionAbility sweep = gladiator.actionAbilities().get(0);
 		placeP1Forward(mw, makeForward("Sturdy", "Water", 3, 5000));
-		assertTrue(cpu.p2ShouldHoldDamageAbility(sweep), "2000 breaks nothing of 5000, and Gladiator is gone");
+		assertTrue(cpu.p2ShouldHoldDamageAbility(sweep, gladiator), "2000 breaks nothing of 5000, and Gladiator is gone");
 
 		placeP1Forward(mw, makeForward("Moogle", "Wind", 1, 2000));
-		assertFalse(cpu.p2ShouldHoldDamageAbility(sweep), "now it breaks Moogle");
+		assertTrue(cpu.p2ShouldHoldDamageAbility(sweep, gladiator), "Moogle costs less than Gladiator does");
+
+		placeP1Forward(mw, makeForward("Chocobo", "Wind", 2, 2000));
+		assertFalse(cpu.p2ShouldHoldDamageAbility(sweep, gladiator), "now it breaks two that cost as much as he does");
 	}
 
 	// =========================================================================================

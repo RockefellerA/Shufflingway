@@ -3799,6 +3799,8 @@ final class ActionResolverPatterns {
             "|it\\s+gains\\s+[\"']If\\s+possible[,]?\\s+this\\s+Forward\\s+must\\s+block\\.?[\"']\\s+until\\s+the\\s+end\\s+of\\s+the\\s+turn" +
         ")[.!]?"
     );
+    /** "it gains … and "This Forward must block if possible."" (21-072H Tulien), naming no attacker. */
+    static final Pattern GIVES_MUST_BLOCK = Pattern.compile("(?i)\"This\\s+Forward\\s+must\\s+block\\s+if\\s+possible\\.?\"");
     /**
      * Matches the attacker-specific must-block grant: "It gains &quot;This Forward must block
      * [CardName] if possible.&quot; until the end of the turn." (Dio 26-075C).
@@ -10882,6 +10884,11 @@ final class ActionResolverPatterns {
         "(?i)Look\\s+at\\s+the\\s+top\\s+(?<count>\\d+)\\s+cards?\\s+of\\s+your\\s+deck[.!]?\\s*" +
         "Return\\s+(?:them|these)\\s+to\\s+the\\s+top\\s+and[/\\s]?(?:or\\s+)?bottom\\s+of\\s+your\\s+deck\\s+in\\s+any\\s+order[.!]?"
     );
+
+    /** "Then, reveal the top card of your deck. If it is a Water card, add it to your hand." (27-100R Schultz) */
+    static final Pattern THEN_REVEALS_FOR_HAND = Pattern.compile(
+        "(?i)^\\s*Then,\\s+reveal\\s+the\\s+top\\s+card\\s+of\\s+your\\s+deck\\.\\s+If\\s+it\\s+is\\s+an?\\s+(?<element>"
+        + "Fire|Ice|Wind|Earth|Lightning|Water|Light|Dark)\\s+card,\\s+add\\s+it\\s+to\\s+your\\s+hand\\b");
     /**
      * Matches the text left over after a primary clause when the card continues with a
      * "Then, [effect]" sentence.  Group {@code rest} is the follow-on effect text, ready to be
@@ -13340,6 +13347,9 @@ final class ActionResolverPatterns {
     static final Pattern CHOOSE_FOLLOWUP_SPENDS_TARGET = Pattern.compile(
         "(?i)\\bchoose\\s[^.]*\\.\\s+(?:at\\s+the\\s+(?:beginning|end)\\s+of\\s+[^.,]*,\\s+)?(?:you\\s+may\\s+|if\\s+(?<cond>(?!(?:it|its|that)\\b)[^.,]*),\\s+)?(?:break\\s+(?:it|them)"
         + "|put\\s+(?:it|them)\\s+into\\s+the\\s+Break\\s+Zone|remove\\s+(?:it|them)\\s+from\\s+the\\s+game)\\b");
+    /** "choose 1 Forward. Place 1 Petrification Counter on it." (22-034H Medusa): as good as gone, for its side. */
+    static final Pattern CHOSEN_IS_PETRIFIED = Pattern.compile(
+        "(?i)\\bchoose\\s[^.]*\\.\\s+Place\\s+\\d+\\s+Petrification\\s+Counters?\\s+on\\s+(?:it|them)\\b");
     /**
      * A card coming back onto the field later in the same ability: "Then, play the removed
      * Forward onto the field dull." (Rinoa 6-041L, Time Mage 3-043C), "Play it onto the field at

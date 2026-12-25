@@ -748,13 +748,16 @@ final class ActionResolverFieldAbility {
                     + (control != null ? " " + control : "")
                     + (excludeName != null ? " other than " + excludeName : "")
                     + " from the game");
+            // All of it leaves at once, so what shields a Break Zone from the field (27-126S Sphene) still does:
+            // the zones go first, while the field is there to be asked.
+            if (bz != null) {
+                if (bzOpponentOnly) ctx.removeAllOpponentBzFromGame();
+                else                ctx.removeAllBreakZonesFromGame();
+            }
             ctx.applyMassFieldEffect(GameContext.MassAction.REMOVE_FROM_GAME,
                     inclForwards, inclBackups, inclMonsters, opponentOnly, selfOnly,
                     null, -1, null, -1, null, null,
                     EnumSet.noneOf(CardData.Trait.class), null, excludeName);
-            if (bz == null) return;
-            if (bzOpponentOnly) ctx.removeAllOpponentBzFromGame();
-            else                ctx.removeAllBreakZonesFromGame();
         };
     }
 

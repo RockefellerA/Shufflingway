@@ -67,10 +67,13 @@ final class CPUActionPicker {
      *                            choose; {@code true} of one that chooses none
      * @param ownHandCanPlay      whether a "Play … from your hand" option, given its text, would
      *                            find a card in the AI's own hand
+     * @param costsOwn            whether an option, given its text, would only cost the AI a card of its own
+     * @param damageToWin         how many points of damage the opponent has yet to receive to lose the game
      */
     record Board(boolean oppBreakZoneEmpty, List<OpposingForward> oppForwards,
                  int oppActiveCharacters, int oppDullCharacters, int oppBackups, int oppHandSize,
-                 boolean ownHandHasSummon, Predicate<String> ownHandCanPlay, Predicate<String> hasTarget) {
+                 boolean ownHandHasSummon, Predicate<String> ownHandCanPlay, Predicate<String> hasTarget,
+                 Predicate<String> costsOwn, int damageToWin) {
         Board { oppForwards = List.copyOf(oppForwards); }
 
         /** A board on which every "Play … from your hand" option is taken at face value. */
@@ -86,6 +89,14 @@ final class CPUActionPicker {
               Predicate<String> ownHandCanPlay) {
             this(oppBreakZoneEmpty, oppForwards, oppActiveCharacters, oppDullCharacters, oppBackups,
                     oppHandSize, ownHandHasSummon, ownHandCanPlay, option -> true);
+        }
+
+        /** A board on which no option costs the AI a card of its own, and no damage would win it the game. */
+        Board(boolean oppBreakZoneEmpty, List<OpposingForward> oppForwards, int oppActiveCharacters,
+              int oppDullCharacters, int oppBackups, int oppHandSize, boolean ownHandHasSummon,
+              Predicate<String> ownHandCanPlay, Predicate<String> hasTarget) {
+            this(oppBreakZoneEmpty, oppForwards, oppActiveCharacters, oppDullCharacters, oppBackups,
+                    oppHandSize, ownHandHasSummon, ownHandCanPlay, hasTarget, option -> false, Integer.MAX_VALUE);
         }
 
         int oppActiveForwards() { return (int) oppForwards.stream().filter(f -> !f.dull()).count(); }
@@ -128,6 +139,10 @@ final class CPUActionPicker {
             "(?i)^(?<verb>Dull|Freeze|Break|Return|Deal\\s+\\d+\\s+damage\\s+to)\\s+all\\s+the\\s+(?:(?<state>dull|active)\\s+)?"
             + "(?<kind>Forward|Backup|Character)s\\s+(?:your\\s+)?opponent\\s+controls\\b");
 
+    /** "Your opponent selects 1 Forward they control. Put it into the Break Zone." (26-120L Lenna) — group {@code kind}. */
+    private static final Pattern OPP_SELECTS = Pattern.compile(
+            "(?i)^Your\\s+opponent\\s+selects\\s+(?:up\\s+to\\s+)?\\d+\\s+(?<kind>Forward|Backup|Character)s?\\s+they\\s+control\\b");
+
     /** Also "Each player discards 1 card." (8-041H Palom): with the opponent's hand empty, only the AI pays. */
     private static final Pattern OPP_DISCARDS = Pattern.compile(
             "(?i)^(?:For\\s+each\\s+[^.,]+,\\s*)?(?:Your\\s+opponent\\s+(?:(?:randomly\\s+)?discards|reveals\\s+their\\s+hand)"
@@ -157,17 +172,34 @@ final class CPUActionPicker {
     private static final Pattern FETCHES = Pattern.compile(
             "(?i)^(?:Draw\\s+\\d+\\s+cards?|Search\\s+for\\s[^.]*\\badd\\s+(?:it|them)\\s+to\\s+your\\s+hand)\\.?$");
 
+    /** "Astrius deals your opponent 1 point of damage." (24-091L) */
+    private static final Pattern DAMAGES_OPPONENT = Pattern.compile("(?i)^[^.]+?\\s+deals\\s+your\\s+opponent\\s+(?<n>\\d+)\\s+points?\\s+of\\s+damage\\b");
+
+    /** "Gain 《C》." and nothing more. */
+    private static final Pattern GAINS_CRYSTALS = Pattern.compile("(?i)^Gain\\s+(?:《C》)+\\.?$");
+    /** "You may pay 《C》. When you do so, …" */
+    private static final Pattern SPENDS_CRYSTALS = Pattern.compile("(?i)^You\\s+may\\s+pay\\s+(?:《C》)+\\.");
+
     private enum Kind { NEEDS_DULL_FORWARD, NEEDS_DULL_CHARACTER, DULLS_FORWARD, DULLS_CHARACTER,
                         REMOVES_FORWARD, REMOVES_BACKUP, REMOVES_CHARACTER, CHOOSES_FORWARD,
                         OPP_DISCARDS, SUMMON_DISCOUNT, PLAYS_FROM_HAND, GIVES_UP_OWN, OTHER }
 
     /**
-     * The options the AI takes, in the order they should resolve.
+     * The options the AI takes, in the order they should resolve: one that wins the game ahead of all others.
      *
      * @param upTo when false the menu demands exactly {@code selectCount}, so dead options are
-     *             taken to make up the count
+     *             taken to make up the count, those that cost the AI a card of its own last
      */
     static List<String> pick(List<String> actions, int selectCount, boolean upTo, Board board) {
+        for (String a : actions) {
+            Matcher damage = DAMAGES_OPPONENT.matcher(a.trim());
+            if (selectCount < 1 || !damage.find() || Integer.parseInt(damage.group("n")) < board.damageToWin()) continue;
+            List<String> rest = new ArrayList<>(actions);
+            rest.remove(a);
+            List<String> wins = new ArrayList<>(List.of(a));
+            if (selectCount > 1) wins.addAll(pick(rest, selectCount - 1, upTo, board));
+            return wins;
+        }
         if (selectCount == 1)
             for (String a : actions)
                 if (CASTS_FREE.matcher(a.trim()).find() && isLive(a, kindOf(a), board)) return new ArrayList<>(List.of(a));
@@ -181,7 +213,11 @@ final class CPUActionPicker {
 
         List<String> ordered = new ArrayList<>(actions.size());
         for (String a : actions) if (removesFromOpponentBreakZone(a) && !board.oppBreakZoneEmpty()) ordered.add(a);
-        for (String a : actions) if (!removesFromOpponentBreakZone(a) && !sellsOwn(a)) ordered.add(a);
+        // Crystals to spend now come ahead of more of them (26-074C Tama).
+        boolean spends = actions.stream().anyMatch(a -> SPENDS_CRYSTALS.matcher(a.trim()).find() && isLive(a, kindOf(a), board));
+        for (boolean gains : new boolean[] { false, true })
+            for (String a : actions)
+                if (!removesFromOpponentBreakZone(a) && !sellsOwn(a) && gains == (spends && GAINS_CRYSTALS.matcher(a.trim()).matches())) ordered.add(a);
         for (String a : actions) if (!removesFromOpponentBreakZone(a) && sellsOwn(a)) ordered.add(a);
 
         // By place rather than by wording: 20-003H Ifrit prints one option twice, and may take both.
@@ -197,12 +233,15 @@ final class CPUActionPicker {
             for (boolean givingUp : new boolean[] { false, true })
                 for (int i = 0; i < taken.length && chosen.size() < selectCount; i++) {
                     String a = ordered.get(i);
-                    if (taken[i] || (kindOf(a) == Kind.GIVES_UP_OWN) != givingUp) continue;
+                    if (taken[i] || (kindOf(a) == Kind.GIVES_UP_OWN || board.costsOwn().test(a.trim())) != givingUp) continue;
                     chosen.add(a);
                     taken[i] = true;
                 }
         return chosen;
     }
+
+    /** Whether any of {@code actions} has something to do on {@code board}. */
+    static boolean anyLive(List<String> actions, Board board) { return actions.stream().anyMatch(a -> isLive(a, kindOf(a), board)); }
 
     private static boolean isLive(String action, Kind k, Board board) {
         if (!board.hasTarget().test(action.trim())) return false;
@@ -252,12 +291,21 @@ final class CPUActionPicker {
         if (GIVES_UP_OWN.matcher(a).matches()) return Kind.GIVES_UP_OWN;
         // Likewise a discard counted by what the AI controls: it is the opponent's hand that has to hold a card.
         if (OPP_DISCARDS.matcher(a).find())    return Kind.OPP_DISCARDS;
-        // Options aimed at the AI's own side are not about opposing targets; take them at face value.
-        if (a.toLowerCase(Locale.ROOT).contains("you control")) return Kind.OTHER;
+        // Options aimed at the AI's own side are not about opposing targets; take them at face value. What is
+        // only counted there is another matter: 23-107L Frimelda's "it loses 2000 power for each different
+        // Element among Characters you control" is aimed at the opponent's.
+        if (a.toLowerCase(Locale.ROOT).split("\\.", 2)[0].contains("you control")) return Kind.OTHER;
         // So are the ones that only help what they choose (17-138S Rosa's "Choose 1 Forward. Activate
         // it."): Board.hasTarget has already asked for a card of the AI's own to aim them at.
         if (ActionResolver.chooseEffectBenefitsTarget(a)) return Kind.OTHER;
-        Matcher m = NEEDS_DULL.matcher(a);
+        Matcher m = OPP_SELECTS.matcher(a);
+        if (m.find())
+            return switch (m.group("kind").toLowerCase(Locale.ROOT)) {
+                case "forward" -> Kind.REMOVES_FORWARD;
+                case "backup"  -> Kind.REMOVES_BACKUP;
+                default        -> Kind.REMOVES_CHARACTER;
+            };
+        m = NEEDS_DULL.matcher(a);
         if (m.find())
             return m.group("kind").equalsIgnoreCase("Forward") ? Kind.NEEDS_DULL_FORWARD : Kind.NEEDS_DULL_CHARACTER;
         m = DULLS.matcher(a);

@@ -96,6 +96,8 @@ final class GameContextImpl implements GameContext {
 	private final boolean exBurst;
 	private List<ForwardTarget> lastChosenTargets = List.of();
 	private List<ForwardTarget> preloadedTargets  = null;
+	/** Whether this effect's cards added to the hand from a Break Zone have been announced: once, however many it adds. */
+	private boolean announcedBreakZoneToHand = false;
 	/** The division of damage settled as the ability went on the Stack — see {@link GameContext#preloadSettledDivision}. */
 	private List<Integer> settledDivision = null;
 	/** The options a select ability declared as it went on the Stack — see {@link GameContext#preloadSelectedActions}. */
@@ -149,12 +151,18 @@ final class GameContextImpl implements GameContext {
 	private ToIntBiFunction<GameContext, ForwardTarget> aiTargetOrder = null;
 	/** What the pick has to be for the effect to reach it, or {@code null} — see {@link GameContext#setAiPickCondition}. */
 	private BiPredicate<GameContext, ForwardTarget> aiPickCondition = null;
+	/** The picks that cost nothing where one has to be made, or {@code null} — see {@link GameContext#setAiPickForTheRest}. */
+	private BiPredicate<GameContext, CardState> aiPickForTheRest = null;
+	/** The card the next power amount is lost by, or {@code null} — see {@link GameContext#setAiLossAimedAt}. */
+	private ForwardTarget aiLossAimedAt = null;
 	/** Whether the second of two picks is helped and the first harmed — see {@link GameContext#setAiHelpsSecondPick}. */
 	private boolean aiHelpsSecondPick = false;
 	/** Whether the selection about to be made acts on Counters its pick carries — see {@link GameContext#setAiPicksCounters}. */
 	private boolean aiPicksCounters = false;
 	/** The Element the next selection gives its pick, or {@code null} — see {@link GameContext#setAiGivesElement}. */
 	private String aiGivesElement = null;
+	/** Whether the search after the next selection could take the second card with the first picked, or {@code null} — see {@link GameContext#setAiSearchesByPick}. */
+	private BiPredicate<CardData, CardData> aiSearchesByPick = null;
 	private Fight aiFight = null;
 	/** The most cards the AI's next selection takes, or -1 for no cap — see {@link GameContext#setAiMostPicks}. */
 	private int aiMostPicks = -1;
@@ -163,6 +171,10 @@ final class GameContextImpl implements GameContext {
 	 * {@link GameContext#planAiDiscard}. Taken, and cleared, by the next {@link #worstHandCards}.
 	 */
 	private CardData aiDiscardPick = null;
+	/** The type of the card the AI's next discard leads with, for what discarding one buys — see {@link GameContext#planAiDiscardOfType}. */
+	private String aiDiscardType = null;
+	/** What makes the cards of a Break Zone choice one kind, worth more picked alone — see {@link GameContext#setAiPicksOneKind}. */
+	private Function<CardData, String> aiKindOfPick = null;
 	/** What the next {@link #promptYouMay}'s search would upgrade — see {@link GameContext#adviseSearchUpgrade}. */
 	private record SearchUpgrade(List<ForwardTarget> chosen, String ifDone, String ifNot, Predicate<CardData> sought) {}
 	private SearchUpgrade searchUpgradeAdvice = null;
@@ -170,8 +182,12 @@ final class GameContextImpl implements GameContext {
 	private String doSoPayoffAdvice = null;
 	/** What the next selected number is compared with — see {@link GameContext#adviseNumberUse}. */
 	private GameContext.NumberUse numberUseAdvice = null;
+	/** The number the AI's next {@link #selectNumber} answers — see {@link GameContext#adviseNumber}. */
+	private OptionalInt numberAdvice = OptionalInt.empty();
 	/** Whether the next named Element picks what is damaged — see {@link GameContext#adviseElementHurtsForwards}. */
 	private boolean elementHurtsForwards = false;
+	/** The damage it does them, or 0 for some other harm. */
+	private int elementDamage = 0;
 	/** Whether the next named Element reads the opponent's Forwards alone — see {@link GameContext#adviseElementOfOpposingForwards}. */
 	private boolean elementOfOpposingForwards = false;
 	/** Whether the next named Element is one to be kept safe from — see {@link GameContext#adviseElementToShieldFrom}. */
@@ -1230,17 +1246,21 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void makeRfgCostCardCastableThisTurn(String cardName) {
-				var playable = isP1 ? mw.bzPlayableP1 : mw.bzPlayableP2;
+				// "Until the end of your turn": used on the opponent's turn, that is the turn after it.
+				boolean ownTurn = (mw.gameState.getCurrentPlayer() == GameState.Player.P1) == isP1;
 				boolean any = false;
 				for (CardData c : mw.lastRfgCostCards) {
 					if (!CardFilters.meetsCardNameFilter(c, cardName)) continue;
-					playable.put(c, new PlayableEntry(PlayableEntry.SourceZone.RFP, 0, false, false, false, true));
-					logEntry((isP1 ? "" : "[P2] ") + c.name()
-							+ " — castable from Removed From Game until end of turn");
+					mw.registerBorrowedPlayable(isP1, c, new PlayableEntry(PlayableEntry.SourceZone.RFP, 0, false, false, false, ownTurn));
+					if (!ownTurn) scheduleAtEndOfControllerNextTurn(ctx -> {
+						(isP1 ? mw.bzPlayableP1 : mw.bzPlayableP2).remove(c);
+						mw.refreshPlayableCardsButton();
+					});
+					logEntry((isP1 ? "" : "[P2] ") + c.name() + " — castable from Removed From Game until the end of "
+							+ (ownTurn ? "the turn" : (isP1 ? "your" : "P2's") + " next turn"));
 					any = true;
 				}
 				if (!any) logEntry("No " + cardName + " was removed by this ability's cost — nothing to register");
-				mw.refreshPlayableCardsButton();
 			}
 			@Override public void shieldAbilityOnlyDamage(ForwardTarget t) {
 				CardData c = mw.autoAbilityTriggers.fieldCardData(t); if (c != null) mw.nullifyAbilityOnlyDmgSet.add(c);
@@ -1700,6 +1720,7 @@ final class GameContextImpl implements GameContext {
 						? aiElementAgainstForwards(excluded, !elementOfOpposingForwards)
 						: elementSharedWith != null ? aiElementOfOwnForwards(excluded, elementSharedWith) : null;
 				elementHurtsForwards = false;
+				elementDamage = 0;
 				elementOfOpposingForwards = false;
 				elementToShieldFrom = false;
 				elementSharedWith = null;
@@ -1716,6 +1737,8 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void adviseElementHurtsForwards() { elementHurtsForwards = true; }
+
+			@Override public void adviseElementHurtsForwards(int damage) { elementHurtsForwards = true; elementDamage = damage; }
 
 			@Override public void adviseElementOfOpposingForwards() { elementOfOpposingForwards = true; }
 
@@ -1751,11 +1774,20 @@ final class GameContextImpl implements GameContext {
 
 			/**
 			 * The Element the most opposing Forwards have — net of the CPU's own when
-			 * {@code sparingOwn} — or {@code null} when none comes out ahead.
+			 * {@code sparingOwn} — or {@code null} when none comes out ahead. For damage, the one it breaks the most printed
+			 * cost of (20-007L The Demon), where it breaks any.
 			 */
 			private String aiElementAgainstForwards(Set<String> excluded, boolean sparingOwn) {
 				String best = null;
 				int bestNet = 0;
+				for (String e : elementDamage > 0 ? Elements.ALL : List.<String>of()) {
+					if (excluded.stream().anyMatch(e::equalsIgnoreCase)) continue;
+					int net = Stream.concat(forwardSlots(!isP1).stream(), forwardSlots(isP1).stream())
+							.filter(t -> mw.effectiveContainsElement(cardAtTarget(t), e) && mw.damageResolver.breaksTaker(t, elementDamage))
+							.mapToInt(t -> t.isP1() == isP1 ? -cardAtTarget(t).cost() : cardAtTarget(t).cost()).sum();
+					if (net > bestNet) { best = e; bestNet = net; }
+				}
+				if (best != null) return best;
 				for (String e : Elements.ALL) {
 					if (excluded.stream().anyMatch(e::equalsIgnoreCase)) continue;
 					int net = 0;
@@ -2536,6 +2568,21 @@ final class GameContextImpl implements GameContext {
 				return bySpent.get(Collections.max(bySpent.keySet()));
 			}
 
+			/**
+			 * Those of {@code eligible} by which the search after the choice finds something in the AI's deck
+			 * ({@link GameContext#setAiSearchesByPick}), the one that finds it the most first; none for any other effect.
+			 */
+			private List<ForwardTarget> aiPicksItCanSearchBy(List<ForwardTarget> eligible) {
+				if (aiSearchesByPick == null) return List.of();
+				List<CardData> deck = List.copyOf(isP1 ? mw.gameState.getP1MainDeck() : mw.gameState.getP2MainDeck());
+				Map<ForwardTarget, Integer> found = new HashMap<>();
+				for (ForwardTarget t : eligible)
+					deck.stream().filter(c -> aiSearchesByPick.test(cardAtTarget(t), c))
+							.mapToInt(c -> isP1 ? c.cost() : mw.cpuSeat().worthInHand(c)).max().ifPresent(worth -> found.put(t, worth));
+				return found.keySet().stream().sorted(Comparator.comparing((ForwardTarget t) -> found.get(t)).reversed()
+						.thenComparingInt(t -> cardAtTarget(t).cost())).toList();
+			}
+
 			/** The cards the AI would rather choose, which may be fewer than an exact count asks for. */
 			private List<ForwardTarget> aiPreferredCharacters(List<ForwardTarget> eligible, int maxCount,
 					boolean upTo, boolean opponentOnly, boolean selfOnly) {
@@ -2554,6 +2601,12 @@ final class GameContextImpl implements GameContext {
 					affordable.forEach(t -> logEntry("[AI] chose " + cardAtTarget(t).name()));
 					return affordable;
 				}
+				List<ForwardTarget> findable = aiPicksItCanSearchBy(eligible);
+				if (!findable.isEmpty()) {
+					List<ForwardTarget> picked = List.copyOf(findable.subList(0, Math.min(maxCount, findable.size())));
+					picked.forEach(t -> logEntry("[AI] chose " + cardAtTarget(t).name()));
+					return picked;
+				}
 				// For unqualified targeting, prefer whichever side the effect actually helps or
 				// hurts: buffs go to the AI's own cards, everything else to the opponent's.
 				// When the preferred side has nothing eligible, a choice the AI must make still
@@ -2565,8 +2618,21 @@ final class GameContextImpl implements GameContext {
 					boolean preferOwn = mw.aiPrefersOwnTargets;
 					List<ForwardTarget> preferred = eligible.stream()
 							.filter(t -> t.isP1() != preferOwn).toList();
+					// "Dull it or activate it." (1-113R Lightning) with nobody opposite left to dull wakes a card of its own.
+					if (aiOwnPick == AiOwnPick.ACTIVATE && !preferOwn
+							&& preferred.stream().noneMatch(t -> mw.fieldSlotStateAt(t) == CardState.ACTIVE)) {
+						List<ForwardTarget> asleep = eligible.stream()
+								.filter(t -> t.isP1() == isP1 && mw.fieldSlotStateAt(t) == CardState.DULL).toList();
+						if (!asleep.isEmpty()) preferred = asleep;
+					}
 					if (!preferred.isEmpty()) pool = preferred;
 					else if (upTo) {
+						ForwardTarget harmless = aiPickForTheRest == null ? null
+								: eligible.stream().filter(t -> aiPickForTheRest.test(this, mw.fieldSlotStateAt(t))).findFirst().orElse(null);
+						if (harmless != null) {
+							logEntry("[AI] chose " + cardAtTarget(harmless).name());
+							return List.of(harmless);
+						}
 						logEntry("[AI] chose nothing — no " + (preferOwn ? "card of its own" : "opposing card")
 								+ " for the effect to reach");
 						return List.of();
@@ -2687,6 +2753,15 @@ final class GameContextImpl implements GameContext {
 					else if (upTo) {
 						logEntry("[AI] chose nothing — the damage would be dealt to its own side");
 						return List.of();
+					}
+					if (!upTo && pool.stream().allMatch(t -> t.isP1() == isP1)) {
+						// Nothing but its own to deal it to: one that outlasts it, or else its cheapest.
+						int dealt = aiDamageTargetHint;
+						List<ForwardTarget> spared = pool.stream()
+								.sorted(Comparator.comparingInt(t -> mw.damageResolver.breaksTaker(t, dealt) ? 1 + cardAtTarget(mw.damageResolver.takerOf(t)).cost() : 0))
+								.limit(maxCount).toList();
+						spared.forEach(t -> logEntry("[AI] chose " + cardAtTarget(t).name()));
+						return spared;
 					}
 				}
 				// Power lost is aimed the same way, at the card itself: no other loses it in its place.
@@ -3656,6 +3731,8 @@ final class GameContextImpl implements GameContext {
 			@Override public int selectNumber(int min, int max, String prompt) {
 				NumberUse use = numberUseAdvice;
 				numberUseAdvice = null;
+				OptionalInt advised = numberAdvice;
+				numberAdvice = OptionalInt.empty();
 				// Sent as the distance from min, a position in the range the dialog offered.
 				int pick = mw.decideOption(isP1, max - min + 1,
 						"Waiting for your opponent to choose a number...",
@@ -3664,6 +3741,7 @@ final class GameContextImpl implements GameContext {
 							Integer aimed = mw.aiAimedNumber;
 							mw.aiAimedNumber = null;
 							int n = aimed != null && aimed >= min && aimed <= max ? aimed
+									: advised.isPresent() ? Math.max(min, Math.min(max, advised.getAsInt()))
 									: use == null ? max : aiNumberFor(use, min, max);
 							logEntry("[AI] selected " + n + " (" + prompt + ")");
 							return n - min;
@@ -3672,6 +3750,17 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void adviseNumberUse(NumberUse use) { numberUseAdvice = use; }
+
+			@Override public void adviseNumber(OptionalInt number) { numberAdvice = number == null ? OptionalInt.empty() : number; }
+
+			@Override public OptionalInt aiOpposingWorthHarming(String effectText, CardData source) {
+				TargetSpec spec = isP1 ? null : ActionResolver.targetSpec(effectText, source);
+				int damage = ActionResolver.chooseTargetDamageAmount(effectText);
+				if (spec == null || spec.zone() != null || damage <= 0 && ActionResolver.aiTargetStateOf(effectText) == null) return OptionalInt.empty();
+				return OptionalInt.of((int) eligibleCharacters(spec).stream().filter(t -> t.isP1() != isP1)
+						.filter(t -> damage > 0 ? mw.damageResolver.breaksTaker(t, damage) && !mw.damageResolver.breaksTaker(t, 0)
+								: !(isDull(t) && mw.fieldSlotFrozenAt(t))).count());
+			}
 
 			/**
 			 * The CPU's number for {@code use}: the cost that catches the most opposing Forwards net
@@ -3725,14 +3814,18 @@ final class GameContextImpl implements GameContext {
 						.orElse(min);
 			}
 			@Override public int selectPowerAmount(int maxAmount, String prompt) {
+				ForwardTarget lossAt = aiLossAimedAt;
+				aiLossAimedAt = null;
 				// The dialog steps in thousands from 0, so the answer is how many steps.
 				int steps = Math.max(0, maxAmount / 1000);
 				int pick = mw.decideOption(isP1, steps + 1,
 						"Waiting for your opponent to choose an amount...",
 						() -> mw.showPowerAmountDialog(maxAmount, prompt) / 1000,
 						() -> {
-							logEntry("[AI] selected " + maxAmount + " (" + prompt + ")");
-							return steps;
+							int taken = lossAt == null ? steps : IntStream.rangeClosed(1, steps)
+									.filter(k -> mw.fieldForwardBreakableBy(lossAt.isP1(), lossAt.zone(), lossAt.idx(), k * 1000)).findFirst().orElse(0);
+							logEntry("[AI] selected " + taken * 1000 + " (" + prompt + ")");
+							return taken;
 						});
 				return pick < 0 ? 0 : pick * 1000;
 			}
@@ -4351,9 +4444,19 @@ final class GameContextImpl implements GameContext {
 			 * ({@link GameContext#setAiTotalPower}).
 			 */
 			private List<ForwardTarget> aiBreakZonePicks(List<ForwardTarget> all, int maxCount) {
+				List<ForwardTarget> findable = aiPicksItCanSearchBy(all);
+				if (!findable.isEmpty()) return List.copyOf(findable.subList(0, Math.min(maxCount, findable.size())));
 				if (aiTotalPower >= 0) {
 					List<ForwardTarget> fitting = aiPicksOfTotalPower(all, 0, maxCount, aiTotalPower, List.of());
 					if (fitting != null) return fitting;
+				}
+				if (aiKindOfPick != null) {
+					Map<String, List<ForwardTarget>> kinds = all.stream().filter(t -> aiKindOfPick.apply(cardAtTarget(t)) != null)
+							.sorted(Comparator.comparingInt((ForwardTarget t) -> cardAtTarget(t).cost()).reversed())
+							.collect(Collectors.groupingBy(t -> aiKindOfPick.apply(cardAtTarget(t))));
+					List<ForwardTarget> one = kinds.values().stream().filter(k -> k.size() >= maxCount).map(k -> k.subList(0, maxCount))
+							.max(Comparator.comparingInt(k -> k.stream().mapToInt(t -> cardAtTarget(t).cost()).sum())).orElse(null);
+					if (one != null) return List.copyOf(one);
 				}
 				// Not a card another of its abilities on the Stack has already chosen, while there are
 				// others to take: 19-120C Garnet warping in chooses twice, one Summon each time.
@@ -5085,7 +5188,7 @@ final class GameContextImpl implements GameContext {
 									? List.of(candidates.get(idx)) : List.of();
 						},
 						() -> {
-							ForwardTarget pick = candidates.get(0);
+							ForwardTarget pick = mw.cpuSeat().bestRedirect(entry, candidates);
 							logEntry("[AI] redirects onto " + mw.fieldCardDataOrNull(pick).name());
 							return List.of(pick);
 						});
@@ -5957,14 +6060,20 @@ final class GameContextImpl implements GameContext {
 					boolean inclMonsters, int costVal, String costCmp, int costVal2,
 					String jobFilter, String cardNameFilter, String categoryFilter,
 					String elementFilter, String excludeName, String excludeElement, String withTrait) {
+				return bestPlayableFromHand(new HandPlayFilter(inclForwards, inclBackups, inclMonsters, costVal, costCmp,
+						costVal2, jobFilter, cardNameFilter, categoryFilter, elementFilter, excludeName, excludeElement,
+						withTrait), c -> false);
+			}
+
+			@Override public CardData bestPlayableFromHand(HandPlayFilter f, Predicate<CardData> leaveOut) {
 				List<CardData> hand = isP1 ? mw.gameState.getP1Hand() : mw.gameState.getP2Hand();
 				List<Integer> eligible = new ArrayList<>();
 				for (int i = 0; i < hand.size(); i++)
-					if (playableFromHand(isP1, hand.get(i), inclForwards, inclBackups, inclMonsters, costVal, costCmp,
-							costVal2, jobFilter, cardNameFilter, categoryFilter, elementFilter, excludeName,
-							excludeElement, withTrait, false)) eligible.add(i);
+					if (playableFromHand(isP1, hand.get(i), f.inclForwards(), f.inclBackups(), f.inclMonsters(), f.costVal(),
+							f.costCmp(), f.costVal2(), f.jobFilter(), f.cardNameFilter(), f.categoryFilter(), f.elementFilter(),
+							f.excludeName(), f.excludeElement(), f.withTrait(), false)) eligible.add(i);
 				int pick = aiPlayFromHand(hand, eligible,
-						c -> !c.multicard() && mw.clashesWithWarpArrival(c, isP1));
+						c -> leaveOut.test(c) || !c.multicard() && mw.clashesWithWarpArrival(c, isP1));
 				return pick < 0 ? null : hand.get(pick);
 			}
 
@@ -7200,6 +7309,12 @@ final class GameContextImpl implements GameContext {
 				List<Integer> out  = new ArrayList<>();
 				CardData planned = aiDiscardPick;
 				aiDiscardPick = null;
+				String type = aiDiscardType;
+				aiDiscardType = null;
+				if (planned == null && type != null) {
+					List<CardData> wanted = pool.stream().map(hand::get).filter(c -> c.type().equalsIgnoreCase(type)).toList();
+					if (!wanted.isEmpty()) planned = wanted.get(MainWindow.pickWorstHandCard0(wanted));
+				}
 				if (planned != null && count > 0)
 					for (int i : pool)
 						if (hand.get(i) == planned) { out.add(i); pool.remove(Integer.valueOf(i)); break; }
@@ -7917,11 +8032,7 @@ final class GameContextImpl implements GameContext {
 				// cards removed by this ability" wording would call back a card still in the zone.
 				if (t.zone() == ForwardTarget.CardZone.BREAK_ZONE && t.isP1() != isP1) {
 					CardData shielded = cardAtTarget(t);
-					if (shielded != null && mw.bzCardProtectedFromOppRfg(shielded, t.isP1())) {
-						logEntry(shielded.name() + " cannot be removed from the game by your opponent's "
-								+ "Summons or abilities");
-						return;
-					}
+					if (shielded != null && staysInOppBreakZone(shielded)) return;
 				}
 				// Credit the removal to the ability resolving right now, so wordings like "cards
 				// removed by Anima's ability" (19-123H, whose enter-the-field effect removes Break
@@ -7935,56 +8046,8 @@ final class GameContextImpl implements GameContext {
 				}
 				switch (t.zone()) {
 					case FORWARD -> { if (t.isP1()) removeP1ForwardFromGame(t.idx()); else removeP2ForwardFromGame(t.idx()); }
-					case BACKUP  -> {
-						int i = t.idx();
-						CardData[] cards = t.isP1() ? mw.p1BackupCards : mw.p2BackupCards;
-						CardState[] states = t.isP1() ? mw.p1BackupStates : mw.p2BackupStates;
-						if (i >= cards.length || cards[i] == null) return;
-						logEntry((t.isP1() ? "" : "[P2] ") + cards[i].name() + " → Removed From Game");
-						mw.gameState.addToPermanentRfp(cards[i], t.isP1());
-						cards[i] = null; states[i] = CardState.ACTIVE;
-						// The url, not the card, is what refreshP1BackupSlot reads to decide the
-						// slot is empty. Clearing only the card left the url set, so the refresh
-						// redrew the card that had just left from the image cache — gone from every
-						// rule that reads the row, still painted on the board. The frozen flag is
-						// per slot too, and would have tinted whatever landed there next. Every
-						// other way a Backup leaves the field clears all three; so does this now.
-						if (t.isP1()) {
-							mw.p1BackupUrls[i]   = null;
-							mw.p1BackupFrozen[i] = false;
-							if (mw.p1BackupLabels[i] != null) {
-								mw.p1BackupLabels[i].setIcon(null); mw.p1BackupLabels[i].setText(null);
-							}
-							mw.refreshP1BackupSlot(i);
-							mw.refreshP1WarpZoneUI();
-						} else {
-							mw.p2BackupUrls[i]   = null;
-							mw.p2BackupFrozen[i] = false;
-							if (mw.p2BackupLabels[i] != null) {
-								mw.p2BackupLabels[i].setIcon(null); mw.p2BackupLabels[i].setText(null);
-							}
-							mw.refreshP2BackupSlot(i);
-							mw.refreshP2WarpZoneUI();
-						}
-					}
-					case MONSTER -> {
-						int i = t.idx();
-						List<CardData> cards = t.isP1() ? mw.p1MonsterCards : mw.p2MonsterCards;
-						if (i >= cards.size()) return;
-						CardData c = cards.get(i);
-						logEntry((t.isP1() ? "" : "[P2] ") + c.name() + " → Removed From Game");
-						mw.gameState.addToPermanentRfp(c, t.isP1());
-						cards.remove(i);
-						(t.isP1() ? mw.p1MonsterStates : mw.p2MonsterStates).remove(i);
-						(t.isP1() ? mw.p1MonsterFrozen : mw.p2MonsterFrozen).remove(i);
-						(t.isP1() ? mw.p1MonsterPlayedOnTurn : mw.p2MonsterPlayedOnTurn).remove(i);
-						(t.isP1() ? mw.p1MonsterUrls : mw.p2MonsterUrls).remove(i);
-						JLabel lbl = (t.isP1() ? mw.p1MonsterLabels : mw.p2MonsterLabels).remove(i);
-						JPanel panel = t.isP1() ? mw.p1MonsterPanel : mw.p2MonsterPanel;
-						panel.remove(lbl); panel.revalidate(); panel.repaint();
-						// The zone label is redrawn from the RFG list, and nothing else here does it.
-						if (t.isP1()) mw.refreshP1WarpZoneUI(); else mw.refreshP2WarpZoneUI();
-					}
+					case BACKUP  -> mw.removeBackupFromGame(t.isP1(), t.idx());
+					case MONSTER -> mw.removeMonsterFromGame(t.isP1(), t.idx());
 					case BREAK_ZONE -> {
 						int i = t.idx();
 						List<CardData> bz = t.isP1() ? mw.gameState.getP1BreakZone() : mw.gameState.getP2BreakZone();
@@ -8620,7 +8683,8 @@ final class GameContextImpl implements GameContext {
 						                    : " taken from opponent's Break Zone to hand"));
 				if (t.isP1()) mw.refreshP1BreakLabel(); else mw.refreshP2BreakLabel();
 				if (isP1) mw.refreshP1HandLabel(); else mw.refreshP2HandCountLabel();
-				mw.notifyCardsAddedToHandFromBreakZone(isP1);
+				if (!announcedBreakZoneToHand) mw.notifyCardsAddedToHandFromBreakZone(isP1);
+				announcedBreakZoneToHand = true;
 				mw.noteAddedToHand(card, isP1, true);
 			}
 
@@ -9611,7 +9675,7 @@ final class GameContextImpl implements GameContext {
 				List<AiMenuHit> hits = new ArrayList<>();
 				List<Integer>   live = new ArrayList<>();
 				for (int i = 0; i < actions.size(); i++) {
-					AiMenuHit hit = ActionResolver.aiMenuHit(actions.get(i), source);
+					AiMenuHit hit = aiMenuHitOf(actions.get(i), source);
 					hits.add(hit);
 					if (hit != null && mw.autoAbilityTriggers.aiCouldTakePaidOption(actions.get(i), source, isP1)
 							&& (hit.spec() == null ? !mw.playerForwardCards(!isP1).isEmpty() : !aiMenuReach(hit).isEmpty()))
@@ -9663,6 +9727,40 @@ final class GameContextImpl implements GameContext {
 				return order.stream().map(actions::get).toList();
 			}
 
+			/** A harm to one chosen card that is counted, or conditioned, on the AI's own board: "it loses 2000 power for each … you control". */
+			private static final Pattern HARM_BY_OWN_BOARD = Pattern.compile(
+					"(?i)^Choose\\b[^.]*\\.(?=[^.]*\\b(?:loses|damage|break)\\b)[^.]*\\byou\\s+control\\b[^.]*\\.?$");
+
+			/** {@link ActionResolver#aiMenuHit}, or, for a {@link #HARM_BY_OWN_BOARD}, what it would come to now ({@link DamageForecast}). */
+			private AiMenuHit aiMenuHitOf(String option, CardData source) {
+				AiMenuHit hit = ActionResolver.aiMenuHit(option, source);
+				if (hit != null || !HARM_BY_OWN_BOARD.matcher(option.trim()).matches()) return hit;
+				TargetSpec spec = ActionResolver.targetSpec(option, source);
+				if (spec == null || spec.zone() != null || spec.selfOnly() || spec.maxCount() != 1) return null;
+				DamageForecast.Hit told = aiForecast(option, spec, source);
+				return told == null ? null : new AiMenuHit(spec, told.damage(), told.powerLost(), AiMenuRemoval.NONE);
+			}
+
+			/** What {@code effect}, choosing by {@code spec}, would do to the first of the opponent's cards it reaches; {@code null} where that cannot be told. */
+			private DamageForecast.Hit aiForecast(String effect, TargetSpec spec, CardData source) {
+				ForwardTarget foe = eligibleCharacters(spec).stream().filter(t -> t.isP1() != isP1 && t.zone() == ForwardTarget.CardZone.FORWARD).findFirst().orElse(null);
+				Consumer<GameContext> parsed = foe == null ? null : ActionResolver.parse(effect, source);
+				return parsed == null ? null : DamageForecast.on(foe, parsed, this, null);
+			}
+
+			@Override public void setAiCountedHarm(String effectText, CardData source) {
+				if (isP1) return;
+				TargetSpec spec = ActionResolver.targetSpec(effectText, source);
+				DamageForecast.Hit told = spec == null || spec.zone() != null || spec.maxCount() != 1 ? null : aiForecast(effectText, spec, source);
+				if (told == null || told.damage() >= DamageForecast.BROKEN) return;
+				aiDamageTargetHint    = told.damage();
+				aiPowerLossTargetHint = told.damage() > 0 ? 0 : told.powerLost();
+			}
+
+			@Override public int worthOfMakingBlock(ForwardTarget foe, CardData source, boolean wakesIt) {
+				return isP1 || foe.isP1() == isP1 ? 0 : mw.cpuSeat().worthOfMakingBlock(foe, source, wakesIt);
+			}
+
 			/** What the options at {@code picks} come to, aimed as well as they can be. */
 			private int[] worthOf(List<AiMenuHit> hits, List<Integer> picks) {
 				return aiPlanMenu(picks.stream().map(hits::get).toList()).worth();
@@ -9672,6 +9770,10 @@ final class GameContextImpl implements GameContext {
 
 			@Override public void setAiTargetOrder(ToIntBiFunction<GameContext, ForwardTarget> rank) { aiTargetOrder = rank; }
 			@Override public void setAiPickCondition(BiPredicate<GameContext, ForwardTarget> met) { aiPickCondition = met; }
+
+			@Override public void setAiSearchesByPick(BiPredicate<CardData, CardData> finds) { aiSearchesByPick = finds; }
+			@Override public void setAiPickForTheRest(BiPredicate<GameContext, CardState> harmless) { aiPickForTheRest = harmless; }
+			@Override public void setAiLossAimedAt(ForwardTarget target) { aiLossAimedAt = target; }
 			@Override public void setAiHelpsSecondPick(boolean helps) { aiHelpsSecondPick = helps; }
 			@Override public void setAiPicksCounters(boolean onCounters) { aiPicksCounters = onCounters; }
 			@Override public void setAiAlsoActsOnSource(CardData source) { aiActsOnToo = source; }
@@ -9697,6 +9799,10 @@ final class GameContextImpl implements GameContext {
 			@Override public void planAiDiscard(String effectText, CardData source) {
 				aiDiscardPick = mw.autoAbilityTriggers.discardPlan(effectText, source, isP1).pick();
 			}
+			@Override public void planAiDiscardOfType(String type, String payoff, CardData source) {
+				aiDiscardType = mw.autoAbilityTriggers.nothingToActOn(payoff, source, isP1) == null ? type : null;
+			}
+			@Override public void setAiPicksOneKind(Function<CardData, String> kind) { aiKindOfPick = kind; }
 			@Override public void setAiOwnPick(AiOwnPick pick, CardData source) {
 				aiOwnPick       = pick == null ? AiOwnPick.NONE : pick;
 				aiOwnPickSource = aiOwnPick == AiOwnPick.NONE ? null : source;
@@ -9852,6 +9958,33 @@ final class GameContextImpl implements GameContext {
 
 			/** The AI's picks from a menu it controls, judged against the board; see {@link CPUActionPicker}. */
 			private List<String> aiPickActions(CardData source, List<String> actions, int selectCount, boolean upTo) {
+				CPUActionPicker.Board board = aiMenuBoard(source, actions);
+				List<String> ranked = aiRankMenu(source, actions, CPUActionPicker.pick(actions, selectCount, upTo, board));
+				return CPUActionPicker.pick(ranked, selectCount, upTo, board);
+			}
+
+			/** Whether not one of {@code options}, a menu of {@code source}'s, has anything to do as the board stands. */
+			boolean aiFindsNothingIn(List<String> options, CardData source) {
+				return !CPUActionPicker.anyLive(options, aiMenuBoard(source, options));
+			}
+
+			/** "Choose 1 Forward in your Break Zone. Add it to your hand." */
+			private static final Pattern TAKES_ONE_BACK = Pattern.compile("(?i)^\\W*choose\\s+1\\s+[^.]*\\bin\\s+your\\s+Break\\s+Zone\\.\\s+Add\\s+it\\s+to\\s+your\\s+hand\\b");
+
+			/** "Remove all the cards in your opponent's Break Zone from the game. Deal it 1000 damage for each card removed by this effect." */
+			private static final Pattern EMPTIES_FOR_DAMAGE = Pattern.compile("(?i)\\bRemove\\s+all\\s+the\\s+cards\\s+in\\s+your\\s+opponent's\\s+Break\\s+Zone\\s+from\\s+the\\s+game\\."
+					+ "\\s+Deal\\s+it\\s+(?<per>\\d+)\\s+damage\\s+for\\s+each\\s+card\\s+removed\\b");
+
+			/** Whether {@code option} empties the opponent's Break Zone for damage by the card (20-007L The Demon) that would break none of its Forwards. */
+			private boolean emptiesItForNothing(String option) {
+				Matcher m = EMPTIES_FOR_DAMAGE.matcher(option);
+				if (!m.find()) return false;
+				int damage = Integer.parseInt(m.group("per")) * (isP1 ? mw.gameState.getP2BreakZone() : mw.gameState.getP1BreakZone()).size();
+				return forwardSlots(!isP1).stream().noneMatch(t -> mw.damageResolver.breaksTaker(t, damage));
+			}
+
+			/** What {@link CPUActionPicker} asks about the board, for the menu {@code options} of {@code source}'s. */
+			private CPUActionPicker.Board aiMenuBoard(CardData source, List<String> options) {
 				boolean oppIsP1 = !isP1;
 				List<CardData>  oppForwardCards  = oppIsP1 ? mw.p1ForwardCards  : mw.p2ForwardCards;
 				List<CardState> oppForwardStates = oppIsP1 ? mw.p1ForwardStates : mw.p2ForwardStates;
@@ -9876,8 +10009,12 @@ final class GameContextImpl implements GameContext {
 					if (oppBackupStates[i] == CardState.DULL) dullOthers++; else activeOthers++;
 				}
 				List<CardData> ownHand = isP1 ? mw.gameState.getP1Hand() : mw.gameState.getP2Hand();
-				CPUActionPicker.Board board = new CPUActionPicker.Board(
-						(oppIsP1 ? mw.gameState.getP1BreakZone() : mw.gameState.getP2BreakZone()).isEmpty(),
+				return new CPUActionPicker.Board(
+						(oppIsP1 ? mw.gameState.getP1BreakZone() : mw.gameState.getP2BreakZone()).isEmpty()
+								|| options.stream().anyMatch(this::emptiesItForNothing)
+								// A card back in hand is worth more than one or two gone from over there (19-110H The Emperor).
+								|| (oppIsP1 ? mw.gameState.getP1BreakZone() : mw.gameState.getP2BreakZone()).size() < 3
+										&& options.stream().anyMatch(o -> TAKES_ONE_BACK.matcher(o).find() && aiHasTargetFor(o, source)),
 						oppForwards, activeForwards + activeOthers, dullForwards + dullOthers,
 						backups, (oppIsP1 ? mw.gameState.getP1Hand() : mw.gameState.getP2Hand()).size(),
 						ownHand.stream().anyMatch(CardData::isSummon),
@@ -9887,14 +10024,31 @@ final class GameContextImpl implements GameContext {
 							Function<GameContext, CardData> best = ActionResolverHand.bestPlayableFromHand(option, 0);
 							return best == null || best.apply(this) != null;
 						},
-						option -> aiHasTargetFor(option, source));
-				List<String> ranked = aiRankMenu(source, actions, CPUActionPicker.pick(actions, selectCount, upTo, board));
-				return CPUActionPicker.pick(ranked, selectCount, upTo, board);
+						option -> aiHasTargetFor(option, source), option -> aiLosesBy(option, source),
+						mw.cannotLoseTheGame(!isP1) ? Integer.MAX_VALUE : CPUOptional.LOSING_DAMAGE
+								- (oppIsP1 ? mw.gameState.getP1DamageZone() : mw.gameState.getP2DamageZone()).size());
 			}
 
-			/** "Activate all the Backups you control.", "All the Forwards you control gain …" — group {@code kind}. */
+			/**
+			 * Whether {@code option} would cost the AI a card of its own and take none worth it: a fight it loses
+			 * ({@link AutoAbilityTriggers#winsItsFight}), or a harm that has to be chosen with only its own cards to choose from.
+			 */
+			private boolean aiLosesBy(String option, CardData source) {
+				if (Boolean.FALSE.equals(mw.autoAbilityTriggers.winsItsFight(option, source, isP1))) return true;
+				TargetSpec spec = ActionResolver.targetSpec(option, source);
+				if (spec == null || spec.upTo() || spec.zone() != null || ActionResolver.chooseEffectBenefitsTarget(option)) return false;
+				List<ForwardTarget> eligible = eligibleCharacters(spec);
+				return !eligible.isEmpty() && eligible.stream().allMatch(t -> t.isP1() == isP1);
+			}
+
+			/** "Activate all the Backups you control.", "Until the end of the turn, all the Forwards you control gain …" — group {@code kind}, and {@code power} for a gain of power. */
 			private static final Pattern OPTION_ON_ALL_OWN = Pattern.compile(
-					"(?i)^(?<activate>Activate\\s+)?all\\s+the\\s+(?<kind>Forward|Backup|Character)s\\s+you\\s+control\\b");
+					"(?i)^(?:Until\\s+the\\s+end\\s+of\\s+the\\s+turn,\\s+)?(?<activate>Activate\\s+)?all\\s+the\\s+"
+					+ "(?<kind>Forward|Backup|Character)s\\s+you\\s+control\\b(?<power>\\s+gain\\s+\\+\\d+\\s+power\\b)?");
+			/** "Choose up to the same number of Characters as the Ice Backups you control. Dull them and Freeze them." (22-024L Kurasame) */
+			private static final Pattern OPTION_HOLDS_AS_MANY = Pattern.compile(
+					"(?i)^Choose\\s+up\\s+to\\s+the\\s+same\\s+number\\s+of\\s+Characters\\s+as\\s+the\\s+(?<elem>\\w+)\\s+Backups\\s+you\\s+control\\.\\s*"
+					+ "Dull\\s+them\\s+and\\s+Freeze\\s+them\\.?$");
 			/** "Choose up to 3 Backups. Activate them." and nothing more. */
 			private static final Pattern OPTION_ONLY_ACTIVATES = Pattern.compile(
 					"(?i)^Choose\\b[^.]*\\.\\s*Activate\\s+(?:it|them)[.!]?$");
@@ -9963,9 +10117,19 @@ final class GameContextImpl implements GameContext {
 				Matcher onAll = OPTION_ON_ALL_OWN.matcher(option);
 				if (onAll.find()) {
 					List<ForwardTarget> own = ownSlots(onAll.group("kind"));
-					return onAll.group("activate") == null ? !own.isEmpty() : own.stream().anyMatch(this::isDull);
+					if (onAll.group("activate") != null) return own.stream().anyMatch(this::isDull);
+					return own.stream().anyMatch(t -> onAll.group("power") == null || !isDull(t));
+				}
+				Matcher holds = OPTION_HOLDS_AS_MANY.matcher(option.trim());
+				if (holds.matches()) {
+					// As many as it could take cards from the opponent's hand instead, or else the cards.
+					int many = countSelfFieldCards(false, true, false, null, null, null, holds.group("elem"));
+					long held = eligibleCharacters(new TargetSpec(many, true, true, false, null, null, -1, null, -1, null, true, true, true,
+							null, null, null, null, false, null, false, null, false, false)).stream().filter(t -> !(isDull(t) && mw.fieldSlotFrozenAt(t))).count();
+					return held > 0 && Math.min(held, many) >= Math.min(many, mw.playerHand(!isP1).size());
 				}
 				if (OPTION_FIGHT.matcher(option).find()) return aiWinsAFight();
+				if (Boolean.FALSE.equals(mw.autoAbilityTriggers.winsItsFight(option, source, isP1))) return false;
 				if (OPTION_SEARCHES.matcher(option.trim()).find()) {
 					SearchProbe.Found found = SearchProbe.finds(mw, option.trim(), source, isP1);
 					if (found != null) return !found.cards().isEmpty();
@@ -10635,10 +10799,7 @@ final class GameContextImpl implements GameContext {
 				// P1 backups
 				for (int i = 0; i < mw.p1BackupCards.length; i++) {
 					if (mw.p1BackupCards[i] != null && CardFilters.meetsCardNameFilter(mw.p1BackupCards[i], cardName)) {
-						logEntry(cardName + " → Removed From Game");
-						mw.gameState.addToPermanentRfp(mw.p1BackupCards[i]);
-						mw.p1BackupCards[i] = null; mw.p1BackupStates[i] = CardState.ACTIVE;
-						mw.refreshP1BackupSlot(i); mw.refreshP1WarpZoneUI(); return;
+						mw.removeBackupFromGame(true, i); return;
 					}
 				}
 				// P1 monsters
@@ -10654,10 +10815,7 @@ final class GameContextImpl implements GameContext {
 				// P2 backups
 				for (int i = 0; i < mw.p2BackupCards.length; i++) {
 					if (mw.p2BackupCards[i] != null && CardFilters.meetsCardNameFilter(mw.p2BackupCards[i], cardName)) {
-						logEntry("[P2] " + cardName + " → Removed From Game");
-						mw.gameState.addToPermanentRfp(mw.p2BackupCards[i]);
-						mw.p2BackupCards[i] = null; mw.p2BackupStates[i] = CardState.ACTIVE;
-						mw.refreshP2BackupSlot(i); return;
+						mw.removeBackupFromGame(false, i); return;
 					}
 				}
 				// P2 monsters
@@ -10688,17 +10846,11 @@ final class GameContextImpl implements GameContext {
 					}
 				for (int i = 0; i < mw.p1BackupCards.length; i++)
 					if (mw.p1BackupCards[i] == source) {
-						logEntry(source.name() + " → Removed From Game");
-						mw.gameState.addToPermanentRfp(source);
-						mw.p1BackupCards[i] = null; mw.p1BackupStates[i] = CardState.ACTIVE;
-						mw.refreshP1BackupSlot(i); mw.refreshP1WarpZoneUI(); return;
+						mw.removeBackupFromGame(true, i); return;
 					}
 				for (int i = 0; i < mw.p2BackupCards.length; i++)
 					if (mw.p2BackupCards[i] == source) {
-						logEntry("[P2] " + source.name() + " → Removed From Game");
-						mw.gameState.addToPermanentRfp(source);
-						mw.p2BackupCards[i] = null; mw.p2BackupStates[i] = CardState.ACTIVE;
-						mw.refreshP2BackupSlot(i); return;
+						mw.removeBackupFromGame(false, i); return;
 					}
 				// Then the Break Zones — where a "when put from the field into the Break Zone"
 				// trigger always finds its own card, because the move happens before the trigger
@@ -10796,6 +10948,8 @@ final class GameContextImpl implements GameContext {
 				for (ForwardTarget t : eligible) pool.add((t.isP1() ? p1bz : p2bz).get(t.idx()));
 
 				int cap = Math.min(maxCount, eligible.size());
+				int most = upTo && aiMostPicks >= 0 ? Math.min(cap, aiMostPicks) : cap;
+				aiMostPicks = -1;
 				PickGate g = gate;
 				// Target codes cross, so the side flips on arrival; the gate is checked again on the
 				// answer, because a remote one never went through the dialog that enforces it.
@@ -10819,7 +10973,7 @@ final class GameContextImpl implements GameContext {
 							List<ForwardTarget> ordered = leastMissedFirst(eligible);
 							List<CardData> cards = ordered.stream().map(t -> (t.isP1() ? p1bz : p2bz).get(t.idx())).toList();
 							List<Integer> codes = new ArrayList<>();
-							for (int i : g.largestPick(cards, cap)) {
+							for (int i : g.largestPick(cards, most)) {
 								codes.add(ordered.get(i).choiceCode());
 								logEntry("[AI] removes " + cards.get(i).name() + " from the game");
 							}
@@ -10922,11 +11076,19 @@ final class GameContextImpl implements GameContext {
 				return g.maxSelectable(pool.stream().map(this::cardAtTarget).toList(), maxCount);
 			}
 
+			/** Whether a shield of the opponent's (27-126S Sphene, 18-100L Lenna) keeps {@code card} in its Break Zone; says so if it does. */
+			private boolean staysInOppBreakZone(CardData card) {
+				if (!mw.bzCardProtectedFromOppRfg(card, !isP1)) return false;
+				logEntry(card.name() + " cannot be removed from the game by your opponent's Summons or abilities");
+				return true;
+			}
+
 			@Override public int removeAllOpponentBzFromGame() {
 				List<CardData> bz = isP1 ? mw.gameState.getP2BreakZone() : mw.gameState.getP1BreakZone();
 				int removed = 0;
-				while (!bz.isEmpty()) {
-					CardData card = bz.remove(bz.size() - 1);
+				for (int i = bz.size() - 1; i >= 0; i--) {
+					if (staysInOppBreakZone(bz.get(i))) continue;
+					CardData card = bz.remove(i);
 					logEntry((isP1 ? "[P2] " : "") + card.name() + " (opponent BZ) → Removed From Game");
 					mw.gameState.addToPermanentRfp(card);
 					removed++;
@@ -10963,6 +11125,7 @@ final class GameContextImpl implements GameContext {
 				for (int i = bz.size() - 1; i >= 0; i--) {
 					CardData card = bz.get(i);
 					if (type != null && !type.equalsIgnoreCase(card.type())) continue;
+					if (zoneIsP1 != isP1 && staysInOppBreakZone(card)) continue;
 					bz.remove(i);
 					logEntry((zoneIsP1 ? "" : "[P2] ") + card.name() + " (Break Zone) → Removed From Game");
 					mw.gameState.addToPermanentRfp(card, zoneIsP1);
@@ -11659,9 +11822,14 @@ final class GameContextImpl implements GameContext {
 					return;
 				}
 
-				// The payment buys a strictly positive effect, so the AI takes it when it can — and a
-				// card the payoff needs is not paid away for the CP; short without it, it pays nothing.
-				if (!mayDo(CPUOptional.Cost.CP, src + " — pay " + cost + "?", "Optional Cost", "Pay", "Decline", () -> true)) {
+				// The payment buys a strictly positive effect, so the AI takes it when it can and it finds
+				// something to act on — and a card the payoff needs is not paid away for the CP; short
+				// without it, it pays nothing.
+				String payoff = doSoPayoffAdvice;
+				CardData source = mw.currentAbilitySource;
+				if (!mayDo(CPUOptional.Cost.CP, src + " — pay " + cost + "?", "Optional Cost", "Pay", "Decline",
+						() -> source == null || mw.autoAbilityTriggers.nothingToActOn(payoff, source, isP1) == null
+								&& !(crystals > 0 && Boolean.FALSE.equals(mw.autoAbilityTriggers.sacrificedDamageFinishes(payoff, source, isP1, null))))) {
 					logEntry(src + " — declined to pay " + cost + "; effect skipped");
 					return;
 				}
@@ -11870,17 +12038,20 @@ final class GameContextImpl implements GameContext {
 						"Waiting for your opponent to choose what to put into the Break Zone...",
 						() -> {
 							// The AI has already accepted the trigger's "you may"; what is left is how
-							// many to spend. Past the opponent's Forward count the selection half buys
-							// nothing — they have no more to hand over — so each further Character
-							// trades itself for a single discard, which is not a trade worth making.
-							// Cheapest first, for the reason putOwnTypeToBzThenDoSo spends cheapest first.
+							// many to spend. Each costs the opponent the cheapest Forward they have left,
+							// theirs being the selection, and a card from their hand. Cheapest first, up to
+							// the first that costs more than it takes.
 							List<ForwardTarget> byCost = new ArrayList<>(eligible);
 							CardData src = mw.currentAbilitySource;
 							// The carrier is itself eligible, and it has just arrived: spending the card
 							// that bought the effect to pay for the effect is never what the AI wants.
 							if (src != null) byCost.removeIf(t -> cardAtTarget(t) == src);
-							int cap = Math.min(byCost.size(), mw.playerForwardCards(!isP1).size());
-							return cheapestOf(byCost, Math.max(0, cap));
+							List<ForwardTarget> mine = cheapestOf(byCost, byCost.size());
+							int[] theirs = mw.playerForwardCards(!isP1).stream().mapToInt(CardData::cost).sorted().toArray();
+							int cards = mw.playerHand(!isP1).size(), n = 0;
+							while (n < mine.size() && n < theirs.length
+									&& cardAtTarget(mine.get(n)).cost() <= theirs[n] + (n < cards ? CPUOptional.CARD_IN_CP : 0)) n++;
+							return mine.subList(0, n);
 						});
 				if (picks.isEmpty()) {
 					logEntry("[Effect] Nothing put into the Break Zone");
@@ -13436,7 +13607,9 @@ final class GameContextImpl implements GameContext {
 					return;
 				}
 				CardData picked = pickChosenCard("chooseFromOpponentBzMakeCastable", candidates, "a card in your Break Zone",
-						() -> mw.chooseCardFromBzDialog(candidates, "Choose 1 card in opponent's Break Zone"));
+						() -> mw.chooseCardFromBzDialog(candidates, "Choose 1 card in opponent's Break Zone"),
+						() -> IntStream.range(0, candidates.size()).boxed()
+								.max(Comparator.comparingInt(i -> mw.cpuSeat().worthInHand(candidates.get(i)))).orElse(0));
 				if (picked == null) return;
 				List<CardData> ownerBz = isP1 ? mw.gameState.getP2BreakZone() : mw.gameState.getP1BreakZone();
 				ownerBz.remove(picked);
@@ -14483,13 +14656,12 @@ final class GameContextImpl implements GameContext {
 								"Pick 1 card to add to your hand.",
 								dz, "Add to Hand", false),
 						() -> {
-							int worst = 0, worstScore = Integer.MAX_VALUE;
-							for (int i = 0; i < dz.size(); i++) {
-								CardData c = dz.get(i);
-								int score = c.cost() + (c.exBurst() ? -100 : 0);
-								if (score < worstScore) { worstScore = score; worst = i; }
-							}
-							return worst;
+							// The one worth most in hand, but an EX Burst last for a card that counts those there (14-112L Larsa).
+							CardData asking = mw.currentAbilitySource;
+							boolean counts = asking != null && asking.textEn() != null
+									&& asking.textEn().contains("cards with EX Burst in your Damage Zone");
+							return IntStream.range(0, dz.size()).boxed().max(Comparator.comparing((Integer i) -> !(counts && dz.get(i).exBurst()))
+									.thenComparing(i -> mw.cpuSeat().worthInHand(dz.get(i)))).orElse(0);
 						}));
 				if (dzIdx < 0) { logEntry("Damage Zone swap — cancelled"); return; }
 
@@ -14844,14 +15016,15 @@ final class GameContextImpl implements GameContext {
 				for (CardData c : deck) { peeked.add(c); if (peeked.size() >= n) break; }
 				logEntry("Reveal top " + n + " card(s): " +
 						peeked.stream().map(CardData::name).collect(Collectors.joining(", ")));
+				PlayableEntry castable = new PlayableEntry(PlayableEntry.SourceZone.RFP, costReduction, false, false, false, true);
 				mw.lookDialogs().revealRemoveOneFromGameRestBottom(peeked, deck, isP1, categoryFilter,
+						card -> mw.cpuSeat().couldCastAs(card, castable),
 						card -> {
 							// The reveal has already lifted the card off the deck, so removing it is
 							// only a matter of putting it in the removed-from-game zone; the leftovers
 							// went to the bottom in the arrangement the player chose.
 							mw.gameState.addToPermanentRfpFromDeck(card, isP1);
-							mw.registerBorrowedPlayable(isP1, card, new PlayableEntry(
-									PlayableEntry.SourceZone.RFP, costReduction, false, false, false, true));
+							mw.registerBorrowedPlayable(isP1, card, castable);
 							logEntry((isP1 ? "" : "[P2] ") + card.name()
 									+ " — castable from Removed From Game until end of turn"
 									+ (costReduction > 0 ? " (cost -" + costReduction + ")" : ""));

@@ -168,6 +168,9 @@ final class CPUOptional {
 	/** The damage that loses the game — the check {@link MainWindow} makes on every point received. */
 	static final int LOSING_DAMAGE = 7;
 
+	/** What a card in hand is worth in CP: what discarding it makes. */
+	static final int CARD_IN_CP = 2;
+
 	/** The cards a draw phase takes: what a deck has to keep after an offer takes cards off its top. */
 	static final int DRAW_PHASE_CARDS = 2;
 
@@ -356,12 +359,13 @@ final class CPUOptional {
 			"(?is)^search\\b.*\\bremove\\s+(?:it|them)\\s+from\\s+the\\s+game\\b.*");
 	/**
 	 * A price with no "do so" after it: only these lead a cost as surely as they lead an effect —
-	 * a pay, a discard, a "receive N points of damage", and a search that removes what it finds
-	 * (17-130L The Emperor's "search for up to 2 Card Name The Emperor and remove them from the game.
-	 * Then, …").
+	 * a pay, a discard, a "receive N points of damage", a card put into the Break Zone with nothing
+	 * after it (24-105R Malboro's "put Malboro into the Break Zone."), and a search that removes what
+	 * it finds (17-130L The Emperor's "search for up to 2 Card Name The Emperor and remove them from
+	 * the game. Then, …").
 	 */
 	private static final Pattern BARE_PRICE = Pattern.compile(
-			"(?is)^(?:(?:pay|discard|receive)\\b.*|search\\b.*\\bremove\\s+(?:it|them)\\s+from\\s+the\\s+game\\b.*)");
+			"(?is)^(?:(?:pay|discard|receive)\\b.*|put\\s+(?!the\\s+top\\b)[^.]+\\s+into\\s+the\\s+Break\\s+Zone\\s*\\.?|search\\b.*\\bremove\\s+(?:it|them)\\s+from\\s+the\\s+game\\b.*)");
 
 	/**
 	 * What the offer in {@code effectText} costs — the X of "X. When/If you do so, Y", read after a

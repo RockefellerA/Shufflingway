@@ -1375,6 +1375,7 @@ final class ActionResolverPower {
             if (ts.isEmpty()) return;
             int sourcePower = namesThisCard(cardName, source) ? ctx.powerOf(source) : ctx.fieldForwardPowerByName(cardName);
             int maxLoss = sourcePower > 0 ? ((sourcePower - 1) / 1000) * 1000 : 0;
+            ctx.setAiLossAimedAt(ts.get(0));
             int amount = ctx.selectPowerAmount(maxLoss,
                     "Power loss (0–" + maxLoss + ") for " + cardName + " and chosen Forward:");
             if (amount <= 0) return;

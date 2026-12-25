@@ -114,7 +114,7 @@ record Protection(Reach reach, String group, int power, boolean firstStrike, boo
 					+ "|(?<all>all\\s+the\\s+Forwards\\s+you\\s+control|the\\s+Forwards\\s+you\\s+control|a\\s+Forward\\s+you\\s+control)"
 					+ "|an?\\s+(?<group>[^\".,]+?)\\s+you\\s+control|(?<named>Card\\s+Name\\s+(?:(?!by\\b)[^\".,\\s]+))"
 					+ "|(?<self>" + self + ")|(?<it>it|they|him|her|this\\s+(?:Forward|Character)))";
-			add("Choose 1 (?!Monster\\b)(?:(?!opponent\\b)[^.])+", m -> { chooses = true; return true; });
+			add("Choose 1 (?:(?!opponent\\b)[^.])+", m -> { chooses = true; return true; });
 			add("Name 1 Element", m -> true);
 			add("Activate all (?:the )?Forwards you control", m -> { all = true; return true; });
 			add("Dull (?:it|" + self + ")", m -> dulls = true);

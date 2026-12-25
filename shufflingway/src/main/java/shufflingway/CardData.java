@@ -4648,12 +4648,14 @@ public record CardData(
 
     /**
      * What may follow a phase trigger's "you may" that the resolver carries out without asking:
-     * "return Ashe to its owner's hand." (19-086R) and "discard 1 Backup. If you do so, …"
-     * (16-079H Hades).
+     * "return Ashe to its owner's hand." (19-086R), "discard 1 Backup. If you do so, …"
+     * (16-079H Hades) and "remove 2 Summons in your Break Zone from the game. When you do so, …"
+     * (22-090H Lulu).
      */
     private static final Pattern FA_MAY_LEFT_UNASKED = Pattern.compile(
         "(?i)^(?:return\\s+[^.]+?\\s+to\\s+its\\s+owner's\\s+hand[.!]?" +
-        "|discard\\s+1\\s+(?:Forward|Backup|Monster|Summon|Character)[.,]\\s+(?:If|When)\\s+you\\s+do\\s+so,.+)$",
+        "|discard\\s+1\\s+(?:Forward|Backup|Monster|Summon|Character)[.,]\\s+(?:If|When)\\s+you\\s+do\\s+so,.+" +
+        "|remove\\s+\\d+\\s+[^.]+?\\s+in\\s+your\\s+Break\\s+Zone\\s+from\\s+the\\s+game\\.\\s+When\\s+you\\s+do\\s+so,.+)$",
         Pattern.DOTALL);
 
     /**
@@ -8331,11 +8333,13 @@ public record CardData(
     );
 
     /**
-     * Matches "The Card Name X and Card Name Y you control gain +N power."
-     * Groups: {@code cardname1}, {@code cardname2}, {@code power}.
+     * Matches "The Card Name X and Card Name Y you control gain +N power.", either name with "Forward"
+     * after it (27-087C Fujin) to leave out its Backups and Monsters.
+     * Groups: {@code cardname1}, {@code forward1}, {@code cardname2}, {@code forward2}, {@code power}.
      */
     private static final Pattern FIELD_GRANT_DUAL_CARD_NAME_PATTERN = Pattern.compile(
-        "(?i)^The\\s+Card\\s+Name\\s+(?<cardname1>.+?)\\s+and\\s+Card\\s+Name\\s+(?<cardname2>.+?)\\s+you\\s+control\\s+gains?\\s+\\+(?<power>\\d+)\\s+power[.!]?$"
+        "(?i)^The\\s+Card\\s+Name\\s+(?<cardname1>.+?)(?<forward1>\\s+Forwards?)?\\s+and\\s+Card\\s+Name\\s+(?<cardname2>.+?)(?<forward2>\\s+Forwards?)?"
+        + "\\s+you\\s+control\\s+gains?\\s+\\+(?<power>\\d+)\\s+power[.!]?$"
     );
 
     /**
@@ -9178,12 +9182,12 @@ public record CardData(
             Matcher dualCnM = FIELD_GRANT_DUAL_CARD_NAME_PATTERN.matcher(seg);
             if (dualCnM.matches()) {
                 int power = Integer.parseInt(dualCnM.group("power"));
-                result.add(new FieldPowerGrant(null, null, true, true, true, null,
-                        power, EnumSet.noneOf(Trait.class), false, -1, null, null,
-                        dualCnM.group("cardname1").trim()));
-                result.add(new FieldPowerGrant(null, null, true, true, true, null,
-                        power, EnumSet.noneOf(Trait.class), false, -1, null, null,
-                        dualCnM.group("cardname2").trim()));
+                for (int n = 1; n <= 2; n++) {
+                    boolean any = dualCnM.group("forward" + n) == null;
+                    result.add(new FieldPowerGrant(null, null, true, any, any, null,
+                            power, EnumSet.noneOf(Trait.class), false, -1, null, null,
+                            dualCnM.group("cardname" + n).trim()));
+                }
                 continue;
             }
 

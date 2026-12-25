@@ -1669,7 +1669,7 @@ class LimitBehaviorTest {
 		// The rider can only know what was taken after the look has resolved.
 		InOrder order = inOrder(ctx);
 		order.verify(ctx).lookAtTopDeck(
-				new LookConfig(5, LookConfig.LookAction.ADD_TO_HAND_REST_BOTTOM, null, null, true));
+				new LookConfig(5, LookConfig.LookAction.ADD_TO_HAND_REST_BOTTOM, null, null, true, 1, false, null, true));
 		order.verify(ctx).triggerExBurstOfCardAddedToHand();
 	}
 

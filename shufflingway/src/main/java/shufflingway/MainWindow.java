@@ -516,6 +516,19 @@ public class MainWindow {
 	}
 
 	/**
+	 * Monsters and Backups that were Forwards as they left the field. What reads a departure goes by the
+	 * card as it was just before (rule 11.11.7), so to "a Forward you control is put from the field into
+	 * the Break Zone" (26-058H Larsa), and to "a Monster that is also a Forward" (26-102C Blue Mage), such
+	 * a card is one.
+	 */
+	final Set<CardData> forwardsOnLeaving = stayScoped(Collections.newSetFromMap(new StayMap<>()));
+
+	/** Files {@code card} in {@link #forwardsOnLeaving} if an effect has it a Forward. Called while it is in its slot. */
+	private void noteForwardOnLeaving(CardData card) {
+		if (actsAsForwardOnItsSide(card)) forwardsOnLeaving.add(card);
+	}
+
+	/**
 	 * Cards whose latest move was out of a hand, until they arrive somewhere — what the
 	 * enters-field dispatch reads to tell an entry from a hand from any other. Dropped when the
 	 * card goes to a Break Zone or out of the game instead, and at each turn boundary, so a card
@@ -7443,15 +7456,13 @@ public class MainWindow {
 		// searching leaves this null, and "a Character opponent controls searches" must not fire.
 		CardData searcher = (currentAbilitySource != null && currentAbilitySourceIsP1 == isP1)
 				? currentAbilitySource : null;
-		try {
-			return searchDeckForCardImpl(isP1, inclForwards, inclBackups, inclMonsters, inclSummons,
-					costVal, costCmp, cardNameFilter, jobFilter, categoryFilter, elementFilter,
-					excludeName, excludeElem, destination, count, entersDull, requireTrait);
-		} finally {
-			// Fires on the act of searching, not on finding something: the deck was looked
-			// through either way, which is the event opponents' abilities react to.
-			autoAbilityTriggers.triggerAutoAbilitiesForSearch(searcher, isP1);
-		}
+		boolean took = searchDeckForCardImpl(isP1, inclForwards, inclBackups, inclMonsters, inclSummons,
+				costVal, costCmp, cardNameFilter, jobFilter, categoryFilter, elementFilter,
+				excludeName, excludeElem, destination, count, entersDull, requireTrait);
+		// "Searches 1 or more cards": looking through the deck and taking none is no such search
+		// (the FAQs for 25-111H The Emperor and 13-034H Remedi).
+		if (took) autoAbilityTriggers.triggerAutoAbilitiesForSearch(searcher, isP1);
+		return took;
 	}
 
 	/**
@@ -7513,13 +7524,15 @@ public class MainWindow {
 	}
 
 	/**
-	 * The AI's picks for a deck search, without touching the deck: at random, but bound by the
-	 * search's pick rider and cost budget as a player would be, and as many as the rider allows.
+	 * The AI's picks for a deck search, without touching the deck: those of most {@code worth}, at random
+	 * among equals, bound by the search's pick rider and cost budget as a player would be, and as many as
+	 * the rider allows.
 	 */
 	private static List<CardData> cpuDeckSearchPicks(List<CardData> matches, int count,
-			PickGate gate, int budget, BiPredicate<List<CardData>, CardData> together) {
+			PickGate gate, int budget, BiPredicate<List<CardData>, CardData> together, ToIntFunction<CardData> worth) {
 		List<CardData> pool = new ArrayList<>(matches);
 		Collections.shuffle(pool);
+		pool.sort(Comparator.comparingInt(worth).reversed());
 		if (budget < 0) {
 			List<CardData> picks = new ArrayList<>();
 			for (int i : gate.largestPick(pool, count))
@@ -7548,14 +7561,16 @@ public class MainWindow {
 	}
 
 	/**
-	 * The AI's pick for a search of one card "of cost N or less" to play onto the field: the dearest,
-	 * the most board the search buys — and the card the AI's 《X》 was paid for, where N is X
-	 * ({@link AutoAbilityTriggers#aiXFor}).
+	 * What a card a search finds is worth to the AI at its {@code destination}: its worth in hand; its cost on the
+	 * field — the most board the search buys, and the card the AI's 《X》 was paid for ({@link AutoAbilityTriggers#aiXFor}) — or
+	 * removed from the game, which is to be cast from there for nothing (23-124L Eiko); nothing anywhere else.
 	 */
-	private static List<CardData> cpuDearestToPlay(List<CardData> matches) {
-		List<CardData> pool = new ArrayList<>(matches);
-		Collections.shuffle(pool);
-		return List.of(Collections.max(pool, Comparator.comparingInt(CardData::cost)));
+	private ToIntFunction<CardData> cpuSearchWorth(String destination) {
+		return switch (destination) {
+			case "hand"                     -> cpuSeat()::worthInHand;
+			case "field", "removedFromGame" -> CardData::cost;
+			default                         -> c -> 0;
+		};
 	}
 
 	/** The cards of {@code deck} named {@code cardName} or of an included type, in deck order. */
@@ -7679,10 +7694,7 @@ public class MainWindow {
 						? cardPickerDialog.pickMultiFromDeckSearch(offered, count, gate, budget, together)
 						: java.util.Optional.ofNullable(cardPickerDialog.pickFromDeckSearch(offered))
 								.map(List::of).orElse(List.of()),
-				() -> count == 1 && gate == PickGate.ANY && budget < 0 && costVal >= 0
-								&& "less".equalsIgnoreCase(costCmp) && ontoField
-								? cpuDearestToPlay(offered)
-						: cpuDeckSearchPicks(offered, count, gate, budget, together),
+				() -> cpuDeckSearchPicks(offered, count, gate, budget, together, cpuSearchWorth(destination)),
 				picks -> {
 					List<CardData> sofar = new ArrayList<>();
 					int total = 0;
@@ -8214,17 +8226,11 @@ public class MainWindow {
 		noteShownInHand(player1, List.of(c));
 
 		logEntry(c.name() + " → returned to hand");
-		p1MonsterTempForwardPower.remove(c);
-		p1MonsterCards.remove(idx);
-		p1MonsterStates.remove(idx);
-		p1MonsterFrozen.remove(idx);
-		p1MonsterPlayedOnTurn.remove(idx);
-		p1MonsterUrls.remove(idx);
-		JLabel lbl = p1MonsterLabels.remove(idx);
-		if (p1MonsterPanel != null) { p1MonsterPanel.remove(lbl); p1MonsterPanel.revalidate(); p1MonsterPanel.repaint(); }
+		noteForwardOnLeaving(c);
+		clearMonsterSlotState(idx, true);
 		if (player1) refreshP1HandLabel(); else refreshP2HandCountLabel();
 		autoAbilityTriggers.triggerAutoAbilitiesForLeavesField(c, true);
-		autoAbilityTriggers.triggerAutoAbilitiesForCharacterReturnedToHand(true, false);
+		autoAbilityTriggers.triggerAutoAbilitiesForCharacterReturnedToHand(true, forwardsOnLeaving.remove(c));
 	}
 
 	void returnP2MonsterToHand(int idx) {
@@ -8240,17 +8246,60 @@ public class MainWindow {
 		noteShownInHand(player1, List.of(c));
 
 		logEntry("[P2] " + c.name() + " → returned to hand");
-		p2MonsterTempForwardPower.remove(c);
-		p2MonsterCards.remove(idx);
-		p2MonsterStates.remove(idx);
-		p2MonsterFrozen.remove(idx);
-		p2MonsterPlayedOnTurn.remove(idx);
-		p2MonsterUrls.remove(idx);
-		JLabel lbl = p2MonsterLabels.remove(idx);
-		if (p2MonsterPanel != null) { p2MonsterPanel.remove(lbl); p2MonsterPanel.revalidate(); p2MonsterPanel.repaint(); }
+		noteForwardOnLeaving(c);
+		clearMonsterSlotState(idx, false);
 		if (player1) refreshP1HandLabel(); else refreshP2HandCountLabel();
 		autoAbilityTriggers.triggerAutoAbilitiesForLeavesField(c, false);
-		autoAbilityTriggers.triggerAutoAbilitiesForCharacterReturnedToHand(false, false);
+		autoAbilityTriggers.triggerAutoAbilitiesForCharacterReturnedToHand(false, forwardsOnLeaving.remove(c));
+	}
+
+	/** Empties a Monster's slot of the card and everything kept for it there. */
+	private void clearMonsterSlotState(int idx, boolean isP1) {
+		CardData c = (isP1 ? p1MonsterCards : p2MonsterCards).remove(idx);
+		(isP1 ? p1MonsterTempForwardPower : p2MonsterTempForwardPower).remove(c);
+		(isP1 ? p1MonsterPowerBoost : p2MonsterPowerBoost).remove(c);
+		(isP1 ? p1MonsterTempTraits : p2MonsterTempTraits).remove(c);
+		(isP1 ? p1MonsterStates : p2MonsterStates).remove(idx);
+		(isP1 ? p1MonsterFrozen : p2MonsterFrozen).remove(idx);
+		(isP1 ? p1MonsterPlayedOnTurn : p2MonsterPlayedOnTurn).remove(idx);
+		(isP1 ? p1MonsterDamage : p2MonsterDamage).remove(idx);
+		(isP1 ? p1MonsterUrls : p2MonsterUrls).remove(idx);
+		JLabel lbl = (isP1 ? p1MonsterLabels : p2MonsterLabels).remove(idx);
+		JPanel panel = isP1 ? p1MonsterPanel : p2MonsterPanel;
+		if (panel != null) { panel.remove(lbl); panel.revalidate(); panel.repaint(); }
+	}
+
+	/** Removes the Monster at {@code idx} of {@code isP1}'s field from the game. */
+	void removeMonsterFromGame(boolean isP1, int idx) {
+		if (idx < 0 || idx >= playerMonsterCards(isP1).size()) return;
+		CardData c = playerMonsterCards(isP1).get(idx);
+		logEntry((isP1 ? "" : "[P2] ") + c.name() + " → Removed From Game");
+		gameState.addToPermanentRfp(c, isP1);
+		noteForwardOnLeaving(c);
+		clearMonsterSlotState(idx, isP1);
+		removedFromField(c, isP1);
+	}
+
+	/** Removes the Backup in slot {@code idx} of {@code isP1}'s field from the game. */
+	void removeBackupFromGame(boolean isP1, int idx) {
+		CardData[] cards = playerBackupCards(isP1);
+		if (idx < 0 || idx >= cards.length || cards[idx] == null) return;
+		CardData c = cards[idx];
+		logEntry((isP1 ? "" : "[P2] ") + c.name() + " → Removed From Game");
+		gameState.addToPermanentRfp(c, isP1);
+		noteForwardOnLeaving(c);
+		clearBackupSlotState(idx, isP1);
+		if (isP1) refreshP1BackupSlot(idx); else refreshP2BackupSlot(idx);
+		removedFromField(c, isP1);
+	}
+
+	/** What follows once {@code c}, a Backup or a Monster, has gone from {@code isP1}'s field out of the game. */
+	private void removedFromField(CardData c, boolean isP1) {
+		refreshP1WarpZoneUI();
+		refreshP2WarpZoneUI();
+		autoAbilityTriggers.triggerAutoAbilitiesForLeavesField(c, isP1);
+		autoAbilityTriggers.triggerAutoAbilitiesForRemovedFromField(c, isP1);
+		forwardsOnLeaving.remove(c);
 	}
 
 	// -------------------------------------------------------------------------
@@ -11082,6 +11131,7 @@ public class MainWindow {
 		if (fromField) {
 			autoAbilitiesOnLeaving.remove(card);
 			noteAutoAbilitiesOnLeaving(card);
+			noteForwardOnLeaving(card);
 		}
 
 		// FA1: "If a card is put into your Break Zone in any situation, remove it from the game instead."
@@ -11939,6 +11989,8 @@ public class MainWindow {
 	 * to invent a restriction it does not print.
 	 */
 	boolean abilityHasActivationTarget(ActionAbility ability, CardData source, boolean isP1) {
+		if (ActionResolverChoose.choosesCardRemovedBy(ability.effectText(), source))
+			return tempExiledCards.values().stream().anyMatch(c -> c == source);
 		TwoSetChoice both = ActionResolverChoose.twoSetChoice(ability.effectText());
 		if (both != null) return canFillBoth(both, spec -> eligibleAbilityChoiceTargets(spec, ability, source, isP1));
 		TargetSpec spec = ActionResolver.mandatoryChoiceTargetSpec(ability.effectText(), source);
@@ -16508,7 +16560,7 @@ public class MainWindow {
 	 * Asks the AI whether it responds to {@code entry}: P1's ({@link ComputerPlayer#respondToStack}),
 	 * or a Summon of its own ({@link ComputerPlayer#boostOwnSummon}).
 	 */
-	private boolean cpuRespondsTo(StackEntry entry) {
+	boolean cpuRespondsTo(StackEntry entry) {
 		if (!(opponent instanceof ComputerPlayer cpu)) return false;
 		boolean was = cpuBuildingResponse;
 		cpuBuildingResponse = true;
@@ -18697,6 +18749,10 @@ public class MainWindow {
 	 * all: a cancel, a mark, a redirect. Without one, using it only pays the cost.
 	 */
 	boolean stackHoldsWhatItActsOn(ActionAbility ability, CardData source, boolean isP1) {
+		// One of several actions (25-104L Yuna): enough that one of them has no need of the Stack.
+		List<String> options = ActionResolverChoose.singleOptionMenuOptions(ability.effectText(), source);
+		if (!options.isEmpty()) return options.stream()
+				.anyMatch(o -> stackHoldsWhatItActsOn(ability.withEffectText(o), source, isP1));
 		// A cancel has nothing to do without an eligible entry on the stack, and activating it
 		// anyway pays the cost — for most of this family, the source card itself — for no effect.
 		Predicate<StackEntry> cancelFilter = ActionResolver.stackCancelFilter(ability.effectText(), isP1);
@@ -18869,8 +18925,7 @@ public class MainWindow {
 		if (costWaived) return true;
 		if (ability.crystalCost() > 0 && playerCrystals(isP1) < ability.crystalCost()) return false;
 		if (!autoAbilityTriggers.selfMillCostSatisfied(ability, isP1)) return false;
-		for (BreakZoneCost bz : ability.breakZoneCosts())
-			if (!autoAbilityTriggers.bzCostSatisfied(bz, isP1)) return false;
+		if (!autoAbilityTriggers.bzCostsSatisfied(ability, source, isP1)) return false;
 		if (!autoAbilityTriggers.rfgCostsSatisfied(ability, source, isP1)) return false;
 		for (ReturnToHandCost rth : ability.returnToHandCosts())
 			if (!autoAbilityTriggers.rfthCostSatisfied(rth, isP1)) return false;
@@ -19839,7 +19894,7 @@ public class MainWindow {
 	 * Forward is attacking for exactly as long as it is in the declared attack — dulling to attack
 	 * is a consequence of it, and a Forward given Brave attacks without dulling at all.
 	 */
-	private boolean isNamedCardInState(String name, ControlCondition.NamedCardState state, boolean isP1) {
+	boolean isNamedCardInState(String name, ControlCondition.NamedCardState state, boolean isP1) {
 		if (state == ControlCondition.NamedCardState.ATTACKING) {
 			for (CardData atk : isP1 ? p1DeclaredAttackers : p2DeclaredAttackers)
 				if (atk != null && CardFilters.meetsCardNameFilter(atk, name)) return true;
@@ -20610,6 +20665,14 @@ public class MainWindow {
 		for (PlayerTurnState side : new PlayerTurnState[] { p1Turn, p2Turn }) {
 			side.fwdBoostSuppressedThisTurn = false;
 			side.forwardsCannotBeChosenByExBurstThisTurn = false;
+			// "During this turn, the next damage dealt to you becomes 0" (20-002H Auron): unused, it ends with the turn.
+			if (side.nextDamageZero) {
+				ShieldIcon icon = side == p1Turn ? p1ShieldIcon : p2ShieldIcon;
+				if (icon != null) icon.triggerFade();
+			}
+			side.nextDamageZero = false;
+			side.nextDamageZeroRedirectName = null;
+			side.nextDamageZeroRedirectDmg = 0;
 		}
 		nextIncomingDmgRedirectMap.clear();
 		nullifyElementDamageMap.clear();
@@ -26778,6 +26841,9 @@ public class MainWindow {
 		return !targets.isEmpty() && targets.get(0).isP1();
 	}
 
+	/** Whether {@code t}'s card, taken out of the game and played back for {@code blinker}, does something that is more than a price. */
+	boolean doesSomethingComingBack(ForwardTarget t, CardData blinker) { return blinkTier(t, blinker) == 0; }
+
 	/** Where {@code t}'s card ranks as a blink — see {@link #aiBestOwnBlinkTargets}. */
 	private int blinkTier(ForwardTarget t, CardData blinker) {
 		CardData c = autoAbilityTriggers.fieldCardData(t);
@@ -27491,7 +27557,8 @@ public class MainWindow {
 					this::animateMillOneCard,
 					this::decide,
 					this::addToBreakZoneFromDeck,
-					this::effectMayPlayAlongside));
+					this::effectMayPlayAlongside,
+					c -> cpuSeat().worthInHand(c)));
 		return lookDialogsInstance;
 	}
 

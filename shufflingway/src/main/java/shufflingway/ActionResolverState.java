@@ -644,6 +644,7 @@ final class ActionResolverState {
                 ctx.markEffectFizzled();
                 return;
             }
+            ctx.adviseNumber(ctx.aiOpposingWorthHarming(payoffText(1, noun, tail), source));
             int take = ctx.selectNumber(0, held,
                     "Remove how many " + counter + " Counters from " + source.name() + "?");
             if (take <= 0) {
@@ -1038,7 +1039,9 @@ final class ActionResolverState {
             final boolean inclBkp = tLc.startsWith("backup")  || tLc.startsWith("character");
             final boolean inclMon = tLc.startsWith("monster") || tLc.startsWith("character");
             final Consumer<GameContext> after = rest;
-            return base.andThen(ctx -> {
+            Consumer<GameContext> advised = ctx -> ctx.setAiMostPicks(ctx.aiOpposingWorthHarming("choose 1 " + typeRaw.replaceFirst("(?i)s$", "")
+                    + ". " + actionText.replaceAll("(?i)\\bthem\\b", "it"), source));
+            return advised.andThen(base).andThen(ctx -> {
                 if (removed[0] < threshold) {
                     ctx.logEntry("Effect: " + removed[0] + " card(s) removed, " + threshold
                             + " or more needed — selection skipped");

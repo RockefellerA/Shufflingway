@@ -46,6 +46,6 @@ public record CostReductionModifier(
     /** Returns the effective cast cost after this reduction. */
     public int apply(int originalCost) {
         int reduced = originalCost - amount;
-        return floorAtOne ? Math.max(1, reduced) : Math.max(0, reduced);
+        return Math.max(floorAtOne ? Math.min(1, originalCost) : 0, reduced);
     }
 }

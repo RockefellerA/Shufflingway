@@ -1488,13 +1488,14 @@ final class ActionResolverSearch {
         if (!m.find()) return null;
         int count = Integer.parseInt(m.group("count"));
         boolean reveal = isRevealWording(m.group("verb"));
+        String tail = text.substring(m.end()).trim();
+        LookConfig plain  = new LookConfig(count, LookConfig.LookAction.ADD_TO_HAND_REST_BOTTOM, null, null, reveal);
+        LookConfig config = ADDED_CARD_EX_BURST_RIDER.matcher(tail).matches() ? plain.wantingExBurst() : plain;
         Consumer<GameContext> look = ctx -> {
             ctx.logEntry("Effect: " + (reveal ? "Reveal" : "Look at") + " top " + count
                     + " card(s) — add 1 to hand, return rest to bottom");
-            ctx.lookAtTopDeck(new LookConfig(
-                    count, LookConfig.LookAction.ADD_TO_HAND_REST_BOTTOM, null, null, reveal));
+            ctx.lookAtTopDeck(config);
         };
-        String tail = text.substring(m.end()).trim();
         if (tail.isEmpty()) return look;
         // Any other rider on this clause is declined rather than dropped: reporting the whole
         // ability as unparsed beats running half of it. 23-064R Golem's rider — "If you added a
@@ -1602,9 +1603,11 @@ final class ActionResolverSearch {
         Matcher m = LOOK_TOP_DECK_TOP_OR_BOTTOM.matcher(text);
         if (!m.find()) return null;
         int count = Integer.parseInt(m.group("count"));
+        Matcher taken = THEN_REVEALS_FOR_HAND.matcher(text.substring(m.end()));
+        String element = taken.find() ? taken.group("element") : null;
         Consumer<GameContext> look = ctx -> {
             ctx.logEntry("Effect: Look at top " + count + " card(s) — return to top or bottom in any order");
-            ctx.lookAtTopDeck(new LookConfig(count, LookConfig.LookAction.TOP_OR_BOTTOM_ORDERED));
+            ctx.lookAtTopDeck(new LookConfig(count, LookConfig.LookAction.TOP_OR_BOTTOM_ORDERED, element));
         };
         return appendThenClause(look, text.substring(m.end()), source);
     }

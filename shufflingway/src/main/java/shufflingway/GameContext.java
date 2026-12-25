@@ -8,6 +8,7 @@ import java.util.Set;
 import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.function.Function;
 import java.util.function.ToIntBiFunction;
 
 /**
@@ -762,6 +763,9 @@ public interface GameContext {
             int costVal, String costCmp, int costVal2,
             String jobFilter, String cardNameFilter, String categoryFilter,
             String elementFilter, String excludeName, String excludeElement, String withTrait);
+
+    /** {@link #bestPlayableFromHand} under {@code filter}, passing over the cards {@code leaveOut} names. */
+    CardData bestPlayableFromHand(HandPlayFilter filter, Predicate<CardData> leaveOut);
 
     /**
      * The "each player may play 1 [type] … from their hand onto the field" wording — 28-051R
@@ -3193,6 +3197,20 @@ public interface GameContext {
     default void setAiPickCondition(BiPredicate<GameContext, ForwardTarget> met) {}
 
     /**
+     * Tells this context that the choice it is about to make is what a search of its deck goes by (12-106R Relm's "with the
+     * same name"): {@code finds} says whether, with the first card chosen, the search could take the second. {@code null}
+     * clears it. Advisory: no effect on a human's choice.
+     */
+    default void setAiSearchesByPick(BiPredicate<CardData, CardData> finds) {}
+
+    /**
+     * Tells this context that the "up to" choice it is about to make has to take a card for the rest of the effect to
+     * happen (26-037H Halone's "Your opponent discards 1 card."), and which cards it takes nothing from, or gives nothing:
+     * {@code harmless} is handed the context that picks and the state a card is in. {@code null} clears it. Advisory: no effect on a human's choice.
+     */
+    default void setAiPickForTheRest(BiPredicate<GameContext, CardState> harmless) {}
+
+    /**
      * Tells this context that the selection of 2 it is about to make harms the first and helps the other —
      * 6-107R Ultimecia's "Dull the first Forward and activate the other." — so the first is wanted from the
      * opponent's side and the other from the chooser's own. Advisory: no effect on a human's choice.
@@ -3221,6 +3239,19 @@ public interface GameContext {
     default void setAiGivesElement(String element) {}
 
     /**
+     * Tells this context what {@code effectText}, an ability of {@code source}'s with an amount counted off the board
+     * ("Deal it 1000 damage for each Backup you control."), comes to for its pick, as {@link #setAiDamageTargetHint} and
+     * {@link #setAiPowerLossTargetHint} do for a printed amount. Advisory: no effect on a human's choice.
+     */
+    default void setAiCountedHarm(String effectText, CardData source) {}
+
+    /**
+     * What an AI controller stands to win by having the opponent's Forward at {@code foe} block this turn, {@code source}
+     * attacking among others, the Forward activated first where {@code wakesIt}: the more the better. 0 for a human controller.
+     */
+    default int worthOfMakingBlock(ForwardTarget foe, CardData source, boolean wakesIt) { return 0; }
+
+    /**
      * The fewest of its active Backups of {@code element} ({@code null} for any) an AI controller has to
      * dull, at {@code damageEach}, to break the dearest opposing Forward they can break between them; 0
      * when they can break none. Empty for a human controller, who decides for themselves.
@@ -3241,6 +3272,20 @@ public interface GameContext {
      * than its cheapest. Advisory, read by the next discard only: no effect on a human's choice.
      */
     default void planAiDiscard(String effectText, CardData source) {}
+
+    /**
+     * Tells this context that discarding a card of {@code type} next sets off {@code payoff}, an effect of {@code source}'s
+     * (20-112C Frimelda), so an AI controller discards one where that has something to act on. Advisory, read by the next
+     * discard only: no effect on a human's choice.
+     */
+    default void planAiDiscardOfType(String type, String payoff, CardData source) {}
+
+    /**
+     * Tells this context that the cards chosen next from a Break Zone buy more where {@code kind} answers the same for all of
+     * them (21-085H Emperor Gestahl's "of the same card type"); {@code null} from it for a card that never does. Advisory:
+     * no effect on a human's choice.
+     */
+    default void setAiPicksOneKind(Function<CardData, String> kind) {}
 
     /**
      * Grants {@code source} "EX Bursts of cards put into the Damage Zone due to [source] cannot be
@@ -5130,11 +5175,26 @@ public interface GameContext {
     default void adviseNumberUse(NumberUse use) {}
 
     /**
+     * Tells this context the number an AI controller answers the next {@link #selectNumber} with, as near as its range
+     * allows; empty leaves it to answer as it would. Advisory: no effect on a human's answer.
+     */
+    default void adviseNumber(OptionalInt number) {}
+
+    /**
+     * How many of the opponent's cards {@code effectText}, a "choose …" of {@code source}'s that damages or dulls what it
+     * chooses, would break, or hold down where they are not held already. Empty for a human controller, or any other effect.
+     */
+    default OptionalInt aiOpposingWorthHarming(String effectText, CardData source) { return OptionalInt.empty(); }
+
+    /**
      * Tells this context that the next {@link #selectElement} names the Forwards an effect will
      * damage (The Demon 20-007L), so the CPU names an Element its opponent has. Spent by that
      * selection; no effect on a human's answer.
      */
     default void adviseElementHurtsForwards() {}
+
+    /** {@link #adviseElementHurtsForwards()}, by this much damage to each of them. */
+    default void adviseElementHurtsForwards(int damage) { adviseElementHurtsForwards(); }
 
     /**
      * Tells this context that the next named Element is only ever read against the opponent's
@@ -5175,6 +5235,13 @@ public interface GameContext {
      * {@code maxAmount}.  Returns the chosen amount.
      */
     int selectPowerAmount(int maxAmount, String prompt);
+
+    /**
+     * Tells this context that the amount it is about to be asked for ({@link #selectPowerAmount}) is power the card at
+     * {@code target} loses along with one of the chooser's own, so no more than breaks it is wanted. Advisory, read by that
+     * question only: no effect on a human's choice.
+     */
+    default void setAiLossAimedAt(ForwardTarget target) {}
 
     /** Prompts the player to divide {@code damage} among {@code cards} (multiples of 1000); returns the chosen per-card allocation, parallel to {@code cards}. */
     List<Integer> divideDamageAmount(int damage, String prompt, List<CardData> cards);

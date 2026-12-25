@@ -20,9 +20,12 @@ record Removal(Kind kind, int amount) {
 
 	private static final Pattern EX_BURST = Pattern.compile("(?i)^(?:\\[\\[ex\\]\\])?\\s*EX\\s+BURST\\s*(?:\\[\\[/\\]\\])?\\s*");
 
-	/** Sentences a removal may end with that cost nothing: "Draw 1 card.", "If …, draw 1 card." */
-	private static final Pattern HARMLESS_TAIL = Pattern.compile(
-			"(?i)^(?:\\s*(?:If\\s+[^,.]+,\\s+)?draw\\s+\\d+\\s+cards?\\.)*\\s*$");
+	/**
+	 * Sentences a removal may end with that cost nothing: "Draw 1 card.", "If …, draw 1 card.", "This damage cannot be
+	 * reduced.", and the note of when an ability can be used, which is asked before it is (26-093C Ninja).
+	 */
+	private static final Pattern HARMLESS_TAIL = Pattern.compile("(?i)^(?:\\s*(?:(?:If\\s+[^,.]+,\\s+)?draw\\s+\\d+\\s+cards?"
+			+ "|This\\s+damage\\s+cannot\\s+be\\s+reduced|You\\s+can\\s+only\\s+use\\s+this\\s+ability\\s+[^.]*)\\.)*\\s*$");
 
 	/** "choose 1 [filters] Forward / Character [opponent controls]." — never one of its controller's own. */
 	private static final String CHOICE =
@@ -78,7 +81,8 @@ record Removal(Kind kind, int amount) {
 			+ "(?:the\\s+blocking\\s+Forward|the\\s+Forward\\s+that\\s+blocks\\s+[^.]+?)|the\\s+blocking\\s+Forward\\s+(?<n2>\\d+)\\s+damage)"
 			+ "\\s*\\.(?<rest>.*)$");
 
-	private static final Pattern BREAKS_BLOCKER = Pattern.compile("(?is)^break\\s+the\\s+blocking\\s+Forward\\s*\\.(?<rest>.*)$");
+	private static final Pattern BREAKS_BLOCKER = Pattern.compile(
+			"(?is)^break\\s+the\\s+(?:blocking\\s+Forward|Forward\\s+that\\s+blocks\\s+[^.]+?)\\s*\\.(?<rest>.*)$");
 
 	/**
 	 * Whether {@code effectText} keeps one chosen Forward from blocking — "it cannot block this turn",

@@ -95,12 +95,9 @@ class PlayerTurnState {
 	 * <p>By identity, not by name: a Break Zone routinely holds several copies of a card, and only
 	 * the copy that actually left the field this turn qualifies.
 	 *
-	 * <p>Cleared at <em>both</em> turn boundaries rather than only at the start of this player's own
-	 * turn, which is where {@link #forwardPutToBZThisTurn} beside it is cleared. That flag answers
-	 * "has this player lost a Forward since their last turn began" and spans the opponent's turn on
-	 * purpose; this one answers "during this turn", so it has to end when the turn does — an EX
-	 * Burst reading it (Muraga Fennes) resolves on the opponent's turn, and would otherwise be
-	 * offered a Forward that broke a turn earlier.
+	 * <p>Cleared at both turn boundaries, as everything {@link #forgetThisTurn} drops is: an EX Burst
+	 * reading it (Muraga Fennes) resolves on the opponent's turn, and would otherwise be offered a
+	 * Forward that broke a turn earlier.
 	 */
 	final Set<CardData> putToBzFromFieldThisTurn = Collections.newSetFromMap(new IdentityHashMap<>());
 
@@ -180,7 +177,7 @@ class PlayerTurnState {
 	/**
 	 * 《C》 this player has paid this turn, counted where every Crystal payment is made
 	 * ({@code MainWindow.playerSpendCrystals}) — 20-129H Spiritus's "if you have paid 2 or more 《C》
-	 * this turn". Cleared at the start of the player's own turn, as {@link #cardsDrawnThisTurn} is.
+	 * this turn".
 	 */
 	int crystalsPaidThisTurn = 0;
 	boolean discardedByEffectThisTurn = false;
@@ -301,6 +298,37 @@ class PlayerTurnState {
 	List<Object> stayState() {
 		return List.of(castRemovedUsedThisTurn, firstOppEffectDamageZeroedThisTurn,
 				firstOppForwardAutoCancelledThisTurn, menuActionsSelectedThisTurn);
+	}
+
+	/**
+	 * Drops what this player did, or had done to them, "this turn". Called for both players at both
+	 * turn boundaries: "this turn" ends when the turn does, whoever's turn it was, so 16-040R Mustadio's
+	 * "if your opponent has discarded a card … due to your Summons or abilities" does not carry a
+	 * discard into the turn after it.
+	 */
+	void forgetThisTurn() {
+		receivedDamageThisTurn = false;
+		turnOpponentFwdBroken = false;
+		cardsDrawnThisTurn = 0;
+		crystalsPaidThisTurn = 0;
+		discardedByEffectThisTurn = false;
+		causedOpponentDiscardThisTurn = false;
+		formedPartyThisTurn = false;
+		forwardsLeftFieldThisTurn = 0;
+		forwardPutToBZThisTurn = false;
+		summonRecastArmedMaxCost = 0;
+		putToBzFromFieldThisTurn.clear();
+		putToBzFromFieldArrivals.clear();
+		castRemovedUsedThisTurn.clear();
+		elementForwardsEnteredThisTurn.clear();
+		charactersEnteredThisTurn.clear();
+		cardsTookDamageThisTurn.clear();
+		forwardEnteredViaWarpThisTurn = false;
+		turnOpponentCharReturnedToHand = false;
+		// "During each turn" (15-045H Edge), "that you have not selected this turn" (30-032L Roca).
+		firstOppEffectDamageZeroedThisTurn.clear();
+		firstOppForwardAutoCancelledThisTurn.clear();
+		menuActionsSelectedThisTurn.clear();
 	}
 
 	/**

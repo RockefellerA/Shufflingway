@@ -31,44 +31,15 @@ class TurnPhases {
 	 * thaws their frozen ones. Does not advance the phase.
 	 */
 	void runP2ActivePhase() {
-		mw.p2Turn.receivedDamageThisTurn = false;
 		mw.p2Turn.resetCastTracking();
-		mw.p2Turn.turnOpponentFwdBroken = false;
-		mw.p2Turn.cardsDrawnThisTurn = 0;
-		mw.p2Turn.crystalsPaidThisTurn = 0;
-		mw.p2Turn.discardedByEffectThisTurn = false;
-		mw.p2Turn.causedOpponentDiscardThisTurn = false;
-		mw.p2Turn.formedPartyThisTurn = false;
-		mw.p2Turn.forwardsLeftFieldThisTurn = 0;
-		mw.p2Turn.forwardPutToBZThisTurn = false;
-		mw.p1Turn.summonRecastArmedMaxCost = 0;
-		mw.p2Turn.summonRecastArmedMaxCost = 0;
-		// Both sides, at both turn boundaries: "during this turn" ends when the turn does, whoever
-		// owns the Break Zone. See PlayerTurnState.putToBzFromFieldThisTurn.
-		mw.p1Turn.putToBzFromFieldThisTurn.clear();
-		mw.p2Turn.putToBzFromFieldThisTurn.clear();
-		mw.p1Turn.putToBzFromFieldArrivals.clear();
-		mw.p2Turn.putToBzFromFieldArrivals.clear();
+		mw.p1Turn.forgetThisTurn();
+		mw.p2Turn.forgetThisTurn();
 		mw.dealtDamageToForwardThisTurn.clear();
 		mw.enteredOtherThanFromHandThisTurn.clear();
 		mw.blockedThisTurn.clear();
 		mw.leftHandAwaitingArrival.clear();
 		// An "until the end of the turn" grant that was holding a can't-lose condition up ends here.
 		mw.refreshCannotLoseTheGame();
-		mw.p2Turn.castRemovedUsedThisTurn.clear();
-		mw.p2Turn.elementForwardsEnteredThisTurn.clear();
-		mw.p2Turn.charactersEnteredThisTurn.clear();
-		mw.p2Turn.cardsTookDamageThisTurn.clear();
-		mw.p2Turn.forwardEnteredViaWarpThisTurn = false;
-		mw.p2Turn.turnOpponentCharReturnedToHand = false;
-		// Both sides: Edge 15-045H's shield is scoped to "each turn", so it returns on the
-		// opponent's turn as well as its controller's.
-		mw.p1Turn.firstOppEffectDamageZeroedThisTurn.clear();
-		mw.p2Turn.firstOppEffectDamageZeroedThisTurn.clear();
-		mw.p1Turn.firstOppForwardAutoCancelledThisTurn.clear();
-		mw.p2Turn.firstOppForwardAutoCancelledThisTurn.clear();
-		mw.p1Turn.menuActionsSelectedThisTurn.clear();
-		mw.p2Turn.menuActionsSelectedThisTurn.clear();
 		int activated = 0, thawed = 0;
 
 		// Pass 1: activate DULL cards; frozen cards are skipped
@@ -126,46 +97,19 @@ class TurnPhases {
 	 * <p>Used both when the AI hands the turn back and when a remote opponent ends theirs.
 	 */
 	void runP1TurnStart() {
-		mw.p1Turn.receivedDamageThisTurn = false;
 		// Cleared again here, not only at the end of P1's own turn: anything P1 cast while holding
 		// priority during the opponent's turn belonged to that turn, not to the one starting now.
 		mw.p1Turn.resetCastTracking();
 		mw.clearPerTurnAbilityUse();
-		mw.p1Turn.turnOpponentFwdBroken = false;
-		mw.p1Turn.cardsDrawnThisTurn = 0;
-		mw.p1Turn.crystalsPaidThisTurn = 0;
-		mw.p1Turn.discardedByEffectThisTurn = false;
-		mw.p1Turn.causedOpponentDiscardThisTurn = false;
-		mw.p1Turn.formedPartyThisTurn = false;
+		mw.p1Turn.forgetThisTurn();
+		mw.p2Turn.forgetThisTurn();
 		mw.p1Turn.partyAnyElementThisTurn = false;
 		mw.p2Turn.partyAnyElementThisTurn = false;
-		mw.p1Turn.forwardsLeftFieldThisTurn = 0;
-		mw.p1Turn.forwardPutToBZThisTurn = false;
-		mw.p1Turn.summonRecastArmedMaxCost = 0;
-		mw.p2Turn.summonRecastArmedMaxCost = 0;
-		// Both sides, as at the other turn boundary above.
-		mw.p1Turn.putToBzFromFieldThisTurn.clear();
-		mw.p2Turn.putToBzFromFieldThisTurn.clear();
-		mw.p1Turn.putToBzFromFieldArrivals.clear();
-		mw.p2Turn.putToBzFromFieldArrivals.clear();
 		mw.dealtDamageToForwardThisTurn.clear();
 		mw.enteredOtherThanFromHandThisTurn.clear();
 		mw.blockedThisTurn.clear();
 		mw.leftHandAwaitingArrival.clear();
 		mw.refreshCannotLoseTheGame();   // as at the other turn boundary above
-		mw.p1Turn.castRemovedUsedThisTurn.clear();
-		mw.p1Turn.elementForwardsEnteredThisTurn.clear();
-		mw.p1Turn.charactersEnteredThisTurn.clear();
-		mw.p1Turn.cardsTookDamageThisTurn.clear();
-		mw.p1Turn.forwardEnteredViaWarpThisTurn = false;
-		mw.p1Turn.turnOpponentCharReturnedToHand = false;
-		// Both sides, for the same reason as in runP2ActivePhase.
-		mw.p1Turn.firstOppEffectDamageZeroedThisTurn.clear();
-		mw.p2Turn.firstOppEffectDamageZeroedThisTurn.clear();
-		mw.p1Turn.firstOppForwardAutoCancelledThisTurn.clear();
-		mw.p2Turn.firstOppForwardAutoCancelledThisTurn.clear();
-		mw.p1Turn.menuActionsSelectedThisTurn.clear();
-		mw.p2Turn.menuActionsSelectedThisTurn.clear();
 		for (int i = 0; i < mw.p1MonsterCards.size(); i++) mw.refreshP1MonsterSlot(i);
 		for (int i = 0; i < mw.p2MonsterCards.size(); i++) mw.refreshP2MonsterSlot(i);
 		int activated = 0, thawed = 0;

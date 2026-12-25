@@ -100,9 +100,16 @@ final class ActionResolverCost {
         // discard it for the CP. Asked at resolution, against the hand as it is then.
         Function<GameContext, CardData> needed =
                 ActionResolverHand.bestPlayableFromHand(effectText, xValue);
-        if (needed != null)
-            return ctx -> ctx.mayPayCostToEffect(cp, element, crystals, effect, needed.apply(ctx));
-        return ctx -> ctx.mayPayCostToEffect(cp, element, crystals, effect);
+        return ctx -> {
+            // What the payment buys, for the AI to weigh whether it would do anything.
+            ctx.adviseDoSoPayoff(effectText);
+            try {
+                if (needed != null) ctx.mayPayCostToEffect(cp, element, crystals, effect, needed.apply(ctx));
+                else                ctx.mayPayCostToEffect(cp, element, crystals, effect);
+            } finally {
+                ctx.adviseDoSoPayoff(null);
+            }
+        };
     }
     /**
      * "You may pay 《Fire》《Fire》《Fire》. When you do so, [effect]." — an Element repeated, with or

@@ -3,7 +3,10 @@ package shufflingway;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Computes field-granted traits for Forwards.
@@ -294,6 +297,21 @@ class FieldGrantCalculator {
         CardData.SelfJobCountGatedGrant jg = CardData.parseSelfJobCountGatedGrant(text, card.name());
         if (jg != null) return mw.effectiveJobs(card).size() >= jg.minJobs() ? jg.remainder() : null;
         return text;
+    }
+
+    /** "If Queen is attacking, Queen gains "…" and "…"" (21-089R): a grant of quoted clauses while its card is in a state. */
+    private static final Pattern STATE_GATED_QUOTED_GRANT = Pattern.compile(
+            "(?i)^If\\s+(?<self>[^,\"]+?)\\s+is\\s+(?<state>dull|active|attacking),\\s+(?<rest>\\k<self>\\s+gains\\s+\".+)$");
+
+    /**
+     * {@link #openSelfGateRemainder}, opening a gate on the card's state as well, for the readers of the damage clauses a
+     * card grants itself. Those who read power, traits and choices take such a gate as an {@link IfControlBoost}'s condition.
+     */
+    String openDamageClauseGate(String text, CardData card, boolean isP1) {
+        Matcher m = text == null ? null : STATE_GATED_QUOTED_GRANT.matcher(text.trim());
+        if (m == null || !m.matches() || !m.group("self").equalsIgnoreCase(card.name())) return openSelfGateRemainder(text, card, isP1, true);
+        ControlCondition.NamedCardState state = ControlCondition.NamedCardState.valueOf(m.group("state").toUpperCase(Locale.ROOT));
+        return mw.isNamedCardInState(card.name(), state, isP1) ? m.group("rest") : null;
     }
 
 }

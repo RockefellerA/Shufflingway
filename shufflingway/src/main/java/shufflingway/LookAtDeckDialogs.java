@@ -16,6 +16,7 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -26,6 +27,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.function.ToIntFunction;
 
 import javax.swing.BorderFactory;
 import javax.swing.ImageIcon;
@@ -77,6 +79,8 @@ class LookAtDeckDialogs {
      *                      discards as to any other card
      * @param mayEnterField whether a revealed card may be played onto a seat's field beside the cards
      *                      already picked to enter with it — {@code MainWindow.effectMayPlayAlongside}
+     * @param worthInHand   what a card in hand is worth to the AI, 0 for one it could make no use of —
+     *                      {@code ComputerPlayer.worthInHand}
      */
     record Callbacks(
             Consumer<String>  log,
@@ -93,7 +97,8 @@ class LookAtDeckDialogs {
             Consumer<Boolean> animateMill,
             Function<PlayerChoice, List<Integer>> decide,
             Consumer<CardData> deckToBreakZone,
-            FieldEntry        mayEnterField
+            FieldEntry        mayEnterField,
+            ToIntFunction<CardData> worthInHand
     ) {}
 
     /** Whether {@code card} may enter {@code isP1}'s field together with {@code alongside}. */
@@ -245,25 +250,43 @@ class LookAtDeckDialogs {
     }
 
     /**
-     * The AI's answer: simple, safe defaults — keep private looks on top in the order they came,
-     * and for effects that pull a card to hand, take the topmost one the ability allows.
+     * The AI's answer: private looks stay on top in the order they came, but for a card of its own
+     * deck it could make no use of, and an effect that pulls a card to hand takes the one worth most
+     * there ({@link Callbacks#worthInHand}), the topmost of equals.
      *
-     * <p>Pure, and deliberately so. It used to be written as deck mutations inside a P2-only
-     * branch, which is how the multiplayer case ended up with nothing to fall back to but a
-     * placeholder that left the cards where they were.
+     * <p>Reads the cards and moves none of them: the answer is an arrangement, as every seat's is.
      */
-    private static DeckLookDecision cpuDeckLook(LookConfig config, List<CardData> peeked) {
+    private DeckLookDecision cpuDeckLook(LookConfig config, List<CardData> peeked) {
         int n = peeked.size();
+        List<Integer> best = range(0, n);
+        best.sort(Comparator.comparing((Integer i) -> config.wantsExBurst() && peeked.get(i).exBurst())
+                .thenComparingInt(i -> cb.worthInHand().applyAsInt(peeked.get(i))).reversed());
         return switch (config.action()) {
             // Keep them on top, in the order they were peeked — no deck change at all.
-            case PEEK, RETURN_TOP_ORDERED, TOP_OR_BOTTOM_ORDERED, BREAK_OR_KEEP, BOTTOM_OR_KEEP ->
-                    DeckLookDecision.keepOnTop(n);
+            case PEEK, RETURN_TOP_ORDERED -> DeckLookDecision.keepOnTop(n);
+
+            case BREAK_OR_KEEP -> config.opponentDeck() || cb.worthInHand().applyAsInt(peeked.get(0)) > 0
+                    ? DeckLookDecision.keepOnTop(n) : new DeckLookDecision(List.of(), range(0, n), List.of(), List.of());
+
+            case BOTTOM_OR_KEEP -> config.opponentDeck() || cb.worthInHand().applyAsInt(peeked.get(0)) > 0
+                    ? DeckLookDecision.keepOnTop(n) : new DeckLookDecision(List.of(), List.of(), List.of(), range(0, n));
+
+            // On top, but for a card the effect goes on to take off the top (27-100R Schultz's Water card).
+            case TOP_OR_BOTTOM_ORDERED -> {
+                List<Integer> top = range(0, n);
+                if (config.elementFilter() != null)
+                    top.stream().filter(i -> config.eligibleForHand(peeked.get(i))).findFirst().ifPresent(i -> {
+                        top.remove(i);
+                        top.add(0, i);
+                    });
+                yield new DeckLookDecision(List.of(), List.of(), top, List.of());
+            }
 
             case PICK_ONE_TOP_REST_BOTTOM ->
-                    new DeckLookDecision(List.of(), List.of(), List.of(0), range(1, n));
+                    new DeckLookDecision(List.of(), List.of(), List.of(best.get(0)), allBut(n, best.get(0)));
 
             case ADD_TO_HAND_REST_BOTTOM ->
-                    new DeckLookDecision(List.of(0), List.of(), List.of(), range(1, n));
+                    new DeckLookDecision(List.of(best.get(0)), List.of(), List.of(), allBut(n, best.get(0)));
 
             // The first card of the Job the payoff asks for (30-074C Garland's Job Princess draws a
             // card), else the topmost: the rest all go to the bottom, so which one is broken matters
@@ -273,34 +296,34 @@ class LookAtDeckDialogs {
                 if (config.breakJob() != null)
                     for (int i = 0; i < n; i++)
                         if (CardFilters.meetsJobFilter(peeked.get(i), config.breakJob())) { pick = i; break; }
-                List<Integer> bottom = new ArrayList<>();
-                for (int i = 0; i < n; i++) if (i != pick) bottom.add(i);
-                yield new DeckLookDecision(List.of(), List.of(pick), List.of(), bottom);
+                yield new DeckLookDecision(List.of(), List.of(pick), List.of(), allBut(n, pick));
             }
 
             case ADD_TO_HAND_ONE_TO_BREAK_REST_BOTTOM ->
-                    new DeckLookDecision(List.of(0), n > 1 ? List.of(1) : List.of(),
-                            List.of(), range(2, n));
+                    new DeckLookDecision(List.of(best.get(0)), n > 1 ? List.of(best.get(1)) : List.of(),
+                            List.of(), n > 1 ? allBut(n, best.get(0), best.get(1)) : List.of());
 
-            // Topmost to hand, the next to the bottom, the remainder back on top — the same
-            // take-the-top default the other add actions use, over Astrologian's destinations.
+            // The best to hand, the least to the bottom, the remainder back on top.
             case ADD_TO_HAND_ONE_TO_BOTTOM_REST_TOP ->
-                    new DeckLookDecision(List.of(0), List.of(), range(2, n),
-                            n > 1 ? List.of(1) : List.of());
+                    new DeckLookDecision(List.of(best.get(0)), List.of(), n > 1 ? allBut(n, best.get(0), best.get(n - 1)) : List.of(),
+                            n > 1 ? List.of(best.get(n - 1)) : List.of());
 
             case ADD_TO_HAND_REST_BREAK -> {
-                // The topmost cards the ability qualifies, not simply the topmost — a filtered
-                // effect ("Add 1 Category VII card among them") may not reach the first one, and
-                // may not reach any of them. Takes handCount of them (16-094C Palmer takes 2),
-                // stopping early when too few qualify rather than padding with ineligible cards.
-                List<Integer> keep = new ArrayList<>();
-                for (int i = 0; i < n && keep.size() < config.handCount(); i++)
-                    if (config.eligibleForHand(peeked.get(i))) keep.add(i);
-                List<Integer> broken = new ArrayList<>();
-                for (int i = 0; i < n; i++) if (!keep.contains(i)) broken.add(i);
-                yield new DeckLookDecision(keep, broken, List.of(), List.of());
+                // The best of the cards the ability qualifies — a filtered effect ("Add 1 Category VII
+                // card among them") may not reach any of them. Takes handCount of them (16-094C Palmer
+                // takes 2), stopping early when too few qualify rather than padding with ineligible cards.
+                List<Integer> keep = new ArrayList<>(best.stream()
+                        .filter(i -> config.eligibleForHand(peeked.get(i))).limit(config.handCount()).toList());
+                yield new DeckLookDecision(keep, allBut(n, keep.toArray(Integer[]::new)), List.of(), List.of());
             }
         };
+    }
+
+    /** The positions of {@code n} cards but for {@code taken}, in order. */
+    private static List<Integer> allBut(int n, Integer... taken) {
+        List<Integer> out = range(0, n);
+        out.removeAll(List.of(taken));
+        return out;
     }
 
     /** {@code [from, to)} as a list, for the fixed AI arrangements above. */
@@ -2534,9 +2557,12 @@ class LookAtDeckDialogs {
      * differs, and {@code takeCard} is what carries it — this class moves nothing but the leftovers.
      *
      * <p>{@code categoryFilter} may be null, which offers every revealed card.
+     *
+     * @param castable whether the AI could cast a card so removed this turn: it takes the dearest of those, and
+     *                 the dearest of all only where there is none
      */
     void revealRemoveOneFromGameRestBottom(List<CardData> cards, Deque<CardData> deck,
-            boolean isP1, String categoryFilter, Consumer<CardData> takeCard) {
+            boolean isP1, String categoryFilter, Predicate<CardData> castable, Consumer<CardData> takeCard) {
         String typeLabel = (categoryFilter != null ? "Category " + categoryFilter + " " : "") + "card";
         Predicate<CardData> eligible = c -> CardFilters.meetsCategoryFilter(c, categoryFilter);
         // "Remove 1 [Category X] card among them from the game" — an instruction, so the take is
@@ -2544,8 +2570,11 @@ class LookAtDeckDialogs {
         // of Light and 22-052H Helena Leonis all print it that way, and the pattern behind this
         // admits no "up to" arm at all, so a future optional printing would go unparsed rather
         // than arrive here mislabelled.
-        resolveRevealPlayOntoField(cards, deck, isP1, 1, typeLabel, eligible,
-                RevealRest.BOTTOM, takeCard, RevealTake.RFG_CASTABLE, true);
+        resolveReveal(cards, deck, isP1,
+                () -> askRevealPlayOntoField(cards, 1, -1, typeLabel, eligible, RevealRest.BOTTOM, RevealTake.RFG_CASTABLE, true, null),
+                () -> cpuRevealPlayOntoField(cards, 1, cards.stream().anyMatch(eligible.and(castable)) ? eligible.and(castable) : eligible,
+                        RevealRest.BOTTOM),
+                takeCard, RevealTake.RFG_CASTABLE);
     }
 
     /**

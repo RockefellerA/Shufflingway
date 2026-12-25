@@ -14,7 +14,7 @@ import java.util.regex.Pattern;
  *
  * @param subject     the choice that picks its Forward ("choose 1 Forward you control."), read with
  *                    {@link ActionResolver#targetSpec}; {@code null} for one that reaches every Forward
- *                    its controller has
+ *                    its controller has. One that reaches all of a Category or an Element has the choice of one of them
  * @param power       power gained until the end of the turn
  * @param firstStrike whether it grants First Strike
  * @param shield      whether it keeps the Forward from being broken — "the next damage dealt to it
@@ -83,11 +83,14 @@ record CombatTrick(String subject, int power, boolean firstStrike, boolean shiel
 	private static final Pattern EX_BURST = Pattern.compile("(?i)^(?:\\[\\[ex\\]\\])?\\s*EX\\s+BURST\\s*(?:\\[\\[/\\]\\])?\\s*");
 
 	/**
-	 * Sentences a trick may end with that cost nothing: "Draw 1 card.", "If …, [also] draw 1 card.", and the note of
-	 * when an ability can be used, which is asked before it is ("You can only use this ability once per turn.").
+	 * Sentences a trick may end with that cost nothing: "Draw 1 card.", "If …, [also] draw 1 card.", the note of
+	 * when an ability can be used, which is asked before it is ("You can only use this ability once per turn."), and a
+	 * price paid only where the trick fails its Forward (7-055R Chocobo).
 	 */
 	private static final Pattern HARMLESS_TAIL = Pattern.compile("(?i)^(?:\\s*(?:(?:If\\s+[^,.]+,\\s+)?(?:also\\s+)?draw\\s+\\d+\\s+cards?"
-			+ "|You\\s+can\\s+only\\s+use\\s+this\\s+ability\\s+[^.]*)\\.)*\\s*$");
+			+ "|You\\s+can\\s+only\\s+use\\s+this\\s+ability\\s+[^.]*"
+			+ "|[^.\"]+?\\s+will\\s+not\\s+activate\\s+during\\s+your\\s+next\\s+Active\\s+Phase"
+			+ "|When\\s+that\\s+Forward\\s+leaves\\s+the\\s+field\\s+this\\s+turn,\\s+put\\s+[^.]+\\s+into\\s+the\\s+Break\\s+Zone)\\.)*\\s*$");
 
 	/** "choose 1 [filters] Forward [you control / other than X you control]." — the Forward the trick lands on. */
 	private static final String OWN_CHOICE =
@@ -98,9 +101,17 @@ record CombatTrick(String subject, int power, boolean firstStrike, boolean shiel
 			+ "(?:until\\s+the\\s+end\\s+of\\s+the\\s+turn,\\s+it\\s+gains\\s+(?<g1>[^.\"]+?)"
 			+ "|it\\s+gains\\s+(?<g2>[^.\"]+?)\\s+until\\s+the\\s+end\\s+of\\s+the\\s+turn)\\s*\\.(?<rest>.*)$");
 
-	/** "All the Forwards you control gain +N power until the end of the turn." (14-060R Carbuncle) */
-	private static final Pattern ALL_OWN_GAIN = Pattern.compile("(?is)^all\\s+the\\s+Forwards\\s+you\\s+control\\s+"
-			+ "gain\\s+(?<g>[^.\"]+?)\\s+until\\s+the\\s+end\\s+of\\s+the\\s+turn\\s*\\.(?<rest>.*)$");
+	/**
+	 * "All the Forwards you control gain +N power until the end of the turn." (14-060R Carbuncle), the duration before or
+	 * after; or those of a Category or an Element (27-060R Gladiolus).
+	 */
+	private static final Pattern ALL_OWN_GAIN = Pattern.compile("(?is)^(?<first>until\\s+the\\s+end\\s+of\\s+the\\s+turn,\\s+)?all\\s+the\\s+"
+			+ "(?<which>Category\\s+\\S+\\s+|(?:Fire|Ice|Wind|Earth|Lightning|Water|Light|Dark)\\s+)?Forwards\\s+you\\s+control\\s+"
+			+ "gain\\s+(?<g>[^.\"]+?)(?<last>\\s+until\\s+the\\s+end\\s+of\\s+the\\s+turn)?\\s*\\.(?<rest>.*)$");
+
+	/** "Until the end of the turn, all the Forwards you control gain +2000 power and all the Forwards opponent controls lose 2000 power." (23-114R Lilisette) */
+	private static final Pattern OWN_GAIN_FOES_LOSE = Pattern.compile("(?is)^until\\s+the\\s+end\\s+of\\s+the\\s+turn,\\s+all\\s+the\\s+Forwards\\s+you\\s+control\\s+"
+			+ "gain\\s+\\+(?<p>\\d+)\\s+power\\s+and\\s+all\\s+the\\s+Forwards\\s+opponent\\s+controls\\s+lose\\s+(?<l>\\d+)\\s+power\\s*\\.(?<rest>.*)$");
 
 	/** "… During this turn, the next damage dealt to it becomes 0 instead." (24-099C Siren) */
 	private static final Pattern CHOSEN_NEXT_DAMAGE_ZERO = Pattern.compile("(?is)^" + OWN_CHOICE
@@ -171,9 +182,15 @@ record CombatTrick(String subject, int power, boolean firstStrike, boolean shiel
 			if (t != null) return t;
 		}
 		m = ALL_OWN_GAIN.matcher(text);
-		if (m.matches() && harmless(m.group("rest"))) {
-			CombatTrick t = gains(null, m.group("g"));
+		if (m.matches() && harmless(m.group("rest")) && (m.group("first") == null) != (m.group("last") == null)) {
+			CombatTrick t = gains(m.group("which") == null ? null : "Choose 1 " + m.group("which") + "Forward you control.", m.group("g"));
 			if (t != null) return t;
+		}
+		m = OWN_GAIN_FOES_LOSE.matcher(text);
+		if (m.matches() && harmless(m.group("rest"))) {
+			// Power the other side loses is as much less damage from it, and as much more on it.
+			int lost = Integer.parseInt(m.group("l"));
+			return new CombatTrick(null, Integer.parseInt(m.group("p")), false, false, false, false, false, lost, lost, 0, false, false, null);
 		}
 		m = CHOSEN_NEXT_DAMAGE_ZERO.matcher(text);
 		if (m.matches() && harmless(m.group("rest"))) return new CombatTrick(subject(m), 0, false, true, false);
@@ -216,6 +233,10 @@ record CombatTrick(String subject, int power, boolean firstStrike, boolean shiel
 				t.reduces, t.raises, t.exposes, true, t.deadly, t.taker);
 	}
 
+	/** "Choose 1 Forward. Until the end of the turn, it gains "This Forward must attack once per turn if possible." and …" (23-077H Azul) */
+	private static final String SENT_TO_ATTACK = "(?i)^choose\\s+1\\s+Forward\\.\\s+Until\\s+the\\s+end\\s+of\\s+the\\s+turn,\\s+it\\s+gains\\s+"
+			+ "\"This\\s+Forward\\s+must\\s+attack\\s+once\\s+per\\s+turn\\s+if\\s+possible\\.\"\\s+and\\s+";
+
 	/** "for each …": a rate, not an amount, which a "gains" clause read for its "+N power" would get wrong. */
 	private static final Pattern RATE = Pattern.compile("(?i)\\bfor\\s+each\\b");
 
@@ -224,12 +245,13 @@ record CombatTrick(String subject, int power, boolean firstStrike, boolean shiel
 	 * Forward": "Fang gains First Strike until the end of the turn.", "Until the end of the turn, Delita
 	 * gains +2000 power." — the trick a "When … attacks" or "When … blocks" ability plays on its own
 	 * card. A rate ("+1000 power for each …") is no amount and reads as nothing. {@code subject} is
-	 * {@code null}: nothing is chosen.
+	 * {@code null}: nothing is chosen, or what is chosen gains nothing the battle turns on (23-077H Azul).
 	 */
 	static CombatTrick ofSelf(String effectText, String selfName) {
 		if (effectText == null || selfName == null) return null;
 		String text = EX_BURST.matcher(effectText.trim()).replaceFirst("").trim();
 		String self = "(?:" + Pattern.quote(selfName) + "|this\\s+(?:Forward|Character|Monster|Backup))";
+		text = Pattern.compile(SENT_TO_ATTACK + "(?=" + self + "\\s+gains\\s)").matcher(text).replaceFirst("Until the end of the turn, ");
 		Matcher m = Pattern.compile("(?is)^(?:until\\s+the\\s+end\\s+of\\s+the\\s+turn,\\s+" + self + "\\s+gains\\s+(?<g1>[^.\"]+?)"
 				+ "|" + self + "\\s+gains\\s+(?<g2>[^.\"]+?)\\s+until\\s+the\\s+end\\s+of\\s+the\\s+turn)\\s*\\.(?<rest>.*)$").matcher(text);
 		if (!m.matches() || !harmless(m.group("rest"))) return null;

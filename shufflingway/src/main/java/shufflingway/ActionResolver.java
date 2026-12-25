@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.BiConsumer;
+import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -6118,8 +6119,9 @@ public class ActionResolver {
     static GameContext.AiOwnPick aiOwnPickOf(String effectText) {
         if (effectText == null) return GameContext.AiOwnPick.NONE;
         if (CHOOSE_FOLLOWUP_FREES_SPECIAL.matcher(effectText).find()) return GameContext.AiOwnPick.SPECIAL;
-        if (chooseEffectSpendsTarget(effectText)) return GameContext.AiOwnPick.SPEND;
+        if (chooseEffectSpendsTarget(effectText) || CHOSEN_IS_PETRIFIED.matcher(effectText).find()) return GameContext.AiOwnPick.SPEND;
         if (chooseEffectBlinksTarget(effectText)) return GameContext.AiOwnPick.BLINK;
+        if (isDullOrActivateToggle(effectText)) return GameContext.AiOwnPick.ACTIVATE;
         if (CHOOSE_FOLLOWUP_DULLS_OWN.matcher(effectText.trim()).matches()) return GameContext.AiOwnPick.DULL;
         if (CHOOSE_FOLLOWUP_BOUNCES_TARGET.matcher(effectText).find()) return GameContext.AiOwnPick.BOUNCE;
         if (CHOOSE_FOLLOWUP_SHIELDS_TARGET.matcher(effectText).find()) return GameContext.AiOwnPick.SHIELD;
@@ -6182,8 +6184,9 @@ public class ActionResolver {
         GameContext.AiOwnPick ownPick = aiOwnPickOf(effectText);
         CardData actsOnToo = actsOnSourceToo(effectText, source) ? source : null;
         CardState wantedState = aiTargetStateOf(effectText);
-        ToIntBiFunction<GameContext, ForwardTarget> order = aiTargetOrderOf(effectText);
+        ToIntBiFunction<GameContext, ForwardTarget> order = aiTargetOrderOf(effectText, source);
         PickCondition wanted = chosenConditionOf(effectText, source);
+        BiPredicate<CardData, CardData> finds = ActionResolverChoose.searchByTheChosen(effectText);
         return ctx -> {
             ctx.setAiPrefersOwnTargets(benefits);
             ctx.setAiOwnPick(ownPick, source);
@@ -6191,6 +6194,7 @@ public class ActionResolver {
             ctx.setAiTargetStateHint(wantedState);
             ctx.setAiTargetOrder(order);
             ctx.setAiPickCondition(wanted == null ? null : wanted.met());
+            ctx.setAiSearchesByPick(finds);
             fn.accept(ctx);
         };
     }
@@ -9245,6 +9249,9 @@ public class ActionResolver {
      */
     record SelfBoost(int power, EnumSet<CardData.Trait> traits) {}
 
+    /** "You can only use this ability if you control 2 or more Job Class Zero Cadet." (21-089R), which says when and not what. */
+    private static final Pattern ABILITY_USE_NOTE = Pattern.compile("(?i)\\s*You\\s+can\\s+only\\s+use\\s+this\\s+ability\\b[^.]*\\.");
+
     /**
      * Reads {@code text} as a self-boost and reports what it would grant, or {@code null} when it
      * is not one. Wider than {@link #isTempSelfPowerBoostEffect}, which answers only whether the
@@ -9257,7 +9264,7 @@ public class ActionResolver {
      */
     static SelfBoost selfBoostGrant(String text, CardData source) {
         if (text == null || source == null) return null;
-        String trimmed = text.trim();
+        String trimmed = ABILITY_USE_NOTE.matcher(text.trim()).replaceAll("").trim();
         Matcher pre = SELF_BOOST_EOT_PREFIX.matcher(trimmed);
         if (pre.matches() && pre.group("subject").trim().equalsIgnoreCase(source.name()))
             return new SelfBoost(boostAmount(pre.group("amount")), parseTraits(pre.group("traits")));
@@ -9335,29 +9342,18 @@ public class ActionResolver {
         if (text == null) return false;
         Matcher m = CHOOSE_CHARACTER_PATTERN.matcher(text.trim());
         if (!m.find()) return false;
-        String followup = stripUsageNote(m.group("followup"));
-        if (followup == null) return false;
+        String followup = stripRestrictionSentences(m.group("followup"));
         // Anchored end to end. A dull that comes with anything else attached is a different
         // bargain, and "no attacker, so no point" does not reason about the rest of it — so an
-        // unrecognised compound stays usable rather than being skipped on a guess.
+        // unrecognised compound stays usable rather than being skipped on a guess. Power for its own
+        // card this turn (21-083H Ace) is worth no more than the dull without an attack.
         return followup.matches("(?i)Dulls?\\s+(?:it|them)\\s+or\\s+activates?\\s+(?:it|them)[.!]?")
-            || followup.matches("(?i)Dulls?\\s+(?:it|them)[.!]?");
+            || followup.matches("(?i)Dulls?\\s+(?:it|them)[.!]?(?:\\s+[^.]+?\\s+gains\\s+\\+\\d+\\s+power\\s+until\\s+the\\s+end\\s+of\\s+the\\s+turn[.!]?)?");
     }
 
     /** Whether {@code text} is the dull-or-activate toggle, whose other half helps its own side. */
     static boolean isDullOrActivateToggle(String text) {
         return text != null && FOLLOWUP_DULL_OR_ACTIVATE.matcher(text).find();
-    }
-
-    /**
-     * Drops a trailing "You can only use this ability once per turn." — a usage restriction that
-     * {@code ActionAbility} already carries as a flag, not part of what the ability does.
-     */
-    private static String stripUsageNote(String followup) {
-        if (followup == null) return null;
-        return followup.trim()
-                .replaceAll("(?i)\\s*You\\s+can\\s+only\\s+use\\s+this\\s+ability\\s+once\\s+per\\s+turn[.!]?\\s*$", "")
-                .trim();
     }
 
     /**
@@ -9593,7 +9589,7 @@ public class ActionResolver {
      * power to the other.", or the arriving Forward's "deals damage equal to its power to the chosen Forward."
      * (18-139S Noctis). {@code null} for any other text, or when the one that would strike is not on the field.
      */
-    private static GameContext.Fight aiFightOf(String effectText, CardData source, GameContext ctx) {
+    static GameContext.Fight aiFightOf(String effectText, CardData source, GameContext ctx) {
         if (source == null) return null;
         boolean arrivalStrikes = FOLLOWUP_ENTERED_FORWARD_POWER_DAMAGE_TO_CHOSEN.matcher(effectText).find();
         Matcher mutual = FOLLOWUP_MUTUAL_POWER_DAMAGE.matcher(effectText);
@@ -9601,6 +9597,10 @@ public class ActionResolver {
         ForwardTarget striker = arrivalStrikes ? ctx.triggeringEnteredForwardTarget() : ctx.fieldSlotOf(source);
         return striker == null ? null : new GameContext.Fight(striker, !arrivalStrikes, 0);
     }
+
+    /** "Choose 1 Forward. … it loses 2000 power for each …", "… Deal it 1000 damage for each …" — an amount told only by the board. */
+    private static final Pattern COUNTED_HARM = Pattern.compile(
+            "(?i)^choose\\s+(?:up\\s+to\\s+)?1\\s[^.]*\\.\\s[^.]*\\b(?:loses\\s+\\d+\\s+power|\\d+\\s+damage)\\s+for\\s+each\\b");
 
     /** Tells {@code ctx} what the cards {@code effectText} is about to choose are in for; read only by the AI's picker. */
     private static void setAiChoiceHints(String effectText, CardData source, int xValue, GameContext ctx) {
@@ -9610,7 +9610,9 @@ public class ActionResolver {
         // Power lost is aimed the way damage is: at the Forward it takes to 0.
         int damage = chooseTargetDamageAmount(effectText);
         ctx.setAiDamageTargetHint(damage);
-        ctx.setAiPowerLossTargetHint(damage > 0 ? 0 : chooseTargetPowerLoss(effectText));
+        int loss = damage > 0 ? 0 : chooseTargetPowerLoss(effectText);
+        ctx.setAiPowerLossTargetHint(loss);
+        if (damage == 0 && loss == 0 && COUNTED_HARM.matcher(effectText).find()) ctx.setAiCountedHarm(effectText, source);
         ctx.setAiFight(aiFightOf(effectText, source, ctx));
         // The other half of what the cards are in for, and it has to be said here rather than left
         // to {@link #withAiTargetPreference}: that wrapper sets the flag as the effect *resolves*,
@@ -9626,10 +9628,14 @@ public class ActionResolver {
         // "Dull it." dulled an already-dull Forward beside an active one.
         ctx.setAiTargetStateHint(aiTargetStateOf(effectText));
         // And the order opposing picks are worth taking in.
-        ctx.setAiTargetOrder(aiTargetOrderOf(effectText));
+        ctx.setAiTargetOrder(aiTargetOrderOf(effectText, source));
         // And what the pick has to be for the effect to reach it (10-033L Squall's "If it is dull, …").
         PickCondition wanted = chosenConditionOf(effectText, source);
         ctx.setAiPickCondition(wanted == null ? null : wanted.met());
+        // And what a search that goes by the pick would find (12-106R Relm).
+        ctx.setAiSearchesByPick(ActionResolverChoose.searchByTheChosen(effectText));
+        // And whether a choice of nothing would lose what follows it.
+        ctx.setAiPickForTheRest(ActionResolverChoose.harmlessPickForTheRest(effectText));
         // And whether it acts on Counters the pick has to be carrying.
         ctx.setAiPicksCounters(SELECTS_COUNTER_ON_CHOSEN.matcher(effectText).find());
         // And the Element it is given, which a card of that Element already gains nothing by.
@@ -9654,7 +9660,15 @@ public class ActionResolver {
         ctx.setAiTotalPower(totalPowerM.find() ? Integer.parseInt(totalPowerM.group("total")) : -1);
         // Or by the Elements among them.
         ctx.setAiElementsWanted(elementsWantedOf(effectText));
+        // Or by their being of one kind.
+        ctx.setAiPicksOneKind(PICKS_OF_ONE_TYPE.matcher(effectText).find() ? CardData::type
+                : PICKS_ALL_CHARACTERS.matcher(effectText).find() ? c -> c.isSummon() ? null : "Character" : null);
     }
+
+    /** "Choose 4 cards in your opponent's Break Zone. … If these cards are of the same card type, also draw 1 card." (21-085H Emperor Gestahl) */
+    private static final Pattern PICKS_OF_ONE_TYPE = Pattern.compile("(?i)\\bIf\\s+these\\s+cards\\s+are\\s+of\\s+the\\s+same\\s+card\\s+type\\b");
+    /** "… Remove them from the game. If 2 Characters are removed from the game by this effect, …" (21-081L Irvine) */
+    private static final Pattern PICKS_ALL_CHARACTERS = Pattern.compile("(?i)\\bIf\\s+\\d+\\s+Characters\\s+are\\s+removed\\s+from\\s+the\\s+game\\s+by\\s+this\\s+effect\\b");
 
     /** How many different Elements the cards {@code effectText} chooses need among them for it to pay off, 0 when it asks for none. */
     static int elementsWantedOf(String effectText) {

@@ -421,7 +421,7 @@ class DamageResolver {
 			// wording, so the matcher above reads it unchanged; what kept it out of reach was the
 			// outer sentence it is nested in, which no damage pattern matches.
 			// Oschon 26-047H hands his shield over only while his power is 10000 or more.
-			String grantText = mw.fieldGrantCalculator.openSelfGateRemainder(fa.effectText(), card, isP1, true);
+			String grantText = mw.fieldGrantCalculator.openDamageClauseGate(fa.effectText(), card, isP1);
 			if (grantText == null) continue;
 			CardData.SelfGainsQuotedGrant sgq =
 					CardData.parseSelfGainsQuotedGrant(grantText, card.name());
@@ -597,7 +597,7 @@ class DamageResolver {
 				describeDamageModifier(fam, isP1, card, "", zeroed, reduced);
 				continue;
 			}
-			String grantText = mw.fieldGrantCalculator.openSelfGateRemainder(fa.effectText(), card, isP1, true);
+			String grantText = mw.fieldGrantCalculator.openDamageClauseGate(fa.effectText(), card, isP1);
 			if (grantText == null) continue;
 			CardData.SelfGainsQuotedGrant sgq = CardData.parseSelfGainsQuotedGrant(grantText, card.name());
 			if (sgq == null) continue;

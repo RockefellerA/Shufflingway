@@ -1135,8 +1135,10 @@ class OfficialFaqBehaviorTest {
 
 	@Test
 	void haloneMakesNoDiscardWhenNoCharacterWasChosen() {
-		// P1 controls nothing to choose; the AI leaves its own Characters alone.
+		// P1 controls nothing to choose, and the AI leaves its own Characters alone: with six of The Twelve hers would be dulled.
 		MainWindow mw = new MainWindow();
+		for (int i = 0; i < 5; i++)
+			seatForward(mw, false, card("Of The Twelve " + i, "Ice", "Forward", 2, 5000, "The Twelve", "XIV", null, false, ""));
 		CardData kept = makeForward("Kept", "Fire", 2, 5000);
 		toHand(mw, true, kept);
 		p2Arrives(mw, halone_26_037H());

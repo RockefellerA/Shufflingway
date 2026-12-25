@@ -5,9 +5,12 @@ import static shufflingway.ActionResolverPatterns.*;
 import static shufflingway.ActionResolver.*;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -126,6 +129,9 @@ final class ActionResolverHand {
         String effTxt = m.group("effect").trim();
         Consumer<GameContext> effect = parse(effTxt, source, xValue);
         if (effect == null) return null;
+        // "also Freeze it" (26-096C Mini Fighter): "it" is what the sentence before this one chose.
+        BiConsumer<GameContext, List<ForwardTarget>> onChosen =
+                TRIGGERED_TARGET_ACTION_BARE.matcher(effTxt).matches() ? parseTargetAction(effTxt, xValue) : null;
         return ctx -> {
             List<String> discarded = ctx.lastDiscardedCostCardElements();
             if (discarded.isEmpty()) {
@@ -135,7 +141,9 @@ final class ActionResolverHand {
             String discardedElem = String.join("/", discarded);
             if (discardedIsOfElement(discarded, elem)) {
                 ctx.logEntry("Discard conditional: discarded " + discardedElem + " card — bonus applies");
-                effect.accept(ctx);
+                List<ForwardTarget> chosen = onChosen == null ? List.of() : ctx.lastChosenTargets();
+                if (chosen.isEmpty()) effect.accept(ctx);
+                else onChosen.accept(ctx, chosen);
             } else {
                 ctx.logEntry("Discard conditional: discarded card is " + discardedElem + ", not " + elem + " — no bonus");
             }
@@ -660,8 +668,10 @@ final class ActionResolverHand {
         boolean when = m.group("when") != null;
         String type = when ? m.group("type2") : m.group("type");
         Consumer<GameContext> payoffRun = afterPaying(when, source, effText, 0, payoff);
+        String bought = effText;
         return ctx -> {
             ctx.resetEffectProgress();
+            ctx.planAiDiscardOfType(type, bought, source);
             head.accept(ctx);
             CardData discarded = ctx.lastDiscardedCard();
             if (ctx.effectMadeProgress() && discarded != null && type.equalsIgnoreCase(discarded.type())) {
@@ -1545,6 +1555,30 @@ final class ActionResolverHand {
                 s.element(), s.excludeName(), s.excludeElement(), s.withTrait());
     }
 
+    /** How many different Elements the CP paid for an ability reading {@code text} has to come in for it to play a card; 0 where that does not matter. */
+    static int elementsPaidToPlay(String text) {
+        Matcher m = IF_ABILITY_PAID_WITH_N_ELEMENTS.matcher(text.trim());
+        return m.matches() ? Integer.parseInt(m.group("min")) : 0;
+    }
+
+    /**
+     * {@link #bestPlayableFromHand(String, int)} for an ability that does nothing but play a card, passing over
+     * those {@code leaveOut} names: "you may play", either half of a union (29-067C Krile), and a play that
+     * waits on how the cost was paid are read as well.
+     */
+    static Function<GameContext, CardData> bestPlayableFromHand(String text, Predicate<CardData> leaveOut) {
+        Matcher paid = IF_ABILITY_PAID_WITH_N_ELEMENTS.matcher(text.trim());
+        String play = (paid.matches() ? paid.group("effect") : text.trim()).replaceFirst("(?i)^you\\s+may\\s+", "");
+        if (!play.regionMatches(true, 0, "play ", 0, 5)) return null;
+        Matcher either = PLAY_FROM_HAND_EITHER.matcher(play);
+        List<PlaySpec> specs = either.matches()
+                ? Arrays.asList(playBranch(either.group("first"), 0), playBranch(either.group("second"), 0))
+                : Arrays.asList(playSpec(play, 0));
+        if (specs.contains(null)) return null;
+        return ctx -> specs.stream().map(s -> ctx.bestPlayableFromHand(s.filter(ctx), leaveOut)).filter(Objects::nonNull)
+                .max(Comparator.comparingInt(CardData::cost)).orElse(null);
+    }
+
     /**
      * What a "play 1 … from your hand onto the field" sentence asks for, read once at parse time.
      * A dynamic cost ("of cost equal to or less than the number of …") is counted at resolution by
@@ -1575,6 +1609,12 @@ final class ActionResolverHand {
         /** The filters alone, for {@link GameContext#playCharacterFromHandEither}; a fixed cost only. */
         GameContext.HandPlayFilter filter() {
             return new GameContext.HandPlayFilter(inclForwards, inclBackups, inclMonsters, costVal, costCmp,
+                    costVal2, job, name, category, element, excludeName, excludeElement, withTrait);
+        }
+
+        /** {@link #filter()}, a cost the board counts read off {@code ctx}. */
+        GameContext.HandPlayFilter filter(GameContext ctx) {
+            return new GameContext.HandPlayFilter(inclForwards, inclBackups, inclMonsters, resolvedCost(ctx), resolvedCmp(),
                     costVal2, job, name, category, element, excludeName, excludeElement, withTrait);
         }
     }

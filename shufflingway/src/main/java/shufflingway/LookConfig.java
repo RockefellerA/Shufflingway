@@ -17,15 +17,17 @@ package shufflingway;
  * @param breakJob       the Job a payoff asks of the card put into the Break Zone — 30-074C
  *                       Garland's "If the card put into the Break Zone is a Job Princess" — so the
  *                       AI puts such a card there when it has one; {@code null} for every other look
+ * @param wantsExBurst   whether the card added to hand pays off for having an EX Burst (23-129H Lunafreya),
+ *                       so the AI takes such a card first
  */
 public record LookConfig(int count, LookConfig.LookAction action, String elementFilter,
                          String categoryFilter, boolean reveal, int handCount,
-                         boolean opponentDeck, String breakJob) {
+                         boolean opponentDeck, String breakJob, boolean wantsExBurst) {
 
-    /** Every look but Garland's, which names no Job for its Break Zone pick. */
+    /** Every look but Garland's and Lunafreya's, which names no Job for its Break Zone pick and pays off for no EX Burst. */
     public LookConfig(int count, LookAction action, String elementFilter, String categoryFilter,
             boolean reveal, int handCount, boolean opponentDeck) {
-        this(count, action, elementFilter, categoryFilter, reveal, handCount, opponentDeck, null);
+        this(count, action, elementFilter, categoryFilter, reveal, handCount, opponentDeck, null, false);
     }
 
     /**
@@ -74,7 +76,12 @@ public record LookConfig(int count, LookConfig.LookAction action, String element
 
     /** This look, with {@code job} as the Job its Break Zone pick pays off for. */
     public LookConfig withBreakJob(String job) {
-        return new LookConfig(count, action, elementFilter, categoryFilter, reveal, handCount, opponentDeck, job);
+        return new LookConfig(count, action, elementFilter, categoryFilter, reveal, handCount, opponentDeck, job, wantsExBurst);
+    }
+
+    /** This look, for an effect that then puts the EX Burst of the card added to hand on the Stack. */
+    public LookConfig wantingExBurst() {
+        return new LookConfig(count, action, elementFilter, categoryFilter, reveal, handCount, opponentDeck, breakJob, true);
     }
 
     /** Names the hand-add restriction for dialogs and logs; {@code null} when there is none. */

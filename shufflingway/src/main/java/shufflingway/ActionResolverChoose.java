@@ -1855,6 +1855,25 @@ final class ActionResolverChoose {
         return gate == null ? -1 : gate.applyAsInt(ctx);
     }
 
+    /** "choose up to 2 Characters. If you control 6 or more Job The Twelve, dull them and Freeze them. Your opponent discards 1 card." (26-037H Halone) */
+    private static final Pattern UP_TO_THEN_THE_REST = Pattern.compile("(?i)^choose\\s+up\\s+to\\s+\\d+\\s+[^.]*\\.\\s+"
+            + "(?:If\\s+you\\s+control\\s+(?<n>\\d+)\\s+or\\s+more\\s+Job\\s+(?<job>[^,.]+),\\s+dull\\s+them(?:\\s+and\\s+Freeze\\s+them)?|(?<wakes>Activate)\\s+them)\\.\\s+"
+            + "(?:Your\\s+opponent\\s+discards\\s+\\d+\\s+cards?\\b|[^.]+?\\s+gains\\s+\\+\\d+\\s+power\\s+until\\s+the\\s+end\\s+of\\s+the\\s+turn\\b)");
+
+    /**
+     * The picks {@code effectText} does nothing to, where it goes on to something for its player that a choice of nothing
+     * would lose ({@link GameContext#setAiPickForTheRest}): any while its "If you control …" is not met, and an active one
+     * for a pick it would only activate (26-044C Sky Samurai). {@code null} for any other text.
+     */
+    static BiPredicate<GameContext, CardState> harmlessPickForTheRest(String effectText) {
+        Matcher m = UP_TO_THEN_THE_REST.matcher(effectText.trim());
+        if (!m.find()) return null;
+        if (m.group("wakes") != null) return (ctx, state) -> state == CardState.ACTIVE;
+        int n = Integer.parseInt(m.group("n"));
+        String job = m.group("job").trim();
+        return (ctx, state) -> ctx.countSelfFieldCards(true, true, true, job, null, null) < n;
+    }
+
     /**
      * The most power a chosen card may have for "If its power is [equal to or] less than [source]'s
      * power, break it." to reach it, or {@code -1} when {@code effectText} has no such gate
@@ -1882,10 +1901,15 @@ final class ActionResolverChoose {
      * strongest: 11-037L Barthandelus breaks only a Forward that has already taken the 2000 his damage
      * is short by. A Counter goes on the card that holds the most of its kind (11-025H Orphan), then on
      * the strongest. "It cannot block this turn." (5-020R Volker) goes to the strongest that still could, and
-     * of two picks the dearer comes first where the first is the one to leave the field (13-127H Chime).
+     * of two picks the dearer comes first where the first is the one to leave the field (13-127H Chime). One that has to
+     * block (23-009H Zorn & Thorn) is one {@code source} or another attacker beats ({@link GameContext#worthOfMakingBlock}).
      */
-    static ToIntBiFunction<GameContext, ForwardTarget> aiTargetOrderOf(String effectText) {
+    static ToIntBiFunction<GameContext, ForwardTarget> aiTargetOrderOf(String effectText, CardData source) {
         if (effectText == null) return null;
+        if (FOLLOWUP_MUST_BLOCK.matcher(effectText).find() || GIVES_MUST_BLOCK.matcher(effectText).find()) {
+            boolean wakes = effectText.toLowerCase(Locale.ROOT).contains("activate it");
+            return (c, t) -> c.worthOfMakingBlock(t, source, wakes);
+        }
         Matcher exprM = FOLLOWUP_DAMAGE_EXPR.matcher(effectText);
         if (exprM.find() && exprM.group("itspower") != null) {
             int subtract = exprM.group("minus") != null ? Integer.parseInt(exprM.group("minus")) : 0;
@@ -1961,6 +1985,34 @@ final class ActionResolverChoose {
     }
 
     /**
+     * For a "choose …" whose effect then searches the deck by the name or an Element of the card chosen
+     * ({@link ActionResolverPatterns#FOLLOWUP_SEARCH_MATCHING_CHOSEN}), whether with the first card chosen the search could
+     * take the second; {@code null} for any other effect.
+     */
+    static BiPredicate<CardData, CardData> searchByTheChosen(String effectText) {
+        if (effectText == null) return null;
+        for (String sentence : effectText.split("(?<=\\.)\\s+")) {
+            Matcher m = FOLLOWUP_SEARCH_MATCHING_CHOSEN.matcher(sentence.trim().replaceFirst("(?i)^you\\s+may\\s+", ""));
+            if (!m.matches()) continue;
+            String job = m.group("job") == null ? null : m.group("job").trim(), category = m.group("category");
+            String type = m.group("searchtype") == null ? "card" : m.group("searchtype").toLowerCase(Locale.ROOT).replaceFirst("s$", "");
+            boolean byName = m.group("samename") != null;
+            return (chosen, card) -> (switch (type) {
+                        case "forward"   -> card.isForward();
+                        case "backup"    -> card.isBackup();
+                        case "monster"   -> card.isMonster();
+                        case "summon"    -> card.isSummon();
+                        case "character" -> !card.isSummon();
+                        default          -> true;
+                    })
+                    && CardFilters.meetsJobFilter(card, job) && CardFilters.meetsCategoryFilter(card, category)
+                    && (byName ? CardFilters.meetsCardNameFilter(card, chosen.name())
+                            : !Collections.disjoint(List.of(chosen.elements()), List.of(card.elements())));
+        }
+        return null;
+    }
+
+    /**
      * {@link #pickConditionOf} the followup of the "choose …" in {@code effectText}, or for 5-076C Botanist's,
      * which prints none, that there is a card of the pick's name to take back; {@code null} when it asks nothing.
      */
@@ -1986,9 +2038,23 @@ final class ActionResolverChoose {
         if (source != null && wakes.find() && wakes.group("also").trim().equalsIgnoreCase(source.name()))
             return new PickCondition("it is not " + source.name() + ", which is activated anyway",
                     (ctx, t) -> ctx.targetCard(t) != source);
+        if (AbilityTiming.onlySilences(effectText) || SILENCES_WHILE_ON_THE_FIELD.matcher(effectText.trim()).matches())
+            return new PickCondition("it has abilities to lose", (ctx, t) -> hasAbilitiesToLose(ctx.targetCard(t)));
+        if (AbilityTiming.GIVES_BRAVE.matcher(effectText.trim()).matches())
+            return new PickCondition("it has no Brave of its own", (ctx, t) -> !ctx.effectiveTargetHasTrait(t, CardData.Trait.BRAVE));
         Matcher sameName = CHOSEN_NAME_IN_BZ_TO_HAND.matcher(effectText);
         return !sameName.find() ? null : new PickCondition("a card of its name is in your Break Zone",
                 (ctx, t) -> ctx.ownBreakZoneHoldsCharacterNamed(ctx.targetCard(t).name()));
+    }
+
+    /** "Choose 1 Forward opponent controls. As long as Meliadoul is on the field, it loses all its abilities." (20-116R) */
+    private static final Pattern SILENCES_WHILE_ON_THE_FIELD = Pattern.compile(
+            "(?i)^choose\\s+1\\s+[^.]+\\.\\s+As\\s+long\\s+as\\s+[^.]+?\\s+is\\s+on\\s+the\\s+field,\\s+it\\s+loses\\s+all\\s+(?:its\\s+)?abilities\\.?$");
+
+    /** Whether {@code card}, on the field, would lose anything by losing its abilities: more than what it did as it entered. */
+    private static boolean hasAbilitiesToLose(CardData card) {
+        return card != null && (!card.traits().isEmpty() || !card.fieldAbilities().isEmpty() || !card.actionAbilities().isEmpty()
+                || card.autoAbilities().stream().anyMatch(a -> !a.trigger().equals("enters the field")));
     }
 
     /**
@@ -9339,10 +9405,13 @@ final class ActionResolverChoose {
      * by instance identity.
      */
     static Consumer<GameContext> tryParseChooseCardRemovedBySourceToBz(String text, CardData source) {
+        return choosesCardRemovedBy(text, source) ? ctx -> ctx.putCardRemovedBySourceIntoBreakZone(source) : null;
+    }
+
+    /** Whether {@code text} chooses among the cards {@code source}'s own ability removed (25-019C Necron). */
+    static boolean choosesCardRemovedBy(String text, CardData source) {
         Matcher m = CHOOSE_CARD_REMOVED_BY_SOURCE_TO_BZ.matcher(text.trim());
-        if (!m.matches()) return null;
-        if (source == null || !m.group("name").trim().equalsIgnoreCase(source.name())) return null;
-        return ctx -> ctx.putCardRemovedBySourceIntoBreakZone(source);
+        return m.matches() && source != null && m.group("name").trim().equalsIgnoreCase(source.name());
     }
     /** Parses "select 1 [Forward|Backup|Monster|Character] you control. Put it into the Break Zone." */
     /**
