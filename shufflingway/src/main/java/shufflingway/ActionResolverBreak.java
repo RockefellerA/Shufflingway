@@ -65,8 +65,7 @@ final class ActionResolverBreak {
                     + maxTotal + " or less — break them");
             List<ForwardTarget> ts = ctx.selectForwardsWithTotalCostAtMost(maxTotal);
             ctx.recordChosenTargets(ts);
-            sortedByIdxDesc(ts, true) .forEach(ctx::breakTarget);
-            sortedByIdxDesc(ts, false).forEach(ctx::breakTarget);
+            eachAtOnce(ctx, ts, ctx::breakTarget);
         };
     }
     /**
@@ -651,8 +650,7 @@ final class ActionResolverBreak {
             ctx.logEntry("Effect: " + logLabel);
             List<ForwardTarget> ts = ctx.opponentSelectsOwnCharacters(count, false, condition,
                     null, null, -1, null, inclForwards, character, character, what);
-            sortedByIdxDesc(ts, true) .forEach(ctx::forceTargetToBreakZone);
-            sortedByIdxDesc(ts, false).forEach(ctx::forceTargetToBreakZone);
+            eachAtOnce(ctx, ts, ctx::forceTargetToBreakZone);
         };
     }
     static Consumer<GameContext> tryParsePlayAllByNameFromBreakZone(String text) {

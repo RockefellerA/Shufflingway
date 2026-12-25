@@ -4694,7 +4694,7 @@ public class ActionResolver {
         String job      = m.group("job").trim();
         String cardName = m.group("cardname").trim();
         int    baseDmg  = Integer.parseInt(m.group("amount"));
-        return ctx -> {
+        return atOnce(ctx -> {
             int count = ctx.countSelfFieldCards(true, true, true, job, null)
                       + ctx.countSelfFieldCards(true, true, true, null, cardName);
             int damage = baseDmg * count;
@@ -4708,7 +4708,7 @@ public class ActionResolver {
                 for (int i = ctx.p1ForwardCount() - 1; i >= 0; i--)
                     if (i < ctx.p1ForwardCount()) ctx.damageP1Forward(i, damage);
             }
-        };
+        });
     }
 
     /**
@@ -5156,8 +5156,7 @@ public class ActionResolver {
                 return;
             }
             ctx.logEntry("Effect: Deal it " + power + " damage (Extra Cost removed Forward power)");
-            sortedByIdxDesc(ts, true) .forEach(ft -> ctx.damageTarget(ft, power));
-            sortedByIdxDesc(ts, false).forEach(ft -> ctx.damageTarget(ft, power));
+            eachAtOnce(ctx, ts, ft -> ctx.damageTarget(ft, power));
         };
     }
 
@@ -5176,8 +5175,7 @@ public class ActionResolver {
                 return;
             }
             ctx.logEntry("Effect: Deal it " + power + " damage (revealed Forward's power)");
-            sortedByIdxDesc(ts, true) .forEach(ft -> ctx.damageTarget(ft, power));
-            sortedByIdxDesc(ts, false).forEach(ft -> ctx.damageTarget(ft, power));
+            eachAtOnce(ctx, ts, ft -> ctx.damageTarget(ft, power));
         };
     }
 
@@ -5212,22 +5210,19 @@ public class ActionResolver {
 
         if (CHOSEN_TARGETS_BREAK.matcher(t).matches())
             return (ctx, ts) -> {
-                sortedByIdxDesc(ts, true) .forEach(ctx::breakTarget);
-                sortedByIdxDesc(ts, false).forEach(ctx::breakTarget);
+                eachAtOnce(ctx, ts, ctx::breakTarget);
             };
 
         if (CHOSEN_TARGETS_REMOVE_FROM_GAME.matcher(t).matches())
             return (ctx, ts) -> {
-                sortedByIdxDesc(ts, true) .forEach(ctx::removeTargetFromGame);
-                sortedByIdxDesc(ts, false).forEach(ctx::removeTargetFromGame);
+                eachAtOnce(ctx, ts, ctx::removeTargetFromGame);
             };
 
         Matcher dmg = CHOSEN_TARGETS_DEAL_DAMAGE.matcher(t);
         if (dmg.matches()) {
             int amount = Integer.parseInt(dmg.group("amount"));
             return (ctx, ts) -> {
-                sortedByIdxDesc(ts, true) .forEach(x -> ctx.damageTarget(x, amount));
-                sortedByIdxDesc(ts, false).forEach(x -> ctx.damageTarget(x, amount));
+                eachAtOnce(ctx, ts, x -> ctx.damageTarget(x, amount));
             };
         }
         return null;
@@ -5302,8 +5297,7 @@ public class ActionResolver {
         if (dealM.matches()) {
             final int dealAmount = Integer.parseInt(dealM.group("amount"));
             return (ctx, ts) -> {
-                sortedByIdxDesc(ts, true) .forEach(x -> ctx.damageTarget(x, dealAmount));
-                sortedByIdxDesc(ts, false).forEach(x -> ctx.damageTarget(x, dealAmount));
+                eachAtOnce(ctx, ts, x -> ctx.damageTarget(x, dealAmount));
             };
         }
 
@@ -5326,8 +5320,7 @@ public class ActionResolver {
         if (breakDrawM.find()) {
             int draws = Integer.parseInt(breakDrawM.group("draw"));
             return (ctx, ts) -> {
-                sortedByIdxDesc(ts, true) .forEach(ctx::breakTarget);
-                sortedByIdxDesc(ts, false).forEach(ctx::breakTarget);
+                eachAtOnce(ctx, ts, ctx::breakTarget);
                 ctx.drawCards(draws);
             };
         }
@@ -5339,8 +5332,7 @@ public class ActionResolver {
         if (breakAndNamedM.matches()) {
             String named = breakAndNamedM.group("name").trim();
             return (ctx, ts) -> {
-                sortedByIdxDesc(ts, true) .forEach(ctx::breakTarget);
-                sortedByIdxDesc(ts, false).forEach(ctx::breakTarget);
+                eachAtOnce(ctx, ts, ctx::breakTarget);
                 ctx.breakOwnFieldCardNamed(named);
             };
         }
@@ -5348,8 +5340,7 @@ public class ActionResolver {
         if (FOLLOWUP_BREAK.matcher(t).find() || FOLLOWUP_BREAK_DEMONSTRATIVE.matcher(t).matches()
                 || FOLLOWUP_BREAK_CHOSEN.matcher(t).matches())
             return (ctx, ts) -> {
-                sortedByIdxDesc(ts, true) .forEach(ctx::breakTarget);
-                sortedByIdxDesc(ts, false).forEach(ctx::breakTarget);
+                eachAtOnce(ctx, ts, ctx::breakTarget);
             };
 
         // "It must block [name] this turn if possible." — what 7-067L Galuf's optional
@@ -5447,8 +5438,7 @@ public class ActionResolver {
             int reduction = reduceM.group(1) != null ? Integer.parseInt(reduceM.group(1)) : 0;
             EnumSet<CardData.Trait> traits = parseTraits(reduceM.group(2));
             return (ctx, ts) -> {
-                sortedByIdxDesc(ts, true) .forEach(ft -> ctx.reduceTarget(ft, reduction, traits));
-                sortedByIdxDesc(ts, false).forEach(ft -> ctx.reduceTarget(ft, reduction, traits));
+                eachAtOnce(ctx, ts, ft -> ctx.reduceTarget(ft, reduction, traits));
             };
         }
         // Power reduce for each of a count with no controller of its own (no source here, so
@@ -5461,8 +5451,7 @@ public class ActionResolver {
             return (ctx, ts) -> {
                 int reduction = perUnit * reduceCount.applyAsInt(ctx);
                 EnumSet<CardData.Trait> noTraits = EnumSet.noneOf(CardData.Trait.class);
-                sortedByIdxDesc(ts, true) .forEach(ft -> ctx.reduceTarget(ft, reduction, noTraits));
-                sortedByIdxDesc(ts, false).forEach(ft -> ctx.reduceTarget(ft, reduction, noTraits));
+                eachAtOnce(ctx, ts, ft -> ctx.reduceTarget(ft, reduction, noTraits));
             };
         }
         // Power reduce for each [state] [element] [type] you control / opponent controls
@@ -5483,8 +5472,7 @@ public class ActionResolver {
                 int n = countForEachPowerSource(ctx, srcOpp, srcState, srcElem, cntFwd, cntBkp, cntMon);
                 int reduction = perUnit * n;
                 EnumSet<CardData.Trait> noTraits = EnumSet.noneOf(CardData.Trait.class);
-                sortedByIdxDesc(ts, true) .forEach(ft -> ctx.reduceTarget(ft, reduction, noTraits));
-                sortedByIdxDesc(ts, false).forEach(ft -> ctx.reduceTarget(ft, reduction, noTraits));
+                eachAtOnce(ctx, ts, ft -> ctx.reduceTarget(ft, reduction, noTraits));
             };
         }
         Matcher reduceUntilM = FOLLOWUP_POWER_REDUCE_UNTIL.matcher(t);
@@ -5492,8 +5480,7 @@ public class ActionResolver {
             int reduction = reduceUntilM.group(1) != null ? Integer.parseInt(reduceUntilM.group(1)) : 0;
             EnumSet<CardData.Trait> traits = parseTraits(reduceUntilM.group(2));
             return (ctx, ts) -> {
-                sortedByIdxDesc(ts, true) .forEach(ft -> ctx.reduceTarget(ft, reduction, traits));
-                sortedByIdxDesc(ts, false).forEach(ft -> ctx.reduceTarget(ft, reduction, traits));
+                eachAtOnce(ctx, ts, ft -> ctx.reduceTarget(ft, reduction, traits));
             };
         }
         // Bare power reduce with no timing qualifier — used in former/latter splits (implied EOT)
@@ -5502,8 +5489,7 @@ public class ActionResolver {
             int reduction = Integer.parseInt(reduceBareM.group(1));
             EnumSet<CardData.Trait> noTraits = EnumSet.noneOf(CardData.Trait.class);
             return (ctx, ts) -> {
-                sortedByIdxDesc(ts, true) .forEach(ft -> ctx.reduceTarget(ft, reduction, noTraits));
-                sortedByIdxDesc(ts, false).forEach(ft -> ctx.reduceTarget(ft, reduction, noTraits));
+                eachAtOnce(ctx, ts, ft -> ctx.reduceTarget(ft, reduction, noTraits));
             };
         }
 
@@ -5560,8 +5546,7 @@ public class ActionResolver {
                 int damage = perDmg > 0
                         ? (subtract ? Math.max(0, baseDmg - perDmg * units) : baseDmg + perDmg * units)
                         : baseDmg * units;
-                sortedByIdxDesc(ts, true) .forEach(ft -> ctx.damageTarget(ft, damage));
-                sortedByIdxDesc(ts, false).forEach(ft -> ctx.damageTarget(ft, damage));
+                eachAtOnce(ctx, ts, ft -> ctx.damageTarget(ft, damage));
             };
         }
 
@@ -5623,8 +5608,7 @@ public class ActionResolver {
             String drawStr = rfgM.group("draw");
             final int draw = drawStr != null ? Integer.parseInt(drawStr) : 0;
             return (ctx, ts) -> {
-                sortedByIdxDesc(ts, true) .forEach(ctx::removeTargetFromGame);
-                sortedByIdxDesc(ts, false).forEach(ctx::removeTargetFromGame);
+                eachAtOnce(ctx, ts, ctx::removeTargetFromGame);
                 if (draw > 0) ctx.drawCards(draw);
             };
         }
@@ -6019,8 +6003,7 @@ public class ActionResolver {
             int damage = Integer.parseInt(dmgM.group("amount"));
             Consumer<GameContext> bonus = parseCardNameCastOtherBonusEffect(t.substring(dmgM.end()));
             return (ctx, ts) -> {
-                sortedByIdxDesc(ts, true) .forEach(ft -> ctx.damageTarget(ft, damage));
-                sortedByIdxDesc(ts, false).forEach(ft -> ctx.damageTarget(ft, damage));
+                eachAtOnce(ctx, ts, ft -> ctx.damageTarget(ft, damage));
                 if (bonus != null) bonus.accept(ctx);
             };
         }
@@ -6137,12 +6120,20 @@ public class ActionResolver {
         if (CHOOSE_FOLLOWUP_FREES_SPECIAL.matcher(effectText).find()) return GameContext.AiOwnPick.SPECIAL;
         if (chooseEffectSpendsTarget(effectText)) return GameContext.AiOwnPick.SPEND;
         if (chooseEffectBlinksTarget(effectText)) return GameContext.AiOwnPick.BLINK;
+        if (CHOOSE_FOLLOWUP_DULLS_OWN.matcher(effectText.trim()).matches()) return GameContext.AiOwnPick.DULL;
         if (CHOOSE_FOLLOWUP_BOUNCES_TARGET.matcher(effectText).find()) return GameContext.AiOwnPick.BOUNCE;
         if (CHOOSE_FOLLOWUP_SHIELDS_TARGET.matcher(effectText).find()) return GameContext.AiOwnPick.SHIELD;
         if (CHOOSE_FOLLOWUP_ACTIVATES_TARGET.matcher(effectText).find()) return GameContext.AiOwnPick.ACTIVATE;
         if (chooseEffectBenefitsTarget(effectText))
             return CHOSEN_GAINS_HASTE.matcher(effectText).find() ? GameContext.AiOwnPick.HASTE : GameContext.AiOwnPick.BUFF;
         return GameContext.AiOwnPick.NONE;
+    }
+
+    /** Whether {@code effectText} does to {@code source} what it does to the card it chooses: "Rydia and it gain …", "Activate it and Firion." */
+    static boolean actsOnSourceToo(String effectText, CardData source) {
+        if (effectText == null || source == null) return false;
+        String self = Pattern.quote(source.name());
+        return Pattern.compile("(?i)\\.\\s[^.]*\\b(?:" + self + "\\s+and\\s+it|it\\s+and\\s+" + self + ")(?!\\w)").matcher(effectText).find();
     }
 
     /** Whether {@code effectText} chooses a card and bars it from blocking this turn ({@link #CHOSEN_CANNOT_BLOCK}). */
@@ -6189,17 +6180,41 @@ public class ActionResolver {
             Consumer<GameContext> fn) {
         boolean benefits = chooseEffectBenefitsTarget(effectText);
         GameContext.AiOwnPick ownPick = aiOwnPickOf(effectText);
+        CardData actsOnToo = actsOnSourceToo(effectText, source) ? source : null;
         CardState wantedState = aiTargetStateOf(effectText);
         ToIntBiFunction<GameContext, ForwardTarget> order = aiTargetOrderOf(effectText);
         PickCondition wanted = chosenConditionOf(effectText, source);
         return ctx -> {
             ctx.setAiPrefersOwnTargets(benefits);
             ctx.setAiOwnPick(ownPick, source);
+            ctx.setAiAlsoActsOnSource(actsOnToo);
             ctx.setAiTargetStateHint(wantedState);
             ctx.setAiTargetOrder(order);
             ctx.setAiPickCondition(wanted == null ? null : wanted.met());
             fn.accept(ctx);
         };
+    }
+
+    /**
+     * Does {@code act} to each of {@code targets} as one event: P1's side then P2's, the highest slot
+     * first, so a card leaving does not shift one still waiting.
+     */
+    static void eachAtOnce(GameContext ctx, List<ForwardTarget> targets, Consumer<ForwardTarget> act) {
+        atOnce(ctx, () -> {
+            sortedByIdxDesc(targets, true) .forEach(act);
+            sortedByIdxDesc(targets, false).forEach(act);
+        });
+    }
+
+    /** Runs {@code event} as one thing happening to every card it touches ({@link MainWindow#asOneDeparture}). */
+    static void atOnce(GameContext ctx, Runnable event) {
+        if (ctx instanceof GameContextImpl impl) impl.asOneDeparture(event);
+        else                                     event.run();
+    }
+
+    /** {@link #atOnce(GameContext, Runnable)} over a whole effect. */
+    static Consumer<GameContext> atOnce(Consumer<GameContext> effect) {
+        return ctx -> atOnce(ctx, () -> effect.accept(ctx));
     }
 
     /** Returns targets belonging to {@code isP1} sorted by descending index (safe for list removal). */
@@ -6228,8 +6243,7 @@ public class ActionResolver {
      * invalidate a later same-zone target's index (so a second same-controller card is missed).
      */
     static void returnTargetsToOwnersHand(GameContext ctx, List<ForwardTarget> ts) {
-        sortedByIdxDesc(ts, true) .forEach(t -> returnTargetToOwnersHand(ctx, t));
-        sortedByIdxDesc(ts, false).forEach(t -> returnTargetToOwnersHand(ctx, t));
+        eachAtOnce(ctx, ts, t -> returnTargetToOwnersHand(ctx, t));
     }
 
     /** Deals {@code amount} damage to {@code t}, bypassing reduction effects when {@code unreduced}. */
@@ -7196,9 +7210,10 @@ public class ActionResolver {
      * when the player has no eligible cards in hand.
      */
     public static String youMayDiscardType(String effectText) {
+        Matcher whole = LEADING_DISCARD_SPEC.matcher(effectText.trim());
+        if (whole.find()) return whole.group("type");
         Matcher m = DISCARD_TYPE.matcher(effectText);
-        if (!m.find()) return null;
-        return m.group("type");
+        return m.find() ? m.group("type") : null;
     }
 
     /**
@@ -7356,8 +7371,7 @@ public class ActionResolver {
                 c.logEntry("Effect: Opponent selects " + pick + " they control → Break Zone");
                 List<ForwardTarget> ts = c.opponentSelectsOwnCharacters(n, false, null, null, null,
                         -1, null, true, false, false, pick);
-                sortedByIdxDesc(ts, true) .forEach(c::forceTargetToBreakZone);
-                sortedByIdxDesc(ts, false).forEach(c::forceTargetToBreakZone);
+                eachAtOnce(c, ts, c::forceTargetToBreakZone);
                 c.logEntry("Effect: Opponent discards " + n + " card(s)");
                 c.forceOpponentDiscard(n);
             });
@@ -7445,6 +7459,11 @@ public class ActionResolver {
         String text = effectText.trim();
         if (CHOOSE_STACK_ENTRY_ZERO_ITS_DAMAGE.matcher(text).matches()) return e -> e.isSummon() || e.isAutoAbility();
         return CHOOSE_STACK_SUMMON_DAMAGE_INCREASES.matcher(text).matches() ? StackEntry::isSummon : null;
+    }
+
+    /** Whether {@code effectText} has a chosen Stack entry's damage become 0 this turn (29-012H Neon). */
+    static boolean zeroesAStackEntrysDamage(String effectText) {
+        return effectText != null && CHOOSE_STACK_ENTRY_ZERO_ITS_DAMAGE.matcher(effectText.trim()).matches();
     }
 
     private static Consumer<GameContext> tryParseCancelStackEntry(String text) {
@@ -9348,9 +9367,8 @@ public class ActionResolver {
      * abilities.").
      *
      * <p>Such a shield gains nothing at the moment it resolves — it only pays off while an
-     * opponent's effect is already on the stack.  The CPU passes priority rather than responding,
-     * so activating one proactively is a wasted cost.  Same reasoning as
-     * {@link #isReturnOwnForwardToHandEffect}.
+     * opponent's effect is already on the stack, so activating one proactively is a wasted cost.
+     * Same reasoning as {@link #isReturnOwnForwardToHandEffect}.
      */
 
     static boolean isOwnForwardProtectionEffect(String text) {
@@ -9570,6 +9588,20 @@ public class ActionResolver {
         setAiChoiceHints("Choose 1 Character. " + groupEffect, source, 0, ctx);
     }
 
+    /**
+     * The fight {@code effectText} chooses a foe for: "[X] and the chosen Forward deal damage equal to their respective
+     * power to the other.", or the arriving Forward's "deals damage equal to its power to the chosen Forward."
+     * (18-139S Noctis). {@code null} for any other text, or when the one that would strike is not on the field.
+     */
+    private static GameContext.Fight aiFightOf(String effectText, CardData source, GameContext ctx) {
+        if (source == null) return null;
+        boolean arrivalStrikes = FOLLOWUP_ENTERED_FORWARD_POWER_DAMAGE_TO_CHOSEN.matcher(effectText).find();
+        Matcher mutual = FOLLOWUP_MUTUAL_POWER_DAMAGE.matcher(effectText);
+        if (!arrivalStrikes && !(mutual.find() && mutual.group("srcname").trim().toLowerCase(Locale.ROOT).endsWith(source.name().toLowerCase(Locale.ROOT)))) return null;
+        ForwardTarget striker = arrivalStrikes ? ctx.triggeringEnteredForwardTarget() : ctx.fieldSlotOf(source);
+        return striker == null ? null : new GameContext.Fight(striker, !arrivalStrikes, 0);
+    }
+
     /** Tells {@code ctx} what the cards {@code effectText} is about to choose are in for; read only by the AI's picker. */
     private static void setAiChoiceHints(String effectText, CardData source, int xValue, GameContext ctx) {
         // Every activation-time selection funnels through here — action abilities, Summons and auto
@@ -9579,6 +9611,7 @@ public class ActionResolver {
         int damage = chooseTargetDamageAmount(effectText);
         ctx.setAiDamageTargetHint(damage);
         ctx.setAiPowerLossTargetHint(damage > 0 ? 0 : chooseTargetPowerLoss(effectText));
+        ctx.setAiFight(aiFightOf(effectText, source, ctx));
         // The other half of what the cards are in for, and it has to be said here rather than left
         // to {@link #withAiTargetPreference}: that wrapper sets the flag as the effect *resolves*,
         // which for an ability is long after this selection has already been made — an ability
@@ -9588,6 +9621,7 @@ public class ActionResolver {
         // And what happens to a pick of the AI's own, so the choice among its own cards is made
         // for that rather than at random — Graff 25-116H removing himself beside an ally.
         ctx.setAiOwnPick(aiOwnPickOf(effectText), source);
+        ctx.setAiAlsoActsOnSource(actsOnSourceToo(effectText, source) ? source : null);
         // And the state an opposing pick should be in for the effect to change it: Yazoo 11-040C's
         // "Dull it." dulled an already-dull Forward beside an active one.
         ctx.setAiTargetStateHint(aiTargetStateOf(effectText));
@@ -9618,6 +9652,14 @@ public class ActionResolver {
         // Or the picks together, by the total of their power (15-012H Faris).
         Matcher totalPowerM = CHOSEN_TOTAL_POWER_IS.matcher(effectText);
         ctx.setAiTotalPower(totalPowerM.find() ? Integer.parseInt(totalPowerM.group("total")) : -1);
+        // Or by the Elements among them.
+        ctx.setAiElementsWanted(elementsWantedOf(effectText));
+    }
+
+    /** How many different Elements the cards {@code effectText} chooses need among them for it to pay off, 0 when it asks for none. */
+    static int elementsWantedOf(String effectText) {
+        Matcher m = PICKS_NEED_N_ELEMENTS.matcher(effectText);
+        return m.find() ? Integer.parseInt(m.group("min")) : 0;
     }
 
     /**

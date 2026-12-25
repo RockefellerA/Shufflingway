@@ -247,10 +247,12 @@ final class ActionResolverRestriction {
         if (actM.find()) {
             boolean bs = actM.group("scope").toLowerCase(java.util.Locale.ROOT).contains("summon");
             boolean ba = actM.group("scope").toLowerCase(java.util.Locale.ROOT).contains("abilit");
+            boolean opponentOnly = actM.group("opponent") != null;
             return ctx -> {
-                ctx.logEntry("Effect: Activate all own Forwards + cannot be chosen by opponent");
+                ctx.logEntry("Effect: Activate all own Forwards + cannot be chosen" + (opponentOnly ? " by opponent" : ""));
                 ctx.applyMassFieldEffect(GameContext.MassAction.ACTIVATE, true, false, false, false, true, null, -1, null, -1, null, null);
-                ctx.shieldAllOwnForwardsCannotBeChosen(bs, ba);
+                if (opponentOnly) ctx.shieldAllOwnForwardsCannotBeChosen(bs, ba);
+                else              ctx.shieldAllOwnForwardsCannotBeChosenByAnyone(bs, ba);
             };
         }
 

@@ -4,24 +4,21 @@ package shufflingway;
  * Where the card an action ability was activated from sits, as one client sees it.
  *
  * <p>Wider than a {@link ForwardTarget}, which only names field slots: an ability can also be used
- * from the Break Zone or from hand, and a primed Forward's slot holds two cards, only the top one
- * of which is the source. Every position is one both clients hold in the same order, so a source
+ * from the Break Zone or from hand. Every position is one both clients hold in the same order, so a source
  * crosses the wire as this and nothing else — the far client flips {@code ownerIsP1} and finds the
  * same card.
  *
  * @param zone      the zone the card is in
  * @param idx       its slot or position in that zone
  * @param ownerIsP1 whose zone it is
- * @param primedTop the top card of a primed Forward stack rather than the Forward beneath it;
- *                  only ever set with {@link Zone#FORWARD}
  */
-record AbilitySource(Zone zone, int idx, boolean ownerIsP1, boolean primedTop) {
+record AbilitySource(Zone zone, int idx, boolean ownerIsP1) {
 
     enum Zone { FORWARD, BACKUP, MONSTER, BREAK_ZONE, HAND }
 
     /** A card that is itself in a field slot. */
     static AbilitySource onField(ForwardTarget t) {
-        return new AbilitySource(Zone.valueOf(t.zone().name()), t.idx(), t.isP1(), false);
+        return new AbilitySource(Zone.valueOf(t.zone().name()), t.idx(), t.isP1());
     }
 
     /** The field slot this source occupies, or {@code null} when it is not on the field. */
@@ -36,6 +33,6 @@ record AbilitySource(Zone zone, int idx, boolean ownerIsP1, boolean primedTop) {
 
     /** The same card as the other client holds it: their own is this one's opponent's. */
     AbilitySource flipped() {
-        return new AbilitySource(zone, idx, !ownerIsP1, primedTop);
+        return new AbilitySource(zone, idx, !ownerIsP1);
     }
 }

@@ -404,9 +404,6 @@ public class MainWindow {
 	final List<CardState> p1ForwardStates      = new ArrayList<>();
 	final List<Integer>   p1ForwardPlayedOnTurn = new ArrayList<>();
 	final List<Integer>   p1ForwardDamage       = new ArrayList<>();
-	/** Top card of a Primed stack; {@code null} at each index means not primed. */
-	final List<CardData>  p1ForwardPrimedTop   = new ArrayList<>();
-	final List<CardData>  p2ForwardPrimedTop   = new ArrayList<>();
 	/**
 	 * Per-slot frozen flags — independent of CardState (a card may be Dulled AND frozen). All one does is keep
 	 * the card from activating in its controller's next Active Phase (rule 15.2.4.2): while active, a frozen
@@ -444,20 +441,20 @@ public class MainWindow {
 	 * <p>The P1/P2 split is kept because it is load-bearing for the persistent pair: each side's
 	 * is cleared at its own controller's end phase, not at every end phase.
 	 */
-	final Set<CardData> p1CannotBlock = Collections.newSetFromMap(new IdentityHashMap<>());
-	final Set<CardData> p2CannotBlock = Collections.newSetFromMap(new IdentityHashMap<>());
+	final Set<CardData> p1CannotBlock = carried(Collections.newSetFromMap(new StayMap<>()));
+	final Set<CardData> p2CannotBlock = carried(Collections.newSetFromMap(new StayMap<>()));
 	/** Characters that must be chosen as a blocker this turn if they are eligible. */
-	final Set<CardData> p1MustBlock   = Collections.newSetFromMap(new IdentityHashMap<>());
-	final Set<CardData> p2MustBlock   = Collections.newSetFromMap(new IdentityHashMap<>());
+	final Set<CardData> p1MustBlock   = carried(Collections.newSetFromMap(new StayMap<>()));
+	final Set<CardData> p2MustBlock   = carried(Collections.newSetFromMap(new StayMap<>()));
 	/** Characters that may not attack for the remainder of this turn. */
-	final Set<CardData> p1CannotAttack = Collections.newSetFromMap(new IdentityHashMap<>());
-	final Set<CardData> p2CannotAttack = Collections.newSetFromMap(new IdentityHashMap<>());
+	final Set<CardData> p1CannotAttack = carried(Collections.newSetFromMap(new StayMap<>()));
+	final Set<CardData> p2CannotAttack = carried(Collections.newSetFromMap(new StayMap<>()));
 	/** Characters that must attack this turn if they are eligible. */
-	final Set<CardData> p1MustAttack   = Collections.newSetFromMap(new IdentityHashMap<>());
-	final Set<CardData> p2MustAttack   = Collections.newSetFromMap(new IdentityHashMap<>());
+	final Set<CardData> p1MustAttack   = carried(Collections.newSetFromMap(new StayMap<>()));
+	final Set<CardData> p2MustAttack   = carried(Collections.newSetFromMap(new StayMap<>()));
 	/** Characters restricted from attacking until the end of their owner's turn (survives one end-phase). */
-	final Set<CardData> p1CannotAttackPersistent = Collections.newSetFromMap(new IdentityHashMap<>());
-	final Set<CardData> p2CannotAttackPersistent = Collections.newSetFromMap(new IdentityHashMap<>());
+	final Set<CardData> p1CannotAttackPersistent = carried(Collections.newSetFromMap(new StayMap<>()));
+	final Set<CardData> p2CannotAttackPersistent = carried(Collections.newSetFromMap(new StayMap<>()));
 	/**
 	 * Characters shut out of action abilities for the remainder of this turn — 14-064R Kitone.
 	 *
@@ -465,7 +462,7 @@ public class MainWindow {
 	 * Character, so the restriction has to survive on Backups and Monsters too, where there is no
 	 * Forward-row index to key on. Cleared with the other end-of-turn restriction sets.
 	 */
-	final Set<CardData> cannotUseActionAbilitiesThisTurn = Collections.newSetFromMap(new IdentityHashMap<>());
+	final Set<CardData> cannotUseActionAbilitiesThisTurn = carried(Collections.newSetFromMap(new StayMap<>()));
 	/**
 	 * Attack declarations each Character has made this turn, keyed by card instance.
 	 *
@@ -478,22 +475,22 @@ public class MainWindow {
 	 * became a Forward can be handed a multi-attack permission too (Chelinka 11-049R grants to
 	 * "1 Forward"), and because an instance key needs no re-indexing when a slot is vacated.
 	 */
-	final Map<CardData, Integer> attacksMadeThisTurn = stayScoped(new IdentityHashMap<>());
+	final Map<CardData, Integer> attacksMadeThisTurn = stayScoped(new StayMap<>());
 	/**
 	 * For a card now on the field, the card whose ability was resolving when it entered — 26-035R
 	 * Snow's "entered the field due to an ability of a Category XIII Character". Written on every
 	 * entry (removed when nothing was resolving), so a replay does not inherit the last cause.
 	 */
-	final Map<CardData, CardData> enteredFieldByAbilityOf = new IdentityHashMap<>();
+	final Map<CardData, CardData> enteredFieldByAbilityOf = carried(new StayMap<>());
 	/**
 	 * Cards now on the field whose latest entry was by Warp. {@link #lastCardWarpedIn} holds only
 	 * while the card is being placed, so a trigger resolving later off the Stack read it as
 	 * {@code false}; this keeps the answer on the card (20-027C Genesis). Same lifecycle as
 	 * {@link #enteredFieldByAbilityOf}.
 	 */
-	final Set<CardData> enteredViaWarp = Collections.newSetFromMap(new IdentityHashMap<>());
+	final Set<CardData> enteredViaWarp = carried(Collections.newSetFromMap(new StayMap<>()));
 	/** Cards now on the field that were cast there (Edge 20-044L), on the footing of {@link #enteredViaWarp}. */
-	final Set<CardData> enteredByCast = Collections.newSetFromMap(new IdentityHashMap<>());
+	final Set<CardData> enteredByCast = carried(Collections.newSetFromMap(new StayMap<>()));
 	/**
 	 * Set while a borrowed cast — out of a Break Zone, the removed-from-game zone or the top of the
 	 * deck — is placed.
@@ -505,7 +502,7 @@ public class MainWindow {
 	 * effect had taken them. Leaving drops the grants ({@link #clearPermanentGrants}) before "put
 	 * from the field into the Break Zone" is asked of the card, which looks back to these.
 	 */
-	final Map<CardData, List<AutoAbility>> autoAbilitiesOnLeaving = stayScoped(new IdentityHashMap<>());
+	final Map<CardData, List<AutoAbility>> autoAbilitiesOnLeaving = stayScoped(new StayMap<>());
 
 	/**
 	 * Files {@code card}'s abilities in {@link #autoAbilitiesOnLeaving}, unless this departure has
@@ -539,7 +536,7 @@ public class MainWindow {
 	 * 28-064H Cactuar. Cleared at both turn boundaries: "this turn" is the current turn whoever's
 	 * field the card is on.
 	 */
-	final Set<CardData> enteredOtherThanFromHandThisTurn = Collections.newSetFromMap(new IdentityHashMap<>());
+	final Set<CardData> enteredOtherThanFromHandThisTurn = carried(Collections.newSetFromMap(new StayMap<>()));
 
 	/** A zone a card can be brought onto the field from, for the triggers that ask which. */
 	enum EntryOrigin { BREAK_ZONE, DECK }
@@ -551,17 +548,17 @@ public class MainWindow {
 	 * kept on the card rather than in a flag. Dropped if the card goes to the Break Zone first (a
 	 * Break Zone cast that is cancelled). A card with no entry arrived from anywhere else.
 	 */
-	final Map<CardData, EntryOrigin> entryOrigin = new IdentityHashMap<>();
+	final Map<CardData, EntryOrigin> entryOrigin = carried(new StayMap<>());
 	/** One-shot extra attacks granted this turn by "[X] can attack once more this turn.", by instance. */
-	final Map<CardData, Integer> extraAttacksThisTurn = stayScoped(new IdentityHashMap<>());
+	final Map<CardData, Integer> extraAttacksThisTurn = stayScoped(new StayMap<>());
 	/** Cards granted a multi-attack permission until end of turn, instance to permitted count. */
-	final Map<CardData, Integer> grantedMaxAttacks = stayScoped(new IdentityHashMap<>());
+	final Map<CardData, Integer> grantedMaxAttacks = stayScoped(new StayMap<>());
 	/**
 	 * Field abilities handed to a card until end of turn by a "[Self] gains '&lt;ability&gt;' until the
 	 * end of the turn" effect (e.g. Caius 18-108H's damage doubler), keyed by instance. Read through
 	 * {@link #effectiveFieldAbilities} so a granted ability behaves exactly like a printed one.
 	 */
-	final Map<CardData, List<FieldAbility>> grantedFieldAbilities = stayScoped(new IdentityHashMap<>());
+	final Map<CardData, List<FieldAbility>> grantedFieldAbilities = stayScoped(new StayMap<>());
 	/**
 	 * Auto abilities handed to a card by a grant that explicitly outlasts the turn — "[Self] gains
 	 * '&lt;ability&gt;' (This effect does not end at the end of the turn.)", the priming payoff on
@@ -572,9 +569,9 @@ public class MainWindow {
 	 * point of the ability. It is dropped when the card leaves the field, since a Character that
 	 * leaves loses everything granted to it and comes back as a new object anyway.
 	 */
-	final Map<CardData, List<AutoAbility>> grantedAutoAbilities = new IdentityHashMap<>();
+	final Map<CardData, List<AutoAbility>> grantedAutoAbilities = carried(new StayMap<>());
 	/** Cards granted a multi-attack permission by an effect that outlasts the turn, instance to count. */
-	final Map<CardData, Integer> permanentMaxAttacks = new IdentityHashMap<>();
+	final Map<CardData, Integer> permanentMaxAttacks = carried(new StayMap<>());
 	/**
 	 * Field abilities handed to a card by a grant that outlasts the turn — the permanent twin of
 	 * {@link #grantedFieldAbilities}, read through the same {@link #effectiveFieldAbilities} view.
@@ -583,7 +580,7 @@ public class MainWindow {
 	 * emptied wholesale at the turn boundary, which is exactly what these grants must survive.
 	 * Like {@link #grantedAutoAbilities} it is dropped only when the card leaves the field.
 	 */
-	final Map<CardData, List<FieldAbility>> permanentFieldAbilities = new IdentityHashMap<>();
+	final Map<CardData, List<FieldAbility>> permanentFieldAbilities = carried(new StayMap<>());
 	/**
 	 * Cards shielded from the opponent's Summons / abilities by a grant that outlasts the turn —
 	 * the permanent twin of {@link #cannotBeChosenBySummons} / {@link #cannotBeChosenByAbilities}
@@ -593,34 +590,34 @@ public class MainWindow {
 	 * <p>Keyed by identity, like the rest of the permanent-grant family, so the shield belongs to
 	 * the instance that earned it rather than to every copy of the card.
 	 */
-	final Set<CardData> permanentCannotBeChosenBySummons   = Collections.newSetFromMap(new IdentityHashMap<>());
-	final Set<CardData> permanentCannotBeChosenByAbilities = Collections.newSetFromMap(new IdentityHashMap<>());
+	final Set<CardData> permanentCannotBeChosenBySummons   = carried(Collections.newSetFromMap(new StayMap<>()));
+	final Set<CardData> permanentCannotBeChosenByAbilities = carried(Collections.newSetFromMap(new StayMap<>()));
 	/**
 	 * The cost-capped member of the same family: "cannot be chosen by your opponent's abilities of
 	 * Characters of cost N or less", mapped to N — Adel (VIII) 27-074H's payoff. Opponent-scoped, like
 	 * its two siblings; read through {@link #isCharacterAbilityOfCostAtMost}.
 	 */
-	final Map<CardData, Integer> permanentCannotBeChosenByCheapCharacterAbilities = new IdentityHashMap<>();
+	final Map<CardData, Integer> permanentCannotBeChosenByCheapCharacterAbilities = carried(new StayMap<>());
 	/**
 	 * Cards under a permanent "[Self] must attack once per turn if possible" compulsion
 	 * (Roche 29-076H). Unlike {@link #p1MustAttack}, which is a one-turn instruction cleared at the
 	 * turn boundary, this re-arms every turn and so is never cleared there —
 	 * {@link #attacksMadeThisTurn} is what makes it "once per turn".
 	 */
-	final Set<CardData> permanentMustAttackOncePerTurn = Collections.newSetFromMap(new IdentityHashMap<>());
+	final Set<CardData> permanentMustAttackOncePerTurn = carried(Collections.newSetFromMap(new StayMap<>()));
 	/**
 	 * Power added by an effect that outlasts the turn, and so is not zeroed by the end phase the
 	 * way {@link #p1ForwardPowerBoost} is. Keyed by card identity because the boost belongs to the
 	 * instance on the field, not to every copy of the card.
 	 */
-	final Map<CardData, Integer> permanentPowerBoost = new IdentityHashMap<>();
+	final Map<CardData, Integer> permanentPowerBoost = carried(new StayMap<>());
 	/** Traits granted by an effect that outlasts the turn — the counterpart of {@link #p1ForwardTempTraits}. */
-	final Map<CardData, EnumSet<CardData.Trait>> permanentTraits = new IdentityHashMap<>();
+	final Map<CardData, EnumSet<CardData.Trait>> permanentTraits = carried(new StayMap<>());
 	/** Shared empty lookup default, so the trait reads do not allocate an EnumSet per call. */
 	private static final EnumSet<CardData.Trait> NO_TRAITS = EnumSet.noneOf(CardData.Trait.class);
 	/** Characters restricted from blocking until the end of their owner's turn (survives one end-phase). */
-	final Set<CardData> p1CannotBlockPersistent  = Collections.newSetFromMap(new IdentityHashMap<>());
-	final Set<CardData> p2CannotBlockPersistent  = Collections.newSetFromMap(new IdentityHashMap<>());
+	final Set<CardData> p1CannotBlockPersistent  = carried(Collections.newSetFromMap(new StayMap<>()));
+	final Set<CardData> p2CannotBlockPersistent  = carried(Collections.newSetFromMap(new StayMap<>()));
 	/**
 	 * Characters holding a "cannot be broken" grant that runs "until the end of your opponent's
 	 * turn" — 29-058R Ardyn, the one printing that says it.
@@ -631,8 +628,8 @@ public class MainWindow {
 	 * persistent restrictions above, which are set on the opponent's turn and cleared on the
 	 * owner's.
 	 */
-	final Set<CardData> p1CannotBeBrokenUntilOppTurnEnd = Collections.newSetFromMap(new IdentityHashMap<>());
-	final Set<CardData> p2CannotBeBrokenUntilOppTurnEnd = Collections.newSetFromMap(new IdentityHashMap<>());
+	final Set<CardData> p1CannotBeBrokenUntilOppTurnEnd = carried(Collections.newSetFromMap(new StayMap<>()));
+	final Set<CardData> p2CannotBeBrokenUntilOppTurnEnd = carried(Collections.newSetFromMap(new StayMap<>()));
 	/**
 	 * Attackers that cannot be blocked this turn, and attackers that cannot be blocked by a
 	 * Character whose cost matches the filter {@code {costVal, 1=isMore/0=isLess}}.
@@ -642,15 +639,15 @@ public class MainWindow {
 	 * instance key needs no renumbering when the Forward row shifts. Cleared on departure by
 	 * {@link #clearCombatRestrictionsFor} and at the turn boundary.
 	 */
-	final Set<CardData>          p1CannotBeBlocked       = Collections.newSetFromMap(new IdentityHashMap<>());
-	final Set<CardData>          p2CannotBeBlocked       = Collections.newSetFromMap(new IdentityHashMap<>());
-	final Map<CardData, int[]>   p1CannotBeBlockedByCost = new IdentityHashMap<>();
-	final Map<CardData, int[]>   p2CannotBeBlockedByCost = new IdentityHashMap<>();
+	final Set<CardData>          p1CannotBeBlocked       = carried(Collections.newSetFromMap(new StayMap<>()));
+	final Set<CardData>          p2CannotBeBlocked       = carried(Collections.newSetFromMap(new StayMap<>()));
+	final Map<CardData, int[]>   p1CannotBeBlockedByCost = carried(new StayMap<>());
+	final Map<CardData, int[]>   p2CannotBeBlockedByCost = carried(new StayMap<>());
 	// The power twin, granted rather than printed (Iris 12-117R). Kept apart from the cost maps
 	// because the two thresholds are read against different things — the blocker's cost, and its
 	// effective power, which moves during the block.
-	final Map<CardData, int[]>   p1CannotBeBlockedByPower = new IdentityHashMap<>();
-	final Map<CardData, int[]>   p2CannotBeBlockedByPower = new IdentityHashMap<>();
+	final Map<CardData, int[]>   p1CannotBeBlockedByPower = carried(new StayMap<>());
+	final Map<CardData, int[]>   p2CannotBeBlockedByPower = carried(new StayMap<>());
 	/**
 	 * The relative twin of the two maps above, granted for the turn — Deathgaze 5-063H, who hands
 	 * himself "cannot be blocked by a Forward with a power greater than Deathgaze's" along with the
@@ -665,8 +662,8 @@ public class MainWindow {
 	 * {@link CardData#cannotBeBlockedByHigherPower}. The block rule asks both, so a granted copy
 	 * bites exactly as a printed one does.
 	 */
-	final Set<CardData> p1CannotBeBlockedByHigherPower = Collections.newSetFromMap(new IdentityHashMap<>());
-	final Set<CardData> p2CannotBeBlockedByHigherPower = Collections.newSetFromMap(new IdentityHashMap<>());
+	final Set<CardData> p1CannotBeBlockedByHigherPower = carried(Collections.newSetFromMap(new StayMap<>()));
+	final Set<CardData> p2CannotBeBlockedByHigherPower = carried(Collections.newSetFromMap(new StayMap<>()));
 	final boolean[]       p1BackupFrozen       = new boolean[5];
 	final boolean[]       p2BackupFrozen       = new boolean[5];
 	final List<Boolean>   p1MonsterFrozen      = new ArrayList<>();
@@ -709,14 +706,14 @@ public class MainWindow {
 	 * one card must not share an entry.
 	 */
 	final Set<CardData> backupPermanentForwards = Collections.newSetFromMap(new IdentityHashMap<>());
-	final Map<CardData, List<ActionAbility>> p1TempGrantedAbilities = stayScoped(new IdentityHashMap<>());
-	final Map<CardData, List<ActionAbility>> p2TempGrantedAbilities = stayScoped(new IdentityHashMap<>());
-	final Map<CardData, Integer> p1BackupForwardBoost     = stayScoped(new IdentityHashMap<>());
-	final Map<CardData, Integer> p2BackupForwardBoost     = stayScoped(new IdentityHashMap<>());
-	final Map<CardData, EnumSet<CardData.Trait>> p1BackupTempTraits = stayScoped(new IdentityHashMap<>());
-	final Map<CardData, EnumSet<CardData.Trait>> p2BackupTempTraits = stayScoped(new IdentityHashMap<>());
-	final Map<CardData, Integer> p1BackupForwardDamage    = stayScoped(new IdentityHashMap<>());
-	final Map<CardData, Integer> p2BackupForwardDamage    = stayScoped(new IdentityHashMap<>());
+	final Map<CardData, List<ActionAbility>> p1TempGrantedAbilities = stayScoped(new StayMap<>());
+	final Map<CardData, List<ActionAbility>> p2TempGrantedAbilities = stayScoped(new StayMap<>());
+	final Map<CardData, Integer> p1BackupForwardBoost     = stayScoped(new StayMap<>());
+	final Map<CardData, Integer> p2BackupForwardBoost     = stayScoped(new StayMap<>());
+	final Map<CardData, EnumSet<CardData.Trait>> p1BackupTempTraits = stayScoped(new StayMap<>());
+	final Map<CardData, EnumSet<CardData.Trait>> p2BackupTempTraits = stayScoped(new StayMap<>());
+	final Map<CardData, Integer> p1BackupForwardDamage    = stayScoped(new StayMap<>());
+	final Map<CardData, Integer> p2BackupForwardDamage    = stayScoped(new StayMap<>());
 	private int p2BackupAttackIdx = -1;
 
 	final List<JLabel>   p1MonsterLabels      = new ArrayList<>();
@@ -725,9 +722,9 @@ public class MainWindow {
 	final List<CardState> p1MonsterStates      = new ArrayList<>();
 	final List<Integer>  p1MonsterPlayedOnTurn = new ArrayList<>();
 	final List<Integer>  p1MonsterDamage       = new ArrayList<>();
-	final Map<CardData, Integer> p1MonsterTempForwardPower = stayScoped(new IdentityHashMap<>());
-	final Map<CardData, Integer> p1MonsterPowerBoost = stayScoped(new IdentityHashMap<>());
-	final Map<CardData, EnumSet<CardData.Trait>> p1MonsterTempTraits = stayScoped(new IdentityHashMap<>());
+	final Map<CardData, Integer> p1MonsterTempForwardPower = stayScoped(new StayMap<>());
+	final Map<CardData, Integer> p1MonsterPowerBoost = stayScoped(new StayMap<>());
+	final Map<CardData, EnumSet<CardData.Trait>> p1MonsterTempTraits = stayScoped(new StayMap<>());
 	JPanel p1MonsterPanel;
 
 	final List<Boolean>   p2MonsterFrozen       = new ArrayList<>();
@@ -737,9 +734,9 @@ public class MainWindow {
 	final List<CardState> p2MonsterStates        = new ArrayList<>();
 	final List<Integer>   p2MonsterPlayedOnTurn  = new ArrayList<>();
 	final List<Integer>   p2MonsterDamage        = new ArrayList<>();
-	final Map<CardData, Integer> p2MonsterTempForwardPower = stayScoped(new IdentityHashMap<>());
-	final Map<CardData, Integer> p2MonsterPowerBoost = stayScoped(new IdentityHashMap<>());
-	final Map<CardData, EnumSet<CardData.Trait>> p2MonsterTempTraits = stayScoped(new IdentityHashMap<>());
+	final Map<CardData, Integer> p2MonsterTempForwardPower = stayScoped(new StayMap<>());
+	final Map<CardData, Integer> p2MonsterPowerBoost = stayScoped(new StayMap<>());
+	final Map<CardData, EnumSet<CardData.Trait>> p2MonsterTempTraits = stayScoped(new StayMap<>());
 	JPanel p2MonsterPanel;
 
 	int      p2DamageCount = 0;
@@ -822,12 +819,7 @@ public class MainWindow {
 		List<CardData> declared = isP1 ? p1DeclaredAttackers : p2DeclaredAttackers;
 		List<CardData> fwds     = isP1 ? p1ForwardCards : p2ForwardCards;
 		if (declared.size() < 2 || idx < 0 || idx >= fwds.size()) return false;
-		// Declared attackers are recorded as the effective card (a primed top, where there is one),
-		// so either face of the slot identifies it.
-		CardData base = fwds.get(idx);
-		CardData top  = isP1 ? effectiveP1Forward(idx) : effectiveP2Forward(idx);
-		for (CardData c : declared) if (c == base || c == top) return true;
-		return false;
+		return identityIndexOf(declared, fwds.get(idx)) >= 0;
 	}
 
 	/**
@@ -840,10 +832,8 @@ public class MainWindow {
 		List<CardData> declared = isP1 ? p1DeclaredAttackers : p2DeclaredAttackers;
 		List<CardData> fwds     = isP1 ? p1ForwardCards : p2ForwardCards;
 		if (idx < 0 || idx >= fwds.size()) return false;
-		CardData base = fwds.get(idx);
-		CardData top  = isP1 ? effectiveP1Forward(idx) : effectiveP2Forward(idx);
-		for (CardData c : declared) if (c == base || c == top) return true;
-		return isP1 && isSelectedAttacker(ForwardTarget.CardZone.FORWARD, idx);
+		return identityIndexOf(declared, fwds.get(idx)) >= 0
+				|| isP1 && isSelectedAttacker(ForwardTarget.CardZone.FORWARD, idx);
 	}
 
 	/** Whether the Forward in slot {@code idx} is the one blocking in the combat in progress. */
@@ -896,8 +886,8 @@ public class MainWindow {
 	 * belongs to the card that used the ability, not to a second copy of it. The map is the side
 	 * of the player who used the ability, who controls the trigger.
 	 */
-	final Map<CardData, List<AutoAbility>> p1TempBreakZoneTriggers = stayScoped(new java.util.IdentityHashMap<>());
-	final Map<CardData, List<AutoAbility>> p2TempBreakZoneTriggers = stayScoped(new java.util.IdentityHashMap<>());
+	final Map<CardData, List<AutoAbility>> p1TempBreakZoneTriggers = stayScoped(new StayMap<>());
+	final Map<CardData, List<AutoAbility>> p2TempBreakZoneTriggers = stayScoped(new StayMap<>());
 
 	// Attack phase sub-step (0=Prep, 1=Declare, 2=Block, 3=Damage; -1=not in attack phase)
 	int attackSubStep = -1;
@@ -987,13 +977,13 @@ public class MainWindow {
 	private Runnable      p1CombatPriorityOnPass = null;
 
 	// Damage-shield / damage-modifier state (keyed by CardData identity; cleared at end of turn)
-	final Set<CardData>          nextIncomingDmgZeroSet        = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
+	final Set<CardData>          nextIncomingDmgZeroSet        = stayScoped(Collections.newSetFromMap(new StayMap<>()));
 	/**
 	 * The unspent twin of {@link #nextIncomingDmgZeroSet}: 5-081C Cockatrice zeroes <em>every</em>
 	 * damage the chosen Forward is dealt for the rest of the turn, not the next one only, so this
 	 * set is read without being removed from and is emptied with the rest at the end of the turn.
 	 */
-	final Set<CardData>          allIncomingDmgZeroThisTurnSet = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
+	final Set<CardData>          allIncomingDmgZeroThisTurnSet = stayScoped(Collections.newSetFromMap(new StayMap<>()));
 	/**
 	 * The source-scoped twin of {@link #nextIncomingDmgZeroSet} — Auron 22-001R shields "the next
 	 * damage dealt to it <em>by your opponent's Summons or abilities</em>", so combat damage neither
@@ -1002,19 +992,19 @@ public class MainWindow {
 	 * <p>Separate from the unqualified set rather than a flag on it: the two differ in what spends
 	 * them, and a shield spent by the wrong kind of damage is a shield that was never there.
 	 */
-	final Set<CardData>          nextOppEffectDmgZeroSet       = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
+	final Set<CardData>          nextOppEffectDmgZeroSet       = stayScoped(Collections.newSetFromMap(new StayMap<>()));
 	/** {@link #nextOppEffectDmgZeroSet} for a Summon or ability of either player's (Mont Leonis 16-082H). */
-	final Set<CardData>          nextEffectDmgZeroSet          = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
+	final Set<CardData>          nextEffectDmgZeroSet          = stayScoped(Collections.newSetFromMap(new StayMap<>()));
 	/** The mirror of those: spent by the next damage a Forward deals, in battle or by its ability (Ark Angel EV 8-089R). */
-	final Set<CardData>          nextForwardDmgZeroSet         = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
-	final Map<CardData, CardData> nextIncomingDmgRedirectMap   = stayScoped(new IdentityHashMap<>());
-	final Map<CardData, Integer> nextIncomingDmgReduceMap      = stayScoped(new IdentityHashMap<>());
+	final Set<CardData>          nextForwardDmgZeroSet         = stayScoped(Collections.newSetFromMap(new StayMap<>()));
+	final Map<CardData, CardData> nextIncomingDmgRedirectMap   = stayScoped(new StayMap<>());
+	final Map<CardData, Integer> nextIncomingDmgReduceMap      = stayScoped(new StayMap<>());
 	/**
 	 * The bill attached to a one-shot reduction in {@link #nextIncomingDmgReduceMap} — Cecil
 	 * 9-109H's "reduce it by 4000 instead and deal Cecil 4000 damage". Keyed by the shielded card;
 	 * removed in step with the reduction it belongs to.
 	 */
-	final Map<CardData, ShieldKickback> nextIncomingDmgReduceKickbackMap = stayScoped(new IdentityHashMap<>());
+	final Map<CardData, ShieldKickback> nextIncomingDmgReduceKickbackMap = stayScoped(new StayMap<>());
 	/**
 	 * Kickbacks whose shields have just been spent, waiting for the damage that spent them to
 	 * finish resolving. Drained by {@link #fireShieldKickbacks()} at the end of
@@ -1024,8 +1014,8 @@ public class MainWindow {
 	final List<ShieldKickback> pendingShieldKickbacks = new ArrayList<>();
 	/** What a damage-reduction shield costs the card that lent it, and which side that card is on. */
 	record ShieldKickback(boolean bearerIsP1, CardData bearer, int damage) {}
-	final Map<CardData, Integer> nextAbilityDmgReduceMap       = stayScoped(new IdentityHashMap<>());
-	final Map<CardData, Integer> incomingDmgIncreaseMap   = stayScoped(new IdentityHashMap<>());
+	final Map<CardData, Integer> nextAbilityDmgReduceMap       = stayScoped(new StayMap<>());
+	final Map<CardData, Integer> incomingDmgIncreaseMap   = stayScoped(new StayMap<>());
 	int globalForwardIncomingDmgIncrease = 0; // flat increase applied to ALL Forwards' incoming damage this turn
 	boolean allForwardsCannotBeBlockedByHigherCostThisTurn = false;
 	/**
@@ -1047,15 +1037,15 @@ public class MainWindow {
 		return null;
 	}
 	/** Damage from the opponent's Summons and abilities becomes 0 (5-138C Moogle Knight); its own controller's still lands. */
-	final Set<CardData>          nullifyAbilityDmgSet     = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
-	final Set<CardData>          nullifyAbilityOnlyDmgSet = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
+	final Set<CardData>          nullifyAbilityDmgSet     = stayScoped(Collections.newSetFromMap(new StayMap<>()));
+	final Set<CardData>          nullifyAbilityOnlyDmgSet = stayScoped(Collections.newSetFromMap(new StayMap<>()));
 	/**
 	 * {@link #nullifyAbilityOnlyDmgSet} scoped to the shielded card's opponent: "If this Forward is
 	 * dealt damage by your opponent's abilities, the damage becomes 0 instead." (17-127H Engelbert,
 	 * 23-041C Jornee, 23-083H Queen). Its own controller's abilities still damage it.
 	 */
-	final Set<CardData>          nullifyOppAbilityOnlyDmgSet = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
-	final Set<CardData>          nextOutgoingDmgZeroSet      = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
+	final Set<CardData>          nullifyOppAbilityOnlyDmgSet = stayScoped(Collections.newSetFromMap(new StayMap<>()));
+	final Set<CardData>          nextOutgoingDmgZeroSet      = stayScoped(Collections.newSetFromMap(new StayMap<>()));
 	/**
 	 * The unspent twin of {@link #nextOutgoingDmgZeroSet}, and the outgoing mirror of
 	 * {@link #allIncomingDmgZeroThisTurnSet}: 23-024R Shiva zeroes <em>every</em> damage the
@@ -1067,7 +1057,7 @@ public class MainWindow {
 	 * chosen and a value-keyed set would shield it too.
 	 */
 	final Set<CardData>          allOutgoingDmgZeroThisTurnSet =
-			stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
+			stayScoped(Collections.newSetFromMap(new StayMap<>()));
 	/**
 	 * The narrow member of that family: only the damage this card deals to a <em>Forward</em>, and
 	 * only when it is not battle damage. 17-027R Shiva's second option — "if it deals damage other
@@ -1077,22 +1067,24 @@ public class MainWindow {
 	 * <p>Identity-keyed for the reason {@link #allOutgoingDmgZeroThisTurnSet} gives.
 	 */
 	final Set<CardData>          abilityDmgToForwardZeroedThisTurnSet =
-			stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
-	final Map<CardData, Integer> outgoingDmgMultiplierMap    = stayScoped(new IdentityHashMap<>());
-	final Map<CardData, Integer> outgoingDmgFlatBoostMap     = stayScoped(new IdentityHashMap<>());
+			stayScoped(Collections.newSetFromMap(new StayMap<>()));
+	final Map<CardData, Integer> outgoingDmgMultiplierMap    = stayScoped(new StayMap<>());
+	final Map<CardData, Integer> outgoingDmgFlatBoostMap     = stayScoped(new StayMap<>());
 	/** The same for damage to the opponent's Forwards alone (Illusionist 20-091C). */
-	final Map<CardData, Integer> outgoingDmgToOpposingBoostMap = stayScoped(new IdentityHashMap<>());
-	final Set<CardData>          nextOutgoingDmgDoublerSet   = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
-	final Map<CardData, Integer> perCardIncomingDmgMultiplierMap = stayScoped(new IdentityHashMap<>());
+	final Map<CardData, Integer> outgoingDmgToOpposingBoostMap = stayScoped(new StayMap<>());
+	final Set<CardData>          nextOutgoingDmgDoublerSet   = stayScoped(Collections.newSetFromMap(new StayMap<>()));
+	final Map<CardData, Integer> perCardIncomingDmgMultiplierMap = stayScoped(new StayMap<>());
 	// Set by resolveCombat before modifyIncomingDamage so field abilities can inspect the attacker's traits
 	CardData currentBattleAttacker      = null;
 	boolean  currentBattleAttackerIsP1  = false;
 	int      currentBattleAttackerIdx   = -1;
 	// Zone of the current battle attacker so trait checks work when it is a Monster/Backup acting as a Forward
 	ForwardTarget.CardZone currentBattleAttackerZone = ForwardTarget.CardZone.FORWARD;
-	final Set<CardData>          perCardNonLethalDmgSet      = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
-	// Cards one exchange of battle damage is breaking, by side, while breakTogether breaks them.
-	final Map<CardData, Boolean> leavingTogether = new LinkedHashMap<>();
+	final Set<CardData>          perCardNonLethalDmgSet      = stayScoped(Collections.newSetFromMap(new StayMap<>()));
+	/** A card that left the field in the event under way, with the auto abilities it had as it left. */
+	record Departed(CardData card, boolean isP1, List<AutoAbility> abilities) {}
+	/** The cards that have left the field in the event under way; {@code null} between events ({@link #asOneDeparture}). */
+	private List<Departed> departedTogether = null;
 	// Power and name of the card most recently discarded as part of resolving an ability.
 	int      lastDiscardedForwardPower    = 0;
 	String   lastDiscardedCardName        = null;
@@ -1163,7 +1155,7 @@ public class MainWindow {
 	 * <p>Only ever asked ({@code contains}) and written ({@code add}/{@code remove}/{@code clear});
 	 * never iterated or sized, which is what makes a partly-derived membership safe here.
 	 */
-	final Set<CardData> lostAbilitiesCards = new LostAbilitiesSet();
+	final Set<CardData> lostAbilitiesCards = carried(new LostAbilitiesSet());
 
 	/**
 	 * Victim to warden for "As long as [Self] is on the field, it loses all its abilities"
@@ -1175,7 +1167,7 @@ public class MainWindow {
 	 * opposing card of the same name neither sustains the silence nor lifts it; the victim is a
 	 * specific card, so a second copy of it is untouched.
 	 */
-	final Map<CardData, CardData> abilitiesStrippedWhileWardenOnField = stayScoped(new IdentityHashMap<>());
+	final Map<CardData, CardData> abilitiesStrippedWhileWardenOnField = stayScoped(new StayMap<>());
 
 	/**
 	 * Cards held out of their controller's Active Phase for as long as the warden that chose them
@@ -1194,7 +1186,7 @@ public class MainWindow {
 	 * warden's, so a lock laid on an opponent's Backup bites on the opponent's turn. Since the
 	 * query is asked while activating that card's own side, the distinction needs no parameter.
 	 */
-	final Map<CardData, CardData> nonActivatingWhileWardenOnField = new IdentityHashMap<>();
+	final Map<CardData, CardData> nonActivatingWhileWardenOnField = carried(new StayMap<>());
 
 	/**
 	 * Cards that will sit out one Active Phase -- "[Self] will not activate during your next Active
@@ -1215,7 +1207,7 @@ public class MainWindow {
 	 *
 	 * <p>Identity, not name: one copy of Kain paying the price leaves its twin free.
 	 */
-	final Set<CardData> skipNextActivePhase = Collections.newSetFromMap(new IdentityHashMap<>());
+	final Set<CardData> skipNextActivePhase = carried(Collections.newSetFromMap(new StayMap<>()));
 
 	/**
 	 * Phases a side must sit out on its next turn -- "Skip your opponent's Main Phase 1 and Main
@@ -1371,7 +1363,7 @@ public class MainWindow {
 	 * would otherwise share an entry and one copy's restoration would return the other's abilities.
 	 */
 	private final class LostAbilitiesSet extends java.util.AbstractSet<CardData> {
-		private final Set<CardData> stripped = Collections.newSetFromMap(new IdentityHashMap<>());
+		private final Set<CardData> stripped = Collections.newSetFromMap(new StayMap<>());
 
 		@Override public boolean add(CardData c)                { return stripped.add(c); }
 		@Override public boolean remove(Object c)               { return stripped.remove(c); }
@@ -1460,11 +1452,11 @@ public class MainWindow {
 	 */
 	private Boolean dullForwardSideOf(CardData card) {
 		for (int i = 0; i < p1ForwardCards.size(); i++)
-			if (p1ForwardCards.get(i) == card)
+			if (p1ForwardCards.get(i) == Priming.acting(card))
 				return i < p1ForwardStates.size() && p1ForwardStates.get(i) == CardState.DULL
 						? Boolean.TRUE : null;
 		for (int i = 0; i < p2ForwardCards.size(); i++)
-			if (p2ForwardCards.get(i) == card)
+			if (p2ForwardCards.get(i) == Priming.acting(card))
 				return i < p2ForwardStates.size() && p2ForwardStates.get(i) == CardState.DULL
 						? Boolean.FALSE : null;
 		return null;
@@ -1478,7 +1470,7 @@ public class MainWindow {
 	 * Unlike {@link #suppressExBurstsThisAbility}, which covers a single ability resolution, this
 	 * follows the source card, so its combat damage is covered too.
 	 */
-	final Map<CardData, Integer> exBurstSuppressingSources = stayScoped(new IdentityHashMap<>());
+	final Map<CardData, Integer> exBurstSuppressingSources = stayScoped(new StayMap<>());
 
 	/**
 	 * Card credited with the single point of player damage currently being dealt, or {@code null}
@@ -1493,7 +1485,7 @@ public class MainWindow {
 	 * card's printed power, so temporary boosts and reductions still apply on top of it.
 	 * Entries are removed by an end-of-turn effect queued when the override is set.
 	 */
-	final Map<CardData, Integer> basePowerOverrides = new IdentityHashMap<>();
+	final Map<CardData, Integer> basePowerOverrides = new StayMap<>();
 
 	final FieldGrantCalculator fieldGrantCalculator = new FieldGrantCalculator(this);
 
@@ -1639,13 +1631,13 @@ public class MainWindow {
 	}
 
 	/** Tracks once-per-turn ability uses this turn; keyed by card instance identity, value is set of effectText strings used. */
-	final IdentityHashMap<CardData, Set<String>> usedOncePerTurnAbilities = stayScoped(new IdentityHashMap<>());
+	final IdentityHashMap<CardData, Set<String>> usedOncePerTurnAbilities = stayScoped(new StayMap<>());
 	/**
 	 * How many times each action ability has been used this turn, keyed like
 	 * {@link #usedOncePerTurnAbilities}. Read by "up to N times per turn" (29-011H); see
 	 * {@link UseConditions}.
 	 */
-	final IdentityHashMap<CardData, Map<String, Integer>> abilityUsesThisTurn = stayScoped(new IdentityHashMap<>());
+	final IdentityHashMap<CardData, Map<String, Integer>> abilityUsesThisTurn = stayScoped(new StayMap<>());
 
 	/** Special abilities activated this turn (either player), in activation order, for Gogo's "Mimic". Cleared each turn. */
 	final List<UsedSpecialAbility> specialAbilitiesUsedThisTurn = new ArrayList<>();
@@ -1655,20 +1647,20 @@ public class MainWindow {
 	 * 17-002L Edgar chooses. Only the 《S》: CP and every other cost are still paid. Spent when an
 	 * activation commits, and cleared each turn with the specials used.
 	 */
-	final Set<CardData> specialSCostWaivedThisTurn = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
+	final Set<CardData> specialSCostWaivedThisTurn = stayScoped(Collections.newSetFromMap(new StayMap<>()));
 
 	/** Forwards that cannot be selected as targets by the opponent's Summons this turn. */
-	final Set<CardData> cannotBeChosenBySummons        = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
+	final Set<CardData> cannotBeChosenBySummons        = stayScoped(Collections.newSetFromMap(new StayMap<>()));
 	/** Forwards that cannot be selected as targets by the opponent's abilities this turn. */
-	final Set<CardData> cannotBeChosenByAbilities      = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
+	final Set<CardData> cannotBeChosenByAbilities      = stayScoped(Collections.newSetFromMap(new StayMap<>()));
 	/** Forwards that cannot be selected as targets by either player's Summons this turn. */
-	final Set<CardData> cannotBeChosenBySummonsAnyone  = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
+	final Set<CardData> cannotBeChosenBySummonsAnyone  = stayScoped(Collections.newSetFromMap(new StayMap<>()));
 	/**
 	 * The ability half of the shield above — "cannot be chosen by a Summon or an ability this turn"
 	 * (2-065L Balthier). Symmetric like its twin, and for the same reason: the sentence names no
 	 * player, so neither may choose the card.
 	 */
-	final Set<CardData> cannotBeChosenByAbilitiesAnyone = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
+	final Set<CardData> cannotBeChosenByAbilitiesAnyone = stayScoped(Collections.newSetFromMap(new StayMap<>()));
 	/**
 	 * "All Forwards cannot be chosen by Summons' EX Bursts or Characters' EX Bursts this turn"
 	 * — 5-075L Wol's fourth option. Held as a flag rather than as a set of the Forwards standing
@@ -1685,7 +1677,7 @@ public class MainWindow {
 	 */
 	boolean forwardsCannotBeChosenByExBurstThisTurn = false;
 	/** One Forward's form of the flag above, for this turn — 21-048L Princess Sarah. */
-	final Set<CardData> cannotBeChosenByExBurstThisTurn = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
+	final Set<CardData> cannotBeChosenByExBurstThisTurn = stayScoped(Collections.newSetFromMap(new StayMap<>()));
 	/**
 	 * Forwards shielded from the opponent's Summons / abilities until the beginning of their
 	 * controller's next turn -- 14-126C Aerith's second option, the only printing of that duration
@@ -1697,15 +1689,15 @@ public class MainWindow {
 	 * shield granted on your turn and swept at the end of it would never once be consulted -- the
 	 * only player it stops is the opponent, and their turn has not happened yet.
 	 */
-	final Set<CardData> cannotBeChosenBySummonsUntilNextTurn   = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
+	final Set<CardData> cannotBeChosenBySummonsUntilNextTurn   = stayScoped(Collections.newSetFromMap(new StayMap<>()));
 	/** The abilities half of {@link #cannotBeChosenBySummonsUntilNextTurn}. */
-	final Set<CardData> cannotBeChosenByAbilitiesUntilNextTurn = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
+	final Set<CardData> cannotBeChosenByAbilitiesUntilNextTurn = stayScoped(Collections.newSetFromMap(new StayMap<>()));
 	/**
 	 * Power a Forward holds through the opponent's turn -- 18-050L Yuffie's "Until the end of your
 	 * opponent's turn, Yuffie gains +1000 power". Kept apart from {@link #permanentPowerBoost} so
 	 * that it lapses with the shields above, by removal rather than by subtraction.
 	 */
-	final Map<CardData, Integer> powerBoostUntilNextTurn = stayScoped(new IdentityHashMap<>());
+	final Map<CardData, Integer> powerBoostUntilNextTurn = stayScoped(new StayMap<>());
 
 	/**
 	 * Lifts the until-next-turn choice shields and power held by {@code isP1}'s field cards, called
@@ -1727,15 +1719,15 @@ public class MainWindow {
 	}
 
 	/** Flat increase to the damage a chosen Summon deals to a Forward this turn — 13-065R Rydia. */
-	final Map<CardData, Integer> summonDmgToForwardBoostThisTurn = stayScoped(new IdentityHashMap<>());
+	final Map<CardData, Integer> summonDmgToForwardBoostThisTurn = stayScoped(new StayMap<>());
 	/** Maps a card to an element: that card cannot be chosen by Summons/abilities of that element this turn. */
-	final Map<CardData, String> cannotBeChosenByElement = stayScoped(new IdentityHashMap<>());
+	final Map<CardData, String> cannotBeChosenByElement = stayScoped(new StayMap<>());
 	/** Maps a card to an element: damage dealt to that card by Summons/abilities of that element becomes 0 this turn. */
-	final Map<CardData, String> nullifyElementDamageMap = stayScoped(new IdentityHashMap<>());
+	final Map<CardData, String> nullifyElementDamageMap = stayScoped(new StayMap<>());
 	/** Maps a card to an element: damage dealt to that card by abilities (not Summons) of that element becomes 0 this turn. */
-	final Map<CardData, String> nullifyElementDamageAbilityOnlyMap = stayScoped(new IdentityHashMap<>());
+	final Map<CardData, String> nullifyElementDamageAbilityOnlyMap = stayScoped(new StayMap<>());
 	/** Cards marked (by a targeted ability) to be removed from the game instead of put into the Break Zone, if that happens from the field this turn. */
-	final Set<CardData> rfgInsteadOfBzThisTurn = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
+	final Set<CardData> rfgInsteadOfBzThisTurn = stayScoped(Collections.newSetFromMap(new StayMap<>()));
 	/**
 	 * Which cards dealt damage to which Forward this turn, for the "a Forward damaged by [X] …
 	 * on the same turn" printings (Susano, Lord of the Revel 14-011H).
@@ -1746,16 +1738,16 @@ public class MainWindow {
 	 * {@link #clearCombatRestrictionsFor} — a Forward that left the field and came back is a new
 	 * object and carries none of the old damage.
 	 */
-	final Map<CardData, Set<CardData>> damagedBySourcesThisTurn = new IdentityHashMap<>();
+	final Map<CardData, Set<CardData>> damagedBySourcesThisTurn = carried(new StayMap<>());
 	/**
 	 * Every card that has dealt damage to a Forward this turn — 28-028H Shiva. Kept apart from
 	 * {@link #damagedBySourcesThisTurn} because that map loses a source when its victim re-enters
 	 * the field, and the dealer's history has to outlive the victim. Fed by {@link #recordDamagedBy},
 	 * dropped per card by {@link #forgetDamageRecordFor}, and cleared at both turn boundaries.
 	 */
-	final Set<CardData> dealtDamageToForwardThisTurn = Collections.newSetFromMap(new IdentityHashMap<>());
+	final Set<CardData> dealtDamageToForwardThisTurn = carried(Collections.newSetFromMap(new StayMap<>()));
 	/** Every card that has blocked this turn — 30-058C Gladiator. Cleared at both turn boundaries. */
-	final Set<CardData> blockedThisTurn = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
+	final Set<CardData> blockedThisTurn = stayScoped(Collections.newSetFromMap(new StayMap<>()));
 	/**
 	 * A delayed auto ability waiting on a marked card (rule 11.8.17): {@code ability}, of
 	 * {@code source}'s ability, controlled by {@code controllerIsP1} — who used that ability, not who
@@ -1781,7 +1773,12 @@ public class MainWindow {
 	 * choice of two. Keyed by card because the mark rides the specific card instance, and holding a
 	 * list keeps two marks on the same card from cancelling.
 	 */
-	final Map<CardData, List<DelayedTrigger>> effectOnFieldToBzThisTurn = stayScoped(new IdentityHashMap<>());
+	final Map<CardData, List<DelayedTrigger>> effectOnFieldToBzThisTurn = stayScoped(new StayMap<>());
+	/**
+	 * The {@link #effectOnFieldToBzThisTurn} of a card that has reached the Break Zone and is still in its slot,
+	 * held until it has left it ({@link #takeFieldToBzTriggers}): what it chooses is chosen from the cards left.
+	 */
+	private final Map<CardData, List<DelayedTrigger>> fieldToBzTriggered = stayScoped(new StayMap<>());
 	/**
 	 * Cards marked with a delayed trigger for when they leave the field this turn — 7-055R
 	 * Chocobo, which lends a Forward +3000 power and is put into the Break Zone if that Forward
@@ -1792,14 +1789,14 @@ public class MainWindow {
 	 * <em>leaving the field</em> by any route, not only the Break Zone one, so returning the
 	 * borrower to hand or removing it from the game collects the debt just the same.
 	 */
-	final Map<CardData, List<DelayedTrigger>> delayedLeavesFieldTriggers = new IdentityHashMap<>();
+	final Map<CardData, List<DelayedTrigger>> delayedLeavesFieldTriggers = carried(new StayMap<>());
 	/**
 	 * Cards that are removed from the game instead, whenever and however they leave the field —
 	 * 14-019R Red XIII's "If it leaves the field for any reason, remove it from the game instead."
 	 * By identity, and spent on the way out. Read by {@link #leavesFieldInstead} for every way off the
 	 * field, beside the cards that print the same rule about themselves.
 	 */
-	final Set<CardData> rfgWhenLeavesField = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
+	final Set<CardData> rfgWhenLeavesField = stayScoped(Collections.newSetFromMap(new StayMap<>()));
 	/**
 	 * Sources whose damage becomes 0 for the rest of this turn — 29-012H Neon's Runic, which picks
 	 * a Summon or auto-ability off the Stack and blanks the damage it was going to deal.
@@ -1809,7 +1806,7 @@ public class MainWindow {
 	 * multiplier or "cannot be reduced" flag — 0 is 0 however the damage was going to be scaled.
 	 */
 	final Set<CardData> damageZeroedSourcesThisTurn =
-			stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
+			stayScoped(Collections.newSetFromMap(new StayMap<>()));
 
 	/**
 	 * True when {@code source}'s <em>ability</em> damage becomes 0 for the rest of this turn, from
@@ -1875,7 +1872,7 @@ public class MainWindow {
 	/** A card name {@code barredIsP1}'s player may not play; see {@link #playNameBansWhileOnField}. */
 	record PlayNameBan(String name, boolean barredIsP1) {}
 	/** The names each card on the field keeps from being played while it stands (16-026L Cloud of Darkness). */
-	final Map<CardData, List<PlayNameBan>> playNameBansWhileOnField = stayScoped(new IdentityHashMap<>());
+	final Map<CardData, List<PlayNameBan>> playNameBansWhileOnField = stayScoped(new StayMap<>());
 
 	/** Bars {@code cardName} from {@code isP1}'s plays, cast or by an effect, while {@code source} is on the field. */
 	void barPlayNameWhileOnField(String cardName, boolean isP1, CardData source) {
@@ -1895,16 +1892,16 @@ public class MainWindow {
 	}
 
 	/** Maps a card to a permanent element override (Kam'lanaut ability); persists across turns. */
-	final Map<CardData, String> elementOverrideMap      = stayScoped(new IdentityHashMap<>());
+	final Map<CardData, String> elementOverrideMap      = stayScoped(new StayMap<>());
 	// Elements a card gains, in addition to its own, until the end of the turn — 2-087R Hashmal's
 	// "gain … the named Element". By identity: two copies of a printing are two cards.
-	final Map<CardData, Set<String>> tempGainedElements = stayScoped(new IdentityHashMap<>());
+	final Map<CardData, Set<String>> tempGainedElements = stayScoped(new StayMap<>());
 	/** Elements a card has gained beside its own for as long as it stays on the field — 18-047H Bartz. */
-	final Map<CardData, Set<String>> permanentGainedElements = stayScoped(new IdentityHashMap<>());
+	final Map<CardData, Set<String>> permanentGainedElements = stayScoped(new StayMap<>());
 	/** Maps a card to a permanently-granted extra job (e.g. Bartz ability); persists across turns. */
-	final Map<CardData, String> permanentExtraJobMap    = stayScoped(new IdentityHashMap<>());
+	final Map<CardData, String> permanentExtraJobMap    = stayScoped(new StayMap<>());
 	/** Forwards that have Breaktouch (battle damage) until end of turn. */
-	final Set<CardData> breaktouchBattleSet       = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
+	final Set<CardData> breaktouchBattleSet       = stayScoped(Collections.newSetFromMap(new StayMap<>()));
 	/**
 	 * Forwards holding "When this Forward is dealt damage, break this Forward." until end of turn
 	 * — Vallaide 22-020R's grant, and the copy Hades 16-079H hands out while it is a Forward.
@@ -1912,13 +1909,13 @@ public class MainWindow {
 	 * <p>Keyed by card rather than by slot, like {@link #breaktouchBattleSet} beside it, so the
 	 * grant follows the Forward through row compaction. Cleared with it at end of turn.
 	 */
-	final Set<CardData> breakWhenDealtDamageSet   = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
+	final Set<CardData> breakWhenDealtDamageSet   = stayScoped(Collections.newSetFromMap(new StayMap<>()));
 	/** Cards that have escaped from the current Battle via an Escape ability — combat is skipped for their pairing. */
-	final Set<CardData> escapedFromBattle         = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
+	final Set<CardData> escapedFromBattle         = stayScoped(Collections.newSetFromMap(new StayMap<>()));
 	/** Cards that deal no damage in the battle they are currently in (Vincent 2-078R). */
-	final Set<CardData> dealsNoCombatDamageSet    = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
+	final Set<CardData> dealsNoCombatDamageSet    = stayScoped(Collections.newSetFromMap(new StayMap<>()));
 	/** Cards to break once the battle they are in finishes, whether or not it broke them (Vincent 2-078R). */
-	final Set<CardData> breakAfterCombatSet       = stayScoped(Collections.newSetFromMap(new IdentityHashMap<>()));
+	final Set<CardData> breakAfterCombatSet       = stayScoped(Collections.newSetFromMap(new StayMap<>()));
 	/** The Summon card currently resolving (from the stack or as an EX Burst); null otherwise. */
 	CardData currentSummonSource    = null;
 	/** {@code true} if {@link #currentSummonSource} belongs to P1. */
@@ -2025,7 +2022,7 @@ public class MainWindow {
 	 * Forwards currently stolen by P1 from P2, mapped to their restoration condition:
 	 * {@code "permanent"}, {@code "endOfTurn"}, or {@code "whileCardOnField:Name"}.
 	 */
-	private final IdentityHashMap<CardData, String> stolenForwards = stayScoped(new IdentityHashMap<>());
+	private final IdentityHashMap<CardData, String> stolenForwards = stayScoped(new StayMap<>());
 
 	/**
 	 * Necron: cards removed from the game "for as long as [watcher] is on the field", mapped to
@@ -2041,7 +2038,7 @@ public class MainWindow {
 	 * removed by the previous effect" (Libroarian 8-084R). Entries are dropped once the last card
 	 * has been retrieved.
 	 */
-	final IdentityHashMap<CardData, List<CardData>> cardsRemovedBySource = stayScoped(new IdentityHashMap<>());
+	final IdentityHashMap<CardData, List<CardData>> cardsRemovedBySource = stayScoped(new StayMap<>());
 	/**
 	 * The printed CP cost of the Summon most recently put on the Stack, for the abilities whose
 	 * payoff scales with it — 17-137S Rydia's "loses 1000 power for each CP required to cast that
@@ -2122,7 +2119,7 @@ public class MainWindow {
 	 * replaced the fields above by the time one resolves. Written at every arrival, so a card that
 	 * has left keeps the record its triggers still on the Stack are about.
 	 */
-	final Map<CardData, CastPaymentRecord> characterCastPayments = new IdentityHashMap<>();
+	final Map<CardData, CastPaymentRecord> characterCastPayments = carried(new StayMap<>());
 
 	/** Notes how {@code card}, arriving on the field now, was paid for. */
 	void noteCharacterCastPayment(CardData card, boolean wasCast) {
@@ -4920,7 +4917,6 @@ public class MainWindow {
 		p1ForwardTempTraits.clear();
 		p1ForwardRemovedTraits.clear();
 		p1ForwardTempJobs.clear();
-		p1ForwardPrimedTop.clear();
 		p1ForwardFrozen.clear();
 		p1MonsterFrozen.clear();
 		p1AttackSelection.clear();
@@ -5035,7 +5031,6 @@ public class MainWindow {
 		p2ForwardTempTraits.clear();
 		p2ForwardRemovedTraits.clear();
 		p2ForwardTempJobs.clear();
-		p2ForwardPrimedTop.clear();
 		p2ForwardFrozen.clear();
 		Arrays.fill(p2BackupFrozen, false);
 
@@ -5627,7 +5622,7 @@ public class MainWindow {
 		if (name == null || dmg <= 0) return;
 		List<CardData> fwds = isP1 ? p1ForwardCards : p2ForwardCards;
 		for (int i = 0; i < fwds.size(); i++) {
-			if (fwds.get(i).name().equalsIgnoreCase(name)) {
+			if (CardFilters.meetsCardNameFilter(fwds.get(i), name)) {
 				logEntry((isP1 ? "" : "[P2] ") + name + " takes " + dmg + " damage instead");
 				ForwardTarget on = new ForwardTarget(isP1, i, ForwardTarget.CardZone.FORWARD);
 				damageResolver.dealAs(DamageResolver.EffectDealer.NOBODY,
@@ -5931,7 +5926,7 @@ public class MainWindow {
 	 * elsewhere first and want a single relayout.
 	 */
 	private void removeP1ForwardSlotState(int idx) {
-		recordLastKnownPower(p1ForwardCards.get(idx), p1ForwardPrimedTop.get(idx), effectiveP1ForwardPower(idx));
+		recordLastKnownPower(p1ForwardCards.get(idx), effectiveP1ForwardPower(idx));
 		p1ForwardCards.remove(idx);
 		p1ForwardUrls.remove(idx);
 		p1ForwardStates.remove(idx);
@@ -5942,7 +5937,6 @@ public class MainWindow {
 		p1ForwardTempTraits.remove(idx);
 		p1ForwardRemovedTraits.remove(idx);
 		p1ForwardTempJobs.remove(idx);
-		p1ForwardPrimedTop.remove(idx);
 		p1ForwardFrozen.remove(idx);
 		p1ForwardLabels.remove(idx);
 		p1BlockingIdx = slotAfterRemoval(p1BlockingIdx, idx);
@@ -5962,19 +5956,20 @@ public class MainWindow {
 	 * Each Forward's power as it last stood on the field, taken as it leaves — what an ability reads
 	 * for "damage equal to [its] power" once its own card has gone: the information on the card at
 	 * the point just before it left (rule 11.11.4). Rubicante 13-016H's farewell deals the power he
-	 * had with his Damage 3 boost. Keyed by instance, the slot's primed top card as well as the card
-	 * under it, since either can be the source that asks.
+	 * had with his Damage 3 boost. Keyed by instance, a primed Forward's card beneath as well as the
+	 * one on top, since either can be the source that asks.
 	 */
 	final Map<CardData, Integer> lastKnownPower = new IdentityHashMap<>();
 
-	private void recordLastKnownPower(CardData card, CardData primedTop, int power) {
-		if (card != null) lastKnownPower.put(card, power);
-		if (primedTop != null) lastKnownPower.put(primedTop, power);
+	private void recordLastKnownPower(CardData card, int power) {
+		if (card == null) return;
+		lastKnownPower.put(card, power);
+		lastKnownPower.put(Priming.remaining(card), power);
 	}
 
 	/** P2's counterpart to {@link #removeP1ForwardSlotState(int)}; the same contract applies. */
 	private void removeP2ForwardSlotState(int idx) {
-		recordLastKnownPower(p2ForwardCards.get(idx), p2ForwardPrimedTop.get(idx), effectiveP2ForwardPower(idx));
+		recordLastKnownPower(p2ForwardCards.get(idx), effectiveP2ForwardPower(idx));
 		p2ForwardCards.remove(idx);
 		p2ForwardUrls.remove(idx);
 		p2ForwardStates.remove(idx);
@@ -5985,7 +5980,6 @@ public class MainWindow {
 		p2ForwardTempTraits.remove(idx);
 		p2ForwardRemovedTraits.remove(idx);
 		p2ForwardTempJobs.remove(idx);
-		p2ForwardPrimedTop.remove(idx);
 		p2ForwardFrozen.remove(idx);
 		p2ForwardLabels.remove(idx);
 		p2BlockingIdx = slotAfterRemoval(p2BlockingIdx, idx);
@@ -6091,22 +6085,16 @@ public class MainWindow {
 		if (toRfg) rfgWhenLeavesField.remove(card);
 		boolean  hadGrants      = !card.fieldPowerGrants().isEmpty();
 		boolean  hadCostReduces = !card.fieldCostReductions().isEmpty() || p1HandHasSelfCostModifiers();
-		CardData topCard = p1ForwardPrimedTop.get(idx);
 		Set<CardData> partySnapshot = partyOf(true, card);
 
+		// False when it was redirected on the way, which replaces the arrival (rule 11.8.15).
+		boolean arrived = false;
 		if (toRfg) {
-			fileForwardRemovedFromGame(card, topCard, true);
-		} else if (topCard != null) {
-			// Primed: both cards move to break zone, then top card is immediately RFP'd
-			addToBreakZone(card, true);
-			addToBreakZone(topCard);
-			logEntry(card.name() + " + " + topCard.name() + " → Break Zone (Primed)");
-			gameState.getP1BreakZone().remove(topCard);
-			gameState.addToPermanentRfp(topCard);
-			logEntry(topCard.name() + " → Removed From Play");
+			fileForwardRemovedFromGame(card, true);
 		} else {
-			addToBreakZone(card, true);
-			logEntry(card.name() + " → Break Zone");
+			arrived = addToBreakZone(card, true);
+			logEntry(primedName(card) + " → Break Zone");
+			removePrimedTop(card, true);
 		}
 
 		removeP1ForwardSlotState(idx);
@@ -6117,16 +6105,16 @@ public class MainWindow {
 		if (isBreak) p2Turn.turnOpponentFwdBroken = true;
 		if (gameState.getCurrentPlayer() == GameState.Player.P1) p1Turn.forwardsLeftFieldThisTurn++;
 		else p2Turn.forwardsLeftFieldThisTurn++;
-		if (!toRfg) p1Turn.forwardPutToBZThisTurn = true;
+		if (arrived) p1Turn.forwardPutToBZThisTurn = true;
 		// If the broken card was itself stolen from P2, drop its tracking entry
 		stolenForwards.remove(card);
 
 		syncBzForwardPlayables(true);
 		refreshP1BreakLabel();
-		if (topCard != null) refreshP1WarpZoneUI();
 		autoAbilityTriggers.triggerAutoAbilitiesForLeavesField(card, true);
 		if (toRfg) autoAbilityTriggers.triggerAutoAbilitiesForRemovedFromField(card, true);
-		else       autoAbilityTriggers.triggerAutoAbilitiesForBreakZone(card, true, partySnapshot);
+		else if (arrived) autoAbilityTriggers.triggerAutoAbilitiesForBreakZone(card, true, partySnapshot);
+		Priming.unstack(card);
 	}
 
 	/** Removes P2's forward at {@code idx} from the field and sends it to P2's Break Zone. */
@@ -6164,21 +6152,16 @@ public class MainWindow {
 		if (toRfg) rfgWhenLeavesField.remove(card);
 		boolean hadGrants      = !card.fieldPowerGrants().isEmpty();
 		boolean hadCostReduces = !card.fieldCostReductions().isEmpty() || p1HandHasSelfCostModifiers();
-		CardData topCard = p2ForwardPrimedTop.get(idx);
 		Set<CardData> partySnapshot = partyOf(false, card);
 
+		// False when it was redirected on the way, which replaces the arrival (rule 11.8.15).
+		boolean arrived = false;
 		if (toRfg) {
-			fileForwardRemovedFromGame(card, topCard, false);
-		} else if (topCard != null) {
-			addToBreakZone(card, true);
-			addToBreakZone(topCard);
-			logEntry("[P2] " + card.name() + " + " + topCard.name() + " → Break Zone (Primed)");
-			gameState.getP2BreakZone().remove(topCard);
-			gameState.addToPermanentRfp(topCard);
-			logEntry("[P2] " + topCard.name() + " → Removed From Play");
+			fileForwardRemovedFromGame(card, false);
 		} else {
-			addToBreakZone(card, true);
-			logEntry("[P2] " + card.name() + " → Break Zone");
+			arrived = addToBreakZone(card, true);
+			logEntry("[P2] " + primedName(card) + " → Break Zone");
+			removePrimedTop(card, false);
 		}
 
 		removeP2ForwardSlotState(idx);
@@ -6189,34 +6172,48 @@ public class MainWindow {
 		if (isBreak) p1Turn.turnOpponentFwdBroken = true;
 		if (gameState.getCurrentPlayer() == GameState.Player.P1) p1Turn.forwardsLeftFieldThisTurn++;
 		else p2Turn.forwardsLeftFieldThisTurn++;
-		if (!toRfg) p2Turn.forwardPutToBZThisTurn = true;
+		if (arrived) p2Turn.forwardPutToBZThisTurn = true;
 		syncBzForwardPlayables(false);
 		refreshP2BreakLabel();
 		autoAbilityTriggers.triggerAutoAbilitiesForLeavesField(card, false);
-		if (toRfg) {
-			autoAbilityTriggers.triggerAutoAbilitiesForRemovedFromField(card, false);
-		} else {
-			autoAbilityTriggers.triggerAutoAbilitiesForBreakZone(card, false, partySnapshot);
-			if (topCard != null) autoAbilityTriggers.triggerAutoAbilitiesForBreakZone(topCard, false, Collections.emptySet());
-		}
+		if (toRfg) autoAbilityTriggers.triggerAutoAbilitiesForRemovedFromField(card, false);
+		else if (arrived) autoAbilityTriggers.triggerAutoAbilitiesForBreakZone(card, false, partySnapshot);
+		Priming.unstack(card);
 	}
 
 	/**
-	 * Files a Forward leaving the field into its owner's removed-from-game zone, with the Primed
-	 * card under it. An LB card goes back to the LB deck instead, as it does from the Break Zone.
+	 * Files a Forward leaving the field into its owner's removed-from-game zone, a primed one with
+	 * both its cards. An LB card goes back to the LB deck instead, as it does from the Break Zone.
 	 */
-	private void fileForwardRemovedFromGame(CardData card, CardData topCard, boolean isP1) {
-		if (card.isLb()) {
-			logEntry((isP1 ? "" : "[P2] ") + card.name()
+	private void fileForwardRemovedFromGame(CardData card, boolean isP1) {
+		CardData filed = Priming.remaining(card);
+		if (filed.isLb()) {
+			logEntry((isP1 ? "" : "[P2] ") + filed.name()
 					+ " is an LB card — it returns to the LB deck face up rather than leaving the game");
 		} else {
-			gameState.addToPermanentRfp(card);
+			gameState.addToPermanentRfp(filed);
 		}
-		if (topCard != null) {
-			gameState.addToPermanentRfp(topCard);
-			logEntry((isP1 ? "" : "[P2] ") + topCard.name() + " → Removed From Game");
-		}
+		removePrimedTop(card, isP1);
 		if (isP1) refreshP1WarpZoneUI(); else refreshP2WarpZoneUI();
+	}
+
+	/**
+	 * Removes from the game the top card of a primed Forward that is leaving {@code isP1}'s field. The
+	 * rules do it, so nothing answers it and nothing replaces it (15.2.9.4.2.1). A no-op for any other
+	 * Forward. The two cards still count as one until its departure has triggered what it triggers;
+	 * {@link Priming#unstack} parts them.
+	 */
+	private void removePrimedTop(CardData card, boolean isP1) {
+		if (Priming.beneath(card) == null) return;
+		gameState.addToPermanentRfp(card);
+		logEntry((isP1 ? "" : "[P2] ") + card.name() + " → Removed From Game (Primed)");
+		if (isP1) refreshP1WarpZoneUI(); else refreshP2WarpZoneUI();
+	}
+
+	/** {@code card}'s name for the log, a primed Forward's as "Clive + Ifrit (XVI)". */
+	private static String primedName(CardData card) {
+		CardData beneath = Priming.beneath(card);
+		return beneath == null ? card.name() : beneath.name() + " + " + card.name();
 	}
 
 	// -------------------------------------------------------------------------
@@ -6253,8 +6250,7 @@ public class MainWindow {
 				}
 				@Override public void mouseEntered(MouseEvent e) {
 					if (lbl.getIcon() == null) return;
-					CardData top = p1ForwardPrimedTop.get(fi);
-					showZoomAt(top != null ? top.imageUrl() : p1ForwardUrls.get(fi));
+					showZoomAt(p1ForwardUrls.get(fi));
 				}
 				@Override public void mouseExited(MouseEvent e) { hideZoom(); }
 			});
@@ -6295,9 +6291,13 @@ public class MainWindow {
 		for (int i = 0; i < p2ForwardCards.size(); i++) refreshP2ForwardSlot(i);
 	}
 
-	/** Identity (not {@code equals}) index of {@code card} in {@code list}; two copies of a card are distinct. */
+	/**
+	 * Index of {@code card} in {@code list} by identity, two copies of a card being distinct. The card
+	 * beneath a primed Forward is found where the one on top of it stands.
+	 */
 	static int identityIndexOf(List<CardData> list, CardData card) {
-		for (int i = 0; i < list.size(); i++) if (list.get(i) == card) return i;
+		CardData acting = Priming.acting(card);
+		for (int i = 0; i < list.size(); i++) if (list.get(i) == acting || list.get(i) == card) return i;
 		return -1;
 	}
 
@@ -6341,22 +6341,21 @@ public class MainWindow {
 				return false;
 			}
 		}
-		CardData base     = (fromP1 ? p1ForwardCards     : p2ForwardCards).get(idx);
-		CardData savedTop = (fromP1 ? p1ForwardPrimedTop : p2ForwardPrimedTop).get(idx);
-		CardData acting   = savedTop != null ? savedTop : base;
+		CardData acting = (fromP1 ? p1ForwardCards : p2ForwardCards).get(idx);
 
-		// Uniqueness rule: a non-multicard cannot coexist with another copy of itself. Read off the
-		// card acting in each slot — a primed Joshua is Phoenix on the field.
+		// Uniqueness rule: a non-multicard cannot coexist with another copy of itself.
 		int destSize = (fromP1 ? p2ForwardCards : p1ForwardCards).size();
 		if (!acting.multicard()) {
 			for (int i = 0; i < destSize; i++) {
-				CardData there = fromP1 ? effectiveP2Forward(i) : effectiveP1Forward(i);
-				if (gameFormat == DeckFormat.TITLE ? CardFilters.sameCardNumber(there, acting)
-						: there.name().equalsIgnoreCase(acting.name())) {
+				CardData there = (fromP1 ? p2ForwardCards : p1ForwardCards).get(i);
+				if (uniquenessClash(there, acting)) {
 					logEntry(acting.name() + " — uniqueness rule: both copies sent to their owner's Break Zone");
 					// Break the arriving copy first so the resident copy's index stays valid.
-					if (fromP1) { breakP1Forward(idx); breakP2Forward(i); }
-					else        { breakP2Forward(idx); breakP1Forward(i); }
+					int arriving = idx, resident = i;
+					asOneDeparture(() -> {
+						if (fromP1) { breakP1Forward(arriving); breakP2Forward(resident); }
+						else        { breakP2Forward(arriving); breakP1Forward(resident); }
+					});
 					return false;
 				}
 			}
@@ -6376,12 +6375,11 @@ public class MainWindow {
 		boolean   savedFrozen    = Boolean.TRUE.equals((fromP1 ? p1ForwardFrozen : p2ForwardFrozen).get(idx));
 		removeForwardSlotForTransfer(fromP1, idx);
 		CardState arrivalState = forceState != null ? forceState : savedState;
-		if (fromP1) addStolenForwardToP2Field(base, savedDmg, arrivalState);
-		else        addStolenForwardToP1Field(base, savedDmg, arrivalState);
+		if (fromP1) addStolenForwardToP2Field(acting, savedDmg, arrivalState);
+		else        addStolenForwardToP1Field(acting, savedDmg, arrivalState);
 		boolean toP1 = !fromP1;
-		int to = identityIndexOf(toP1 ? p1ForwardCards : p2ForwardCards, base);
+		int to = identityIndexOf(toP1 ? p1ForwardCards : p2ForwardCards, acting);
 		if (to >= 0) {
-			(toP1 ? p1ForwardPrimedTop : p2ForwardPrimedTop).set(to, savedTop);
 			(toP1 ? p1ForwardPowerBoost     : p2ForwardPowerBoost).set(to, savedBoost);
 			(toP1 ? p1ForwardPowerReduction : p2ForwardPowerReduction).set(to, savedReduction);
 			(toP1 ? p1ForwardTempTraits     : p2ForwardTempTraits).set(to, savedTraits);
@@ -6389,25 +6387,55 @@ public class MainWindow {
 			(toP1 ? p1ForwardTempJobs       : p2ForwardTempJobs).set(to, savedJobs);
 			(toP1 ? p1ForwardFrozen         : p2ForwardFrozen).set(to, savedFrozen);
 			if (toP1) refreshP1ForwardSlot(to); else refreshP2ForwardSlot(to);
-			// The arrival refresh read the card beneath; a top card's own grants now act on this side.
-			if (savedTop != null && !savedTop.fieldPowerGrants().isEmpty()) {
-				refreshFieldGrantDependents(toP1);
-				refreshFieldGrantDependents(!toP1);
-			}
 		}
 		return true;
 	}
 
 	/**
 	 * The Forward slot on {@code isP1}'s side that {@code card} stands in, by identity — as the card
-	 * in the slot or as the primed top card on it — or {@code -1}.
+	 * in the slot or beneath it once primed — or {@code -1}.
 	 */
 	int forwardSlotOf(boolean isP1, CardData card) {
-		List<CardData> bases = isP1 ? p1ForwardCards : p2ForwardCards;
-		List<CardData> tops  = isP1 ? p1ForwardPrimedTop : p2ForwardPrimedTop;
-		for (int i = 0; i < bases.size(); i++)
-			if (bases.get(i) == card || tops.get(i) == card) return i;
-		return -1;
+		return identityIndexOf(isP1 ? p1ForwardCards : p2ForwardCards, card);
+	}
+
+	/**
+	 * Primes the Forward in {@code isP1}'s slot {@code idx} into {@code top}. The two cards are one
+	 * Character (rule 15.2.9.4) with both names and otherwise what the top card prints, so the row
+	 * holds {@code top}, and it takes over what the Forward had: abilities gained, power adjusted,
+	 * damage received and status (15.2.9.3.2). Only a change to its original power is not kept — that
+	 * is the top card's now (15.2.9.4.1.2). The card beneath is {@link Priming#beneath}.
+	 */
+	void stackPrimed(boolean isP1, int idx, CardData top) {
+		List<CardData> row = isP1 ? p1ForwardCards : p2ForwardCards;
+		CardData base = row.get(idx);
+		noteSeatedOnField(top);
+		basePowerOverrides.remove(base);
+		List<Runnable> carry = new ArrayList<>();
+		for (List<Object> states : List.of(stayScopedState, carriedState, p1Turn.stayState(), p2Turn.stayState(), gameState.stayState()))
+			for (Object state : states) lift(state, base, top, carry);
+		for (Set<CardData> sources : damagedBySourcesThisTurn.values()) lift(sources, base, top, carry);
+		Priming.stack(top, base);
+		carry.forEach(Runnable::run);
+		row.set(idx, top);
+		(isP1 ? p1ForwardUrls : p2ForwardUrls).set(idx, top.imageUrl());
+		if (!base.fieldPowerGrants().isEmpty() || !top.fieldPowerGrants().isEmpty()) {
+			refreshFieldGrantDependents(isP1);
+			refreshFieldGrantDependents(!isP1);
+		}
+		if (!base.fieldCostReductions().isEmpty() || !top.fieldCostReductions().isEmpty() || p1HandHasSelfCostModifiers())
+			refreshHandCardStates();
+	}
+
+	/** Takes {@code from}'s entry out of {@code state}, a map or set keyed by card, and adds to {@code carry} putting it back as {@code to}'s. */
+	@SuppressWarnings("unchecked")
+	private static void lift(Object state, CardData from, CardData to, List<Runnable> carry) {
+		if (state instanceof Map<?, ?> m && m.containsKey(from)) {
+			Object value = m.remove(from);
+			carry.add(() -> ((Map<CardData, Object>) m).put(to, value));
+		} else if (state instanceof Set<?> s && s.remove(from)) {
+			carry.add(() -> ((Set<CardData>) s).add(to));
+		}
 	}
 
 	/**
@@ -6419,13 +6447,12 @@ public class MainWindow {
 		List<CardData> victimCards = thiefIsP1 ? p2ForwardCards : p1ForwardCards;
 		if (victimIdx < 0 || victimIdx >= victimCards.size()) return;
 		CardData card = victimCards.get(victimIdx);
-		CardData acting = thiefIsP1 ? effectiveP2Forward(victimIdx) : effectiveP1Forward(victimIdx);
 
 		// "For as long as Don Corneo is on the field" is over before it starts once he has left.
 		if (condition.startsWith("whileCardOnField:")) {
 			String holder = condition.substring("whileCardOnField:".length());
 			if (!namedCardOnField(holder, thiefIsP1)) {
-				logEntry(acting.name() + " — control not taken: " + holder + " is no longer on the field");
+				logEntry(card.name() + " — control not taken: " + holder + " is no longer on the field");
 				return;
 			}
 		}
@@ -6435,7 +6462,7 @@ public class MainWindow {
 		String condLabel = condition.equals("permanent") ? " (permanent)"
 				: condition.equals("endOfTurn") ? " (until EOT)"
 				: " (while " + condition.substring("whileCardOnField:".length()) + " on field)";
-		logEntry(acting.name() + " — control stolen by " + (thiefIsP1 ? "P1" : "P2") + condLabel);
+		logEntry(card.name() + " — control stolen by " + (thiefIsP1 ? "P1" : "P2") + condLabel);
 
 		if (!condition.equals("permanent")) {
 			stolenForwards.put(card, condition);
@@ -6472,8 +6499,7 @@ public class MainWindow {
 			}
 			@Override public void mouseEntered(MouseEvent e) {
 				if (lbl.getIcon() == null) return;
-				CardData top = p1ForwardPrimedTop.get(idx);
-				showZoomAt(top != null ? top.imageUrl() : p1ForwardUrls.get(idx));
+				showZoomAt(p1ForwardUrls.get(idx));
 			}
 			@Override public void mouseExited(MouseEvent e) { hideZoom(); }
 		});
@@ -6488,7 +6514,6 @@ public class MainWindow {
 		p1ForwardTempTraits.add(EnumSet.noneOf(CardData.Trait.class));
 		p1ForwardRemovedTraits.add(EnumSet.noneOf(CardData.Trait.class));
 		p1ForwardTempJobs.add(null);
-		p1ForwardPrimedTop.add(null);
 		p1ForwardFrozen.add(false);
 		p1ForwardLabels.add(lbl);
 
@@ -6514,8 +6539,7 @@ public class MainWindow {
 		lbl.addMouseListener(new MouseAdapter() {
 			@Override public void mouseEntered(MouseEvent e) {
 				if (lbl.getIcon() == null) return;
-				CardData top = p2ForwardPrimedTop.get(idx);
-				showZoomAt(top != null ? top.imageUrl() : p2ForwardUrls.get(idx));
+				showZoomAt(p2ForwardUrls.get(idx));
 			}
 			@Override public void mouseExited(MouseEvent e) { hideZoom(); }
 		});
@@ -6530,7 +6554,6 @@ public class MainWindow {
 		p2ForwardTempTraits.add(EnumSet.noneOf(CardData.Trait.class));
 		p2ForwardRemovedTraits.add(EnumSet.noneOf(CardData.Trait.class));
 		p2ForwardTempJobs.add(null);
-		p2ForwardPrimedTop.add(null);
 		p2ForwardFrozen.add(false);
 		p2ForwardLabels.add(lbl);
 
@@ -6791,6 +6814,30 @@ public class MainWindow {
 	}
 
 	/**
+	 * The rest of a Character's per-card state, which a Forward keeps as it primes just as it keeps
+	 * {@link #stayScopedState} ({@link #stackPrimed}): how it arrived, and what its departure clears
+	 * rather than its next arrival. Joined through {@link #carried}; no initializer here either.
+	 */
+	private List<Object> carriedState;
+
+	/** Registers {@code map} as state a Forward keeps as it primes, for use in a field initializer. */
+	private <M extends Map<CardData, ?>> M carried(M map) {
+		registerCarried(map);
+		return map;
+	}
+
+	/** Registers {@code set} as state a Forward keeps as it primes, for use in a field initializer. */
+	private Set<CardData> carried(Set<CardData> set) {
+		registerCarried(set);
+		return set;
+	}
+
+	private void registerCarried(Object collection) {
+		if (carriedState == null) carriedState = new ArrayList<>();
+		carriedState.add(collection);
+	}
+
+	/**
 	 * Ends the leave {@code card} had to be cast from the zone it has just left — the Break Zone or
 	 * the removed-from-game zone, by whatever granted it. Called for every new incarnation
 	 * ({@link GameState#setIncarnationListener}): the card that comes back to that zone is a new card
@@ -6861,7 +6908,7 @@ public class MainWindow {
 		if (sources == null || sources.isEmpty()) return false;
 		for (CardData src : sources) {
 			if (lostAbilitiesCards.contains(src)) continue;
-			if (!cardIsOnField(src) && !(leavingTogether.containsKey(card) && leavingTogether.containsKey(src))) continue;
+			if (!cardIsOnField(src) && departedAlongside().stream().noneMatch(d -> d.card() == src)) continue;
 			if (AutoAbilityTriggers.hasDamagedBySelfFieldToBzRfg(src)) return true;
 		}
 		return false;
@@ -6891,7 +6938,7 @@ public class MainWindow {
 	void revokeWardenHeldGrantsOnLeave(CardData departing) {
 		if (wardenHeldGrants.isEmpty()) return;
 		List<WardenHeldGrant> ended = new ArrayList<>();
-		for (WardenHeldGrant g : wardenHeldGrants) if (g.warden() == departing) ended.add(g);
+		for (WardenHeldGrant g : wardenHeldGrants) if (Priming.acting(g.warden()) == departing) ended.add(g);
 		wardenHeldGrants.removeAll(ended);
 		for (WardenHeldGrant g : ended) {
 			CardData grantee = g.grantee();
@@ -6923,7 +6970,7 @@ public class MainWindow {
 		if (tempExiledCards.isEmpty()) return;
 		List<CardData> toReturn = new ArrayList<>();
 		for (Map.Entry<CardData, CardData> e : tempExiledCards.entrySet())
-			if (e.getValue() == departing) toReturn.add(e.getKey());
+			if (Priming.acting(e.getValue()) == departing) toReturn.add(e.getKey());
 		for (CardData c : toReturn) {
 			tempExiledCards.remove(c);
 			boolean ownerP1 = Boolean.TRUE.equals(gameState.getIdentity().get(c));
@@ -6974,52 +7021,46 @@ public class MainWindow {
 		if (idx < 0 || idx >= p1ForwardCards.size()) return;
 		if (leavesElsewhere(true, idx, null)) return;
 		CardData card    = p1ForwardCards.get(idx);
-		CardData topCard = p1ForwardPrimedTop.get(idx);
+		CardData filed   = Priming.remaining(card);   // a primed Forward's card beneath
 		String   pos     = toBottom ? "bottom" : "top";
 
-		boolean player1 = gameState.getIdentity().get(card);
+		boolean player1 = gameState.getIdentity().get(filed);
 		Deque<CardData> zone = player1 ? gameState.getP1MainDeck() : gameState.getP2MainDeck();
 
-		if (topCard != null) {
-			gameState.addToPermanentRfp(topCard);
-			logEntry(topCard.name() + " → Removed From Play");
-		}
+		removePrimedTop(card, true);
 		// One insertion only — the addLast/addFirst below is the real one. An unconditional
 		// zone.add(card) used to run here as well, which put a second copy of every bounced
 		// Forward into the deck.
-		if (toBottom) zone.addLast(card);
-		else          zone.addFirst(card);
-		noteKnownInDeck(card);
-		logEntry(card.name() + " → " + pos + " of deck");
+		if (toBottom) zone.addLast(filed);
+		else          zone.addFirst(filed);
+		noteKnownInDeck(filed);
+		logEntry(filed.name() + " → " + pos + " of deck");
 
 		removeP1ForwardSlotState(idx);
 
 		rebuildP1ForwardPanel();
 		if (player1) refreshP1DeckLabel(); else refreshP2DeckLabel();
-		if (topCard != null) refreshP1WarpZoneUI();
 		autoAbilityTriggers.triggerAutoAbilitiesForLeavesField(card, true);
 		autoAbilityTriggers.triggerAutoAbilitiesForPutIntoDeck(card);
+		Priming.unstack(card);
 	}
 
 	void returnP2ForwardToDeck(int idx, boolean toBottom) {
 		if (idx < 0 || idx >= p2ForwardCards.size()) return;
 		if (leavesElsewhere(false, idx, null)) return;
 		CardData card    = p2ForwardCards.get(idx);
-		CardData topCard = p2ForwardPrimedTop.get(idx);
+		CardData filed   = Priming.remaining(card);   // a primed Forward's card beneath
 		String   pos     = toBottom ? "bottom" : "top";
 
-		boolean player1 = gameState.getIdentity().get(card);
+		boolean player1 = gameState.getIdentity().get(filed);
 		Deque<CardData> zone = player1 ? gameState.getP1MainDeck() : gameState.getP2MainDeck();
 
-		if (topCard != null) {
-			gameState.addToPermanentRfp(topCard);
-			logEntry("[P2] " + topCard.name() + " → Removed From Play");
-		}
+		removePrimedTop(card, false);
 		// One insertion only — see returnP1ForwardToDeck.
-		if (toBottom) zone.addLast(card);
-		else          zone.addFirst(card);
-		noteKnownInDeck(card);
-		logEntry("[P2] " + card.name() + " → " + pos + " of deck");
+		if (toBottom) zone.addLast(filed);
+		else          zone.addFirst(filed);
+		noteKnownInDeck(filed);
+		logEntry("[P2] " + filed.name() + " → " + pos + " of deck");
 
 		removeP2ForwardSlotState(idx);
 
@@ -7027,6 +7068,7 @@ public class MainWindow {
 		if (player1) refreshP1DeckLabel(); else refreshP2DeckLabel();
 		autoAbilityTriggers.triggerAutoAbilitiesForLeavesField(card, false);
 		autoAbilityTriggers.triggerAutoAbilitiesForPutIntoDeck(card);
+		Priming.unstack(card);
 	}
 
 	/**
@@ -7061,23 +7103,20 @@ public class MainWindow {
 		if (idx < 0 || idx >= p1ForwardCards.size()) return;
 		if (leavesElsewhere(true, idx, null)) return;
 		CardData card    = p1ForwardCards.get(idx);
-		CardData topCard = p1ForwardPrimedTop.get(idx);
+		CardData filed   = Priming.remaining(card);   // a primed Forward's card beneath
 
-		boolean player1 = gameState.getIdentity().get(card);
-		if (topCard != null) {
-			gameState.addToPermanentRfp(topCard);
-			logEntry(topCard.name() + " → Removed From Play");
-		}
-		insertUnderTop(player1 ? gameState.getP1MainDeck() : gameState.getP2MainDeck(), card, position);
-		logEntry(card.name() + " → under top " + position + " card(s) of deck");
+		boolean player1 = gameState.getIdentity().get(filed);
+		removePrimedTop(card, true);
+		insertUnderTop(player1 ? gameState.getP1MainDeck() : gameState.getP2MainDeck(), filed, position);
+		logEntry(filed.name() + " → under top " + position + " card(s) of deck");
 
 		removeP1ForwardSlotState(idx);
 
 		rebuildP1ForwardPanel();
 		if (player1) refreshP1DeckLabel(); else refreshP2DeckLabel();
-		if (topCard != null) refreshP1WarpZoneUI();
 		autoAbilityTriggers.triggerAutoAbilitiesForLeavesField(card, true);
 		autoAbilityTriggers.triggerAutoAbilitiesForPutIntoDeck(card);
+		Priming.unstack(card);
 	}
 
 	/** The P2 counterpart of {@link #returnP1ForwardUnderDeckTop}. */
@@ -7085,15 +7124,12 @@ public class MainWindow {
 		if (idx < 0 || idx >= p2ForwardCards.size()) return;
 		if (leavesElsewhere(false, idx, null)) return;
 		CardData card    = p2ForwardCards.get(idx);
-		CardData topCard = p2ForwardPrimedTop.get(idx);
+		CardData filed   = Priming.remaining(card);   // a primed Forward's card beneath
 
-		boolean player1 = gameState.getIdentity().get(card);
-		if (topCard != null) {
-			gameState.addToPermanentRfp(topCard);
-			logEntry("[P2] " + topCard.name() + " → Removed From Play");
-		}
-		insertUnderTop(player1 ? gameState.getP1MainDeck() : gameState.getP2MainDeck(), card, position);
-		logEntry("[P2] " + card.name() + " → under top " + position + " card(s) of deck");
+		boolean player1 = gameState.getIdentity().get(filed);
+		removePrimedTop(card, false);
+		insertUnderTop(player1 ? gameState.getP1MainDeck() : gameState.getP2MainDeck(), filed, position);
+		logEntry("[P2] " + filed.name() + " → under top " + position + " card(s) of deck");
 
 		removeP2ForwardSlotState(idx);
 
@@ -7101,6 +7137,7 @@ public class MainWindow {
 		if (player1) refreshP1DeckLabel(); else refreshP2DeckLabel();
 		autoAbilityTriggers.triggerAutoAbilitiesForLeavesField(card, false);
 		autoAbilityTriggers.triggerAutoAbilitiesForPutIntoDeck(card);
+		Priming.unstack(card);
 	}
 
 	/**
@@ -8058,32 +8095,29 @@ public class MainWindow {
 		if (leavesElsewhere(true, idx, LeavesFieldTo.HAND)) return;
 		CardData card    = p1ForwardCards.get(idx);
 		boolean hadGrants = !card.fieldPowerGrants().isEmpty();
-		CardData topCard = p1ForwardPrimedTop.get(idx);
-		boolean player1 = gameState.getIdentity().get(card);
+		CardData filed   = Priming.remaining(card);   // a primed Forward's card beneath
+		boolean player1 = gameState.getIdentity().get(filed);
 		List<CardData> zone = player1 ? gameState.getP1Hand() : gameState.getP2Hand();
 		// Before the slot is torn down: the slide reads its start point off the live label.
 		animateCardReturnToHand(idx < p1ForwardLabels.size() ? p1ForwardLabels.get(idx) : null,
-				card, player1);
-		if (topCard != null) {
-			gameState.addToPermanentRfp(topCard);
-			logEntry(topCard.name() + " → Removed From Play");
-		}
-		zone.add(card);
+				filed, player1);
+		removePrimedTop(card, true);
+		zone.add(filed);
 		// It left the field face up, so both players know it is in that hand.
-		noteShownInHand(player1, List.of(card));
-		logEntry(card.name() + " → returned to hand");
+		noteShownInHand(player1, List.of(filed));
+		logEntry(filed.name() + " → returned to hand");
 
 		removeP1ForwardSlotState(idx);
 
 		rebuildP1ForwardPanel();
 		if (hadGrants) for (int i = 0; i < p1MonsterCards.size(); i++) refreshP1MonsterSlot(i);
 		if (player1) refreshP1HandLabel(); else refreshP2HandCountLabel();
-		if (topCard != null) refreshP1WarpZoneUI();
 		if (gameState.getCurrentPlayer() == GameState.Player.P1) p1Turn.forwardsLeftFieldThisTurn++;
 		else p2Turn.forwardsLeftFieldThisTurn++;
 		p2Turn.turnOpponentCharReturnedToHand = true;
 		autoAbilityTriggers.triggerAutoAbilitiesForLeavesField(card, true);
 		autoAbilityTriggers.triggerAutoAbilitiesForCharacterReturnedToHand(true, true);
+		Priming.unstack(card);
 	}
 
 	void returnP2ForwardToHand(int idx) {
@@ -8091,19 +8125,16 @@ public class MainWindow {
 		if (leavesElsewhere(false, idx, LeavesFieldTo.HAND)) return;
 		CardData card    = p2ForwardCards.get(idx);
 		boolean hadGrants = !card.fieldPowerGrants().isEmpty();
-		CardData topCard = p2ForwardPrimedTop.get(idx);
-		boolean player1 = gameState.getIdentity().get(card);
+		CardData filed   = Priming.remaining(card);   // a primed Forward's card beneath
+		boolean player1 = gameState.getIdentity().get(filed);
 		List<CardData> zone = player1 ? gameState.getP1Hand() : gameState.getP2Hand();
 		// Before the slot is torn down: the slide reads its start point off the live label.
 		animateCardReturnToHand(idx < p2ForwardLabels.size() ? p2ForwardLabels.get(idx) : null,
-				card, player1);
-		if (topCard != null) {
-			gameState.addToPermanentRfp(topCard);
-			logEntry("[P2] " + topCard.name() + " → Removed From Play");
-		}
-		zone.add(card);
-		noteShownInHand(player1, List.of(card));
-		logEntry("[P2] " + card.name() + " → returned to hand");
+				filed, player1);
+		removePrimedTop(card, false);
+		zone.add(filed);
+		noteShownInHand(player1, List.of(filed));
+		logEntry("[P2] " + filed.name() + " → returned to hand");
 
 		removeP2ForwardSlotState(idx);
 
@@ -8115,6 +8146,7 @@ public class MainWindow {
 		p1Turn.turnOpponentCharReturnedToHand = true;
 		autoAbilityTriggers.triggerAutoAbilitiesForLeavesField(card, false);
 		autoAbilityTriggers.triggerAutoAbilitiesForCharacterReturnedToHand(false, true);
+		Priming.unstack(card);
 	}
 
 	void returnP1BackupToHand(int idx) {
@@ -8226,10 +8258,8 @@ public class MainWindow {
 	// -------------------------------------------------------------------------
 
 	int effectiveP1ForwardPower(int idx) {
-		CardData top  = p1ForwardPrimedTop.get(idx);
 		CardData card = p1ForwardCards.get(idx);
-		int printed = top != null ? top.power() : card.power();
-		int base = basePowerOverrides.getOrDefault(card, fieldGrantBasePower(card, true, printed));
+		int base = basePowerOverrides.getOrDefault(card, fieldGrantBasePower(card, true, card.power()));
 		return base + p1ForwardPowerBoost.get(idx) - p1ForwardPowerReduction.get(idx)
 				+ permanentPowerBoost.getOrDefault(card, 0)
 				+ powerBoostUntilNextTurn.getOrDefault(card, 0)
@@ -8237,10 +8267,8 @@ public class MainWindow {
 	}
 
 	int effectiveP2ForwardPower(int idx) {
-		CardData top  = p2ForwardPrimedTop.get(idx);
 		CardData card = p2ForwardCards.get(idx);
-		int printed = top != null ? top.power() : card.power();
-		return basePowerOverrides.getOrDefault(card, fieldGrantBasePower(card, false, printed))
+		return basePowerOverrides.getOrDefault(card, fieldGrantBasePower(card, false, card.power()))
 				+ p2ForwardPowerBoost.get(idx) - p2ForwardPowerReduction.get(idx)
 				+ permanentPowerBoost.getOrDefault(card, 0)
 				+ powerBoostUntilNextTurn.getOrDefault(card, 0)
@@ -8357,6 +8385,7 @@ public class MainWindow {
 		List<CardData.Trait> out = new ArrayList<>();
 		for (CardData.Trait t : CardData.Trait.values())
 			if (TraitTab.hasGlyph(t) && (effectiveHasTrait(isP1, idx, t) || statusDetails.containsKey(t)
+					|| t == CardData.Trait.PRIMING && isPrimedForward(isP1, idx)
 					|| t == CardData.Trait.PREPARING && showsPreparingTab(isP1, ForwardTarget.CardZone.FORWARD, idx)))
 				out.add(t);
 		return out;
@@ -8488,12 +8517,11 @@ public class MainWindow {
 	 * stacked on top of it — as opposed to merely printing the Priming trait.
 	 *
 	 * <p>The distinction is what the Priming trait tab renders: the tab appears as soon as a card
-	 * can prime, and lights up once it has. The base card stays in {@code pNForwardCards} either
-	 * way, which is why the trait itself never stops reporting true.
+	 * can prime, and lights up once it has.
 	 */
 	boolean isPrimedForward(boolean isP1, int idx) {
-		List<CardData> tops = isP1 ? p1ForwardPrimedTop : p2ForwardPrimedTop;
-		return idx >= 0 && idx < tops.size() && tops.get(idx) != null;
+		List<CardData> row = isP1 ? p1ForwardCards : p2ForwardCards;
+		return idx >= 0 && idx < row.size() && Priming.beneath(row.get(idx)) != null;
 	}
 
 	/**
@@ -8533,8 +8561,7 @@ public class MainWindow {
 	 *
 	 * <p>By identity: two copies of the same printing are two cards, and only the instance that
 	 * was actually declared is the
-	 * one this battle is about. A Forward slot is matched on its primed top card as well as on the
-	 * card underneath, because the top card is the one that acts.
+	 * one this battle is about.
 	 *
 	 * @param preferIdx a slot to check first — the index the caller recorded earlier. Cheap, and it
 	 *                  keeps the answer stable for the overwhelmingly common case where nothing
@@ -8542,25 +8569,10 @@ public class MainWindow {
 	 */
 	ForwardTarget currentFieldTargetOf(CardData card, boolean isP1, int preferIdx) {
 		if (card == null) return null;
-		List<CardData> fwds  = isP1 ? p1ForwardCards     : p2ForwardCards;
-		List<CardData> tops  = isP1 ? p1ForwardPrimedTop : p2ForwardPrimedTop;
-		if (preferIdx >= 0 && preferIdx < fwds.size() && forwardSlotHolds(fwds, tops, preferIdx, card))
+		List<CardData> fwds = isP1 ? p1ForwardCards : p2ForwardCards;
+		if (preferIdx >= 0 && preferIdx < fwds.size() && fwds.get(preferIdx) == Priming.acting(card))
 			return new ForwardTarget(isP1, preferIdx, ForwardTarget.CardZone.FORWARD);
-		for (int i = 0; i < fwds.size(); i++)
-			if (forwardSlotHolds(fwds, tops, i, card))
-				return new ForwardTarget(isP1, i, ForwardTarget.CardZone.FORWARD);
-		CardData[] bkps = isP1 ? p1BackupCards : p2BackupCards;
-		for (int i = 0; i < bkps.length; i++)
-			if (bkps[i] == card) return new ForwardTarget(isP1, i, ForwardTarget.CardZone.BACKUP);
-		List<CardData> mons = isP1 ? p1MonsterCards : p2MonsterCards;
-		for (int i = 0; i < mons.size(); i++)
-			if (mons.get(i) == card) return new ForwardTarget(isP1, i, ForwardTarget.CardZone.MONSTER);
-		return null;
-	}
-
-	/** Whether Forward slot {@code idx} is {@code card}, either as the slot's card or its primed top. */
-	private static boolean forwardSlotHolds(List<CardData> fwds, List<CardData> tops, int idx, CardData card) {
-		return fwds.get(idx) == card || (idx < tops.size() && tops.get(idx) == card);
+		return findFieldSlot(card, isP1);
 	}
 
 	// -------------------------------------------------------------------------
@@ -9409,14 +9421,13 @@ public class MainWindow {
 				initP1BlockDeclaration(attacker, idx, onDone);
 			}
 			default -> {
-				CardData attacker = p2ForwardPrimedTop.get(idx) != null
-						? p2ForwardPrimedTop.get(idx) : p2ForwardCards.get(idx);
+				CardData attacker = p2ForwardCards.get(idx);
 				CardState before = p2ForwardStates.get(idx);
 				if (!effectiveP2HasTrait(idx, CardData.Trait.BRAVE)) {
 					p2ForwardStates.set(idx, CardState.DULL);
 					animateDullP2Forward(idx, null);
 					if (before == CardState.ACTIVE)
-						autoAbilityTriggers.triggerAutoAbilitiesForBecomesDull(p2ForwardCards.get(idx), false);
+						autoAbilityTriggers.triggerAutoAbilitiesForBecomesDull(attacker, false);
 				}
 				recordAttackDeclared(attacker);
 				autoAbilityTriggers.triggerAutoAbilitiesForAttack(attacker, false);
@@ -9461,10 +9472,7 @@ public class MainWindow {
 	 * {@code attacker} for the question and put back after; nothing is repainted in between.
 	 */
 	List<ForwardTarget> p1BlockersAgainst(ForwardTarget attacker) {
-		return p1BlockersAgainst(
-				attacker.zone() == ForwardTarget.CardZone.FORWARD && p2ForwardPrimedTop.get(attacker.idx()) != null
-						? p2ForwardPrimedTop.get(attacker.idx()) : autoAbilityTriggers.fieldCardData(attacker),
-				attacker.idx(), attacker.zone(), null);
+		return p1BlockersAgainst(autoAbilityTriggers.fieldCardData(attacker), attacker.idx(), attacker.zone(), null);
 	}
 
 	/** {@link #p1BlockersAgainst}, for P2's party at slot codes {@code codes}. */
@@ -10613,10 +10621,12 @@ public class MainWindow {
 			List<Integer> assignment, int groupCount, int kept) {
 		List<CardData> row = ownerIsP1 ? p1ForwardCards : p2ForwardCards;
 		if (!isGroupAssignment(assignment, row.size(), groupCount)) return;
-		for (int i = row.size() - 1; i >= 0; i--) {
-			if (assignment.get(i) == kept) continue;
-			ctx.forceTargetToBreakZone(new ForwardTarget(ownerIsP1, i, ForwardTarget.CardZone.FORWARD));
-		}
+		asOneDeparture(() -> {
+			for (int i = row.size() - 1; i >= 0; i--) {
+				if (assignment.get(i) == kept) continue;
+				ctx.forceTargetToBreakZone(new ForwardTarget(ownerIsP1, i, ForwardTarget.CardZone.FORWARD));
+			}
+		});
 	}
 
 	/** Position of {@code card} in {@code list} by identity, or -1. Two copies are distinct here. */
@@ -11035,7 +11045,8 @@ public class MainWindow {
 
 	void addToBreakZone(CardData card) { addToBreakZone(card, false, false); }
 
-	void addToBreakZone(CardData card, boolean fromField) { addToBreakZone(card, fromField, false); }
+	/** @return whether {@code card} arrived there, rather than being sent elsewhere "instead" */
+	boolean addToBreakZone(CardData card, boolean fromField) { return addToBreakZone(card, fromField, false); }
 
 	/**
 	 * {@link #addToBreakZone(CardData)} for a card just taken off its owner's deck — a mill, or a
@@ -11065,7 +11076,9 @@ public class MainWindow {
 	{
 		entryOrigin.remove(card);
 		leftHandAwaitingArrival.remove(card);
-		boolean player1 = gameState.getIdentity().get(card);
+		// A primed Forward goes there as the card beneath, what it had read off the one on top.
+		CardData filed  = Priming.remaining(card);
+		boolean player1 = gameState.getIdentity().get(filed);
 		if (fromField) {
 			autoAbilitiesOnLeaving.remove(card);
 			noteAutoAbilitiesOnLeaving(card);
@@ -11074,7 +11087,7 @@ public class MainWindow {
 		// FA1: "If a card is put into your Break Zone in any situation, remove it from the game instead."
 		if (anyWatcherAs(card, player1, AutoAbilityTriggers::hasBzToRfgAnySituation)) {
 			if (fromDeck) gameState.addToPermanentRfpFromDeck(card, player1);
-			else          gameState.addToPermanentRfp(card);
+			else          gameState.addToPermanentRfp(filed);
 			logEntry((player1 ? "" : "[P2] ") + card.name() + " → Removed From Game instead of Break Zone");
 			if (player1) refreshP1WarpZoneUI(); else refreshP2WarpZoneUI();
 			return false;
@@ -11085,7 +11098,7 @@ public class MainWindow {
 			// from the game instead." (e.g. Jet Bahamut) — set on this specific card instance by an
 			// action ability, independent of any player's field abilities.
 			if (rfgInsteadOfBzThisTurn.remove(card)) {
-				gameState.addToPermanentRfp(card);
+				gameState.addToPermanentRfp(filed);
 				logEntry((player1 ? "" : "[P2] ") + card.name() + " → Removed From Game instead of Break Zone (marked this turn)");
 				if (player1) refreshP1WarpZoneUI(); else refreshP2WarpZoneUI();
 				return false;
@@ -11096,14 +11109,14 @@ public class MainWindow {
 			LeavesFieldTo instead = leavesFieldInstead(card, player1, true);
 			if (instead == LeavesFieldTo.REMOVED_FROM_GAME) {
 				rfgWhenLeavesField.remove(card);
-				gameState.addToPermanentRfp(card);
+				gameState.addToPermanentRfp(filed);
 				logEntry((player1 ? "" : "[P2] ") + card.name() + " → Removed From Game instead");
 				if (player1) refreshP1WarpZoneUI(); else refreshP2WarpZoneUI();
 				return false;
 			}
 			if (instead == LeavesFieldTo.HAND) {
-				(player1 ? gameState.getP1Hand() : gameState.getP2Hand()).add(card);
-				noteShownInHand(player1, List.of(card));
+				(player1 ? gameState.getP1Hand() : gameState.getP2Hand()).add(filed);
+				noteShownInHand(player1, List.of(filed));
 				logEntry((player1 ? "" : "[P2] ") + card.name() + " → returned to hand instead");
 				if (player1) refreshP1HandLabel(); else refreshP2HandCountLabel();
 				return false;
@@ -11115,7 +11128,7 @@ public class MainWindow {
 			boolean leavesAsForward = card.isForward() || actsAsForward(card, controllerIsP1);
 			if (leavesAsForward && getCardFieldDamage(card) > 0
 					&& anyWatcherAs(card, !controllerIsP1, AutoAbilityTriggers::hasOppDamagedForwardFieldToBzRfg)) {
-				gameState.addToPermanentRfp(card);
+				gameState.addToPermanentRfp(filed);
 				logEntry((player1 ? "" : "[P2] ") + card.name() + " → Removed From Game instead of Break Zone");
 				if (player1) refreshP1WarpZoneUI(); else refreshP2WarpZoneUI();
 				return false;
@@ -11126,7 +11139,7 @@ public class MainWindow {
 			// Narrower than FA3 — it asks who dealt the damage, not merely whether there is any —
 			// so it is checked after it: where both apply the outcome is identical anyway.
 			if (leavesAsForward && damagerRemovesFromGameInstead(card)) {
-				gameState.addToPermanentRfp(card);
+				gameState.addToPermanentRfp(filed);
 				logEntry((player1 ? "" : "[P2] ") + card.name() + " → Removed From Game instead of Break Zone");
 				if (player1) refreshP1WarpZoneUI(); else refreshP2WarpZoneUI();
 				return false;
@@ -11147,7 +11160,7 @@ public class MainWindow {
 									"remove " + card.name() + " from the game instead of the Break Zone",
 									() -> player1 != holder, this::logEntry));
 					if (remove) {
-						gameState.addToPermanentRfp(card);
+						gameState.addToPermanentRfp(filed);
 						logEntry((player1 ? "" : "[P2] ") + card.name() + " → Removed From Game instead of Break Zone");
 						if (player1) refreshP1WarpZoneUI(); else refreshP2WarpZoneUI();
 						return false;
@@ -11157,13 +11170,13 @@ public class MainWindow {
 		}
 
 		List<CardData> zone = player1 ? gameState.getP1BreakZone() : gameState.getP2BreakZone();
-		zone.add(card);
+		zone.add(filed);
 		// Recorded here rather than at the three field-to-Break-Zone callers, because this is the
 		// one place every route through them converges — and the one place that knows the card
 		// actually arrived, since the RFG redirects above return before reaching it.
 		if (fromField) {
-			turn(player1).putToBzFromFieldThisTurn.add(card);
-			turn(player1).putToBzFromFieldArrivals.put(card, gameState.refTo(card));
+			turn(player1).putToBzFromFieldThisTurn.add(filed);
+			turn(player1).putToBzFromFieldArrivals.put(filed, gameState.refTo(filed));
 		}
 		// An LB card only passes through the Break Zone: it is put there — so everything watching
 		// "put from the field into the Break Zone" fires — and then moves straight on to the LB
@@ -11172,37 +11185,38 @@ public class MainWindow {
 		//
 		// Removed by index rather than by value: CardData is a record, so remove(Object) would take
 		// the first equal element, not necessarily the one just appended.
-		if (card.isLb()) {
+		if (filed.isLb()) {
 			zone.remove(zone.size() - 1);
-			logEntry((player1 ? "" : "[P2] ") + card.name()
+			logEntry((player1 ? "" : "[P2] ") + filed.name()
 					+ " is an LB card — it returns to the LB deck face up rather than staying in the Break Zone");
 		}
 		if (player1) refreshP1BreakLabel(); else refreshP2BreakLabel();
 		syncBzForwardPlayables(player1);
-		if (fromField) fireFieldToBzEffectTriggers(card);
+		if (fromField) {
+			List<DelayedTrigger> marks = effectOnFieldToBzThisTurn.remove(card);
+			if (marks != null) fieldToBzTriggered.put(card, marks);
+		}
 		return true;
 	}
 
 	/**
-	 * Triggers any "When it is put from the field into the Break Zone this turn, &lt;effect&gt;"
-	 * marks on {@code card}: each is a delayed auto ability, and goes on the Stack. Called once the
-	 * card has actually reached the Break Zone, so the RFG redirects earlier in
-	 * {@link #addToBreakZone} pre-empt the trigger — a card removed from the game was never put
-	 * into the Break Zone. The mark is consumed on the way through: the card can only leave the
-	 * field for the Break Zone once.
+	 * The "When it is put from the field into the Break Zone this turn, &lt;effect&gt;" marks
+	 * {@code card} carried there, each a delayed auto ability for the Stack; empty when it went
+	 * anywhere else. {@link #addToBreakZone} hands them on once the card has actually reached the
+	 * Break Zone, so its RFG redirects pre-empt the trigger — a card removed from the game was never
+	 * put into the Break Zone. Taken once: the card can only leave the field for the Break Zone once.
 	 *
 	 * <p>Each is controlled by the player who armed it, which is what makes "your opponent discards
 	 * 1 card" (1-192S Cid Raines) mean that player's opponent rather than the marked Forward's.
 	 */
-	private void fireFieldToBzEffectTriggers(CardData card) {
-		List<DelayedTrigger> pending = effectOnFieldToBzThisTurn.remove(card);
-		if (pending == null) return;
-		for (DelayedTrigger d : pending) {
+	List<DelayedTrigger> takeFieldToBzTriggers(CardData card) {
+		List<DelayedTrigger> pending = fieldToBzTriggered.remove(card);
+		if (pending == null) return List.of();
+		for (DelayedTrigger d : pending)
 			logEntry((d.controllerIsP1() ? "" : "[P2] ") + card.name()
 					+ " was put from the field into the Break Zone — " + d.source().card().name() + ": "
 					+ d.ability().effectText());
-			autoAbilityTriggers.executeDelayedAutoAbility(d, card);
-		}
+		return pending;
 	}
 
 	/**
@@ -12888,7 +12902,7 @@ public class MainWindow {
 	/** Whether {@code isP1} controls what {@code card}'s alternate cost asks for: 21-108R Ceodore's "a Card Name Cecil or a Card Name Rosa". */
 	boolean altConditionMet(CardData card, boolean isP1) {
 		List<String> names = card.altConditionCardNames();
-		return names.isEmpty() || names.stream().anyMatch(isP1 ? this::hasCharacterNameOnField : this::p2HasCharacterNameOnField);
+		return names.isEmpty() || fieldCards(isP1).stream().anyMatch(c -> names.stream().anyMatch(n -> CardFilters.meetsCardNameFilter(c, n)));
 	}
 
 	/** Backtracking for a cost of several clauses, each paid by a card of its own; {@code used} holds the picks in clause order. */
@@ -13086,7 +13100,10 @@ public class MainWindow {
 	 * so what they already do <em>is</em> the put.
 	 */
 	private void executeAltPutToBz(boolean isP1, List<ForwardTarget> targets) {
-		if (targets == null || targets.isEmpty()) return;
+		if (targets != null && !targets.isEmpty()) asOneDeparture(() -> putAltCostToBz(isP1, targets));
+	}
+
+	private void putAltCostToBz(boolean isP1, List<ForwardTarget> targets) {
 		List<CardData> fwdCards = isP1 ? p1ForwardCards : p2ForwardCards;
 		List<CardData> monCards = isP1 ? p1MonsterCards : p2MonsterCards;
 		CardData[]     bkpCards = isP1 ? p1BackupCards  : p2BackupCards;
@@ -13402,23 +13419,19 @@ public class MainWindow {
 
 	/**
 	 * Where {@code card} sits, by identity, anywhere an action ability can be used from: either
-	 * player's field — as the card in a slot or as the top of a primed stack — their Break Zone, or
+	 * player's field, their Break Zone, or
 	 * their hand. This player's zones are searched first. {@code null} when it is in none of them.
 	 */
 	AbilitySource locateAbilitySource(CardData card) {
 		for (boolean p1 : new boolean[] { true, false }) {
 			ForwardTarget slot = findFieldTarget(card, p1);
 			if (slot != null) return AbilitySource.onField(slot);
-			List<CardData> tops = p1 ? p1ForwardPrimedTop : p2ForwardPrimedTop;
-			for (int i = 0; i < tops.size(); i++)
-				if (tops.get(i) == card)
-					return new AbilitySource(AbilitySource.Zone.FORWARD, i, p1, true);
 			List<CardData> bz = p1 ? gameState.getP1BreakZone() : gameState.getP2BreakZone();
 			for (int i = 0; i < bz.size(); i++)
-				if (bz.get(i) == card) return new AbilitySource(AbilitySource.Zone.BREAK_ZONE, i, p1, false);
+				if (bz.get(i) == card) return new AbilitySource(AbilitySource.Zone.BREAK_ZONE, i, p1);
 			List<CardData> hand = playerHand(p1);
 			for (int i = 0; i < hand.size(); i++)
-				if (hand.get(i) == card) return new AbilitySource(AbilitySource.Zone.HAND, i, p1, false);
+				if (hand.get(i) == card) return new AbilitySource(AbilitySource.Zone.HAND, i, p1);
 		}
 		return null;
 	}
@@ -13428,13 +13441,7 @@ public class MainWindow {
 		boolean p1 = at.ownerIsP1();
 		int i = at.idx();
 		return switch (at.zone()) {
-			case FORWARD -> {
-				List<CardData> row = at.primedTop()
-						? (p1 ? p1ForwardPrimedTop : p2ForwardPrimedTop)
-						: (p1 ? p1ForwardCards : p2ForwardCards);
-				yield i >= 0 && i < row.size() ? row.get(i) : null;
-			}
-			case BACKUP, MONSTER -> fieldCardAt(p1, at.fieldSlot().zone(), i);
+			case FORWARD, BACKUP, MONSTER -> fieldCardAt(p1, at.fieldSlot().zone(), i);
 			case BREAK_ZONE -> {
 				List<CardData> bz = p1 ? gameState.getP1BreakZone() : gameState.getP2BreakZone();
 				yield i >= 0 && i < bz.size() ? bz.get(i) : null;
@@ -13505,18 +13512,7 @@ public class MainWindow {
 	 * is not there. By identity: two copies of one printing are two cards,
 	 * and it is this instance's slot that has to travel.
 	 */
-	ForwardTarget findFieldTarget(CardData card, boolean isP1) {
-		List<CardData> fwds = isP1 ? p1ForwardCards : p2ForwardCards;
-		for (int i = 0; i < fwds.size(); i++)
-			if (fwds.get(i) == card) return new ForwardTarget(isP1, i, ForwardTarget.CardZone.FORWARD);
-		CardData[] bkps = isP1 ? p1BackupCards : p2BackupCards;
-		for (int i = 0; i < bkps.length; i++)
-			if (bkps[i] == card) return new ForwardTarget(isP1, i, ForwardTarget.CardZone.BACKUP);
-		List<CardData> mons = isP1 ? p1MonsterCards : p2MonsterCards;
-		for (int i = 0; i < mons.size(); i++)
-			if (mons.get(i) == card) return new ForwardTarget(isP1, i, ForwardTarget.CardZone.MONSTER);
-		return null;
-	}
+	ForwardTarget findFieldTarget(CardData card, boolean isP1) { return findFieldSlot(card, isP1); }
 
 	/** The card in {@code isP1}'s {@code zone} at {@code idx}, or {@code null} when there is none. */
 	CardData fieldCardAt(boolean isP1, ForwardTarget.CardZone zone, int idx) {
@@ -13737,7 +13733,10 @@ public class MainWindow {
 	 * Backups or both. Multicards are exempt either way, and that is the caller's to check.
 	 */
 	boolean uniquenessClash(CardData a, CardData b) {
-		return gameFormat == DeckFormat.TITLE ? CardFilters.sameCardNumber(a, b) : cardNamesOverlap(a, b);
+		if (gameFormat != DeckFormat.TITLE) return cardNamesOverlap(a, b);
+		CardData underA = Priming.remaining(a), underB = Priming.remaining(b);
+		return CardFilters.sameCardNumber(a, b) || CardFilters.sameCardNumber(underA, b)
+				|| CardFilters.sameCardNumber(a, underB) || CardFilters.sameCardNumber(underA, underB);
 	}
 
 	/**
@@ -13746,36 +13745,7 @@ public class MainWindow {
 	 * "You can play 2 or more" grants are the caller's to check.
 	 */
 	boolean hasUniquenessClashOnField(CardData card, boolean isP1) {
-		if (gameFormat != DeckFormat.TITLE)
-			return isP1 ? hasCharacterNameOnField(card.name()) : p2HasCharacterNameOnField(card.name());
-		for (CardData c : isP1 ? p1ForwardCards : p2ForwardCards)
-			if (CardFilters.sameCardNumber(card, c)) return true;
-		for (CardData c : isP1 ? p1BackupCards : p2BackupCards)
-			if (c != null && CardFilters.sameCardNumber(card, c)) return true;
-		for (CardData c : isP1 ? p1MonsterCards : p2MonsterCards)
-			if (CardFilters.sameCardNumber(card, c)) return true;
-		return false;
-	}
-
-	/** Whether P1 already has a Character of this name in play. */
-	boolean hasCharacterNameOnField(String name) {
-		for (CardData c : p1ForwardCards)
-			if (name.equalsIgnoreCase(c.name())) return true;
-		for (CardData c : p1MonsterCards)
-			if (name.equalsIgnoreCase(c.name())) return true;
-		for (CardData c : p1BackupCards)
-			if (c != null && name.equalsIgnoreCase(c.name())) return true;
-		return false;
-	}
-
-	boolean p2HasCharacterNameOnField(String name) {
-		for (CardData c : p2ForwardCards)
-			if (name.equalsIgnoreCase(c.name())) return true;
-		for (CardData c : p2MonsterCards)
-			if (name.equalsIgnoreCase(c.name())) return true;
-		for (CardData c : p2BackupCards)
-			if (c != null && name.equalsIgnoreCase(c.name())) return true;
-		return false;
+		return fieldCards(isP1).stream().anyMatch(c -> uniquenessClash(card, c));
 	}
 
 	/**
@@ -13810,8 +13780,7 @@ public class MainWindow {
 	boolean clashesWithWarpArrival(CardData card, boolean isP1) {
 		for (CardData arriving : warpArrivals(isP1)) {
 			if (arriving == card) continue;
-			if (gameFormat == DeckFormat.TITLE ? CardFilters.sameCardNumber(card, arriving)
-					: card.name().equalsIgnoreCase(arriving.name())) return true;
+			if (uniquenessClash(card, arriving)) return true;
 		}
 		return false;
 	}
@@ -16519,14 +16488,6 @@ public class MainWindow {
 		for (boolean side : new boolean[] {true, false}) {
 			ForwardTarget slot = findFieldSlot(card, side);
 			JLabel label = slot == null ? null : findFieldSlotLabel(card, side);
-			if (slot == null) {
-				int top = identityIndexOf(side ? p1ForwardPrimedTop : p2ForwardPrimedTop, card);
-				List<JLabel> row = side ? p1ForwardLabels : p2ForwardLabels;
-				if (top >= 0 && top < row.size()) {
-					slot = new ForwardTarget(side, top, ForwardTarget.CardZone.FORWARD);
-					label = row.get(top);
-				}
-			}
 			if (label == null || !SwingUtilities.isDescendingFrom(label, lp)) continue;
 			Rectangle inSlot = cardRectInSlot(fieldTargetState(slot) == CardState.DULL);
 			return SwingUtilities.convertRectangle(label, inSlot, lp);
@@ -17437,23 +17398,15 @@ public class MainWindow {
 	int computeInlineReduction(String job, String excludeName, boolean isP1) {
 		int count = 0;
 		for (CardData fwd : playerForwardCards(isP1))
-			if (meetsJobFilterEffective(fwd, job) && (excludeName == null || !fwd.name().equalsIgnoreCase(excludeName))) count++;
+			if (meetsJobFilterEffective(fwd, job) && (excludeName == null || !CardFilters.meetsCardNameFilter(fwd, excludeName))) count++;
 		for (CardData bkp : playerBackupCards(isP1))
-			if (bkp != null && meetsJobFilterEffective(bkp, job) && (excludeName == null || !bkp.name().equalsIgnoreCase(excludeName))) count++;
+			if (bkp != null && meetsJobFilterEffective(bkp, job) && (excludeName == null || !CardFilters.meetsCardNameFilter(bkp, excludeName))) count++;
 		return count;
 	}
 
-	/**
-	 * Returns {@code true} if the given player has at least one card named {@code name}
-	 * (or {@code extraName} when non-null) in hand — needed for Special Ability payment.
-	 * Pass {@code null} for {@code extraName} when no alternate name applies.
-	 */
-	private boolean hasSameNameInHand(String name, String extraName, boolean isP1) {
-		for (CardData c : playerHand(isP1)) {
-			if (name.equalsIgnoreCase(c.name())) return true;
-			if (extraName != null && extraName.equalsIgnoreCase(c.name())) return true;
-		}
-		return false;
+	/** Whether the given player's hand holds a card with one of {@code source}'s names, which its Special Ability asks to be discarded. */
+	private boolean hasSameNameInHand(CardData source, boolean isP1) {
+		return playerHand(isP1).stream().anyMatch(c -> CardFilters.cardNamesOverlap(source, c));
 	}
 
 	/**
@@ -17733,7 +17686,7 @@ public class MainWindow {
 		Set<CardData> party = partyOf(false, c);
 		startBreakAnim(p2BackupLabels[idx]);
 		logEntry("[P2] " + c.name() + " → Break Zone");
-		addToBreakZone(c, true);
+		boolean arrived = addToBreakZone(c, true);
 		p2BackupTempForwardPower.remove(c); p2BackupForwardBoost.remove(c);
 		p2BackupTempTraits.remove(c);       p2BackupForwardDamage.remove(c);
 		if (p2BackupAttackIdx == idx) p2BackupAttackIdx = -1;
@@ -17748,7 +17701,7 @@ public class MainWindow {
 		syncBzForwardPlayables(false);
 		refreshP2BreakLabel();
 		autoAbilityTriggers.triggerAutoAbilitiesForLeavesField(c, false);
-		autoAbilityTriggers.triggerAutoAbilitiesForBreakZone(c, false, party);
+		if (arrived) autoAbilityTriggers.triggerAutoAbilitiesForBreakZone(c, false, party);
 	}
 
 	void breakP2MonsterSlot(int idx) {
@@ -17757,7 +17710,7 @@ public class MainWindow {
 		CardData c = p2MonsterCards.get(idx);
 		Set<CardData> party = partyOf(false, c);
 		logEntry("[P2] " + c.name() + " → Break Zone");
-		addToBreakZone(c, true);
+		boolean arrived = addToBreakZone(c, true);
 		p2MonsterTempForwardPower.remove(c);
 		p2MonsterPowerBoost.remove(c);
 		p2MonsterTempTraits.remove(c);
@@ -17776,7 +17729,7 @@ public class MainWindow {
 		syncBzForwardPlayables(false);
 		refreshP2BreakLabel();
 		autoAbilityTriggers.triggerAutoAbilitiesForLeavesField(c, false);
-		autoAbilityTriggers.triggerAutoAbilitiesForBreakZone(c, false, party);
+		if (arrived) autoAbilityTriggers.triggerAutoAbilitiesForBreakZone(c, false, party);
 	}
 
 	// -------------------------------------------------------------------------
@@ -17860,17 +17813,9 @@ public class MainWindow {
 			if (isP2BackupTemporarilyForward(i)) refreshP2BackupSlot(i);
 	}
 
-	/**
-	 * True when {@code card} is {@code isP1}'s declared blocker: its slot's base card, or the top
-	 * card a primed blocker acts as, which is what {@link #effectiveP1Forward} and
-	 * {@link #effectiveP2Forward} hand the glow.
-	 */
+	/** True when {@code card} is {@code isP1}'s declared blocker. */
 	private boolean isDeclaredBlocker(CardData card, boolean isP1) {
-		CardData blocker = isP1 ? p1DeclaredBlocker : p2DeclaredBlocker;
-		if (card == null || blocker == null) return false;
-		if (card == blocker) return true;
-		int idx = identityIndexOf(isP1 ? p1ForwardCards : p2ForwardCards, blocker);
-		return idx >= 0 && (isP1 ? p1ForwardPrimedTop : p2ForwardPrimedTop).get(idx) == card;
+		return card != null && card == (isP1 ? p1DeclaredBlocker : p2DeclaredBlocker);
 	}
 
 	/**
@@ -17884,18 +17829,6 @@ public class MainWindow {
 		if (blk.zone() == ForwardTarget.CardZone.FORWARD) { p2BlockingIdx = blk.idx(); p2BlockedByAttacker = attacker; }
 		p2DeclaredBlocker = fieldCardDataOrNull(blk);
 		refreshCombatGlows();
-	}
-
-	/** The card acting at P1 Forward slot {@code idx} — the primed top card when one is stacked. */
-	CardData effectiveP1Forward(int idx) {
-		CardData top = p1ForwardPrimedTop.get(idx);
-		return top != null ? top : p1ForwardCards.get(idx);
-	}
-
-	/** The card acting at P2 Forward slot {@code idx} — the primed top card when one is stacked. */
-	CardData effectiveP2Forward(int idx) {
-		CardData top = p2ForwardPrimedTop.get(idx);
-		return top != null ? top : p2ForwardCards.get(idx);
 	}
 
 	/**
@@ -18265,6 +18198,15 @@ public class MainWindow {
 						+ entry.source().name());
 				continue;
 			}
+			// The official FAQ on 13-121R Ramza: a chosen Forward an effect has made unable to be
+			// chosen before the ability resolves is an unsuitable target, as one that has left is.
+			// Nothing a player selects without choosing is settled on the Stack, so every target
+			// here was chosen.
+			if (isProtectedFromEntry(card, now.isP1(), entry)) {
+				if (announce) logEntry(card.name() + " cannot be chosen now — no longer a target of "
+						+ entry.source().name());
+				continue;
+			}
 			live.add(new LiveTarget(i, now));
 		}
 		return live;
@@ -18319,7 +18261,7 @@ public class MainWindow {
 		if (!legal.test(source)) return null;
 		List<CardData> fwds = sourceIsP1 ? p1ForwardCards : p2ForwardCards;
 		for (int i = 0; i < fwds.size(); i++)
-			if (fwds.get(i) == source) return new ForwardTarget(sourceIsP1, i, ForwardTarget.CardZone.FORWARD);
+			if (fwds.get(i) == Priming.acting(source)) return new ForwardTarget(sourceIsP1, i, ForwardTarget.CardZone.FORWARD);
 		CardData[] bkps = sourceIsP1 ? p1BackupCards : p2BackupCards;
 		for (int i = 0; i < bkps.length; i++)
 			if (bkps[i] == source) return new ForwardTarget(sourceIsP1, i, ForwardTarget.CardZone.BACKUP);
@@ -18341,7 +18283,34 @@ public class MainWindow {
 			String element, CardData exclude) {
 		return c -> c != null && c != exclude
 				&& (element == null || effectiveContainsElement(c, element))
-				&& !isProtectedFromChoice(c, sideIsP1, entry.isP1(), entry.isSummon(), entry.source());
+				&& !isProtectedFromEntry(c, sideIsP1, entry);
+	}
+
+	/**
+	 * Whether {@code c}, on {@code sideIsP1}'s field, is shielded from being chosen by {@code entry}.
+	 * An EX Burst chooses as its card does — a Summon's as a Summon — and is barred as well by the
+	 * shields that name EX Bursts.
+	 */
+	boolean isProtectedFromEntry(CardData c, boolean sideIsP1, StackEntry entry) {
+		return isProtectedFromChoice(c, sideIsP1, entry.isP1(), choosesAsSummon(entry), entry.source())
+				|| entry.isExBurst() && shieldedFromExBursts(c, sideIsP1);
+	}
+
+	/** Whether what {@code entry} does is done by a Summon, rather than by an ability. */
+	boolean choosesAsSummon(StackEntry entry) {
+		return entry.isSummon() || entry.isExBurst() && entry.source() != null && entry.source().isSummon();
+	}
+
+	/**
+	 * Whether an EX Burst cannot choose {@code c} on {@code sideIsP1}'s field: its own printed shield
+	 * (30-083H Ravana), one given to it (21-048L Princess Sarah), or one over every Forward (5-075L
+	 * Wol) or its own side's (21-061H Ursula) this turn.
+	 */
+	private boolean shieldedFromExBursts(CardData c, boolean sideIsP1) {
+		if (cannotBeChosenByExBurstThisTurn.contains(c)) return true;
+		if (!lostAbilitiesCards.contains(c) && ActionResolver.hasCannotBeChosenByExBurstsFieldAbility(c)) return true;
+		return (forwardsCannotBeChosenByExBurstThisTurn || turn(sideIsP1).forwardsCannotBeChosenByExBurstThisTurn)
+				&& indexByIdentity(sideIsP1 ? p1ForwardCards : p2ForwardCards, c) >= 0;
 	}
 
 	// -------------------------------------------------------------------------
@@ -18392,7 +18361,7 @@ public class MainWindow {
 				sideIsP1 ? p1ForwardCards : p2ForwardCards)) return false;
 		if (!CardFilters.meetsCardNameFilter(card, spec.cardNameFilter())) return false;
 		if (!meetsCategoryFilter(card, spec.categoryFilter())) return false;
-		if (spec.excludeName() != null && spec.excludeName().equalsIgnoreCase(card.name())) return false;
+		if (spec.excludeName() != null && CardFilters.meetsCardNameFilter(card, spec.excludeName())) return false;
 		if (spec.withoutMulticard() && card.multicard()) return false;
 
 		switch (t.zone()) {
@@ -18812,12 +18781,12 @@ public class MainWindow {
 		}
 		if (ability.whileCardAttacking() != null) {
 			boolean found = declaredAttackers(isP1).stream()
-					.anyMatch(c -> c.name().equalsIgnoreCase(ability.whileCardAttacking()));
+					.anyMatch(c -> CardFilters.meetsCardNameFilter(c, ability.whileCardAttacking()));
 			if (!found) return false;
 		}
 		if (ability.whileCardBlocking() != null) {
 			CardData blocking = blockingForward(isP1);
-			if (blocking == null || !blocking.name().equalsIgnoreCase(ability.whileCardBlocking())) return false;
+			if (blocking == null || !CardFilters.meetsCardNameFilter(blocking, ability.whileCardBlocking())) return false;
 		}
 		// "You can only use this ability when Rikku is in Battle." (6-062R): once a block has joined one.
 		if (ability.sourceInBattle() && !(blockDeclared() && blocksOrIsBlocked(source, isP1))) return false;
@@ -18831,7 +18800,7 @@ public class MainWindow {
 		if (ability.blockerForAttacker() != null) {
 			if (!blockDeclared()) return false;
 			String name = ability.blockerForAttacker();
-			if (blockedAttackers(!isP1).stream().noneMatch(a -> a.name().equalsIgnoreCase(name))) return false;
+			if (blockedAttackers(!isP1).stream().noneMatch(a -> CardFilters.meetsCardNameFilter(a, name))) return false;
 		}
 		if (ability.requiresDull()) {
 			if (state != CardState.ACTIVE) return false;
@@ -18846,8 +18815,7 @@ public class MainWindow {
 		// be paid" but "is there anything left to pay" — settled once here and read twice.
 		boolean costWaived = ability.isSpecial() && specialCostCounterWaiver(source, isP1) != null;
 		if (ability.isSpecial()) {
-			String primerName = priming.getPrimerCardName(source, isP1);
-			if (!hasSameNameInHand(source.name(), primerName, isP1)) {
+			if (!hasSameNameInHand(source, isP1)) {
 				CardData.SpecialAbilityProxy proxy = effectiveSpecialAbilityProxy(source, isP1);
 				boolean handCanPay = proxy != null && playerHand(isP1).stream().anyMatch(proxy::meetsSubstitute);
 				// A Crystal pays the 《S》 outright under Glaciela Wezette 17-113L, and Wakka
@@ -18950,11 +18918,9 @@ public class MainWindow {
 		List<CardData> discarded = new ArrayList<>();
 		if (ability.isSpecial() && !specialSCostWaivedThisTurn.contains(source)
 				&& !canPaySpecialCostWithCrystal(source, isP1)) {
-			String primerName = priming.getPrimerCardName(source, isP1);
 			CardData.SpecialAbilityProxy proxy = effectiveSpecialAbilityProxy(source, isP1);
 			hand.stream()
-					.filter(c -> source.name().equalsIgnoreCase(c.name())
-							|| (primerName != null && primerName.equalsIgnoreCase(c.name()))
+					.filter(c -> CardFilters.cardNamesOverlap(source, c)
 							|| (proxy != null && proxy.meetsSubstitute(c)))
 					.min(leastUsefulForCp)
 					.ifPresent(discarded::add);
@@ -19255,7 +19221,7 @@ public class MainWindow {
 	 */
 	private static boolean otherThan(String except, CardData owner, CardData c) {
 		if (CardFilters.namesSource(except, owner)) return c == owner;
-		return c.name().equalsIgnoreCase(except);
+		return CardFilters.meetsCardNameFilter(c, except);
 	}
 
 	/**
@@ -19503,9 +19469,9 @@ public class MainWindow {
 	 */
 	private String tempJob(CardData card) {
 		for (int i = 0; i < p1ForwardCards.size() && i < p1ForwardTempJobs.size(); i++)
-			if (p1ForwardCards.get(i) == card) return p1ForwardTempJobs.get(i);
+			if (p1ForwardCards.get(i) == Priming.acting(card)) return p1ForwardTempJobs.get(i);
 		for (int i = 0; i < p2ForwardCards.size() && i < p2ForwardTempJobs.size(); i++)
-			if (p2ForwardCards.get(i) == card) return p2ForwardTempJobs.get(i);
+			if (p2ForwardCards.get(i) == Priming.acting(card)) return p2ForwardTempJobs.get(i);
 		return null;
 	}
 
@@ -19547,7 +19513,7 @@ public class MainWindow {
 	 * {@code p1/p2ForwardTempJobs} stands in place of their own rather than beside them.
 	 */
 	final Set<CardData> jobReplacedCards =
-			stayScoped(java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>()));
+			stayScoped(java.util.Collections.newSetFromMap(new StayMap<>()));
 
 	boolean meetsJobFilterEffective(CardData card, String jobFilter,
 			List<CardData> controlledForwards) {
@@ -19585,11 +19551,11 @@ public class MainWindow {
 	 * Job filter passes over it and {@link #effectiveJobs} reports it as having none.
 	 */
 	final Set<CardData> jobsLostCards =
-			stayScoped(java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>()));
+			stayScoped(java.util.Collections.newSetFromMap(new StayMap<>()));
 
 	/** Cards whose Categories are suppressed for the rest of the turn (15-108C Dancer), held as {@link #jobsLostCards} is. */
 	final Set<CardData> categoriesLostCards =
-			stayScoped(java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>()));
+			stayScoped(java.util.Collections.newSetFromMap(new StayMap<>()));
 
 	/**
 	 * {@link CardFilters#meetsCategoryFilter} as the board stands: a card that has lost its
@@ -20126,8 +20092,6 @@ public class MainWindow {
 	 * load-bearing — the uniqueness rule breaks the older copy as the second is seated, so the twins
 	 * never share a field — but the two attacker reads should not disagree about what they mean.
 	 *
-	 * <p>A primed Forward declares its attack as the top card while power is computed against the
-	 * card underneath it, so a stack is matched by slot as well as by instance.
 	 */
 	/**
 	 * Returns {@code true} when {@code card} is currently one of two or more Forwards {@code isP1}
@@ -20149,35 +20113,18 @@ public class MainWindow {
 	/**
 	 * The party {@code card} is forming on {@code isP1}'s side, or empty when it is in none — what
 	 * a "forming a party" Break Zone subject asks of a departure (Chocobo 25-045C, Bobby Corwen
-	 * 11-059C). Read while the card is still seated, so a primed member is matched through its slot.
-	 *
-	 * <p>Held by identity: the watchers checked against it are the cards on both fields, and an
-	 * equal copy of a member — the opponent's own Bobby Corwen — is not in the party. A primed member
-	 * was declared as its top card while its row holds the card beneath, so the set has both.
+	 * 11-059C). Held by identity: the watchers checked against it are the cards on both fields, and
+	 * another copy of a member — the opponent's own Bobby Corwen — is not in the party.
 	 */
 	Set<CardData> partyOf(boolean isP1, CardData card) {
 		if (!isFormingParty(card, isP1)) return Collections.emptySet();
 		Set<CardData> party = Collections.newSetFromMap(new IdentityHashMap<>());
-		List<CardData> fwds = isP1 ? p1ForwardCards : p2ForwardCards;
-		List<CardData> tops = isP1 ? p1ForwardPrimedTop : p2ForwardPrimedTop;
-		for (CardData member : currentPartyMembers(isP1)) {
-			party.add(member);
-			for (int i = 0; i < fwds.size() && i < tops.size(); i++)
-				if (tops.get(i) == member) party.add(fwds.get(i));
-		}
+		party.addAll(currentPartyMembers(isP1));
 		return party;
 	}
 
 	private boolean isDeclaredAttacker(CardData target, boolean isP1) {
-		List<CardData> declared = declaredAttackers(isP1);
-		for (CardData atk : declared) if (atk == target) return true;
-		List<CardData> fwds = isP1 ? p1ForwardCards : p2ForwardCards;
-		List<CardData> tops = isP1 ? p1ForwardPrimedTop : p2ForwardPrimedTop;
-		for (int i = 0; i < fwds.size() && i < tops.size(); i++) {
-			if (fwds.get(i) != target || tops.get(i) == null) continue;
-			for (CardData atk : declared) if (atk == tops.get(i)) return true;
-		}
-		return false;
+		return identityIndexOf(declaredAttackers(isP1), target) >= 0;
 	}
 
 	/** Sum of {@link FieldPowerGrant#powerBonus} from {@code src} for grants that target the opposing side. */
@@ -21241,7 +21188,7 @@ public class MainWindow {
 		// The card is losing the stores below wholesale, so any warden-held grant standing on it has
 		// nothing left to withdraw; dropping the record here is what keeps the list from outliving
 		// the grant it describes.
-		wardenHeldGrants.removeIf(g -> g.grantee() == card);
+		wardenHeldGrants.removeIf(g -> Priming.acting(g.grantee()) == card);
 		// Same reasoning as the line above: the lock describes a card that is no longer on a
 		// field to be activated, so the record has nothing left to hold. The one-shot skip goes
 		// with it — a card that comes back is a new one, and owes nothing the old one had run up.
@@ -21744,11 +21691,14 @@ public class MainWindow {
 			// Breaking one Forward can withdraw a field power grant and push another below its
 			// damage, so repeat until a full pass breaks nothing. The bound is a safety net only.
 			for (int pass = 0; pass < 16; pass++) {
+				boolean[] brokeAny = { false };
+				// Rule processes are carried out all at once (rule 12.3).
 				// Non-short-circuiting: both sides must be swept every pass.
-				boolean brokeAny = sweepForwardBreakRuleProcess(true) | sweepForwardBreakRuleProcess(false)
+				asOneDeparture(() -> brokeAny[0] =
+						sweepForwardBreakRuleProcess(true) | sweepForwardBreakRuleProcess(false)
 						| sweepActingForwards(true) | sweepActingForwards(false)
-						| sweepSelfDamageCaps(true) | sweepSelfDamageCaps(false);
-				if (!brokeAny) return;
+						| sweepSelfDamageCaps(true) | sweepSelfDamageCaps(false));
+				if (!brokeAny[0]) return;
 			}
 		} finally {
 			enforcingForwardBreakRuleProcess = false;
@@ -21775,10 +21725,8 @@ public class MainWindow {
 					+ " was dealt damage but cannot be broken");
 			return false;
 		}
-		logEntry((isP1 ? "" : "[P2] ") + card.name()
-				+ " — dealt damage, so it is broken (until end of turn)");
-		breakFieldCard(isP1, zone, idx);
-		return true;
+		return damageResolver.breakDamaged(card, isP1, "\"When this Forward is dealt damage, break this Forward.\"",
+				new ForwardTarget(isP1, idx, zone));
 	}
 
 	/** Guards {@link #enforceForwardBreakRuleProcess} against re-entry from leaves-the-field triggers. */
@@ -21952,9 +21900,9 @@ public class MainWindow {
 	 * Every card on that side (including {@code incoming} itself) that clashes with it
 	 * ({@link #uniquenessClash} — the same name, or in Title the same card number)
 	 * is sent directly to the Break Zone — the rule takes both copies, it does not let
-	 * the owner keep one.  This does NOT count as "breaking", so
-	 * "cannot be broken" protection is bypassed and break-zone auto-abilities do not
-	 * fire.  "Leaves field" auto-abilities still fire.  Multicards are exempt.
+	 * the owner keep one. They are put there rather than broken, so "cannot be broken" does not
+	 * save them, and "put from the field into the Break Zone" triggers as it does for any put
+	 * (rules 12.3, 12.4.6). Multicards are exempt.
 	 *
 	 * <p>Call this AFTER {@code incoming} has been added to the field and its
 	 * enter-the-field abilities have been queued, so ETF effects resolve first.
@@ -21967,6 +21915,12 @@ public class MainWindow {
 		// the loops below deliberately match incoming as well, and on their own they cannot tell
 		// "a second copy is on the field" from "incoming matched itself".
 		if (!hasUniquenessConflict(incoming, isP1)) return false;
+		asOneDeparture(() -> putClashingCopiesInBreakZone(incoming, isP1));
+		return true;
+	}
+
+	/** Every card on {@code isP1}'s field that clashes with {@code incoming}, itself included, to the Break Zone. */
+	private void putClashingCopiesInBreakZone(CardData incoming, boolean isP1) {
 		if (isP1) {
 			// P1 forwards
 			for (int i = p1ForwardCards.size() - 1; i >= 0; i--) {
@@ -21974,20 +21928,15 @@ public class MainWindow {
 				if (!uniquenessClash(incoming, c)) continue;
 				logEntry("[Uniqueness] " + c.name() + " — sent to Break Zone");
 				animateUniquenessSlide(p1ForwardLabels.get(i), true);
-				CardData top = p1ForwardPrimedTop.get(i);
-				if (top != null) {
-					addToBreakZone(c, true);
-					addToBreakZone(top);
-					gameState.getP1BreakZone().remove(top);
-					gameState.addToPermanentRfp(top);
-				} else {
-					addToBreakZone(c, true);
-				}
+				boolean arrived = addToBreakZone(c, true);
+				removePrimedTop(c, true);
 				removeP1ForwardSlotState(i);
 				stolenForwards.remove(c);
 				refreshP1BreakLabel();
 				rebuildP1ForwardPanel();
 				autoAbilityTriggers.triggerAutoAbilitiesForLeavesField(c, true);
+				if (arrived) autoAbilityTriggers.triggerAutoAbilitiesForBreakZone(c, true, Set.of());
+				Priming.unstack(c);
 			}
 			// P1 backups
 			for (int i = 0; i < p1BackupCards.length; i++) {
@@ -21995,17 +21944,18 @@ public class MainWindow {
 				if (c == null || !uniquenessClash(incoming, c)) continue;
 				logEntry("[Uniqueness] " + c.name() + " — sent to Break Zone");
 				animateUniquenessSlide(p1BackupLabels[i], true);
-				addToBreakZone(c, true);
+				boolean arrived = addToBreakZone(c, true);
 				clearBackupSlotState(i, true);
 				refreshP1BackupSlot(i); refreshP1BreakLabel();
 				autoAbilityTriggers.triggerAutoAbilitiesForLeavesField(c, true);
+				if (arrived) autoAbilityTriggers.triggerAutoAbilitiesForBreakZone(c, true, Set.of());
 			}
 			// P1 monsters
 			for (int i = p1MonsterCards.size() - 1; i >= 0; i--) {
 				CardData c = p1MonsterCards.get(i);
 				if (!uniquenessClash(incoming, c)) continue;
 				logEntry("[Uniqueness] " + c.name() + " — sent to Break Zone");
-				addToBreakZone(c, true);
+				boolean arrived = addToBreakZone(c, true);
 				p1MonsterTempForwardPower.remove(c);
 				p1MonsterCards.remove(i); p1MonsterStates.remove(i);
 				p1MonsterFrozen.remove(i); p1MonsterPlayedOnTurn.remove(i);
@@ -22016,6 +21966,7 @@ public class MainWindow {
 				p1MonsterPanel.remove(lbl); p1MonsterPanel.revalidate(); p1MonsterPanel.repaint();
 				refreshP1BreakLabel();
 				autoAbilityTriggers.triggerAutoAbilitiesForLeavesField(c, true);
+				if (arrived) autoAbilityTriggers.triggerAutoAbilitiesForBreakZone(c, true, Set.of());
 			}
 		} else {
 			// P2 forwards
@@ -22024,11 +21975,14 @@ public class MainWindow {
 				if (!uniquenessClash(incoming, c)) continue;
 				logEntry("[Uniqueness] [P2] " + c.name() + " — sent to Break Zone");
 				animateUniquenessSlide(p2ForwardLabels.get(i), false);
-				addToBreakZone(c, true);
+				boolean arrived = addToBreakZone(c, true);
+				removePrimedTop(c, false);
 				removeP2ForwardSlotState(i);
 				refreshP2BreakLabel();
 				rebuildP2ForwardPanel();
 				autoAbilityTriggers.triggerAutoAbilitiesForLeavesField(c, false);
+				if (arrived) autoAbilityTriggers.triggerAutoAbilitiesForBreakZone(c, false, Set.of());
+				Priming.unstack(c);
 			}
 			// P2 backups
 			for (int i = 0; i < p2BackupCards.length; i++) {
@@ -22036,17 +21990,18 @@ public class MainWindow {
 				if (c == null || !uniquenessClash(incoming, c)) continue;
 				logEntry("[Uniqueness] [P2] " + c.name() + " — sent to Break Zone");
 				animateUniquenessSlide(p2BackupLabels[i], false);
-				addToBreakZone(c, true);
+				boolean arrived = addToBreakZone(c, true);
 				clearBackupSlotState(i, false);
 				refreshP2BackupSlot(i); refreshP2BreakLabel();
 				autoAbilityTriggers.triggerAutoAbilitiesForLeavesField(c, false);
+				if (arrived) autoAbilityTriggers.triggerAutoAbilitiesForBreakZone(c, false, Set.of());
 			}
 			// P2 monsters
 			for (int i = p2MonsterCards.size() - 1; i >= 0; i--) {
 				CardData c = p2MonsterCards.get(i);
 				if (!uniquenessClash(incoming, c)) continue;
 				logEntry("[Uniqueness] [P2] " + c.name() + " — sent to Break Zone");
-				addToBreakZone(c, true);
+				boolean arrived = addToBreakZone(c, true);
 				p2MonsterTempForwardPower.remove(c);
 				p2MonsterCards.remove(i); p2MonsterStates.remove(i);
 				p2MonsterFrozen.remove(i); p2MonsterPlayedOnTurn.remove(i);
@@ -22057,9 +22012,9 @@ public class MainWindow {
 				if (p2MonsterPanel != null) { p2MonsterPanel.remove(lbl); p2MonsterPanel.revalidate(); p2MonsterPanel.repaint(); }
 				refreshP2BreakLabel();
 				autoAbilityTriggers.triggerAutoAbilitiesForLeavesField(c, false);
+				if (arrived) autoAbilityTriggers.triggerAutoAbilitiesForBreakZone(c, false, Set.of());
 			}
 		}
-		return true;
 	}
 
 	/**
@@ -22749,8 +22704,7 @@ public class MainWindow {
 			}
 			@Override public void mouseEntered(MouseEvent e) {
 				if (lbl.getIcon() == null) return;
-				CardData top = p1ForwardPrimedTop.get(idx);
-				showZoomAt(top != null ? top.imageUrl() : p1ForwardUrls.get(idx));
+				showZoomAt(p1ForwardUrls.get(idx));
 			}
 			@Override public void mouseExited(MouseEvent e) { hideZoom(); }
 		});
@@ -22766,7 +22720,6 @@ public class MainWindow {
 		p1ForwardTempTraits.add(EnumSet.noneOf(CardData.Trait.class));
 		p1ForwardRemovedTraits.add(EnumSet.noneOf(CardData.Trait.class));
 		p1ForwardTempJobs.add(null);
-		p1ForwardPrimedTop.add(null);
 		p1ForwardFrozen.add(false);
 		p1ForwardLabels.add(lbl);
 
@@ -23225,10 +23178,8 @@ public class MainWindow {
 				|| isP1Blocker(ForwardTarget.CardZone.FORWARD, idx, p1ForwardCards.get(idx)));
 		refreshNotReadyGauge(true, ForwardTarget.CardZone.FORWARD, idx);
 		if (fieldEntryAnimator.holdSlotBlank(p1ForwardLabels.get(idx), p1ForwardCards.get(idx))) return;
-		CardData topCard = p1ForwardPrimedTop.get(idx);
 		final boolean primed = isPrimedForward(true, idx);
-		// Primed: display and stats come from the top card
-		String    url    = primed ? topCard.imageUrl() : p1ForwardUrls.get(idx);
+		String    url    = p1ForwardUrls.get(idx);
 		CardState state  = p1ForwardStates.get(idx);
 		JLabel    slot   = p1ForwardLabels.get(idx);
 		slot.putClientProperty(SLOT_PREPARING, showsPreparingTab(true, ForwardTarget.CardZone.FORWARD, idx));
@@ -23240,9 +23191,9 @@ public class MainWindow {
 		boolean canBlock  = isForwardBlockSelectable(idx);
 		int damage    = p1ForwardDamage.get(idx);
 		int power     = effectiveP1ForwardPower(idx);
-		int basePower = (topCard != null ? topCard : p1ForwardCards.get(idx)).power();
+		int basePower = fwdCard.power();
 		boolean selected = isSelectedAttacker(ForwardTarget.CardZone.FORWARD, idx) || p1BlockerSelection == idx;
-		Color   glow     = combatGlowFor(effectiveP1Forward(idx), true);
+		Color   glow     = combatGlowFor(fwdCard, true);
 		List<GameState.CounterPile> counters = gameState.getCounterPiles(fwdCard);
 		List<CounterOrb> counterOrbs = counterOrbs(counters);
 		Map<CardData.Trait, List<String>> statusDetails = forwardStatusDetails(true, idx);
@@ -23331,7 +23282,7 @@ public class MainWindow {
 		if (idx < 0 || idx >= p1ForwardStates.size()) return false;
 		CardState state = p1ForwardStates.get(idx);
 		if (state != CardState.ACTIVE) return false;
-		if (!hasAttackRemaining(effectiveP1Forward(idx))) return false;
+		if (!hasAttackRemaining(p1ForwardCards.get(idx))) return false;
 		if (barredFromAttacking(p1ForwardCards.get(idx), true)) return false;
 		return effectiveP1HasTrait(idx, CardData.Trait.HASTE)
 				|| p1ForwardPlayedOnTurn.get(idx) != gameState.getTurnNumber();
@@ -23745,9 +23696,7 @@ public class MainWindow {
 	/** The card acting in a party member's slot — a primed Forward's top card — or {@code null} once it has emptied. */
 	CardData partyMemberCard(boolean isP1, int code) {
 		ForwardTarget t = partyMember(isP1, code);
-		CardData base = fieldCardDataOrNull(t);
-		if (base == null || t.zone() != ForwardTarget.CardZone.FORWARD) return base;
-		return isP1 ? effectiveP1Forward(t.idx()) : effectiveP2Forward(t.idx());
+		return fieldCardDataOrNull(t);
 	}
 
 	/** A party member's power as a Forward, or 0 once its slot has emptied. */
@@ -24452,8 +24401,7 @@ public class MainWindow {
 			final int fBlkIdx = blkIdx;
 			CardData blocker;
 			if (fBlkZone == ForwardTarget.CardZone.FORWARD) {
-				CardData top = p1ForwardPrimedTop.get(fBlkIdx);
-				blocker = (top != null) ? top : p1ForwardCards.get(fBlkIdx);
+				blocker = p1ForwardCards.get(fBlkIdx);
 				p1BlockingIdx        = fBlkIdx;
 				p1BlockedByAttacker  = attacker;
 			} else {
@@ -24601,10 +24549,10 @@ public class MainWindow {
 			if (p1HandCardHasAnyPlay(hand.get(i), i)) return "play " + hand.get(i).name() + " from your hand";
 
 		for (int i = 0; i < p1ForwardCards.size(); i++) {
-			CardData effective = p1ForwardPrimedTop.get(i) != null ? p1ForwardPrimedTop.get(i) : p1ForwardCards.get(i);
-			if (autoAbilityTriggers.hasUsableFieldAbility(effective, p1ForwardFrozen.get(i),
-					p1ForwardStates.get(i), p1ForwardPlayedOnTurn.get(i), true)) return "use " + effective.name() + "'s ability";
-			if (canPrimeP1Forward(i)) return "prime " + p1ForwardCards.get(i).name();
+			CardData fwd = p1ForwardCards.get(i);
+			if (autoAbilityTriggers.hasUsableFieldAbility(fwd, p1ForwardFrozen.get(i),
+					p1ForwardStates.get(i), p1ForwardPlayedOnTurn.get(i), true)) return "use " + fwd.name() + "'s ability";
+			if (canPrimeP1Forward(i)) return "prime " + fwd.name();
 		}
 		for (int i = 0; i < p1BackupCards.length; i++)
 			if (p1BackupCards[i] != null && autoAbilityTriggers.hasUsableFieldAbility(p1BackupCards[i],
@@ -24619,9 +24567,9 @@ public class MainWindow {
 		// filters to those. Played-on-turn values mirror what each P2 menu passes.
 		String eitherPlayer = "'s ability, which either player can use";
 		for (int i = 0; i < p2ForwardCards.size(); i++) {
-			CardData effective = p2ForwardPrimedTop.get(i) != null ? p2ForwardPrimedTop.get(i) : p2ForwardCards.get(i);
-			if (autoAbilityTriggers.hasUsableFieldAbility(effective, p2ForwardFrozen.get(i),
-					p2ForwardStates.get(i), p2ForwardPlayedOnTurn.get(i), false)) return "use " + effective.name() + eitherPlayer;
+			CardData fwd = p2ForwardCards.get(i);
+			if (autoAbilityTriggers.hasUsableFieldAbility(fwd, p2ForwardFrozen.get(i),
+					p2ForwardStates.get(i), p2ForwardPlayedOnTurn.get(i), false)) return "use " + fwd.name() + eitherPlayer;
 		}
 		for (int i = 0; i < p2BackupCards.length; i++)
 			if (p2BackupCards[i] != null && autoAbilityTriggers.hasUsableFieldAbility(p2BackupCards[i],
@@ -24764,13 +24712,14 @@ public class MainWindow {
 	}
 
 	/**
-	 * Whether {@code c} has any action ability at all while on {@code isP1}'s field — printed, or
-	 * borrowed from the removed-from-game zone. Clive 26-005H prints none of his own, so asking
-	 * only {@link CardData#actionAbilities()} would skip every priority window he could act at.
+	 * Whether {@code c} has any action ability at all while on {@code isP1}'s field — printed,
+	 * borrowed from the removed-from-game zone, or granted for the turn. Clive 26-005H prints none of
+	 * his own, so asking only {@link CardData#actionAbilities()} would skip every priority window he
+	 * could act at.
 	 */
 	private boolean hasFieldActionAbilities(CardData c, boolean isP1) {
 		if (c == null) return false;
-		return !c.actionAbilities().isEmpty() || !rfgJobSpecialAbilities(c, isP1).isEmpty();
+		return !autoAbilityTriggers.abilityCatalogue(c, isP1).isEmpty();
 	}
 
 	/**
@@ -24827,9 +24776,15 @@ public class MainWindow {
 	 */
 	CardData aiAimedNext = null;
 
+	/** The {@link #aiAimedTarget} that was the {@link #aiAimedNext} of a choice already made: it goes there whatever the second choice does to its pick. */
+	CardData aiAimedSecond = null;
+
+	/** The number the AI is about to name for an ability it has worked out what to name for (5-028C Arcanist's cost), or {@code null}; spent by the selection. */
+	Integer aiAimedNumber = null;
+
 	/** Spends {@link #aiAimedTarget} on the choice that took it. */
 	void aiAimTaken() {
-		aiAimedTarget = aiAimedNext;
+		aiAimedTarget = aiAimedSecond = aiAimedNext;
 		aiAimedNext   = null;
 	}
 
@@ -25369,6 +25324,24 @@ public class MainWindow {
 				|| p1MonsterPlayedOnTurn.get(idx) != gameState.getTurnNumber();
 	}
 
+	/**
+	 * Whether P1's Forward at {@code t}, or a Monster or Backup acting as one, may still be declared as an
+	 * attacker this turn, whatever step of the turn it is: active, barred by nothing, here since before the
+	 * turn or with Haste, and with an attack left.
+	 */
+	boolean p1CouldAttackWith(ForwardTarget t) {
+		CardData card = autoAbilityTriggers.fieldCardData(t);
+		if (card == null || !t.isP1() || fieldSlotStateAt(t) != CardState.ACTIVE || attackDeclarationsExhausted(true)
+				|| barredFromAttacking(card, true)) return false;
+		if (t.zone() == ForwardTarget.CardZone.FORWARD && !hasAttackRemaining(card)) return false;
+		int arrived = switch (t.zone()) {
+			case FORWARD -> p1ForwardPlayedOnTurn.get(t.idx());
+			case MONSTER -> p1MonsterPlayedOnTurn.get(t.idx());
+			default      -> p1BackupPlayedOnTurn[t.idx()];
+		};
+		return arrived != gameState.getTurnNumber() || fieldForwardTrait(true, t.zone(), t.idx(), CardData.Trait.HASTE);
+	}
+
 	/** Handles a left-click on a P1 monster slot during the attack phase. */
 	private void handleP1MonsterLeftClick(int idx) {
 		if (fieldTargetingActive) return;
@@ -25511,33 +25484,63 @@ public class MainWindow {
 	 * renumbers its row.
 	 */
 	private void breakTogether(List<ForwardTarget> slots) {
+		asOneDeparture(() -> breakAllTogether(slots));
+	}
+
+	/**
+	 * Runs {@code event}, whose cards all leave the field at once. A card answers for every card that
+	 * leaves with it, whichever is moved first (official FAQ, 1-213S Tidus: broken together with Yuna, he
+	 * still draws 2 cards), and what triggers goes on the Stack once they have all left. An event inside
+	 * another is part of it.
+	 */
+	void asOneDeparture(Runnable event) {
+		if (departedTogether != null) { event.run(); return; }
+		boolean[] anyLeft = { false };
+		autoAbilityTriggers.withBatch(() -> {
+			departedTogether = new ArrayList<>();
+			try {
+				event.run();
+			} finally {
+				anyLeft[0] = !departedTogether.isEmpty();
+				departedTogether = null;
+			}
+		});
+		if (anyLeft[0]) showStackWindowIfNeeded();
+	}
+
+	/** The cards that left the field ahead of the one leaving now, in the same event. */
+	List<Departed> departedAlongside() {
+		return departedTogether == null ? List.of() : List.copyOf(departedTogether);
+	}
+
+	/** Files {@code card} among the cards leaving in the event under way, if one is. */
+	void noteDeparted(CardData card, boolean isP1) {
+		if (departedTogether != null)
+			departedTogether.add(new Departed(card, isP1, List.copyOf(autoAbilitiesOnLeaving.getOrDefault(card, List.of()))));
+	}
+
+	private void breakAllTogether(List<ForwardTarget> slots) {
 		Map<CardData, Boolean> cards = new LinkedHashMap<>();
 		for (ForwardTarget t : slots) {
 			CardData c = fieldCardAt(t.isP1(), t.zone(), t.idx());
 			if (c != null) cards.put(c, t.isP1());
 		}
-		for (Map.Entry<CardData, Boolean> e : cards.entrySet())
-			if (!lostAbilitiesCards.contains(e.getKey())) leavingTogether.put(e.getKey(), e.getValue());
-		try {
-			for (Map.Entry<CardData, Boolean> e : cards.entrySet()) {
-				ForwardTarget t = findFieldSlot(e.getKey(), e.getValue());
-				if (t != null) breakFieldCard(t.isP1(), t.zone(), t.idx());
-			}
-		} finally {
-			leavingTogether.clear();
+		for (Map.Entry<CardData, Boolean> e : cards.entrySet()) {
+			ForwardTarget t = findFieldSlot(e.getKey(), e.getValue());
+			if (t != null) breakFieldCard(t.isP1(), t.zone(), t.idx());
 		}
 	}
 
 	/**
 	 * Whether {@code isP1} has a card whose abilities pass {@code test} as {@code leaving} goes to
-	 * the Break Zone: one on the field, or one leaving it in the same instant ({@link #breakTogether}).
+	 * the Break Zone: one on the field, or one that has just left it in the same event
+	 * ({@link #asOneDeparture}).
 	 */
 	private boolean anyWatcherAs(CardData leaving, boolean isP1, Predicate<CardData> test) {
 		for (CardData c : autoAbilityTriggers.fieldCards(isP1))
 			if (!lostAbilitiesCards.contains(c) && test.test(c)) return true;
-		if (!leavingTogether.containsKey(leaving)) return false;
-		for (Map.Entry<CardData, Boolean> e : leavingTogether.entrySet())
-			if (e.getValue() == isP1 && test.test(e.getKey())) return true;
+		for (Departed d : departedAlongside())
+			if (d.isP1() == isP1 && !lostAbilitiesCards.contains(d.card()) && test.test(d.card())) return true;
 		return false;
 	}
 
@@ -25926,7 +25929,7 @@ public class MainWindow {
 
 		if (selection.size() == 1) {
 			int idx = selection.get(0);
-			CardData attacker = effectiveP1Forward(idx);
+			CardData attacker = p1ForwardCards.get(idx);
 			// P1 attacks → P1 holds priority first; combat stays on Declare Attackers until both pass.
 			combatPriorityRound(true, attacker.name() + " attacks!", () -> {
 				if (survivingDeclaredAttackers(true).isEmpty()) { skipBlockStepNoAttackers(); return; }
@@ -26052,12 +26055,18 @@ public class MainWindow {
 
 	/**
 	 * Spreads {@code blockerPower} across {@code partyIsP1}'s party at slot codes {@code codes}:
-	 * finish off the weakest members first, and pile what is left onto the strongest. Members whose
+	 * finish off the weakest members first, and pile what is left onto the strongest. A blocker that breaks what
+	 * it damages (27-125S Luso) gives the dearest 1000 each first. Members whose
 	 * damage one card takes ({@link DamageResolver#routeDamage}) count as that card, once; one whose
-	 * damage comes back on the blocker's side is given none while another member can be.
+	 * damage comes back on the blocker's side is given none while another member can be, one that cannot
+	 * be broken only what no other needs, and one that breaks what damages it (17-082R Lich) only what breaks it.
 	 */
 	private Map<Integer, Integer> aiBuildPartyDamageMap(boolean partyIsP1, List<Integer> codes, int blockerPower) {
-		List<int[]> targets = new ArrayList<>();
+		CardData blocker = partyIsP1 ? p2DeclaredBlocker : p1DeclaredBlocker;
+		boolean deadly = blocker != null && (breaktouchBattleSet.contains(blocker) || damageResolver.breaksWhatItDamages(blocker));
+		/** A member's slot code, what its damage has left to break, and the card that takes it. */
+		record Share(int code, int hp, ForwardTarget on, boolean unbreakable, boolean standsToTouch) {}
+		List<Share> targets = new ArrayList<>();
 		Set<ForwardTarget> takers = new HashSet<>();
 		int comesBack = -1;
 		for (int code : codes) {
@@ -26066,22 +26075,49 @@ public class MainWindow {
 			if (taker.isP1() != partyIsP1) { comesBack = code; continue; }
 			if (!takers.add(taker)) continue;
 			int hp = fieldForwardPower(partyIsP1, taker.zone(), taker.idx()) - fieldCombatDamage(partyIsP1, taker.zone(), taker.idx());
-			targets.add(new int[]{ code, hp });
+			targets.add(new Share(code, hp, taker, fieldForwardTrait(partyIsP1, taker.zone(), taker.idx(), CardData.Trait.CANNOT_BE_BROKEN),
+					standsAgainstTouch(taker)));
 		}
 		if (targets.isEmpty()) return comesBack < 0 ? Map.of() : Map.of(comesBack, blockerPower);
-		targets.sort((a, b) -> Integer.compare(a[1], b[1]));
+		targets.sort(Comparator.comparing(Share::unbreakable).thenComparingInt(Share::hp));
 		Map<Integer, Integer> damageMap = new LinkedHashMap<>();
 		int remaining = blockerPower;
-		for (int[] t : targets) {
+		Set<Integer> settled = new HashSet<>();
+		if (deadly || targets.stream().anyMatch(t -> breakWhenDealtDamageSet.contains(fieldCardAt(partyIsP1, t.on().zone(), t.on().idx())))) {
+			List<Share> yielding = targets.stream().filter(t -> !t.unbreakable() && !t.standsToTouch()
+					&& (deadly || breakWhenDealtDamageSet.contains(fieldCardAt(partyIsP1, t.on().zone(), t.on().idx()))))
+					.sorted(Comparator.comparingInt((Share t) -> -fieldCardAt(partyIsP1, t.on().zone(), t.on().idx()).cost())).toList();
+			for (Share t : yielding) {
+				if (remaining <= 0) break;
+				int dmg = Math.min(remaining, 1000);
+				damageMap.put(t.code(), dmg);
+				settled.add(t.code());
+				remaining -= dmg;
+			}
+		}
+		for (Share t : targets) {
 			if (remaining <= 0) break;
-			int code = t[0], hp = t[1];
-			int dmg = Math.min(remaining, roundToThousand(hp));
-			damageMap.put(code, dmg);
+			if (settled.contains(t.code())) continue;
+			int dmg = Math.min(remaining, roundToThousand(t.hp()));
+			boolean strikesBack = damageResolver.breaksItsDamager(fieldCardAt(partyIsP1, t.on().zone(), t.on().idx()));
+			if (strikesBack && dmg < t.hp() && targets.size() > 1) continue;
+			damageMap.put(t.code(), dmg);
 			remaining -= dmg;
 		}
-		if (remaining > 0)
-			damageMap.merge(targets.get(targets.size() - 1)[0], remaining, Integer::sum);
+		if (remaining > 0) {
+			List<Integer> given = new ArrayList<>(damageMap.keySet());
+			damageMap.merge(given.isEmpty() ? targets.get(targets.size() - 1).code() : given.get(given.size() - 1), remaining, Integer::sum);
+		}
 		return damageMap;
+	}
+
+	/** The traits that keep a Forward whole against an opposing ability that breaks without dealing damage. */
+	static final Set<CardData.Trait> STANDS_AGAINST_TOUCH = EnumSet.of(CardData.Trait.CANNOT_BE_BROKEN_BY_NON_DMG,
+			CardData.Trait.CANNOT_BE_BROKEN_BY_OPP_ABILITY_NON_DMG, CardData.Trait.CANNOT_BE_BROKEN_BY_ABILITY_NON_DMG);
+
+	/** Whether the Character at {@code t} is not broken by an opposing "When this deals damage to a Forward, break that Forward." */
+	boolean standsAgainstTouch(ForwardTarget t) {
+		return STANDS_AGAINST_TOUCH.stream().anyMatch(trait -> fieldForwardTrait(t.isP1(), t.zone(), t.idx(), trait));
 	}
 
 	/**
@@ -26471,12 +26507,7 @@ public class MainWindow {
 			damageResolver.echoDamagePastBroken(source, abilities, sourceIsP1, amount);
 			return false;
 		}
-		if (breaktouchBattleSet.contains(source)) {
-			logEntry((sourceIsP1 ? "" : "[P2] ") + source.name() + " — Breaktouch! "
-					+ (damagedIsP1 ? "" : "[P2] ") + damaged.name() + " is broken.");
-			breakFieldCard(damagedIsP1, t.zone(), t.idx());
-			return true;
-		}
+		if (breaktouchBattleSet.contains(source)) return damageResolver.breakDamaged(source, sourceIsP1, "Breaktouch!", t);
 		return fireBreaktouchForDamage(source, abilities, sourceIsP1, damagedIsP1, t.zone(), t.idx(), amount);
 	}
 
@@ -26582,6 +26613,17 @@ public class MainWindow {
 	}
 
 	/**
+	 * The {@code count} of {@code eligible}, one side's own active cards, its AI dulls to pay for
+	 * {@code payer}'s effect: what cannot attack this turn anyway first, then the cheapest, and
+	 * {@code payer} itself last.
+	 */
+	List<ForwardTarget> aiDullsFirst(List<ForwardTarget> eligible, int count, CardData payer) {
+		List<ForwardTarget> order = new ArrayList<>(aiCheapestOwnTargets(eligible, eligible.size(), payer));
+		order.sort(Comparator.comparing((ForwardTarget t) -> targetHolds(t, payer)).thenComparing(this::couldAttackThisTurn));
+		return List.copyOf(order.subList(0, Math.min(count, order.size())));
+	}
+
+	/**
 	 * The {@code count} of {@code eligible}, all one side's own cards, that side's AI blinks for
 	 * {@code blinker}: removes from the game and plays straight back (Rinoa 6-041L, Time Mage
 	 * 3-043C). A blink pays off only through what triggers on the way back, so, best first:
@@ -26674,19 +26716,30 @@ public class MainWindow {
 	 * this turn if it had Haste, and cannot without: its controller's turn with the attacks not over,
 	 * active, entered this turn, and barred by nothing else.
 	 */
-	private boolean attacksOnlyWithHaste(ForwardTarget t) {
+	boolean attacksOnlyWithHaste(ForwardTarget t) {
+		return attackWaitsOnHaste(t) == Boolean.TRUE;
+	}
+
+	/** Whether the Forward at {@code t} — or the Monster or Backup acting as one — could still attack this turn as it is. */
+	boolean couldAttackThisTurn(ForwardTarget t) {
+		return attackWaitsOnHaste(t) == Boolean.FALSE;
+	}
+
+	/** Whether only a lack of Haste keeps the card at {@code t} from attacking this turn; {@code null} when it could not attack even with it. */
+	private Boolean attackWaitsOnHaste(ForwardTarget t) {
 		boolean side = t.isP1();
 		if ((gameState.getCurrentPlayer() == GameState.Player.P1) != side || gameState.getCurrentPhase().ordinal() > GameState.GamePhase.ATTACK.ordinal()
-				|| fieldSlotStateAt(t) != CardState.ACTIVE) return false;
+				|| fieldSlotStateAt(t) != CardState.ACTIVE) return null;
 		CardData card = autoAbilityTriggers.fieldCardData(t);
+		if (card == null || barredFromAttacking(card, side)
+				|| t.zone() != ForwardTarget.CardZone.FORWARD && !actsAsForward(card, side)) return null;
 		int arrived = switch (t.zone()) {
 			case FORWARD -> (side ? p1ForwardPlayedOnTurn : p2ForwardPlayedOnTurn).get(t.idx());
 			case MONSTER -> (side ? p1MonsterPlayedOnTurn : p2MonsterPlayedOnTurn).get(t.idx());
 			case BACKUP  -> (side ? p1BackupPlayedOnTurn : p2BackupPlayedOnTurn)[t.idx()];
 			default      -> -1;
 		};
-		return arrived == gameState.getTurnNumber() && !effectiveCardHasTrait(card, side, CardData.Trait.HASTE)
-				&& !barredFromAttacking(card, side);
+		return arrived == gameState.getTurnNumber() && !effectiveCardHasTrait(card, side, CardData.Trait.HASTE);
 	}
 
 	/** {@link GameContext#mayStillBlock}, save for what waits on the Stack. */
@@ -26755,13 +26808,9 @@ public class MainWindow {
 		};
 	}
 
-	/** Whether {@code card} is the card at {@code t}, a primed Forward's top card included. */
+	/** Whether {@code card} is the card at {@code t}. */
 	boolean targetHolds(ForwardTarget t, CardData card) {
-		if (card == null) return false;
-		if (autoAbilityTriggers.fieldCardData(t) == card) return true;
-		if (t.zone() != ForwardTarget.CardZone.FORWARD) return false;
-		List<CardData> tops = t.isP1() ? p1ForwardPrimedTop : p2ForwardPrimedTop;
-		return t.idx() < tops.size() && tops.get(t.idx()) == card;
+		return card != null && autoAbilityTriggers.fieldCardData(t) == Priming.acting(card);
 	}
 
 	/** The AI's cheapest {@code maxCount} Forwards and/or Monsters on {@code seatIsP1}'s side — what it gives up to a break. */
@@ -26918,7 +26967,7 @@ public class MainWindow {
 			// phase while being unclickable there, so the phase never closed itself and the only
 			// way out was Skip.
 			if (p1ForwardStates.get(i) == CardState.ACTIVE
-					&& hasAttackRemaining(effectiveP1Forward(i))
+					&& hasAttackRemaining(fwd)
 					&& !barredFromAttacking(fwd, true)
 					&& (effectiveP1HasTrait(i, CardData.Trait.HASTE)
 					    || p1ForwardPlayedOnTurn.get(i) != turn))
@@ -26971,26 +27020,24 @@ public class MainWindow {
 
 	private void syncSlotButtons(boolean isP1, ForwardTarget.CardZone zone, int idx, JLabel label) {
 		if (!(label instanceof FieldSlotLabel slot)) return;
-		CardData base = fieldCardDataOrNull(new ForwardTarget(isP1, idx, zone));
-		if (base == null) { slot.setButtons(List.of(), List.of()); return; }
+		CardData card = fieldCardDataOrNull(new ForwardTarget(isP1, idx, zone));
+		if (card == null) { slot.setButtons(List.of(), List.of()); return; }
 
 		List<ActionButton.Spec> specs   = new ArrayList<>();
 		List<Runnable>          actions = new ArrayList<>();
-		CardData acting = zone == ForwardTarget.CardZone.FORWARD
-				? (isP1 ? effectiveP1Forward(idx) : effectiveP2Forward(idx)) : base;
 		for (AutoAbilityTriggers.FieldAbilityChoice c : slotAbilityChoices(isP1, zone, idx)) {
 			ActionAbility ability = c.ability();
-			specs.add(abilityButtonSpec(ability, acting.name(), counterColorFor(isP1),
+			specs.add(abilityButtonSpec(ability, card.name(), counterColorFor(isP1),
 					c.enabled() && !fieldTargetingActive, abilityDescriptionHtml(ability, !isP1)));
-			actions.add(() -> useSlotAbility(isP1, zone, slot, base, ability));
+			actions.add(() -> useSlotAbility(isP1, zone, slot, card, ability));
 		}
 		// Prime — offered until the Forward has been primed.
 		if (isP1 && zone == ForwardTarget.CardZone.FORWARD
-				&& base.hasPriming() && p1ForwardPrimedTop.get(idx) == null) {
-			specs.add(ActionButton.Spec.prime(costColors(effectivePrimingCost(base, true)),
+				&& card.hasPriming() && !isPrimedForward(true, idx)) {
+			specs.add(ActionButton.Spec.prime(costColors(effectivePrimingCost(card, true)),
 					canPrimeP1Forward(idx) && !fieldTargetingActive,
-					"Prime (" + base.primingTarget() + ")"));
-			actions.add(() -> primeFromSlot(slot, base));
+					"Prime (" + card.primingTarget() + ")"));
+			actions.add(() -> primeFromSlot(slot, card));
 		}
 		slot.setButtons(specs, actions);
 	}
@@ -27070,16 +27117,15 @@ public class MainWindow {
 	}
 
 	/**
-	 * The abilities the card in a slot offers P1, read for the card that acts there — the top card
-	 * of a primed Forward — with its frozen flag, state and entry turn.
+	 * The abilities the card in a slot offers P1, with its frozen flag, state and entry turn.
 	 */
 	private List<AutoAbilityTriggers.FieldAbilityChoice> slotAbilityChoices(
 			boolean isP1, ForwardTarget.CardZone zone, int idx) {
 		return switch (zone) {
 			case FORWARD -> isP1
-					? autoAbilityTriggers.fieldAbilityChoices(effectiveP1Forward(idx), p1ForwardFrozen.get(idx),
+					? autoAbilityTriggers.fieldAbilityChoices(p1ForwardCards.get(idx), p1ForwardFrozen.get(idx),
 							p1ForwardStates.get(idx), p1ForwardPlayedOnTurn.get(idx), true)
-					: autoAbilityTriggers.fieldAbilityChoices(effectiveP2Forward(idx), p2ForwardFrozen.get(idx),
+					: autoAbilityTriggers.fieldAbilityChoices(p2ForwardCards.get(idx), p2ForwardFrozen.get(idx),
 							p2ForwardStates.get(idx), p2ForwardPlayedOnTurn.get(idx), false);
 			case MONSTER -> isP1
 					? autoAbilityTriggers.fieldAbilityChoices(p1MonsterCards.get(idx), p1MonsterFrozen.get(idx),
@@ -27156,9 +27202,7 @@ public class MainWindow {
 		if (idx < 0 || fieldCardDataOrNull(new ForwardTarget(isP1, idx, zone)) != base) return null;
 		boolean usable = slotAbilityChoices(isP1, zone, idx).stream()
 				.anyMatch(c -> c.enabled() && c.ability().equals(ability));
-		if (!usable) return null;
-		return zone == ForwardTarget.CardZone.FORWARD
-				? (isP1 ? effectiveP1Forward(idx) : effectiveP2Forward(idx)) : base;
+		return usable ? base : null;
 	}
 
 	/** The Priming button's click: opens the Priming payment dialog. */
@@ -27681,8 +27725,7 @@ public class MainWindow {
 		lbl.addMouseListener(new MouseAdapter() {
 			@Override public void mouseEntered(MouseEvent e) {
 				if (lbl.getIcon() == null) return;
-				CardData top = p2ForwardPrimedTop.get(idx);
-				showZoomAt(top != null ? top.imageUrl() : p2ForwardUrls.get(idx));
+				showZoomAt(p2ForwardUrls.get(idx));
 			}
 			@Override public void mouseExited(MouseEvent e) { hideZoom(); }
 		});
@@ -27698,7 +27741,6 @@ public class MainWindow {
 		p2ForwardTempTraits.add(EnumSet.noneOf(CardData.Trait.class));
 		p2ForwardRemovedTraits.add(EnumSet.noneOf(CardData.Trait.class));
 		p2ForwardTempJobs.add(null);
-		p2ForwardPrimedTop.add(null);
 		p2ForwardFrozen.add(false);
 		p2ForwardLabels.add(lbl);
 
@@ -27797,8 +27839,7 @@ public class MainWindow {
 		syncP2BlockerLift(p2ForwardCards.get(idx), p2ForwardLabels.get(idx));
 		refreshNotReadyGauge(false, ForwardTarget.CardZone.FORWARD, idx);
 		if (fieldEntryAnimator.holdSlotBlank(p2ForwardLabels.get(idx), p2ForwardCards.get(idx))) return;
-		CardData topCard = p2ForwardPrimedTop.get(idx);
-		String url      = topCard != null ? topCard.imageUrl() : p2ForwardUrls.get(idx);
+		String url      = p2ForwardUrls.get(idx);
 		CardState state = p2ForwardStates.get(idx);
 		JLabel slot     = p2ForwardLabels.get(idx);
 		slot.putClientProperty(SLOT_PREPARING, showsPreparingTab(false, ForwardTarget.CardZone.FORWARD, idx));
@@ -27806,8 +27847,8 @@ public class MainWindow {
 		int damage    = p2ForwardDamage.get(idx);
 		int power     = effectiveP2ForwardPower(idx);
 		CardData fwdCard = p2ForwardCards.get(idx);
-		Color    glow    = combatGlowFor(effectiveP2Forward(idx), false);
-		int basePower = (topCard != null ? topCard : fwdCard).power();
+		Color    glow    = combatGlowFor(fwdCard, false);
+		int basePower = fwdCard.power();
 		List<GameState.CounterPile> counters = gameState.getCounterPiles(fwdCard);
 		List<CounterOrb> counterOrbs = counterOrbs(counters);
 		Map<CardData.Trait, List<String>> statusDetails = forwardStatusDetails(false, idx);

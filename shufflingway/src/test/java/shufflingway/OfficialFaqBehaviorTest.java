@@ -3658,8 +3658,9 @@ class OfficialFaqBehaviorTest {
 	}
 
 	// =========================================================================================
-	// 13-127H Chime: "If a chosen Forward becomes an unsuitable target … by leaving the field
-	// before the point of resolution, the remaining Forward will be returned to the owner's hand."
+	// 13-127H Chime: "If a chosen Forward becomes an unsuitable target due to an effect making it so
+	// that it cannot be chosen or by leaving the field before the point of resolution, the remaining
+	// Forward will be returned to the owner's hand." 13-121R Ramza's says the same of its choice.
 	// =========================================================================================
 
 	@Test
@@ -3673,6 +3674,39 @@ class OfficialFaqBehaviorTest {
 		resolveStack(mw);
 		assertTrue(mw.gameState.getP1Hand().contains(b), "returned, not frozen");
 		assertTrue(mw.p1ForwardCards.isEmpty());
+	}
+
+	@Test
+	void chimeReturnsTheRemainingForwardWhenTheOtherCannotBeChosen() {
+		for (boolean byAbilities : new boolean[] {true, false}) {
+			MainWindow mw = new MainWindow();
+			CardData a = makeForward("A", "Fire", 3, 7000), b = makeForward("B", "Fire", 1, 2000);
+			seatForward(mw, true, a);
+			seatForward(mw, true, b);
+			p2Arrives(mw, chime_13_127H());
+			mw.buildGameContext(true).shieldCannotBeChosen(new ForwardTarget(true, 0, ForwardTarget.CardZone.FORWARD), true, byAbilities);
+			resolveStack(mw);
+			assertEquals(List.of(byAbilities ? b : a), mw.gameState.getP1Hand(), "out of the reach of abilities " + byAbilities);
+			assertEquals(List.of(byAbilities ? a : b), mw.p1ForwardCards);
+			assertEquals(!byAbilities, mw.p1ForwardFrozen.get(0), "the one left out of reach is not frozen");
+		}
+	}
+
+	@Test
+	void anEffectWhoseOnlyTargetCannotBeChosenIsCancelled() {
+		for (boolean own : new boolean[] {false, true}) {
+			MainWindow mw = new MainWindow();
+			CardData target = makeForward("Target", "Fire", 3, 7000);
+			seatForward(mw, true, target);
+			CardData bolt = makeSummon("Bolt", "Lightning", 2, "Choose 1 Forward. Deal it 3000 damage. Draw 1 card.");
+			mw.gameState.getIdentity().put(bolt, own);
+			mw.pushSummonOnStack(bolt, own, 0, 0, false, List.of(new ForwardTarget(true, 0, ForwardTarget.CardZone.FORWARD)), true);
+			// "Cannot be chosen by your opponent's Summons or abilities": its controller's own still can.
+			mw.buildGameContext(true).shieldCannotBeChosen(new ForwardTarget(true, 0, ForwardTarget.CardZone.FORWARD), true, true);
+			resolveStack(mw);
+			assertEquals(own ? 3000 : 0, mw.p1ForwardDamage.get(0), "a Summon of its controller's " + own);
+			assertEquals(!own, mw.gameLogText().contains("none of its targets remain"));
+		}
 	}
 
 	// =========================================================================================

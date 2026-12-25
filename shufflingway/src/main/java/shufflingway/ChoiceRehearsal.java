@@ -55,9 +55,9 @@ final class ChoiceRehearsal {
             "countSelfBreakZoneCards", "countSelfBreakZoneAndRfgCards", "countSelfBreakZoneMatching",
             "countSelfPutFromFieldToBzThisTurn", "lastRemovedFromGameCardCost", "cardsRemovedByThisAbilitysCost", "namedJob", "controlConditionMet",
             "recordChosenTargets", "lastChosenTargets", "setSelectionExclusions", "clearSelectionExclusions",
-            "setAiDamageTargetHint", "setAiPowerLossTargetHint", "setAiPrefersOwnTargets", "setAiOwnPick", "setAiTargetStateHint", "setAiTargetOrder", "setAiPickCondition", "mayStillBlock", "ownBreakZoneHoldsCharacterNamed", "setAiHelpsSecondPick", "setAiPicksCounters", "setAiGivesElement",
+            "setAiDamageTargetHint", "setAiPowerLossTargetHint", "setAiFight", "setAiPrefersOwnTargets", "setAiOwnPick", "setAiTargetStateHint", "setAiTargetOrder", "setAiPickCondition", "mayStillBlock", "ownBreakZoneHoldsCharacterNamed", "setAiHelpsSecondPick", "setAiAlsoActsOnSource", "setAiPicksCounters", "setAiGivesElement",
             "setAiMostPicks", "aiLeastBackupsToBreak", "setAiCostCeiling",
-            "setAiCostExactly", "setAiPowerCeiling", "setAiTotalPower", "aiMostCp", "adviseDoSoPayoff", "adviseOptionalHarm", "hasStackChoices", "lacksChoice", "choosingOnlyOwnForward", "stackEntryChoosingOwn", "stackEntryChoosingOwnType", "stackEntryChoosing");
+            "setAiCostExactly", "setAiPowerCeiling", "setAiTotalPower", "setAiElementsWanted", "aiMostCp", "adviseDoSoPayoff", "adviseOptionalHarm", "hasStackChoices", "lacksChoice", "choosingOnlyOwnForward", "stackEntryChoosingOwn", "stackEntryChoosingOwnType", "stackEntryChoosing");
 
     /** What belongs to the resolution, not to the choice: skipped, and the run goes on. */
     private static final Set<String> SKIPPED = Set.of("logEntry", "logChooseHeader", "markEffectFizzled",

@@ -49,8 +49,7 @@ final class ActionResolverPower {
                     true, false, false, null, null, null, null, false, null, false);
             List<ForwardTarget> all = new ArrayList<>(fieldTs);
             all.addAll(bzTs);
-            sortedByIdxDesc(all, true) .forEach(t -> ctx.removeTargetFromGame(t));
-            sortedByIdxDesc(all, false).forEach(t -> ctx.removeTargetFromGame(t));
+            eachAtOnce(ctx, all, t -> ctx.removeTargetFromGame(t));
         };
     }
     /**

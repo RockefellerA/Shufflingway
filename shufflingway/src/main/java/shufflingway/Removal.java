@@ -4,19 +4,19 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * What a removal does to one chosen opposing Forward, read off an effect's text: damage, a break, or
- * power lost until the end of the turn (HANDOFF-cpu-opponents-turn decision 6). The CPU plays one on
+ * What a removal does to one chosen opposing Forward, read off an effect's text: damage, a break, power
+ * lost until the end of the turn, or the power it has until then (HANDOFF-cpu-opponents-turn decision 6). The CPU plays one on
  * P1's turn when it breaks a Forward outright.
  *
  * <p>Read anchored end to end, from the wordings below alone, as {@link CombatTrick} is: a removal
  * misread could be paid for and break nothing.
  *
  * @param kind   what it does to the Forward
- * @param amount the damage dealt or power lost; 0 for a break
+ * @param amount the damage dealt, the power lost or the power it comes to; 0 for a break
  */
 record Removal(Kind kind, int amount) {
 
-	enum Kind { DAMAGE, BREAK, POWER_LOSS }
+	enum Kind { DAMAGE, BREAK, POWER_LOSS, POWER_BECOMES, POWER_HALVES }
 
 	private static final Pattern EX_BURST = Pattern.compile("(?i)^(?:\\[\\[ex\\]\\])?\\s*EX\\s+BURST\\s*(?:\\[\\[/\\]\\])?\\s*");
 
@@ -56,6 +56,18 @@ record Removal(Kind kind, int amount) {
 	private static final Pattern POWER_LOSS = Pattern.compile("(?is)^" + CHOICE
 			+ "(?:until\\s+the\\s+end\\s+of\\s+the\\s+turn,\\s+it\\s+loses\\s+(?<n1>\\d+)\\s+power"
 			+ "|it\\s+loses\\s+(?<n2>\\d+)\\s+power\\s+until\\s+the\\s+end\\s+of\\s+the\\s+turn)\\s*\\.(?<rest>.*)$");
+
+	/** "Its power becomes 4000 until the end of the turn." (17-060C Yagudo), "… it loses all its abilities and its power becomes 1000." (1-216S Wakka) */
+	private static final Pattern POWER_BECOMES = Pattern.compile("(?is)^" + CHOICE
+			+ "(?:until\\s+the\\s+end\\s+of\\s+the\\s+turn,\\s+(?:it\\s+loses\\s+all\\s+its\\s+abilities\\s+and\\s+)?its\\s+power\\s+becomes\\s+(?<n1>\\d+)"
+			+ "|its\\s+power\\s+becomes\\s+(?<n2>\\d+)\\s+until\\s+the\\s+end\\s+of\\s+the\\s+turn)\\s*\\.(?<rest>.*)$");
+
+	/** "Halve its power until the end of the turn (round down to the nearest 1000)." (30-092R Steiner) */
+	private static final Pattern POWER_HALVES = Pattern.compile("(?is)^" + CHOICE
+			+ "halve\\s+its\\s+power\\s+until\\s+the\\s+end\\s+of\\s+the\\s+turn\\s*\\(round\\s+down\\s+to\\s+the\\s+nearest\\s+1000\\)\\s*\\.(?<rest>.*)$");
+
+	/** What {@link Kind#POWER_HALVES} leaves of {@code power}. */
+	static int halved(int power) { return power / 2000 * 1000; }
 
 	/** "… It cannot block this turn." / "… Dull it[ and Freeze it]." — a chosen Forward kept from blocking. */
 	private static final Pattern DENIES_BLOCK = Pattern.compile("(?is)^" + CHOICE
@@ -110,6 +122,11 @@ record Removal(Kind kind, int amount) {
 		m = POWER_LOSS.matcher(text);
 		if (m.matches() && harmless(m.group("rest")))
 			return new Removal(Kind.POWER_LOSS, Integer.parseInt(m.group("n1") != null ? m.group("n1") : m.group("n2")));
+		m = POWER_BECOMES.matcher(text);
+		if (m.matches() && harmless(m.group("rest")))
+			return new Removal(Kind.POWER_BECOMES, Integer.parseInt(m.group("n1") != null ? m.group("n1") : m.group("n2")));
+		m = POWER_HALVES.matcher(text);
+		if (m.matches() && harmless(m.group("rest"))) return new Removal(Kind.POWER_HALVES, 0);
 		return null;
 	}
 

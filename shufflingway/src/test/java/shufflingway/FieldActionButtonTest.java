@@ -565,7 +565,7 @@ class FieldActionButtonTest {
 		assertEquals(ActionButton.Kind.PRIME, specs.get(0).kind());
 		assertFalse(specs.get(0).usable(), "no CP to pay the Priming cost with");
 
-		mw.p1ForwardPrimedTop.set(0, forward("Shiva (XVI)", "", ""));
+		mw.stackPrimed(true, 0, forward("Shiva (XVI)", "", ""));
 		assertTrue(buttons(mw, true, 0).isEmpty(), "once primed, there is nothing left to prime");
 	}
 

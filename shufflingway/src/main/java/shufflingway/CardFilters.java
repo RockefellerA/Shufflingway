@@ -1,5 +1,7 @@
 package shufflingway;
 
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
@@ -396,6 +398,13 @@ public final class CardFilters {
     // -------------------------------------------------------------------------
     // Card-name overlap (uniqueness rule)
     // -------------------------------------------------------------------------
+
+    /** Every name {@code card} has, as "A or B". */
+    public static String anyOfItsNames(CardData card) {
+        Set<String> names = new LinkedHashSet<>(List.of(card.name()));
+        names.addAll(card.alsoCardNames());
+        return String.join(" or ", names);
+    }
 
     /**
      * Returns {@code true} if cards {@code a} and {@code b} share any card name (including

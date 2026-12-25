@@ -1465,7 +1465,6 @@ class MultiplayerSetupTest {
         assertEquals("BACKUP", payload.getString("zone"));
         assertEquals(2, payload.getInt("idx"));
         assertFalse(payload.getBoolean("opponentsCard"), "the sender's own Backup");
-        assertFalse(payload.getBoolean("primedTop"));
         assertEquals(source.actionAbilities().get(0).effectText(), payload.getString("abilityText"));
         assertEquals(List.of(0, 6), intList(payload.getJSONArray("discardCosts").getJSONArray(0)));
         assertEquals(List.of(2), intList(payload.getJSONArray("discardCosts").getJSONArray(1)));
@@ -1682,11 +1681,11 @@ class MultiplayerSetupTest {
         CardData top  = abilityBackup("Ifrit", "Fire", DULL_FOR_POWER);
         mw.gameState.getIdentity().put(base, false);
         mw.placeP2CardInForwardZone(base);
-        mw.p2ForwardPrimedTop.set(0, top);
+        mw.stackPrimed(false, 0, top);
         RemoteOpponent remote = remoteSeatedIn(mw);
 
         remote.onActionReceived(theirActivation(top,
-                new AbilitySource(AbilitySource.Zone.FORWARD, 0, true, true), 0,
+                new AbilitySource(AbilitySource.Zone.FORWARD, 0, true), 0,
                 top.actionAbilities().get(0)));
 
         assertEquals(1, mw.gameState.stackSize());
@@ -1705,7 +1704,7 @@ class MultiplayerSetupTest {
         RemoteOpponent remote = remoteSeatedIn(mw);
 
         remote.onActionReceived(theirActivation(sage,
-                new AbilitySource(AbilitySource.Zone.BREAK_ZONE, 1, true, false), 0,
+                new AbilitySource(AbilitySource.Zone.BREAK_ZONE, 1, true), 0,
                 sage.actionAbilities().get(0)));
 
         assertEquals(1, mw.gameState.stackSize());
@@ -1724,7 +1723,7 @@ class MultiplayerSetupTest {
         RemoteOpponent remote = remoteSeatedIn(mw);
 
         remote.onActionReceived(theirActivation(sage,
-                new AbilitySource(AbilitySource.Zone.HAND, 1, true, false), 0,
+                new AbilitySource(AbilitySource.Zone.HAND, 1, true), 0,
                 sage.actionAbilities().get(0)));
 
         assertEquals(1, mw.gameState.stackSize());

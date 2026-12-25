@@ -2026,7 +2026,7 @@ class OpponentTurnWindowTest {
 		onEdt(() -> cpu.doMainPhase(() -> { }));
 		playOut(mw, () -> mw.p2ForwardCards.contains(cast) && mw.gameState.getStack().isEmpty(), "the CPU to cast");
 
-		assertEquals(titan, mw.p2ForwardPrimedTop.get(mw.p2ForwardCards.indexOf(hugo)));
+		assertEquals(titan, mw.p2ForwardCards.get(mw.forwardSlotOf(false, hugo)));
 		assertTrue(mw.gameLogText().contains("[P2] Primed: \"Hugo\" topped with \"Titan\""));
 	}
 

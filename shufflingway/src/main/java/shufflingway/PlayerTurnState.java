@@ -153,7 +153,7 @@ class PlayerTurnState {
 	 * 21-031H does, Rinoa 21-038R does not), and it is keyed by the remover so that spending one
 	 * card's cast leaves another's open — see {@code MainWindow.syncRfgRemovedPlayables}.
 	 */
-	final Set<CardData> castRemovedUsedThisTurn = Collections.newSetFromMap(new IdentityHashMap<>());
+	final Set<CardData> castRemovedUsedThisTurn = Collections.newSetFromMap(new StayMap<>());
 
 	/** Set by the opponent: this player's Forwards cannot block targets with power below their own. */
 	boolean forwardCannotBlockInferiorPower = false;
@@ -265,8 +265,7 @@ class PlayerTurnState {
 	 * <p>Cleared at <em>every</em> turn boundary rather than only at this player's own, because
 	 * "during each turn" means exactly that — the shield comes back on the opponent's turn too.
 	 */
-	final Set<CardData> firstOppEffectDamageZeroedThisTurn =
-			java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+	final Set<CardData> firstOppEffectDamageZeroedThisTurn = Collections.newSetFromMap(new StayMap<>());
 
 	/**
 	 * Cards on this side whose "cancel the first auto-ability from an opponent's Forward" has
@@ -276,8 +275,7 @@ class PlayerTurnState {
 	 * {@link #firstOppEffectDamageZeroedThisTurn} is: two copies of the card each get their own
 	 * cancel, and "during each turn" means the opponent's turn as well as this player's.
 	 */
-	final Set<CardData> firstOppForwardAutoCancelledThisTurn =
-			java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+	final Set<CardData> firstOppForwardAutoCancelledThisTurn = Collections.newSetFromMap(new StayMap<>());
 
 	/**
 	 * The options each of this player's cards has taken this turn from a menu offering only the
@@ -285,7 +283,7 @@ class PlayerTurnState {
 	 * so two copies keep separate lists; cleared at every turn boundary, since the opponent's turn
 	 * is a new turn too.
 	 */
-	final Map<CardData, Set<String>> menuActionsSelectedThisTurn = new IdentityHashMap<>();
+	final Map<CardData, Set<String>> menuActionsSelectedThisTurn = new StayMap<>();
 
 	/**
 	 * Drops what {@code card}'s previous stays on the field spent this turn, as it is seated again:
@@ -297,6 +295,12 @@ class PlayerTurnState {
 		firstOppEffectDamageZeroedThisTurn.remove(card);
 		firstOppForwardAutoCancelledThisTurn.remove(card);
 		menuActionsSelectedThisTurn.remove(card);
+	}
+
+	/** The state {@link #forgetPreviousStay} drops, for a Forward to keep as it primes ({@link MainWindow#stackPrimed}). */
+	List<Object> stayState() {
+		return List.of(castRemovedUsedThisTurn, firstOppEffectDamageZeroedThisTurn,
+				firstOppForwardAutoCancelledThisTurn, menuActionsSelectedThisTurn);
 	}
 
 	/**

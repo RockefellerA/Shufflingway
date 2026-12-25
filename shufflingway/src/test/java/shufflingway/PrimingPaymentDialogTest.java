@@ -82,7 +82,7 @@ class PrimingPaymentDialogTest {
 
         SwingUtilities.invokeAndWait(confirm::doClick);
         SwingUtilities.invokeAndWait(() -> {});
-        assertSame(ifrit, mw.p1ForwardPrimedTop.get(0));
+        assertSame(ifrit, mw.p1ForwardCards.get(0));
         assertNull(mw.p1BackupCards[0]);
         assertTrue(mw.gameState.getP1BreakZone().contains(sherlotta));
         assertEquals(CardState.DULL, mw.p1BackupStates[1]);

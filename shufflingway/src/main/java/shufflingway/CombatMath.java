@@ -67,6 +67,11 @@ final class CombatMath {
 	 * the card at {@code returnedTo} in {@code breakable} instead (22-037R Alexander), on top of what the
 	 * blocker deals it; {@code -1} when it is not. A blocker with First Strike turns back only what the
 	 * members left standing deal.
+	 *
+	 * <p>One that breaks what it damages ({@link ComputerPlayer.Touch}) breaks a member with 1000 of its
+	 * damage, and any member that does breaks the blocker, whatever they deal. Broken so, a member has
+	 * struck all the same, even at a First Strike. The first member stands for a party that damages a
+	 * blocker which breaks what damages it ({@link MainWindow#resolvePartyBlockDamage}).
 	 */
 	static PartyLoss partyLoss(List<Fighter> members, List<Breakable> breakable, Fighter blocker, int blockerCost,
 			int returnedTo) {
@@ -74,11 +79,15 @@ final class CombatMath {
 		boolean partyFirst = members.stream().allMatch(Fighter::firstStrike) && !blocker.firstStrike();
 		boolean blockerFirst = blocker.firstStrike() && !members.stream().allMatch(Fighter::firstStrike);
 		int total = members.stream().mapToInt(Fighter::power).sum();
+		boolean blockerYields = !blocker.shielded() && !blocker.touch().stands();
+		int stands = -1;   // the member a blocker that breaks its damagers breaks
+		for (int i = 0; i < n; i++)
+			if (breakable.get(i).member() == 0 && blocker.breaksItsDealer(total) && yields(breakable.get(i).fighter())) stands = i;
 		PartyLoss worst = null;
 		int worstCost = -1;
-		for (int mask = 1; mask < (1 << n); mask++) {
-			int need = 0, lost = 0, standing = total;
-			boolean reachable = true;
+		for (int mask = stands < 0 ? 1 : 0; mask < (1 << n); mask++) {
+			int need = 0, byAmount = 0, lost = 0, standing = total, touched = 0, inTheWay = 0;
+			boolean reachable = true, strikesAWard = false;
 			for (int i = 0; i < n; i++) {
 				if ((mask & (1 << i)) == 0) continue;
 				Breakable b = breakable.get(i);
@@ -86,30 +95,54 @@ final class CombatMath {
 				if (m.shielded() || !b.inReach() && i != returnedTo) { reachable = false; break; }
 				lost += b.cost();
 				if (i == returnedTo) continue;   // broken by its own side's blow, so it dealt it
-				need += Math.max(0, m.power() - m.damage());
-				if (b.member() >= 0) standing -= m.power();
+				int left = Math.max(0, m.power() - m.damage()), least = Math.min(left, leastThatIsFelt(m));
+				boolean gives = yields(m) && (blocker.touch().breaksWhatItHits() || m.touch().breaksOnceHit()) && least < left;
+				need += gives ? least : left;
+				byAmount += left;
+				if (gives) touched |= 1 << i;
+				strikesAWard |= m.touch().breaksWhatHitsIt();
+				if (b.member() >= 0) { standing -= m.power(); inTheWay |= 1 << b.member(); }
 			}
+			// Short of breaking them by amount, those broken by what the damage sets off strike all the same.
+			if (byAmount > blocker.power())
+				for (int i = 0; i < n; i++)
+					if ((touched & (1 << i)) != 0 && breakable.get(i).member() >= 0) {
+						standing += breakable.get(i).fighter().power();
+						inTheWay &= ~(1 << breakable.get(i).member());
+					}
 			int blow = blockerFirst ? standing : total;
+			boolean deadly = false;
+			for (int i = 0; i < members.size(); i++)
+				deadly |= members.get(i).touch().breaksWhatItHits() && !(blockerFirst && (inTheWay & (1 << i)) != 0);
 			if (reachable && returnedTo >= 0 && (mask & (1 << returnedTo)) != 0) {
 				Breakable b = breakable.get(returnedTo);
-				int left = b.fighter().power() - b.fighter().damage() - blow;
+				int left = deadly && yields(b.fighter()) ? 0 : b.fighter().power() - b.fighter().damage() - blow;
 				if (left > 0 && !b.inReach()) reachable = false;
 				need += Math.max(0, left);
 			}
 			if (!reachable || need > blocker.power()) continue;
-			boolean blockerBroken = blocker.loses(blow);
 			if (partyFirst && blocker.falls(blow)) continue;   // it never strikes back
+			int broken = stands >= 0 && blow > 0 ? mask | 1 << stands : mask;
+			if (broken != mask) lost += breakable.get(stands).cost();
+			if (broken == 0) continue;
+			boolean blockerBroken = blocker.loses(blow, deadly) || strikesAWard && blockerYields;
 			if (blockerBroken && lost <= blockerCost) continue;
 			boolean better = worst == null || (!blockerBroken && !worst.blockerSurvives())
 					|| (!blockerBroken == worst.blockerSurvives() && lost > worstCost);
 			if (!better) continue;
-			List<Integer> broken = new ArrayList<>();
-			for (int i = 0; i < n; i++) if ((mask & (1 << i)) != 0) broken.add(i);
-			worst = new PartyLoss(broken, !blockerBroken);
+			List<Integer> names = new ArrayList<>();
+			for (int i = 0; i < n; i++) if ((broken & (1 << i)) != 0) names.add(i);
+			worst = new PartyLoss(names, !blockerBroken);
 			worstCost = lost;
 		}
 		return worst;
 	}
+
+	/** Whether {@code f} gives way to an ability that breaks it without dealing damage. */
+	private static boolean yields(Fighter f) { return !f.shielded() && !f.touch().stands(); }
+
+	/** The least of a spread that damages {@code f} at all: 1000, on top of what lessens its next damage, kept as damage below 0. */
+	private static int leastThatIsFelt(Fighter f) { return 1000 + Math.max(0, -f.damage()); }
 
 	/** How far {@link #lethalOpener} searches before it gives up and reports no lethal. */
 	static final int SEARCH_BUDGET = 200_000;
@@ -192,7 +225,8 @@ final class CombatMath {
 				if (standing[b] == null || !canBlock[a][b]) continue;
 				Fighter[] after = standing.clone();
 				int hit = cover[b] >= 0 && standing[cover[b]] != null && !standing[b].across() ? cover[b] : b;
-				after[hit] = afterTaking(standing[hit], dealtTo(attackers[a], standing[b]));
+				after[hit] = afterTaking(standing[hit], dealtTo(attackers[a], standing[b]), attackers[a].touch().breaksWhatItHits());
+				if (brokenByWhatItHits(attackers[a], standing[b])) after[b] = null;
 				if (!forces(next, after, hits)) return true;
 			}
 			return false;
@@ -213,7 +247,14 @@ final class CombatMath {
 	 * carrying the damage the attacker dealt — none from an attacker its First Strike broke first.
 	 */
 	static Fighter afterBlocking(Fighter attacker, Fighter blocker) {
-		return afterTaking(blocker, dealtTo(attacker, blocker));
+		return brokenByWhatItHits(attacker, blocker) ? null
+				: afterTaking(blocker, dealtTo(attacker, blocker), attacker.touch().breaksWhatItHits());
+	}
+
+	/** Whether {@code blocker} strikes an {@code attacker} that breaks what damages it (17-082R Lich), and gives way to that. */
+	private static boolean brokenByWhatItHits(Fighter attacker, Fighter blocker) {
+		boolean strikes = !(attacker.firstStrike() && !blocker.firstStrike() && blocker.falls(attacker.power()));
+		return strikes && attacker.breaksItsDealer(blocker.power()) && yields(blocker);
 	}
 
 	/** What {@code attacker} deals to {@code blocker}'s side: nothing when a First Strike breaks it first. */
@@ -222,8 +263,8 @@ final class CombatMath {
 		return struckFirst && attacker.falls(blocker.power()) ? 0 : attacker.power();
 	}
 
-	/** {@code f} once dealt {@code damage}: {@code null} when that breaks it. */
-	private static Fighter afterTaking(Fighter f, int damage) {
-		return damage <= 0 ? f : f.falls(damage) ? null : f.struck(damage);
+	/** {@code f} once dealt {@code damage}, by one that breaks what it damages when {@code deadly}: {@code null} when that breaks it. */
+	private static Fighter afterTaking(Fighter f, int damage, boolean deadly) {
+		return damage <= 0 ? f : f.falls(damage, deadly) ? null : f.struck(damage);
 	}
 }

@@ -449,15 +449,12 @@ class CostCalculator {
 
 	/**
 	 * "You cannot play [Self] or Card Name X while already in control of either Character." — true
-	 * while {@code isP1} controls a Character with either name, read off the card acting in each
-	 * slot (a primed top card included). The restriction covers both names, so while the printing is
+	 * while {@code isP1} controls a Character with either name. The restriction covers both names, so while the printing is
 	 * controlled it bars playing X as well, X printing nothing of the kind itself.
 	 */
 	private boolean aliasPlayBlocked(CardData card, boolean isP1) {
 		String alias = card.aliasPlayRestrictionName();
-		List<CardData> chars = new ArrayList<>();
-		int nFwd = (isP1 ? mw.p1ForwardCards : mw.p2ForwardCards).size();
-		for (int i = 0; i < nFwd; i++) chars.add(isP1 ? mw.effectiveP1Forward(i) : mw.effectiveP2Forward(i));
+		List<CardData> chars = new ArrayList<>(isP1 ? mw.p1ForwardCards : mw.p2ForwardCards);
 		for (CardData b : isP1 ? mw.p1BackupCards : mw.p2BackupCards) if (b != null) chars.add(b);
 		chars.addAll(isP1 ? mw.p1MonsterCards : mw.p2MonsterCards);
 		for (CardData c : chars) {

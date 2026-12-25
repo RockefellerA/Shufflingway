@@ -860,7 +860,12 @@ final class ActionResolverFieldAbility {
         if (action == null) return null;
 
         String element   = m.group("element");
-        String job       = m.group("job") != null ? m.group("job").trim() : null;
+        // "all the Job Dancer and Card Name Dancer you control" (30-115R Mumor) takes what is either.
+        Matcher either   = m.group("job") != null ? SWEEP_JOB_AND_CARD_NAME.matcher(m.group("job").trim()) : null;
+        boolean jobOrName = either != null && either.matches();
+        final String eitherJob  = jobOrName ? either.group("job").trim() : null;
+        final String eitherName = jobOrName ? either.group("name").trim() : null;
+        String job       = m.group("job") != null && !jobOrName ? m.group("job").trim() : null;
         String category  = m.group("category");
         String targets   = m.group("targets");
         // No explicit type ("all the Job Moogle you control", 5-152S Serah): every Character that answers.
@@ -936,6 +941,7 @@ final class ActionResolverFieldAbility {
         };
         String tgtLabel     = targets != null ? targets
                 : job != null ? "Job " + job
+                : jobOrName ? m.group("job").trim()
                 : category != null ? "Cat " + category
                 : "Card Name " + nameFilter;
         String stateLabel   = stateFilter != null ? " " + stateFilter : "";
@@ -956,7 +962,7 @@ final class ActionResolverFieldAbility {
         String logMsg = actionLabel + " all" + stateLabel + " " + tgtLabel + nameLabel
                 + traitLabel + costLabel + exclLabel + exclNameLbl + exclJobLbl + controlLabel
                 + counterLabel + powerLabel;
-        boolean needsExtra = costSet != null || costJob != null || powerVal >= 0 || counterMin > 0;
+        boolean needsExtra = costSet != null || costJob != null || powerVal >= 0 || counterMin > 0 || jobOrName;
 
         return ctx -> {
             ctx.logEntry("Effect: " + logMsg);
@@ -966,6 +972,7 @@ final class ActionResolverFieldAbility {
             Predicate<ForwardTarget> extra = !needsExtra ? null : t -> {
                 CardData c = ctx.targetCard(t);
                 if (c == null) return false;
+                if (jobOrName && !CardFilters.meetsJobFilter(c, eitherJob) && !CardFilters.meetsCardNameFilter(c, eitherName)) return false;
                 if (costSet != null && !costSet.contains(c.cost())) return false;
                 if (costJob != null && c.cost() != jobCount) return false;
                 if (counterMin > 0 && ctx.getCounters(c, counterFilter) < counterMin) return false;

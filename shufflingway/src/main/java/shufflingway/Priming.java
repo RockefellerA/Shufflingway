@@ -9,6 +9,7 @@ import java.awt.FlowLayout;
 import java.awt.Image;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -17,6 +18,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Predicate;
 
@@ -45,8 +47,8 @@ import static shufflingway.graphics.CardAnimation.CARD_W;
  *
  * <p>Split out of {@link MainWindow} as a vertical slice — the payment dialog, the version
  * chooser and the execution that follows them were 413 lines serving one rule and nothing else.
- * Priming <em>state</em> stays on the board where the rest of the rendering reads it
- * ({@code p1ForwardPrimedTop} and its P2 twin); only the behaviour moved.
+ * A primed Forward's row holds the card on top; which card is beneath it is recorded here
+ * ({@link #beneath}).
  *
  * <p>Holds a {@link MainWindow} the same way {@link CostCalculator}, {@link DamageResolver} and
  * {@link AutoAbilityTriggers} do: the board and its refreshers stay there, and this reaches
@@ -58,22 +60,71 @@ class Priming {
 
 	Priming(MainWindow mw) { this.mw = mw; }
 
+	// -------------------------------------------------------------------------
+	// The two cards of a primed Forward
+	// -------------------------------------------------------------------------
+
 	/**
-	 * If {@code card} is currently the primed top of a forward slot, returns the name of
-	 * the primer (base) card beneath it; otherwise returns {@code null}.
+	 * The card beneath each primed Forward's top card. Static because a primed Forward has both cards'
+	 * names (rule 15.2.9.4.1) and a name is read off the card alone ({@link CardData#alsoCardNames}).
 	 */
-	String getPrimerCardName(CardData card, boolean isP1) {
-		List<CardData> primedTops = isP1 ? mw.p1ForwardPrimedTop : mw.p2ForwardPrimedTop;
-		List<CardData> bases      = isP1 ? mw.p1ForwardCards      : mw.p2ForwardCards;
-		for (int i = 0; i < primedTops.size(); i++)
-			if (card.equals(primedTops.get(i))) return bases.get(i).name();
-		return null;
+	private static final Map<CardData, CardData> BENEATH = Collections.synchronizedMap(new WeakHashMap<>());
+	/** {@link #BENEATH} the other way about; the value is held weakly so that neither map keeps the other's key. */
+	private static final Map<CardData, WeakReference<CardData>> ON_TOP = Collections.synchronizedMap(new WeakHashMap<>());
+	/** Whether any Forward is primed: these are asked with every read of a card's state. */
+	private static volatile boolean anyPrimed = false;
+
+	/** The card beneath {@code card} when it is the top card of a primed Forward, else {@code null}. */
+	static CardData beneath(CardData card) {
+		return anyPrimed && card != null ? BENEATH.get(card) : null;
 	}
+
+	/** The card {@code card} acts as on the field: the one on top of it once its Forward is primed, else itself. */
+	static CardData acting(CardData card) {
+		if (!anyPrimed || card == null) return card;
+		WeakReference<CardData> top = ON_TOP.get(card);
+		CardData onTop = top == null ? null : top.get();
+		return onTop == null ? card : onTop;
+	}
+
+	/**
+	 * The card that stays in the zone {@code card}'s Forward goes to: the one beneath a primed
+	 * Forward's top card, which the rules remove from the game (15.2.9.4.2), else {@code card} itself.
+	 */
+	static CardData remaining(CardData card) {
+		CardData beneath = beneath(card);
+		return beneath == null ? card : beneath;
+	}
+
+	/** Records {@code top} as put on {@code base}; {@link MainWindow#stackPrimed} is what does it on the board. */
+	static void stack(CardData top, CardData base) {
+		BENEATH.put(top, base);
+		ON_TOP.put(base, new WeakReference<>(top));
+		anyPrimed = true;
+	}
+
+	/** Parts {@code top} from the card beneath it, once the Forward has left the field. */
+	static void unstack(CardData top) {
+		CardData base = BENEATH.remove(top);
+		if (base == null) return;
+		ON_TOP.remove(base);
+		anyPrimed = !BENEATH.isEmpty();
+	}
+
+	/** The name of the card beneath {@code card} when it is the top card of a primed Forward, else {@code null}. */
+	static String getPrimerCardName(CardData card) {
+		CardData beneath = beneath(card);
+		return beneath == null ? null : beneath.name();
+	}
+
+	// -------------------------------------------------------------------------
+	// What may be primed, and when
+	// -------------------------------------------------------------------------
 
 	/**
 	 * Returns true if priming {@code targetName} onto {@code isP1}'s field would immediately
 	 * violate the uniqueness rule — that is, if no version of the target in the deck could arrive
-	 * without clashing with a Forward, or a primed top card, that player already controls.
+	 * without clashing with a Forward that player already controls.
 	 *
 	 * <p>Every version is asked, not the first one found. Versions of one name can disagree: in
 	 * Title the clash is by card number, so Cloud 11-083R may arrive beside Cloud 1-182S while a
@@ -95,7 +146,7 @@ class Priming {
 		// Not in the deck: the prime will find nothing anyway, and the printed name is all there is
 		// to compare. Title clashes by number, which a name alone cannot say, so nothing clashes there.
 		if (mw.gameFormat() == DeckFormat.TITLE) return false;
-		for (CardData onField : fieldCards(isP1))
+		for (CardData onField : isP1 ? mw.p1ForwardCards : mw.p2ForwardCards)
 			if (onField.name().equalsIgnoreCase(targetName)) return true;
 		return false;
 	}
@@ -117,7 +168,7 @@ class Priming {
 	 * that player controls.
 	 */
 	private List<CardData> primableVersions(List<CardData> versions, boolean isP1) {
-		List<CardData> fieldCards = fieldCards(isP1);
+		List<CardData> fieldCards = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
 		List<CardData> out = new ArrayList<>();
 		for (CardData v : versions) {
 			boolean clashes = false;
@@ -132,15 +183,6 @@ class Priming {
 	/** The cards in {@code isP1}'s main deck {@code primer} could be topped with now, one per printing. */
 	List<CardData> primableTops(CardData primer, boolean isP1) {
 		return primableVersions(deckVersions(primer.primingTarget(), isP1), isP1);
-	}
-
-	/** {@code isP1}'s Forwards and the primed top cards on them — what a primed card could clash with. */
-	private List<CardData> fieldCards(boolean isP1) {
-		List<CardData> bases = isP1 ? mw.p1ForwardCards     : mw.p2ForwardCards;
-		List<CardData> tops  = isP1 ? mw.p1ForwardPrimedTop : mw.p2ForwardPrimedTop;
-		List<CardData> out = new ArrayList<>(bases);
-		for (CardData top : tops) if (top != null) out.add(top);
-		return out;
 	}
 
 	/** @see CostCalculator#canAffordPrimingCost */
@@ -168,7 +210,7 @@ class Priming {
 	boolean mayPrime(int idx, boolean isP1) {
 		CardData forward = (isP1 ? mw.p1ForwardCards : mw.p2ForwardCards).get(idx);
 		return forward != null && forward.hasPriming()
-				&& (isP1 ? mw.p1ForwardPrimedTop : mw.p2ForwardPrimedTop).get(idx) == null
+				&& !mw.isPrimedForward(isP1, idx)
 				&& primingTimingWindowOpen(isP1) && !primingTargetOnField(forward.primingTarget(), isP1);
 	}
 
@@ -561,9 +603,9 @@ class Priming {
 	 * cleared — at once when the board is not on screen — so their popups land on the primed card.
 	 */
 	void applyPrimedCard(CardData chosen, CardData primingCard, int slotIdx, boolean isP1) {
-		(isP1 ? mw.p1ForwardPrimedTop : mw.p2ForwardPrimedTop).set(slotIdx, chosen);
-		mw.logEntry((isP1 ? "" : "[P2] ") + "Primed: \"" + primingCard.name() + "\" topped with \"" + chosen.name() + "\"");
 		CardData base = (isP1 ? mw.p1ForwardCards : mw.p2ForwardCards).get(slotIdx);
+		mw.stackPrimed(isP1, slotIdx, chosen);
+		mw.logEntry((isP1 ? "" : "[P2] ") + "Primed: \"" + primingCard.name() + "\" topped with \"" + chosen.name() + "\"");
 		mw.fieldEntryAnimator.primeWithAnim(base, chosen, isP1, () -> {
 			mw.autoAbilityTriggers.triggerAutoAbilitiesForPrimedInto(primingCard, chosen, isP1);
 			mw.autoAbilityTriggers.triggerAutoAbilitiesForPriming(primingCard, isP1);

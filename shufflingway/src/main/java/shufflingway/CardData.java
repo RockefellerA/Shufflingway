@@ -8350,11 +8350,12 @@ public record CardData(
     );
 
     /**
-     * Matches "The Card Name X you control gains Trait [and Trait]." (unconditional, always-on).
-     * Groups: {@code cardname}, {@code traitstext}.
+     * Matches "The Card Name X [of cost N or less/more] you control gains Trait [and Trait]."
+     * (unconditional, always-on). Groups: {@code cardname}, {@code cost}, {@code cmp}, {@code traitstext}.
      */
     private static final Pattern FIELD_GRANT_CARD_NAME_TRAIT_ALWAYS = Pattern.compile(
-        "(?i)^(?:The\\s+)?Card\\s+Name\\s+(?<cardname>.+?)\\s+you\\s+control\\s+gains?\\s+" +
+        "(?i)^(?:The\\s+)?Card\\s+Name\\s+(?<cardname>.+?)" +
+        "(?:\\s+of\\s+cost\\s+(?<cost>\\d+)(?:\\s+or\\s+(?<cmp>less|more))?)?\\s+you\\s+control\\s+gains?\\s+" +
         "(?<traitstext>Haste|Brave|First\\s+Strike|Back\\s+Attack" +
         "(?:\\s+(?:and\\s+)?(?:Haste|Brave|First\\s+Strike|Back\\s+Attack))*)" +
         "[.!]?$"
@@ -9254,9 +9255,10 @@ public record CardData(
                 if (ICB_EFFECT_BRAVE.matcher(traitsText).find())        traits.add(Trait.BRAVE);
                 if (ICB_EFFECT_FIRST_STRIKE.matcher(traitsText).find()) traits.add(Trait.FIRST_STRIKE);
                 if (ICB_EFFECT_BACK_ATTACK.matcher(traitsText).find())  traits.add(Trait.BACK_ATTACK);
+                String cost = cnTraitAlwaysM.group("cost"), cmp = cnTraitAlwaysM.group("cmp");
                 result.add(new FieldPowerGrant(null, null, true, true, true, null, 0, traits,
-                        false, -1, null, null, cnTraitAlwaysM.group("cardname").trim(),
-                        0, 0, null, false, false));
+                        false, cost == null ? -1 : Integer.parseInt(cost), cmp == null ? null : cmp.toLowerCase(), null,
+                        cnTraitAlwaysM.group("cardname").trim(), 0, 0, null, false, false));
                 continue;
             }
 
@@ -9759,6 +9761,7 @@ public record CardData(
      *   <li>{@code [Card Name (Name)]} — specific card by name in bracket notation</li>
      *   <li>{@code [Element] [Card Name Name] Type} — element / inline name / card type</li>
      *   <li>{@code Job JobName} — job filter (all types)</li>
+     *   <li>{@code Card Name Name} — a card by name, of any type (Fang 1-020R's Bahamut)</li>
      * </ul>
      */
     private static final Pattern FIELD_COST_REDUCTION_PATTERN = Pattern.compile(
@@ -9775,6 +9778,8 @@ public record CardData(
         "|" +
             // Job JobName (lazy so it stops before " is reduced")
             "Job\\s+(?<job>[A-Za-z][A-Za-z\\s'\\-]*?)" +
+        "|" +
+            "Card\\s+Name\\s+(?<nameonly>.+?)" +
         ")\\s+is\\s+reduced\\s+by\\s+(?<amount>\\d+)" +
         "(?:\\s+for\\s+each\\s+Job\\s+(?<scalingjob>[A-Za-z][A-Za-z\\s'\\-]*?)\\s+forward\\s+you\\s+control)?" +
         "(?:\\s+(?<flooratone>\\(it\\s+cannot\\s+become\\s+0\\)))?" +
@@ -9970,8 +9975,8 @@ public record CardData(
             String elementFilter  = m.group("element");
             String jobFilter      = m.group("job");
             if (jobFilter != null) jobFilter = jobFilter.trim();
-            String cardNameFilter = m.group("bracketedname") != null
-                    ? m.group("bracketedname").trim()
+            String cardNameFilter = m.group("bracketedname") != null ? m.group("bracketedname").trim()
+                    : m.group("nameonly") != null ? m.group("nameonly").trim()
                     : m.group("cardname");
             String scalingJob = m.group("scalingjob");
             if (scalingJob != null) scalingJob = scalingJob.trim();
@@ -12134,11 +12139,17 @@ public record CardData(
 
     /**
      * Returns the set of alternate card names this card counts as, parsed from
-     * "[name] is also Card Name X [and Card Name Y] in all situations." segments.
-     * Returns an empty set when no such ability is present.
+     * "[name] is also Card Name X [and Card Name Y] in all situations." segments. The top card of a
+     * primed Forward also has the names of the card beneath it (rule 15.2.9.4.1).
+     * Returns an empty set when it has no other name.
      */
     public java.util.Set<String> alsoCardNames() {
         java.util.Set<String> result = null;
+        CardData beneath = Priming.beneath(this);
+        if (beneath != null) {
+            result = new java.util.LinkedHashSet<>(beneath.alsoCardNames());
+            result.add(beneath.name());
+        }
         for (String seg : rawFieldSegments()) {
             Matcher m = IS_ALSO_CARD_NAME_PATTERN.matcher(seg);
             if (!m.matches()) continue;

@@ -8,6 +8,7 @@ import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -52,7 +53,26 @@ class StayScopedStateTest {
         NOT_STAY_SCOPED.put("MainWindow.abilityGlows", DISPLAY);
         NOT_STAY_SCOPED.put("MainWindow.idleAbilityGlows", DISPLAY);
         NOT_STAY_SCOPED.put("MainWindow.promotionsBeingRead", TRANSIENT);
-        NOT_STAY_SCOPED.put("MainWindow.leavingTogether", TRANSIENT);
+    }
+
+    /** What a Forward does not take along as it is primed, and why. */
+    static final Map<String, String> NOT_KEPT_AS_IT_PRIMES = new TreeMap<>();
+    static {
+        NOT_KEPT_AS_IT_PRIMES.put("MainWindow.basePowerOverrides", "a change to its original power is replaced by the top card's power (rule 15.2.9.4.1.2)");
+        for (String f : List.of("p1BackupTempForwardPower", "p2BackupTempForwardPower", "backupPermanentForwards"))
+            NOT_KEPT_AS_IT_PRIMES.put("MainWindow." + f, "about a Backup, which has no Priming");
+        for (String f : List.of("bzPlayableP1", "bzPlayableP2", "bzForwardFaP1", "bzForwardFaP2", "bzSelfCastFaP1", "bzSelfCastFaP2",
+                "removedPlayableSourceP1", "removedPlayableSourceP2", "tempExiledCards"))
+            NOT_KEPT_AS_IT_PRIMES.put("MainWindow." + f, OTHER_ZONE);
+        for (String f : List.of("rfgAfterUseSummons", "rfgAfterUseHandCasts", "recastFreeAfterRfgSummons", "returnToHandAfterUseSummons",
+                "anyElementHandCasts", "summonsCastWithChosenReduction", "summonCastPayments", "leftHandAwaitingArrival"))
+            NOT_KEPT_AS_IT_PRIMES.put("MainWindow." + f, CAST);
+        NOT_KEPT_AS_IT_PRIMES.put("MainWindow.lastKnownPower", LAST_KNOWN);
+        NOT_KEPT_AS_IT_PRIMES.put("PlayerTurnState.putToBzFromFieldThisTurn", TURN_LOG);
+        NOT_KEPT_AS_IT_PRIMES.put("PlayerTurnState.putToBzFromFieldArrivals", OTHER_ZONE);
+        NOT_KEPT_AS_IT_PRIMES.put("MainWindow.abilityGlows", DISPLAY);
+        NOT_KEPT_AS_IT_PRIMES.put("MainWindow.idleAbilityGlows", DISPLAY);
+        NOT_KEPT_AS_IT_PRIMES.put("MainWindow.promotionsBeingRead", TRANSIENT);
     }
 
     @Test
@@ -95,6 +115,45 @@ class StayScopedStateTest {
                         .replace("java.util.", "").replace("shufflingway.", ""));
             if (!kept && excluded) staleExclusions.add(name);
         }
+    }
+
+    /**
+     * A primed Forward is the Forward it was with another card on top (rule 15.2.9.3.2), so what the
+     * collections hold of it goes on under the card on top. One left out of that ({@code stayScoped},
+     * {@code carried}, {@code stayState()}) fails here unless it is in {@link #NOT_KEPT_AS_IT_PRIMES}.
+     */
+    @Test
+    void everyCardKeyedCollectionFollowsAForwardAsItIsPrimed() throws Exception {
+        List<String> lost = new ArrayList<>();
+        for (Class<?> type : List.of(MainWindow.class, PlayerTurnState.class)) {
+            MainWindow mw = new MainWindow();
+            for (Field f : type.getDeclaredFields()) {
+                if (Modifier.isStatic(f.getModifiers()) || !isCardKeyed(f.getGenericType())) continue;
+                f.setAccessible(true);
+                Object collection = f.get(type == MainWindow.class ? mw : mw.p2Turn);
+                if (collection == null) continue;
+                String name = type.getSimpleName() + "." + f.getName();
+                if (followsAsItIsPrimed(mw, collection, f.getGenericType().getTypeName()) == NOT_KEPT_AS_IT_PRIMES.containsKey(name)) lost.add(name);
+            }
+        }
+        assertTrue(lost.isEmpty(), "Per-card state that a Forward loses as it is primed, or that is listed as lost but is not."
+                + " Wrap its initializer in stayScoped(...) or carried(...) (PlayerTurnState: add it to stayState), or list it in"
+                + " StayScopedStateTest.NOT_KEPT_AS_IT_PRIMES with the reason:\n  " + String.join("\n  ", lost));
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static boolean followsAsItIsPrimed(MainWindow mw, Object collection, String type) {
+        int n = mw.p2ForwardCards.size();
+        CardData base = TestCards.makeForward("Base" + n, "Fire", 3, 7000), top = TestCards.makeForward("Top" + n, "Fire", 6, 9000);
+        mw.placeP2CardInForwardZone(base);
+        if (collection instanceof Map m) m.put(base, type.contains("Set<") && !type.startsWith("java.util.Set<") ? new HashSet<>() : type.contains("List<") ? new ArrayList<>() : type.endsWith("Integer>") ? 0 : null);
+        else ((Collection) collection).add(base);
+        mw.stackPrimed(false, mw.p2ForwardCards.indexOf(base), top);
+        boolean follows = collection instanceof Map m ? m.containsKey(top) : ((Collection) collection).contains(top);
+        for (CardData c : List.of(base, top))
+            if (collection instanceof Map m) m.remove(c);
+            else ((Collection) collection).remove(c);
+        return follows;
     }
 
     /** Whether {@code card}, put into {@code collection}, is still there after {@code step}. */

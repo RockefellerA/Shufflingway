@@ -123,8 +123,7 @@ final class ActionResolverChoose {
                 List<ForwardTarget> sacrifice = selectTargets(ctx, sacCount, false, false, true,
                         null, null, null, false, false, -1, null, -1, null,
                         sacFwd, sacBkp, sacMon, null, null, null, null, false, null, false);
-                sortedByIdxDesc(sacrifice, true) .forEach(ctx::forceTargetToBreakZone);
-                sortedByIdxDesc(sacrifice, false).forEach(ctx::forceTargetToBreakZone);
+                eachAtOnce(ctx, sacrifice, ctx::forceTargetToBreakZone);
             }
         };
     }
@@ -655,16 +654,18 @@ final class ActionResolverChoose {
             int exBoost = Integer.parseInt(fbxM.group("exboost"));
             EnumSet<CardData.Trait> noTraits = EnumSet.noneOf(CardData.Trait.class);
             return ctx -> {
+                int amount = ctx.isExBurst() ? exBoost : boost;
+                picksAStriker(ctx, source, true, amount);
                 List<ForwardTarget> selfTs = selectTargets(ctx, count1, false,
                         false, true, null, null, null, false, false, -1, null, -1, null,
                         fwd1, bak1, mon1, job1, name1, null, null, false, null, false);
+                picksItsFoe(ctx, source, selfTs, true, amount);
                 List<ForwardTarget> oppTs = selectTargets(ctx, count2, false,
                         true, false, null, null, null, false, false, -1, null, -1, null,
                         fwd2, bak2, mon2, null, null, null, null, false, null, false);
                 if (selfTs.isEmpty() || oppTs.isEmpty()) return;
                 ForwardTarget selfT = selfTs.get(0);
                 ForwardTarget oppT  = oppTs.get(0);
-                int amount = ctx.isExBurst() ? exBoost : boost;
                 ctx.logEntry(logPrefix + " — former +" + amount + (ctx.isExBurst() ? " (EX Burst)" : "")
                         + ", then each deals damage equal to its power to the other");
                 ctx.boostTarget(selfT, amount, noTraits);
@@ -680,13 +681,11 @@ final class ActionResolverChoose {
         if (FOLLOWUP_EACH_FORWARD_MUTUAL_POWER_DAMAGE.matcher(followup).find()) {
             return ctx -> {
                 ctx.logEntry(logPrefix + " — Each deals damage equal to its power to the other");
-                // The AI fights with its strongest, at a Forward that one breaks.
-                setAiGroupHints(AI_FORMER_STRIKES_HINT, source, ctx);
+                picksAStriker(ctx, source, true, 0);
                 List<ForwardTarget> selfTs = selectTargets(ctx, count1, false,
                         false, true, null, null, null, false, false, -1, null, -1, null,
                         fwd1, bak1, mon1, job1, name1, null, null, false, null, false);
-                setAiGroupHints("Deal it " + (selfTs.isEmpty() ? 0 : Math.max(0, ctx.effectiveTargetPower(selfTs.get(0))))
-                        + " damage.", source, ctx);
+                picksItsFoe(ctx, source, selfTs, true, 0);
                 List<ForwardTarget> oppTs = selectTargets(ctx, count2, false,
                         true, false, null, null, null, false, false, -1, null, -1, null,
                         fwd2, bak2, mon2, null, null, null, null, false, null, false);
@@ -709,11 +708,11 @@ final class ActionResolverChoose {
             EnumSet<CardData.Trait> noTraits = EnumSet.noneOf(CardData.Trait.class);
             return ctx -> {
                 ctx.logEntry(logPrefix + " — boost former +" + boost + ", deal its power to latter");
-                setAiGroupHints(AI_FORMER_STRIKES_HINT, source, ctx);
+                picksAStriker(ctx, source, false, boost);
                 List<ForwardTarget> selfTs = selectTargets(ctx, count1, false,
                         false, true, null, null, null, false, false, -1, null, -1, null,
                         fwd1, bak1, mon1, job1, name1, null, null, false, null, false);
-                setAiGroupHints("Break it.", source, ctx);
+                picksItsFoe(ctx, source, selfTs, false, boost);
                 List<ForwardTarget> oppTs = selectTargets(ctx, count2, false,
                         true, false, null, null, null, false, false, -1, null, -1, null,
                         fwd2, bak2, mon2, null, null, null, null, false, null, false);
@@ -730,6 +729,18 @@ final class ActionResolverChoose {
     }
     /** How the AI reads the one of its own that is to deal damage equal to its power: its strongest. */
     private static final String AI_FORMER_STRIKES_HINT = "It gains +1000 power until the end of the turn.";
+
+    /** Has the AI choose the one of its own that is to deal damage equal to its power, {@code boost} more of it, by what that wins it. */
+    private static void picksAStriker(GameContext ctx, CardData source, boolean struckBack, int boost) {
+        setAiGroupHints(AI_FORMER_STRIKES_HINT, source, ctx);
+        ctx.setAiFight(new GameContext.Fight(null, struckBack, boost));
+    }
+
+    /** Has the AI choose the Forward the one it chose out of {@code striker} ({@link #picksAStriker}) then deals that damage to. */
+    private static void picksItsFoe(GameContext ctx, CardData source, List<ForwardTarget> striker, boolean struckBack, int boost) {
+        setAiGroupHints("Break it.", source, ctx);
+        if (!striker.isEmpty()) ctx.setAiFight(new GameContext.Fight(striker.get(0), struckBack, boost));
+    }
 
     static Consumer<GameContext> tryParseChooseFormerLatter(String text, CardData source) {
         Matcher m = CHOOSE_FORMER_LATTER_PATTERN.matcher(text);
@@ -831,7 +842,7 @@ final class ActionResolverChoose {
             EnumSet<CardData.Trait> noTraits = EnumSet.noneOf(CardData.Trait.class);
             return ctx -> {
                 ctx.logChooseHeader(label);
-                setAiGroupHints(AI_FORMER_STRIKES_HINT, source, ctx);
+                picksAStriker(ctx, source, false, boost);
                 String zone1 = td1.fromBreakZone()
                         ? "in " + (td1.opponentBz() ? "your opponent's" : "your") + " Break Zone" : null;
                 List<ForwardTarget> ts1 = selectTargets(ctx, count1, upTo1,
@@ -841,7 +852,7 @@ final class ActionResolverChoose {
                         td1.fwd(), td1.bkp(), td1.mon(),
                         null, null, null, td1.excludeName(), false, null, false);
 
-                setAiGroupHints("Break it.", source, ctx);
+                picksItsFoe(ctx, source, ts1, false, boost);
                 String excludeForTs2a = fExcludeFirst && !ts1.isEmpty()
                         ? getTargetCardName(ctx, ts1.get(0)) : fDesc2Static;
                 String zone2 = td2.fromBreakZone()
@@ -1078,11 +1089,9 @@ final class ActionResolverChoose {
                         td2.fwd(), td2.bkp(), td2.mon(),
                         null, null, null, excl2bw, false, null, false);
 
-                sortedByIdxDesc(ts1, true) .forEach(ctx::breakTarget);
-                sortedByIdxDesc(ts1, false).forEach(ctx::breakTarget);
+                eachAtOnce(ctx, ts1, ctx::breakTarget);
                 if (ctx.sourceEnteredViaWarp()) {
-                    sortedByIdxDesc(ts2, true) .forEach(ctx::breakTarget);
-                    sortedByIdxDesc(ts2, false).forEach(ctx::breakTarget);
+                    eachAtOnce(ctx, ts2, ctx::breakTarget);
                 }
             };
         }
@@ -1127,7 +1136,7 @@ final class ActionResolverChoose {
                 ctx.logChooseHeader(label);
                 String zone1 = td1.fromBreakZone()
                         ? "in " + (td1.opponentBz() ? "your opponent's" : "your") + " Break Zone" : null;
-                setAiGroupHints(AI_FORMER_STRIKES_HINT, source, ctx);
+                picksAStriker(ctx, source, false, 0);
                 List<ForwardTarget> ts1 = selectTargets(ctx, count1, upTo1,
                         td1.opponentOnly(), td1.selfOnly(),
                         td1.condition(), td1.element(), zone1, td1.opponentBz(), false,
@@ -1135,7 +1144,7 @@ final class ActionResolverChoose {
                         td1.fwd(), td1.bkp(), td1.mon(),
                         null, null, null, td1.excludeName(), false, null, false);
 
-                setAiGroupHints("Break it.", source, ctx);
+                picksItsFoe(ctx, source, ts1, false, 0);
                 String excl2fp = fExcludeFirst && !ts1.isEmpty()
                         ? getTargetCardName(ctx, ts1.get(0)) : fDesc2Static;
                 String zone2 = td2.fromBreakZone()
@@ -1610,8 +1619,7 @@ final class ActionResolverChoose {
                 List<ForwardTarget> all = new ArrayList<>(ts1);
                 all.addAll(ts2);
                 all.addAll(ts3);
-                sortedByIdxDesc(all, true) .forEach(t -> ctx.removeTargetFromGame(t));
-                sortedByIdxDesc(all, false).forEach(t -> ctx.removeTargetFromGame(t));
+                eachAtOnce(ctx, all, t -> ctx.removeTargetFromGame(t));
             };
         }
 
@@ -1873,7 +1881,8 @@ final class ActionResolverChoose {
      * <p>Damage equal to the pick's power less N goes to the strongest of those it breaks, then to the
      * strongest: 11-037L Barthandelus breaks only a Forward that has already taken the 2000 his damage
      * is short by. A Counter goes on the card that holds the most of its kind (11-025H Orphan), then on
-     * the strongest. "It cannot block this turn." (5-020R Volker) goes to the strongest that still could.
+     * the strongest. "It cannot block this turn." (5-020R Volker) goes to the strongest that still could, and
+     * of two picks the dearer comes first where the first is the one to leave the field (13-127H Chime).
      */
     static ToIntBiFunction<GameContext, ForwardTarget> aiTargetOrderOf(String effectText) {
         if (effectText == null) return null;
@@ -1887,6 +1896,13 @@ final class ActionResolverChoose {
         }
         if (CHOSEN_CANNOT_BLOCK.matcher(effectText).find())
             return (c, t) -> (c.mayStillBlock(t) ? 1_000_000 : 0) + c.effectiveTargetPower(t);
+        if (CHOSEN_FIRST_LEAVES.matcher(effectText).find())
+            return (c, t) -> c.targetCard(t).cost() * 1_000_000 + c.effectiveTargetPower(t);
+        Matcher setM = CHOSEN_POWER_BECOMES.matcher(effectText);
+        if (setM.find()) {
+            int left = Integer.parseInt(setM.group("n"));
+            return (c, t) -> (damageOn(c, t) >= left ? 1_000_000 : 0) + c.effectiveTargetPower(t);
+        }
         Matcher placeM = CHOSEN_PLACE_COUNTERS.matcher(effectText);
         if (placeM.find()) {
             String counter = placeM.group("name").trim();
@@ -1957,6 +1973,19 @@ final class ActionResolverChoose {
                 CardData chosen = ctx.targetCard(t);
                 return chosen != null && !chosen.actionAbilities().isEmpty();
             });
+        if (borrowsChosenSpecial(effectText))
+            return new PickCondition("it has a special ability", (ctx, t) -> {
+                CardData chosen = ctx.targetCard(t);
+                return chosen != null && chosen.actionAbilities().stream().anyMatch(ActionAbility::isSpecial);
+            });
+        Matcher both = CHOSEN_AND_ANOTHER_GET_COUNTERS.matcher(effectText);
+        if (source != null && both.find() && both.group("also").trim().equalsIgnoreCase(source.name()))
+            return new PickCondition("it is not " + source.name() + ", which gets a Counter anyway",
+                    (ctx, t) -> ctx.targetCard(t) != source);
+        Matcher wakes = CHOSEN_AND_ANOTHER_ACTIVATE.matcher(effectText);
+        if (source != null && wakes.find() && wakes.group("also").trim().equalsIgnoreCase(source.name()))
+            return new PickCondition("it is not " + source.name() + ", which is activated anyway",
+                    (ctx, t) -> ctx.targetCard(t) != source);
         Matcher sameName = CHOSEN_NAME_IN_BZ_TO_HAND.matcher(effectText);
         return !sameName.find() ? null : new PickCondition("a card of its name is in your Break Zone",
                 (ctx, t) -> ctx.ownBreakZoneHoldsCharacterNamed(ctx.targetCard(t).name()));
@@ -2858,8 +2887,7 @@ final class ActionResolverChoose {
             List<ForwardTarget> chosen = ctx.lastChosenTargets();
             // Descending order, as everywhere else that sets a power: dropping to the new value can
             // break a Forward, which shifts the indices of every target above it in the same zone.
-            sortedByIdxDesc(chosen, true) .forEach(t -> ctx.setTargetBasePower(t, power));
-            sortedByIdxDesc(chosen, false).forEach(t -> ctx.setTargetBasePower(t, power));
+            eachAtOnce(ctx, chosen, t -> ctx.setTargetBasePower(t, power));
         };
     }
 
@@ -3448,8 +3476,7 @@ final class ActionResolverChoose {
                             // "Break it." as a secondary applies to the same targets chosen for the primary.
                             secondary = ctx -> {
                                 List<ForwardTarget> chosen = ctx.lastChosenTargets();
-                                sortedByIdxDesc(chosen, true) .forEach(ctx::breakTarget);
-                                sortedByIdxDesc(chosen, false).forEach(ctx::breakTarget);
+                                eachAtOnce(ctx, chosen, ctx::breakTarget);
                             };
                         } else if (FOLLOWUP_CANNOT_BE_BROKEN.matcher(secondaryText).find()
                                 || FOLLOWUP_CANNOT_BE_BROKEN_SIMPLE.matcher(secondaryText).find()) {
@@ -4529,8 +4556,7 @@ final class ActionResolverChoose {
                     int reduction = upgraded ? altReduce : baseReduce;
                     ctx.logChooseHeader(choosePrefix + " -" + reduction + " power until EOT"
                             + (upgraded ? " (" + have + " " + bzLabel + " in your Break Zone)" : ""));
-                    sortedByIdxDesc(ts, true) .forEach(t -> ctx.reduceTarget(t, reduction, noTraits));
-                    sortedByIdxDesc(ts, false).forEach(t -> ctx.reduceTarget(t, reduction, noTraits));
+                    eachAtOnce(ctx, ts, t -> ctx.reduceTarget(t, reduction, noTraits));
                 };
             }
         }
@@ -4594,8 +4620,7 @@ final class ActionResolverChoose {
                 ctx.logChooseHeader(choosePrefix + " — deal " + damage + " ("
                         + source.name() + "'s power" + (doubled ? ", doubled: Summon discarded" : "") + ")");
                 if (damage <= 0) return;
-                sortedByIdxDesc(ts, true) .forEach(t -> ctx.damageTarget(t, damage));
-                sortedByIdxDesc(ts, false).forEach(t -> ctx.damageTarget(t, damage));
+                eachAtOnce(ctx, ts, t -> ctx.damageTarget(t, damage));
             };
         }
 
@@ -4623,13 +4648,11 @@ final class ActionResolverChoose {
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters,
                         jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
                 Consumer<GameContext> ifDiscarded = ctx2 -> {
-                    sortedByIdxDesc(ts, true) .forEach(t -> ctx2.damageTarget(t, damage));
-                    sortedByIdxDesc(ts, false).forEach(t -> ctx2.damageTarget(t, damage));
+                    eachAtOnce(ctx2, ts, t -> ctx2.damageTarget(t, damage));
                 };
                 Consumer<GameContext> ifNot = ctx2 -> {
                     if (elseDamage <= 0) return;
-                    sortedByIdxDesc(ts, true) .forEach(t -> ctx2.damageTarget(t, elseDamage));
-                    sortedByIdxDesc(ts, false).forEach(t -> ctx2.damageTarget(t, elseDamage));
+                    eachAtOnce(ctx2, ts, t -> ctx2.damageTarget(t, elseDamage));
                 };
                 ctx.adviseOptionalDamage(ts, null, damage, elseDamage);
                 if (discardName != null) ctx.mayDiscardCardNameFromHandOrElse(discardName, ifDiscarded, ifNot);
@@ -4659,8 +4682,7 @@ final class ActionResolverChoose {
                 // card for an effect that has already fizzled.
                 if (ts.isEmpty()) return;
                 ctx.discardCardOfTypeFromHandThenIfDidSo(discardType, ctx2 -> {
-                    sortedByIdxDesc(ts, true) .forEach(t -> ctx2.damageTarget(t, damage));
-                    sortedByIdxDesc(ts, false).forEach(t -> ctx2.damageTarget(t, damage));
+                    eachAtOnce(ctx2, ts, t -> ctx2.damageTarget(t, damage));
                 });
             };
         }
@@ -4799,8 +4821,7 @@ final class ActionResolverChoose {
                 int reduction = perCard * n;
                 ctx.logEntry("Effect: hand is " + n + " card(s) — reduce by " + reduction);
                 EnumSet<CardData.Trait> noTraits = EnumSet.noneOf(CardData.Trait.class);
-                sortedByIdxDesc(ts, true) .forEach(t -> ctx.reduceTarget(t, reduction, noTraits));
-                sortedByIdxDesc(ts, false).forEach(t -> ctx.reduceTarget(t, reduction, noTraits));
+                eachAtOnce(ctx, ts, t -> ctx.reduceTarget(t, reduction, noTraits));
             };
         }
 
@@ -4837,8 +4858,7 @@ final class ActionResolverChoose {
                         if (cond2 != null && resolveInsteadDamage(ctx, t, cond2, 0, 1) == 1) return alt2Dmg;
                         return resolveInsteadDamage(ctx, t, insteadCond, baseDmg, altDmg);
                     };
-                    sortedByIdxDesc(ts, true) .forEach(t -> ctx.damageTarget(t, amount.applyAsInt(t)));
-                    sortedByIdxDesc(ts, false).forEach(t -> ctx.damageTarget(t, amount.applyAsInt(t)));
+                    eachAtOnce(ctx, ts, t -> ctx.damageTarget(t, amount.applyAsInt(t)));
                     if (chargesSkip) ctx.sourceSkipsNextActivePhase(source);
                 };
             }
@@ -5027,8 +5047,7 @@ final class ActionResolverChoose {
                 List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
-                sortedByIdxDesc(ts, true) .forEach(t -> ctx.damageTarget(t, damage));
-                sortedByIdxDesc(ts, false).forEach(t -> ctx.damageTarget(t, damage));
+                eachAtOnce(ctx, ts, t -> ctx.damageTarget(t, damage));
             };
         }
 
@@ -5042,12 +5061,10 @@ final class ActionResolverChoose {
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
                 if (ctx.removeTopCardOfDeckFromGameIsForward()) {
                     ctx.logChooseHeader(choosePrefix + " — removed card is a Forward: break the chosen Forward");
-                    sortedByIdxDesc(ts, true) .forEach(ctx::breakTarget);
-                    sortedByIdxDesc(ts, false).forEach(ctx::breakTarget);
+                    eachAtOnce(ctx, ts, ctx::breakTarget);
                 } else {
                     ctx.logChooseHeader(choosePrefix + " — removed card is not a Forward: deal the chosen Forward " + dmg + " damage");
-                    sortedByIdxDesc(ts, true) .forEach(t -> ctx.damageTarget(t, dmg));
-                    sortedByIdxDesc(ts, false).forEach(t -> ctx.damageTarget(t, dmg));
+                    eachAtOnce(ctx, ts, t -> ctx.damageTarget(t, dmg));
                 }
             };
         }
@@ -5065,8 +5082,7 @@ final class ActionResolverChoose {
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
                 if (!ctx.millTopDeckIsNotType(milledType)) return;
                 ctx.logChooseHeader(choosePrefix + " — the milled card is not a " + milledType + ": break the chosen target");
-                sortedByIdxDesc(ts, true) .forEach(ctx::breakTarget);
-                sortedByIdxDesc(ts, false).forEach(ctx::breakTarget);
+                eachAtOnce(ctx, ts, ctx::breakTarget);
             };
         }
 
@@ -5082,8 +5098,7 @@ final class ActionResolverChoose {
                 List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
-                sortedByIdxDesc(ts, true) .forEach(t -> ctx.damageTarget(t, damage));
-                sortedByIdxDesc(ts, false).forEach(t -> ctx.damageTarget(t, damage));
+                eachAtOnce(ctx, ts, t -> ctx.damageTarget(t, damage));
             };
         }
 
@@ -5105,8 +5120,7 @@ final class ActionResolverChoose {
                 }
                 int totalDmg = matchCount * dmgPerMatch;
                 ctx.logChooseHeader(choosePrefix + " — Deal " + totalDmg + " damage (" + matchCount + "×" + dmgPerMatch + " for Job " + revealJob + ")");
-                sortedByIdxDesc(ts, true) .forEach(t -> ctx.damageTarget(t, totalDmg));
-                sortedByIdxDesc(ts, false).forEach(t -> ctx.damageTarget(t, totalDmg));
+                eachAtOnce(ctx, ts, t -> ctx.damageTarget(t, totalDmg));
             };
         }
 
@@ -5136,8 +5150,7 @@ final class ActionResolverChoose {
                 // many turned up, which is what separates this from the per-match branch above.
                 ctx.logChooseHeader(choosePrefix + " — Job " + revealJob + " revealed, deal "
                         + damage + " damage");
-                sortedByIdxDesc(ts, true) .forEach(t -> ctx.damageTarget(t, damage));
-                sortedByIdxDesc(ts, false).forEach(t -> ctx.damageTarget(t, damage));
+                eachAtOnce(ctx, ts, t -> ctx.damageTarget(t, damage));
             };
         }
 
@@ -5171,8 +5184,7 @@ final class ActionResolverChoose {
                 int dmg = added.power();
                 ctx.logChooseHeader(choosePrefix + " — Deal " + dmg + " damage (power of the added "
                         + added.name() + ")");
-                sortedByIdxDesc(ts, true) .forEach(t -> ctx.damageTarget(t, dmg));
-                sortedByIdxDesc(ts, false).forEach(t -> ctx.damageTarget(t, dmg));
+                eachAtOnce(ctx, ts, t -> ctx.damageTarget(t, dmg));
             };
         }
 
@@ -5199,8 +5211,7 @@ final class ActionResolverChoose {
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters,
                         jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
-                sortedByIdxDesc(ts, true) .forEach(t -> ctx.damageTarget(t, damage));
-                sortedByIdxDesc(ts, false).forEach(t -> ctx.damageTarget(t, damage));
+                eachAtOnce(ctx, ts, t -> ctx.damageTarget(t, damage));
                 if (secondary != null) secondary.accept(ctx);
             };
         }
@@ -5225,8 +5236,7 @@ final class ActionResolverChoose {
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters,
                         jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
                 if (damage > 0) {
-                    sortedByIdxDesc(ts, true) .forEach(t -> ctx.damageTarget(t, damage));
-                    sortedByIdxDesc(ts, false).forEach(t -> ctx.damageTarget(t, damage));
+                    eachAtOnce(ctx, ts, t -> ctx.damageTarget(t, damage));
                 }
                 if (secondary != null) secondary.accept(ctx);
             };
@@ -5248,8 +5258,7 @@ final class ActionResolverChoose {
                     CardData card = ctx.targetCard(t);
                     if (card != null) ctx.damageTarget(t, perCp * card.cost());
                 };
-                sortedByIdxDesc(ts, true) .forEach(hit);
-                sortedByIdxDesc(ts, false).forEach(hit);
+                eachAtOnce(ctx, ts, hit);
                 if (secondary != null) secondary.accept(ctx);
             };
         }
@@ -5267,8 +5276,7 @@ final class ActionResolverChoose {
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters,
                         jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
-                sortedByIdxDesc(ts, true) .forEach(t -> ctx.damageTarget(t, damage));
-                sortedByIdxDesc(ts, false).forEach(t -> ctx.damageTarget(t, damage));
+                eachAtOnce(ctx, ts, t -> ctx.damageTarget(t, damage));
                 if (secondary != null) secondary.accept(ctx);
             };
         }
@@ -5436,8 +5444,7 @@ final class ActionResolverChoose {
                 List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
-                sortedByIdxDesc(ts, true) .forEach(t -> ctx.damageTarget(t, damage));
-                sortedByIdxDesc(ts, false).forEach(t -> ctx.damageTarget(t, damage));
+                eachAtOnce(ctx, ts, t -> ctx.damageTarget(t, damage));
                 if (secondary != null) secondary.accept(ctx);
             };
         }
@@ -5454,8 +5461,7 @@ final class ActionResolverChoose {
                 // By card, not slot: a Forward the damage broke leaves its slot to a neighbour.
                 List<CardData> hit = new ArrayList<>();
                 for (ForwardTarget t : ts) hit.add(ctx.targetCard(t));
-                sortedByIdxDesc(ts, true) .forEach(t -> ctx.damageTarget(t, damage));
-                sortedByIdxDesc(ts, false).forEach(t -> ctx.damageTarget(t, damage));
+                eachAtOnce(ctx, ts, t -> ctx.damageTarget(t, damage));
                 for (CardData c : hit) {
                     ForwardTarget now = c == null ? null : ctx.fieldSlotOf(c);
                     if (now != null) ctx.dullTarget(now);
@@ -5473,8 +5479,7 @@ final class ActionResolverChoose {
                 List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
-                sortedByIdxDesc(ts, true) .forEach(t -> { ctx.dullTarget(t); ctx.damageTarget(t, damage); });
-                sortedByIdxDesc(ts, false).forEach(t -> { ctx.dullTarget(t); ctx.damageTarget(t, damage); });
+                eachAtOnce(ctx, ts, t -> { ctx.dullTarget(t); ctx.damageTarget(t, damage); });
                 if (secondary != null) secondary.accept(ctx);
             };
         }
@@ -5491,8 +5496,7 @@ final class ActionResolverChoose {
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters,
                         jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
                 if (ctx.opponentForwardCount() >= minCount) {
-                    sortedByIdxDesc(ts, true) .forEach(t -> ctx.damageTarget(t, damage));
-                    sortedByIdxDesc(ts, false).forEach(t -> ctx.damageTarget(t, damage));
+                    eachAtOnce(ctx, ts, t -> ctx.damageTarget(t, damage));
                 }
                 if (secondary != null) secondary.accept(ctx);
             };
@@ -5512,8 +5516,7 @@ final class ActionResolverChoose {
                             costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters,
                             jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
                     if (dmgGate.test(ctx)) {
-                        sortedByIdxDesc(ts, true) .forEach(t -> ctx.damageTarget(t, damage));
-                        sortedByIdxDesc(ts, false).forEach(t -> ctx.damageTarget(t, damage));
+                        eachAtOnce(ctx, ts, t -> ctx.damageTarget(t, damage));
                     }
                     if (secondary != null) secondary.accept(ctx);
                 };
@@ -5764,8 +5767,7 @@ final class ActionResolverChoose {
                     if (!isChosen) others.add(c);
                 }
 
-                sortedByIdxDesc(ts, true) .forEach(t -> ctx.damageTarget(t, damage));
-                sortedByIdxDesc(ts, false).forEach(t -> ctx.damageTarget(t, damage));
+                eachAtOnce(ctx, ts, t -> ctx.damageTarget(t, damage));
 
                 for (CardData other : others) {
                     int idx = forwardIndexByIdentity(ctx, oppIsP1, other);
@@ -5787,8 +5789,7 @@ final class ActionResolverChoose {
                 List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
-                sortedByIdxDesc(ts, true) .forEach(t -> ctx.damageTarget(t, damage));
-                sortedByIdxDesc(ts, false).forEach(t -> ctx.damageTarget(t, damage));
+                eachAtOnce(ctx, ts, t -> ctx.damageTarget(t, damage));
                 for (ForwardTarget t : ts) {
                     if (t.isP1() == ctx.isP1()) ctx.dealDamageToSelf(controllerDmg);
                     else                        ctx.dealDamageToOpponent(controllerDmg);
@@ -5875,8 +5876,7 @@ final class ActionResolverChoose {
                         jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
                 // The chosen cards first: the sweep is scoped to the opponent's side, so it cannot
                 // reach them, and taking them first keeps their indices valid.
-                sortedByIdxDesc(ts, true) .forEach(ctx::removeTargetFromGame);
-                sortedByIdxDesc(ts, false).forEach(ctx::removeTargetFromGame);
+                eachAtOnce(ctx, ts, ctx::removeTargetFromGame);
                 ctx.applyMassFieldEffect(GameContext.MassAction.REMOVE_FROM_GAME,
                         sweepFwd, sweepBkp, sweepMon, true, false,
                         null, -1, null, -1, null, null, EnumSet.noneOf(CardData.Trait.class), null);
@@ -5902,8 +5902,7 @@ final class ActionResolverChoose {
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters,
                         jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
-                sortedByIdxDesc(ts, true) .forEach(t -> ctx.damageTarget(t, sameAmount));
-                sortedByIdxDesc(ts, false).forEach(t -> ctx.damageTarget(t, sameAmount));
+                eachAtOnce(ctx, ts, t -> ctx.damageTarget(t, sameAmount));
                 if (secondary != null) secondary.accept(ctx);
             };
         }
@@ -5926,8 +5925,7 @@ final class ActionResolverChoose {
                     ctx.addEndOfTurnEffect(endCtx -> {
                         if (endCtx.abilityUserControlsCard(condCard)) {
                             List<ForwardTarget> now = endCtx.slotsNowOf(held);
-                            sortedByIdxDesc(now, true) .forEach(t -> endCtx.damageTarget(t, damage));
-                            sortedByIdxDesc(now, false).forEach(t -> endCtx.damageTarget(t, damage));
+                            eachAtOnce(endCtx, now, t -> endCtx.damageTarget(t, damage));
                         } else {
                             endCtx.logEntry("End-of-turn damage skipped: " + condCard + " not on field");
                         }
@@ -5953,8 +5951,7 @@ final class ActionResolverChoose {
                     if (isDullForward(ctx, t)) hit.add(t);
                     else ctx.logEntry("Effect: it is not dull — not damaged");
                 }
-                sortedByIdxDesc(hit, true) .forEach(t -> ctx.damageTarget(t, damage));
-                sortedByIdxDesc(hit, false).forEach(t -> ctx.damageTarget(t, damage));
+                eachAtOnce(ctx, hit, t -> ctx.damageTarget(t, damage));
                 if (secondary != null) secondary.accept(ctx);
             };
         }
@@ -5974,11 +5971,9 @@ final class ActionResolverChoose {
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
                 Consumer<GameContext> doDamage = ctx2 -> {
                     if (unreduced) {
-                        sortedByIdxDesc(ts, true) .forEach(t -> ctx2.damageTargetUnreduced(t, damage));
-                        sortedByIdxDesc(ts, false).forEach(t -> ctx2.damageTargetUnreduced(t, damage));
+                        eachAtOnce(ctx2, ts, t -> ctx2.damageTargetUnreduced(t, damage));
                     } else {
-                        sortedByIdxDesc(ts, true) .forEach(t -> ctx2.damageTarget(t, damage));
-                        sortedByIdxDesc(ts, false).forEach(t -> ctx2.damageTarget(t, damage));
+                        eachAtOnce(ctx2, ts, t -> ctx2.damageTarget(t, damage));
                     }
                     // "Deal it and <Self> N damage" is one effect: the named source only burns
                     // alongside a Forward that was actually chosen. With an empty selection —
@@ -6086,8 +6081,7 @@ final class ActionResolverChoose {
                     List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
                             opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                             costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
-                    sortedByIdxDesc(ts, true) .forEach(t -> ctx.damageTarget(t, damage));
-                    sortedByIdxDesc(ts, false).forEach(t -> ctx.damageTarget(t, damage));
+                    eachAtOnce(ctx, ts, t -> ctx.damageTarget(t, damage));
                     if (secondary != null) secondary.accept(ctx);
                 };
             } else if (exprM.group("halfcard") != null) {
@@ -6102,8 +6096,7 @@ final class ActionResolverChoose {
                     List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
                             opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                             costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
-                    sortedByIdxDesc(ts, true) .forEach(t -> ctx.damageTarget(t, damage));
-                    sortedByIdxDesc(ts, false).forEach(t -> ctx.damageTarget(t, damage));
+                    eachAtOnce(ctx, ts, t -> ctx.damageTarget(t, damage));
                     if (secondary != null) secondary.accept(ctx);
                 };
             } else if (exprM.group("halfitspower") != null) {
@@ -6133,8 +6126,7 @@ final class ActionResolverChoose {
                     List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
                             opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                             costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
-                    sortedByIdxDesc(ts, true) .forEach(t -> ctx.damageTarget(t, Math.max(0, ctx.effectiveTargetPower(t) - subtract)));
-                    sortedByIdxDesc(ts, false).forEach(t -> ctx.damageTarget(t, Math.max(0, ctx.effectiveTargetPower(t) - subtract)));
+                    eachAtOnce(ctx, ts, t -> ctx.damageTarget(t, Math.max(0, ctx.effectiveTargetPower(t) - subtract)));
                     if (secondary != null) secondary.accept(ctx);
                 };
             } else if (exprM.group("dullforward") != null) {
@@ -6144,8 +6136,7 @@ final class ActionResolverChoose {
                     List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
                             opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                             costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
-                    sortedByIdxDesc(ts, true) .forEach(t -> ctx.damageTarget(t, damage));
-                    sortedByIdxDesc(ts, false).forEach(t -> ctx.damageTarget(t, damage));
+                    eachAtOnce(ctx, ts, t -> ctx.damageTarget(t, damage));
                     if (secondary != null) secondary.accept(ctx);
                 };
             } else if (exprM.group("discardedfwd") != null) {
@@ -6155,8 +6146,7 @@ final class ActionResolverChoose {
                     List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
                             opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                             costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
-                    sortedByIdxDesc(ts, true) .forEach(t -> ctx.damageTarget(t, damage));
-                    sortedByIdxDesc(ts, false).forEach(t -> ctx.damageTarget(t, damage));
+                    eachAtOnce(ctx, ts, t -> ctx.damageTarget(t, damage));
                     if (secondary != null) secondary.accept(ctx);
                 };
             } else if (exprM.group("bzcostfwd") != null) {
@@ -6166,8 +6156,7 @@ final class ActionResolverChoose {
                     List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
                             opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                             costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
-                    sortedByIdxDesc(ts, true) .forEach(t -> ctx.damageTarget(t, damage));
-                    sortedByIdxDesc(ts, false).forEach(t -> ctx.damageTarget(t, damage));
+                    eachAtOnce(ctx, ts, t -> ctx.damageTarget(t, damage));
                     if (secondary != null) secondary.accept(ctx);
                 };
             } else if (exprM.group("card") != null) {
@@ -6188,8 +6177,7 @@ final class ActionResolverChoose {
                     List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
                             opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                             costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
-                    sortedByIdxDesc(ts, true) .forEach(t -> ctx.damageTarget(t, damage));
-                    sortedByIdxDesc(ts, false).forEach(t -> ctx.damageTarget(t, damage));
+                    eachAtOnce(ctx, ts, t -> ctx.damageTarget(t, damage));
                     if (secondary != null) secondary.accept(ctx);
                 };
             }
@@ -6820,8 +6808,7 @@ final class ActionResolverChoose {
                     if (ctx.targetPowerHasChanged(t)) changed.add(t);
                     else ctx.logEntry("Effect: its power is unchanged — not broken");
                 }
-                sortedByIdxDesc(changed, true) .forEach(ctx::breakTarget);
-                sortedByIdxDesc(changed, false).forEach(ctx::breakTarget);
+                eachAtOnce(ctx, changed, ctx::breakTarget);
                 if (secondary != null) secondary.accept(ctx);
             };
         }
@@ -6843,8 +6830,7 @@ final class ActionResolverChoose {
                     if (breakGate.met().test(ctx, t)) hit.add(t);
                     else ctx.logEntry("Effect: condition not met (" + breakGate.label() + ") — not broken");
                 }
-                sortedByIdxDesc(hit, true) .forEach(ctx::breakTarget);
-                sortedByIdxDesc(hit, false).forEach(ctx::breakTarget);
+                eachAtOnce(ctx, hit, ctx::breakTarget);
                 if (secondary != null) secondary.accept(ctx);
             };
         }
@@ -6873,8 +6859,7 @@ final class ActionResolverChoose {
                 Consumer<ForwardTarget> maybeBreak = t -> {
                     if (lifted || ctx.effectiveTargetPower(t) <= maxPower) ctx.breakTarget(t);
                 };
-                sortedByIdxDesc(ts, true) .forEach(maybeBreak);
-                sortedByIdxDesc(ts, false).forEach(maybeBreak);
+                eachAtOnce(ctx, ts, maybeBreak);
                 // No secondary: this branch has already read both sentences. Running it would
                 // resolve the second one again as a plain break — which reinstated exactly the
                 // unconditional break this branch exists to prevent.
@@ -6892,8 +6877,7 @@ final class ActionResolverChoose {
                 List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
-                sortedByIdxDesc(ts, true) .forEach(t -> ctx.breakTarget(t));
-                sortedByIdxDesc(ts, false).forEach(t -> ctx.breakTarget(t));
+                eachAtOnce(ctx, ts, t -> ctx.breakTarget(t));
                 ctx.breakOwnFieldCardNamed(named);
                 if (secondary != null) secondary.accept(ctx);
             };
@@ -6931,8 +6915,7 @@ final class ActionResolverChoose {
                 List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
-                sortedByIdxDesc(ts, true) .forEach(t -> ctx.breakTarget(t));
-                sortedByIdxDesc(ts, false).forEach(t -> ctx.breakTarget(t));
+                eachAtOnce(ctx, ts, t -> ctx.breakTarget(t));
                 if (secondary != null) secondary.accept(ctx);
             };
         }
@@ -6951,8 +6934,7 @@ final class ActionResolverChoose {
                 List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
-                sortedByIdxDesc(ts, true) .forEach(ctx::forceTargetToBreakZone);
-                sortedByIdxDesc(ts, false).forEach(ctx::forceTargetToBreakZone);
+                eachAtOnce(ctx, ts, ctx::forceTargetToBreakZone);
                 if (secondary != null) secondary.accept(ctx);
             };
         }
@@ -6971,8 +6953,7 @@ final class ActionResolverChoose {
                 sortedByIdxDesc(ts, false).forEach(ctx::targetLoseAllAbilitiesUntilEndOfTurn);
                 // Descending order: dropping to the new power can break a Forward, which shifts
                 // the indices of every target above it in the same zone.
-                sortedByIdxDesc(ts, true) .forEach(t -> ctx.setTargetBasePower(t, targetPower));
-                sortedByIdxDesc(ts, false).forEach(t -> ctx.setTargetBasePower(t, targetPower));
+                eachAtOnce(ctx, ts, t -> ctx.setTargetBasePower(t, targetPower));
                 if (secondary != null) secondary.accept(ctx);
             };
         }
@@ -6993,8 +6974,7 @@ final class ActionResolverChoose {
                 sortedByIdxDesc(ts, false).forEach(ctx::targetLoseAllAbilitiesUntilEndOfTurn);
                 // Descending order: the power loss can break a Forward, which shifts the indices
                 // of every target above it in the same zone.
-                sortedByIdxDesc(ts, true) .forEach(t -> ctx.reduceTarget(t, loss, noTraits));
-                sortedByIdxDesc(ts, false).forEach(t -> ctx.reduceTarget(t, loss, noTraits));
+                eachAtOnce(ctx, ts, t -> ctx.reduceTarget(t, loss, noTraits));
                 if (secondary != null) secondary.accept(ctx);
             };
         }
@@ -7083,8 +7063,7 @@ final class ActionResolverChoose {
                     CardData card = t.isP1() ? ctx.p1BreakZoneCard(t.idx()) : ctx.p2BreakZoneCard(t.idx());
                     if (card != null) typesSeen.add(card.type().toLowerCase(java.util.Locale.ROOT));
                 }
-                sortedByIdxDesc(ts, true) .forEach(ctx::removeTargetFromGame);
-                sortedByIdxDesc(ts, false).forEach(ctx::removeTargetFromGame);
+                eachAtOnce(ctx, ts, ctx::removeTargetFromGame);
                 if (!ts.isEmpty() && typesSeen.size() == 1) ctx.drawCards(drawCount);
             };
         }
@@ -7110,8 +7089,7 @@ final class ActionResolverChoose {
                         CardData card = t.isP1() ? ctx.p1BreakZoneCard(t.idx()) : ctx.p2BreakZoneCard(t.idx());
                         if (card != null) for (String e : card.element().split("/")) elements.add(e.trim());
                     }
-                    sortedByIdxDesc(ts, true) .forEach(ctx::removeTargetFromGame);
-                    sortedByIdxDesc(ts, false).forEach(ctx::removeTargetFromGame);
+                    eachAtOnce(ctx, ts, ctx::removeTargetFromGame);
                     if (!ts.isEmpty() && elements.size() >= minElements) payoff.accept(ctx);
                     else ctx.logEntry("Effect: " + elements.size() + " different Element(s) among them — no " + effText);
                 };
@@ -7127,8 +7105,7 @@ final class ActionResolverChoose {
                 List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
-                sortedByIdxDesc(ts, true) .forEach(t -> ctx.removeTargetFromGame(t));
-                sortedByIdxDesc(ts, false).forEach(t -> ctx.removeTargetFromGame(t));
+                eachAtOnce(ctx, ts, t -> ctx.removeTargetFromGame(t));
                 ctx.removeNamedCardFromGame(alsoNamed);
                 if (secondary != null) secondary.accept(ctx);
             };
@@ -7144,8 +7121,7 @@ final class ActionResolverChoose {
                 List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
-                sortedByIdxDesc(ts, true) .forEach(t -> ctx.removeTargetFromGameWhileNamedCardOnField(t, watcherName));
-                sortedByIdxDesc(ts, false).forEach(t -> ctx.removeTargetFromGameWhileNamedCardOnField(t, watcherName));
+                eachAtOnce(ctx, ts, t -> ctx.removeTargetFromGameWhileNamedCardOnField(t, watcherName));
                 if (secondary != null) secondary.accept(ctx);
             };
         }
@@ -7170,8 +7146,7 @@ final class ActionResolverChoose {
                     ctx.markEffectFizzled();
                     return;
                 }
-                sortedByIdxDesc(ts, true) .forEach(t -> ctx.removeTargetFromGame(t));
-                sortedByIdxDesc(ts, false).forEach(t -> ctx.removeTargetFromGame(t));
+                eachAtOnce(ctx, ts, t -> ctx.removeTargetFromGame(t));
                 if (secondary != null) secondary.accept(ctx);
             };
         }
@@ -7221,8 +7196,7 @@ final class ActionResolverChoose {
                 // the source's whole game rather than per resolution.
                 int beforeCards = ctx.cardsRemovedBySourceCount(source);
                 int beforeChars = ctx.charactersRemovedBySourceCount(source);
-                sortedByIdxDesc(ts, true) .forEach(t -> ctx.removeTargetFromGame(t));
-                sortedByIdxDesc(ts, false).forEach(t -> ctx.removeTargetFromGame(t));
+                eachAtOnce(ctx, ts, t -> ctx.removeTargetFromGame(t));
                 removedByEffect[0] = ctx.cardsRemovedBySourceCount(source)      - beforeCards;
                 removedByEffect[1] = ctx.charactersRemovedBySourceCount(source) - beforeChars;
                 if (rfgThen != null) rfgThen.accept(ctx);
@@ -7754,6 +7728,10 @@ final class ActionResolverChoose {
                         .forEach(t -> ctx.returnP2ForwardToDeckBottom(t.idx()));
                 for (ForwardTarget t : ts)
                     if (t.zone() == ForwardTarget.CardZone.BACKUP) ctx.putBackupTargetOnDeck(t, true);
+                // 30-087C Eiko, 24-009R Joshua: a card chosen in the Break Zone.
+                for (boolean side : new boolean[] { true, false })
+                    sortedByIdxDesc(ts, side).filter(t -> t.zone() == ForwardTarget.CardZone.BREAK_ZONE)
+                            .forEach(ctx::putBreakZoneTargetOnBottomOfDeck);
                 if (secondary != null) secondary.accept(ctx);
             };
         }
@@ -8350,8 +8328,7 @@ final class ActionResolverChoose {
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
                 // Descending order: dropping to the new power can break a Forward, which shifts
                 // the indices of every target above it in the same zone.
-                sortedByIdxDesc(ts, true) .forEach(t -> ctx.setTargetBasePower(t, targetPower));
-                sortedByIdxDesc(ts, false).forEach(t -> ctx.setTargetBasePower(t, targetPower));
+                eachAtOnce(ctx, ts, t -> ctx.setTargetBasePower(t, targetPower));
                 if (secondary != null) secondary.accept(ctx);
             };
         }
@@ -8597,8 +8574,7 @@ final class ActionResolverChoose {
                     int power = ctx.effectiveTargetPower(t);
                     if (power > 0) ctx.reduceTarget(t, power - halfPowerRoundedDown(power), none);
                 };
-                sortedByIdxDesc(ts, true) .forEach(halve);
-                sortedByIdxDesc(ts, false).forEach(halve);
+                eachAtOnce(ctx, ts, halve);
                 if (secondary != null) secondary.accept(ctx);
             };
         }
@@ -8614,8 +8590,7 @@ final class ActionResolverChoose {
                 List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
-                sortedByIdxDesc(ts, true) .forEach(t -> ctx.reduceTarget(t, reduction, traits));
-                sortedByIdxDesc(ts, false).forEach(t -> ctx.reduceTarget(t, reduction, traits));
+                eachAtOnce(ctx, ts, t -> ctx.reduceTarget(t, reduction, traits));
                 if (secondary != null) secondary.accept(ctx);
             };
         }
@@ -8648,8 +8623,7 @@ final class ActionResolverChoose {
                 if (drawIfZeroed > 0)
                     for (ForwardTarget t : ts)
                         if (ctx.effectiveTargetPower(t) - reduction <= 0) { anyZeroed = true; break; }
-                sortedByIdxDesc(ts, true) .forEach(t -> ctx.reduceTarget(t, reduction, noTraits));
-                sortedByIdxDesc(ts, false).forEach(t -> ctx.reduceTarget(t, reduction, noTraits));
+                eachAtOnce(ctx, ts, t -> ctx.reduceTarget(t, reduction, noTraits));
                 if (anyZeroed) {
                     ctx.logEntry("Effect: power reduced to 0 or less — draw " + drawIfZeroed);
                     ctx.drawCards(drawIfZeroed);
@@ -8679,8 +8653,7 @@ final class ActionResolverChoose {
                 EnumSet<CardData.Trait> noTraits = EnumSet.noneOf(CardData.Trait.class);
                 // Descending order: the reduction can break a Forward, which shifts the indices of
                 // every target above it in the same zone.
-                sortedByIdxDesc(ts, true) .forEach(t -> ctx.reduceTarget(t, reduction, noTraits));
-                sortedByIdxDesc(ts, false).forEach(t -> ctx.reduceTarget(t, reduction, noTraits));
+                eachAtOnce(ctx, ts, t -> ctx.reduceTarget(t, reduction, noTraits));
                 if (secondary != null) secondary.accept(ctx);
             };
         }
@@ -8702,8 +8675,7 @@ final class ActionResolverChoose {
                 EnumSet<CardData.Trait> noTraits = EnumSet.noneOf(CardData.Trait.class);
                 // Descending order: the reduction can break a Forward, which shifts the indices of
                 // every target above it in the same zone.
-                sortedByIdxDesc(ts, true) .forEach(t -> ctx.reduceTarget(t, reduction, noTraits));
-                sortedByIdxDesc(ts, false).forEach(t -> ctx.reduceTarget(t, reduction, noTraits));
+                eachAtOnce(ctx, ts, t -> ctx.reduceTarget(t, reduction, noTraits));
                 if (secondary != null) secondary.accept(ctx);
             };
         }
@@ -8725,8 +8697,7 @@ final class ActionResolverChoose {
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
                 EnumSet<CardData.Trait> noTraits = EnumSet.noneOf(CardData.Trait.class);
-                sortedByIdxDesc(ts, true) .forEach(t -> ctx.reduceTarget(t, reduction, noTraits));
-                sortedByIdxDesc(ts, false).forEach(t -> ctx.reduceTarget(t, reduction, noTraits));
+                eachAtOnce(ctx, ts, t -> ctx.reduceTarget(t, reduction, noTraits));
                 if (secondary != null) secondary.accept(ctx);
             };
         }
@@ -8757,8 +8728,7 @@ final class ActionResolverChoose {
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
                 EnumSet<CardData.Trait> noTraits = EnumSet.noneOf(CardData.Trait.class);
-                sortedByIdxDesc(ts, true) .forEach(t -> ctx.reduceTarget(t, reduction, noTraits));
-                sortedByIdxDesc(ts, false).forEach(t -> ctx.reduceTarget(t, reduction, noTraits));
+                eachAtOnce(ctx, ts, t -> ctx.reduceTarget(t, reduction, noTraits));
                 if (secondary != null) secondary.accept(ctx);
             };
         }
@@ -8779,8 +8749,7 @@ final class ActionResolverChoose {
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
                 // Rule 11.11.2: with nothing chosen the whole effect is cancelled, the gain included.
                 if (ts.isEmpty()) return;
-                sortedByIdxDesc(ts, true) .forEach(t -> ctx.reduceTarget(t, loss, noTraits));
-                sortedByIdxDesc(ts, false).forEach(t -> ctx.reduceTarget(t, loss, noTraits));
+                eachAtOnce(ctx, ts, t -> ctx.reduceTarget(t, loss, noTraits));
                 ctx.boostSourceForward(source, gain, noTraits);
                 if (secondary != null) secondary.accept(ctx);
             };
@@ -8797,8 +8766,7 @@ final class ActionResolverChoose {
                 List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
-                sortedByIdxDesc(ts, true) .forEach(t -> ctx.reduceTarget(t, reduction, traits));
-                sortedByIdxDesc(ts, false).forEach(t -> ctx.reduceTarget(t, reduction, traits));
+                eachAtOnce(ctx, ts, t -> ctx.reduceTarget(t, reduction, traits));
                 if (secondary != null) secondary.accept(ctx);
             };
         }
@@ -9398,8 +9366,7 @@ final class ActionResolverChoose {
             // Highest index first, so removing one does not shift the next out from under its
             // target. Per side is enough to separate the two zones here: the field half is always
             // the opponent's and the Break Zone half always the user's own, so no side holds both.
-            sortedByIdxDesc(ts, true) .forEach(ctx::removeTargetFromGame);
-            sortedByIdxDesc(ts, false).forEach(ctx::removeTargetFromGame);
+            eachAtOnce(ctx, ts, ctx::removeTargetFromGame);
         };
     }
     /**
@@ -9698,8 +9665,7 @@ final class ActionResolverChoose {
             List<ForwardTarget> picks = new ArrayList<>(
                     opponentSelectsOfType(ctx, c1, upTo1, t1, what1));
             picks.addAll(opponentSelectsOfType(ctx, c2, upTo2, t2, what2));
-            sortedByIdxDesc(picks, true) .forEach(ctx::forceTargetToBreakZone);
-            sortedByIdxDesc(picks, false).forEach(ctx::forceTargetToBreakZone);
+            eachAtOnce(ctx, picks, ctx::forceTargetToBreakZone);
         };
     }
 
@@ -9809,8 +9775,7 @@ final class ActionResolverChoose {
                 List<ForwardTarget> ts = ctx.opponentSelectsOwnCharacters(n, upTo,
                         condition, element, excludeElem, cv, cc,
                         inclForwards, inclBackups, inclMonsters, what);
-                sortedByIdxDesc(ts, true) .forEach(ctx::forceTargetToBreakZone);
-                sortedByIdxDesc(ts, false).forEach(ctx::forceTargetToBreakZone);
+                eachAtOnce(ctx, ts, ctx::forceTargetToBreakZone);
                 if (tail != null) tail.accept(ctx);
             };
         }
@@ -9844,8 +9809,7 @@ final class ActionResolverChoose {
                 List<ForwardTarget> ts = ctx.opponentSelectsOwnCharacters(count, upTo,
                         condition, element, excludeElem, costVal, costCmp,
                         inclForwards, inclBackups, inclMonsters, what);
-                sortedByIdxDesc(ts, true) .forEach(t -> returnSelectedToOwnersHand(ctx, t));
-                sortedByIdxDesc(ts, false).forEach(t -> returnSelectedToOwnersHand(ctx, t));
+                eachAtOnce(ctx, ts, t -> returnSelectedToOwnersHand(ctx, t));
             };
         }
 
@@ -10046,22 +10010,28 @@ final class ActionResolverChoose {
             ForwardTarget t = ts.get(0);
             CardData chosen = t.isP1() ? ctx.p1Forward(t.idx()) : ctx.p2Forward(t.idx());
             if (chosen == null) return;
-            List<ActionAbility> specials = chosen.actionAbilities().stream()
-                    .filter(ActionAbility::isSpecial)
-                    .collect(java.util.stream.Collectors.toList());
+            List<ActionAbility> specials = specialsRepointed(chosen, source);
             if (specials.isEmpty()) {
                 ctx.logEntry(chosen.name() + " has no Special Ability to copy");
                 return;
             }
-            // Re-pointed at Kimahri on the way across, through the rewrite Gogo's Mimic and
-            // Clive's borrowed Eikon specials both use: a Special that names its own card — Tidus's
-            // "Activate Tidus", Odin (XVI)'s Iron Flash — would otherwise act on the donor still
-            // standing across the table. Costs are stripped by the grant itself, so only the effect
-            // needs changing.
-            for (ActionAbility original : specials)
-                ctx.grantCopiedSpecialAbilityFreeOnce(source, original.withEffectText(
-                        substituteSourceName(original.effectText(), chosen.name(), source.name())));
+            for (ActionAbility special : specials) ctx.grantCopiedSpecialAbilityFreeOnce(source, special);
         };
+    }
+
+    /** Whether {@code effectText} is Kimahri's: it lends its own card the special ability of the Forward it chooses. */
+    static boolean borrowsChosenSpecial(String effectText) {
+        return effectText != null && CHOOSE_OPP_FWD_GAINS_SPECIAL_ABILITY_FREE_ONCE.matcher(effectText.trim()).matches();
+    }
+
+    /**
+     * {@code donor}'s special abilities as {@code borrower} has them, through the rewrite Gogo's Mimic and
+     * Clive's borrowed Eikon specials both use: a special that names its own card — Tidus's "Activate
+     * Tidus", Odin (XVI)'s Iron Flash — would otherwise act on the donor. Costs are left as printed.
+     */
+    static List<ActionAbility> specialsRepointed(CardData donor, CardData borrower) {
+        return donor.actionAbilities().stream().filter(ActionAbility::isSpecial)
+                .map(a -> a.withEffectText(substituteSourceName(a.effectText(), donor.name(), borrower.name()))).toList();
     }
     /**
      * The two halves of "Choose up to as many [targets] as the [count source] you control": who may
@@ -10475,8 +10445,7 @@ final class ActionResolverChoose {
                     opponentOnly, selfOnly, null, null, null, false, false,
                     -1, null, -1, null,
                     inclForwards, inclBackups, inclMonsters, null, null, null, null, false, null, false);
-            sortedByIdxDesc(ts, true) .forEach(t -> ctx.damageTarget(t, damage));
-            sortedByIdxDesc(ts, false).forEach(t -> ctx.damageTarget(t, damage));
+            eachAtOnce(ctx, ts, t -> ctx.damageTarget(t, damage));
         };
     }
     static Consumer<GameContext> tryParseChooseAsManyAsBzRfgJobCount(String text) {

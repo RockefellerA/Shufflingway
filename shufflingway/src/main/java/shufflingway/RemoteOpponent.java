@@ -503,7 +503,7 @@ class RemoteOpponent implements OpponentController {
 					+ ", which holds \"" + primer.name() + "\" here");
 			return;
 		}
-		if (primer.primingTarget() == null || mw.p2ForwardPrimedTop.get(slot) != null) {
+		if (primer.primingTarget() == null || mw.isPrimedForward(false, slot)) {
 			mw.reportDesync("opponent primed \"" + primer.name() + "\", which cannot be primed here");
 			return;
 		}
@@ -1404,7 +1404,6 @@ class RemoteOpponent implements OpponentController {
 				.put("zone", at.zone().name())
 				.put("idx", at.idx())
 				.put("opponentsCard", !at.ownerIsP1())
-				.put("primedTop", at.primedTop())
 				.put("card", source.name())
 				.put("ability", abilityIdx)
 				.put("abilityText", ability.effectText())
@@ -1434,14 +1433,13 @@ class RemoteOpponent implements OpponentController {
 		}
 		// Written from their seat: their opponent's card is this player's own.
 		AbilitySource at = new AbilitySource(zone, payload.optInt("idx", -1),
-				!payload.optBoolean("opponentsCard", false), payload.optBoolean("primedTop", false))
-				.flipped();
+				!payload.optBoolean("opponentsCard", false)).flipped();
 		CardData source = mw.abilitySourceCard(at);
 		String expected = payload.optString("card", "");
 		if (source == null || !source.name().equals(expected)) {
 			mw.reportDesync("opponent used an ability of \"" + expected + "\" in "
 					+ (at.ownerIsP1() ? "your " : "their ") + zone
-					+ (at.primedTop() ? " (primed top)" : "") + " slot " + at.idx() + ", which holds "
+					+ " slot " + at.idx() + ", which holds "
 					+ (source == null ? "nothing" : "\"" + source.name() + "\"") + " here");
 			return;
 		}

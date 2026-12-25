@@ -1952,10 +1952,14 @@ final class ActionResolverHand {
         if (parse(discardPayoffText(2, noun, tail), source) == null) return null;
         if (parse(discardPayoffText(1, noun, tail), source) == null) return null;
 
+        int damage = chooseTargetDamageAmount(discardPayoffText(1, noun, tail));
         return ctx -> {
             // What the payoff can actually use is the ceiling the AI spends to: every discard past
-            // the opponent's last Forward buys it nothing. A human is offered their whole hand.
-            int discarded = ctx.mayDiscardAnyNumberFromHand(ctx.opponentForwardCount());
+            // the opponent's last Forward buys it nothing, nor does damage that breaks none. A human
+            // is offered their whole hand.
+            int useful = damage > 0 && ctx instanceof GameContextImpl impl ? impl.opposingForwardsBrokenBy(damage)
+                    : ctx.opponentForwardCount();
+            int discarded = ctx.mayDiscardAnyNumberFromHand(useful);
             if (discarded <= 0) {
                 ctx.logEntry("Effect: no cards discarded — no further effect");
                 ctx.markEffectFizzled();

@@ -3107,6 +3107,9 @@ final class ActionResolverPatterns {
         "If\\s+there\\s+are\\s+(?<min>\\d+)\\s+or\\s+more\\s+different\\s+Elements\\s+among\\s+them,\\s*" +
         "(?<effect>[^.!]+[.!]?)$"
     );
+    /** The rider of {@link #FOLLOWUP_RFP_IF_N_DIFFERENT_ELEMENTS} inside its whole ability. Group {@code min}. */
+    static final Pattern PICKS_NEED_N_ELEMENTS = Pattern.compile(
+        "(?i)\\bIf\\s+there\\s+are\\s+(?<min>\\d+)\\s+or\\s+more\\s+different\\s+Elements\\s+among\\s+them,");
     /**
      * Matches the compound followup "Reveal the top N cards of your deck.
      * For each Job [Job] revealed this way, deal it M damage.
@@ -6585,13 +6588,13 @@ final class ActionResolverPatterns {
     /**
      * "Activate all [the] Forwards/Characters you control. They cannot be chosen by
      * [your opponent's] Summons [or abilities] [this turn]."
-     * "your opponent's" and "the" are optional; treated as opponent-only either way.
+     * Without {@code opponent} (1-064R Aerith's Planet Protector) no player may choose them.
      * Registered before {@link #tryParseAllFieldEffect} to prevent the activate-all part
      * from consuming the text without the cannot-be-chosen clause.
      */
     static final Pattern STANDALONE_ACTIVATE_AND_CANNOT_BE_CHOSEN = Pattern.compile(
         "(?i)Activate\\s+all\\s+(?:the\\s+)?(?:Forwards?|Characters?)\\s+you\\s+control\\." +
-        "\\s*They\\s+cannot\\s+be\\s+chosen\\s+by\\s+(?:your\\s+opponent's\\s+)?" +
+        "\\s*They\\s+cannot\\s+be\\s+chosen\\s+by\\s+(?<opponent>your\\s+opponent's\\s+)?" +
         "(?<scope>Summons?(?:\\s+or\\s+abilities)?|abilities)\\s*(?:this\\s+turn)?\\s*\\.?"
     );
     /**
@@ -7461,6 +7464,13 @@ final class ActionResolverPatterns {
     static final Pattern DISCARD_TYPE = Pattern.compile(
         "(?i)discard\\s+1\\s+(?<type>Summon|Forward|Backup|Monster|Character)[.!]?"
     );
+    /**
+     * The whole of what an offer opening on "discard 1 …." takes: "Summon or Job Eikon" (29-095H Ramuh),
+     * "Job Chaos" (14-018C), "Category VII Character" (25-003C AVALANCHE Member), as
+     * {@code CardFilters.matchesDiscardType} reads it.
+     */
+    static final Pattern LEADING_DISCARD_SPEC = Pattern.compile(
+        "(?i)^discard\\s+1\\s+(?<type>(?:Job\\s|Category\\s|Summon\\b|Forward\\b|Backup\\b|Monster\\b|Character\\b)[^.]*?)(?:\\s+from\\s+your\\s+hand)?\\.");
     /**
      * "discard 1 Category VII Character." on its own — 25-003C AVALANCHE Member's cost, whose
      * "When you do so" payoff WhenYouDoSo gates on the discard having happened. Anchored: the
@@ -9177,6 +9187,17 @@ final class ActionResolverPatterns {
         "(?i)Place\\s+(?<count>\\d+)\\s+(?<name>[A-Za-z][A-Za-z' -]*?)\\s+Counters?\\s+on\\s+(?:it|them)" +
         "(?:\\s+and\\s+(?<also>[^.!]+?))?\\s*[.!]?"
     );
+    /** "Return the first Forward to its owner's hand, dull and Freeze the other." (13-127H Chime), "Remove the first Forward from the game, and break the other." (4-114L Raiden). */
+    static final Pattern CHOSEN_FIRST_LEAVES = Pattern.compile("(?i)\\b(?:Return|Remove)\\s+the\\s+first\\s+Forward\\b[^.]*\\bthe\\s+other\\b");
+    /** A "choose …" whose followup sets the pick's power: "its power becomes 4000" (17-060C Yagudo, 1-216S Wakka); {@code n}. */
+    static final Pattern CHOSEN_POWER_BECOMES = Pattern.compile(
+        "(?i)\\bchoose\\s[^.]*\\.\\s+[^.\"]*\\bits\\s+power\\s+becomes\\s+(?<n>\\d+)\\b");
+    /** 27-102R Tidus's "Place 1 Guardian Counter on it and Tidus." inside the whole "choose …" text; {@code also} is the other card. */
+    static final Pattern CHOSEN_AND_ANOTHER_GET_COUNTERS = Pattern.compile(
+        "(?i)\\bchoose\\s[^.]*\\.\\s+Place\\s+\\d+\\s+[^.]+?\\s+Counters?\\s+on\\s+it\\s+and\\s+(?<also>[^.]+)\\.");
+    /** 30-046C Firion's "Activate it and Firion." inside the whole "choose …" text; {@code also} is the other card. */
+    static final Pattern CHOSEN_AND_ANOTHER_ACTIVATE = Pattern.compile(
+        "(?i)\\bchoose\\s[^.]*\\.\\s+Activate\\s+it\\s+and\\s+(?<also>[^.]+)\\.");
     /**
      * Matches "Select 1 Counter placed on it, and remove the selected Counter."
      * The counter type is chosen by the player at resolution time (dialog if multiple types).
@@ -10207,6 +10228,8 @@ final class ActionResolverPatterns {
     static final Pattern SWEEP_AND_TAIL = Pattern.compile("(?i)^\\s+and\\s+(?<tail>[^.!]+[.!]?)\\s*$");
     /** The power form of {@link #SWEEP_THEN_THEY_GAIN}'s grant: "+2000 power". Group {@code amount}. */
     static final Pattern THEY_GAIN_POWER = Pattern.compile("(?i)^\\+(?<amount>\\d+)\\s+power$");
+    /** The two readings of "Job Dancer and Card Name Dancer" in a sweep's Job group (30-115R Mumor). Groups {@code job}, {@code name}. */
+    static final Pattern SWEEP_JOB_AND_CARD_NAME = Pattern.compile("(?i)^(?<job>.+?)\\s+and(?:/or)?\\s+Card\\s+Name\\s+(?<name>.+)$");
     /** The keyword form: a list of Haste / First Strike / Brave and nothing else. */
     static final Pattern THEY_GAIN_KEYWORDS = Pattern.compile(
         "(?i)^(?:Haste|First\\s+Strike|Brave)(?:(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+)(?:Haste|First\\s+Strike|Brave))*$"
@@ -12290,6 +12313,8 @@ final class ActionResolverPatterns {
         "(?:(?<condition>damaged|dull|attacking|blocking|active)\\s+)?" +
         "Forwards?" +
         "(?:\\s+(?<opponent>(?:your\\s+)?opponent\\s+controls))?" +
+        // 30-080L Shantotto spares herself.
+        "(?:\\s+other\\s+than\\s+(?<excludename>[^.!]+?)(?=\\s*(?:[.!]|$)))?" +
         "[.!]?"
     );
     /**
@@ -13239,7 +13264,17 @@ final class ActionResolverPatterns {
         "(?i)\\b(?:it|they)\\s+(?:gains?\\s+(?:\\+\\d+\\s+power|Haste|First\\s+Strike|Brave)"
         + "|becomes?\\s+active)\\b|\\bActivate\\s+(?:it|them)\\b"
         // 13-100R Leviathan: a shield on the chosen card; 24-099C Siren's zeroes it.
-        + "|\\bthe\\s+next\\s+damage\\s+dealt\\s+to\\s+(?:it|them)\\s+(?:(?:is|are)\\s+reduced|becomes?\\s+0)\\b"
+        // 22-001R Auron's is against the opponent's Summons and abilities alone.
+        + "|\\bthe\\s+next\\s+damage\\s+dealt\\s+to\\s+(?:it|them)\\s+(?:by\\s+your\\s+opponent's\\s+[^.,]+?\\s+)?"
+        + "(?:(?:is|are)\\s+reduced|becomes?\\s+0)\\b"
+        // 1-146H Ricard, 1-032C Chemist, 1-056H Josef: the chosen card is kept on the field.
+        + "|\\b(?:it|they)\\s+cannot\\s+be\\s+(?:broken|returned)\\b"
+        // 9-078C Rinok: the damage the chosen card deals is doubled.
+        + "|\\bthe\\s+next\\s+damage\\s+(?:it|they)\\s+deals?\\s+to\\s+a\\s+Forward\\s+becomes\\s+double\\b"
+        // 4-144H Relm, 21-102L Gau: a Monster made a Forward for the turn.
+        + "|\\bchoose\\s+1\\s+Monster\\.\\s+[^.]*\\bit\\s+also\\s+becomes\\s+a\\s+Forward\\b"
+        // 23-018R Palom, 23-110R Porom, 27-102R Tidus, 30-039C Cissnei: Counters their own abilities reward.
+        + "|\\bPlace\\s+\\d+\\s+(?:EXP|Guardian|Shuriken)\\s+Counters?\\s+on\\s+(?:it|them)\\b"
         // 2-144C Rosa: the same shield, worded as an instruction.
         + "|\\breduce\\s+the\\s+next\\s+damage\\s+dealt\\s+to\\s+(?:it|them)\\b"
         // 15-007C Samurai, 5-010C Manasvin Warmech: the damage the chosen card deals goes up.
@@ -13278,11 +13313,12 @@ final class ActionResolverPatterns {
      * ("Deal it 5000 damage … it gains …") is never treated as a pure buff.
      *
      * <p>Not "Break Zone" (14-029R Shivalry's granted trigger names it), not "cannot be chosen by your
-     * opponent's …", which only ever protects, and not "cannot be blocked" (2-148H Zemus).
+     * opponent's …", "cannot be broken" (1-146H Ricard) or "cannot be returned …" (6-071H Krile), which only
+     * ever protect, and not "cannot be blocked" (2-148H Zemus).
      */
     static final Pattern CHOOSE_FOLLOWUP_HARMS_TARGET = Pattern.compile(
         "(?i)\\b(?:deal|break(?!\\s+Zone)|dull|freeze|discard|loses?"
-        + "|cannot(?!\\s+be\\s+(?:chosen\\s+by\\s+your\\s+opponent|blocked))|removes?\\s+it|return\\s+it"
+        + "|cannot(?!\\s+be\\s+(?:chosen\\s+by\\s+your\\s+opponent|blocked|broken|returned))|removes?\\s+it|return\\s+it"
         + "|power\\s+becomes?|put\\s+it\\s+into)\\b");
     /**
      * A "choose …" whose very next sentence is a plain harm to the pick: "Freeze them." (15-036H
@@ -13345,6 +13381,9 @@ final class ActionResolverPatterns {
      */
     static final Pattern CHOOSE_FOLLOWUP_ACTIVATES_TARGET = Pattern.compile(
         "(?i)\\bchoose\\s[^.]*\\.\\s+(?:if\\s[^.]*,\\s+)?activate\\s+(?:it|them)\\b");
+    /** "Dull 1 active Wind Forward you control" (29-050C Chocobo) as the choice it is paid by. */
+    static final Pattern CHOOSE_FOLLOWUP_DULLS_OWN = Pattern.compile(
+        "(?i)^choose\\s+\\d+\\s+active\\s[^.]*\\byou\\s+control\\.\\s+dull\\s+(?:it|them)\\.?$");
     /**
      * A "choose …" whose next sentence dulls the pick: "Dull it.", "Dull them.", "Dull it and Freeze
      * it." (Yazoo 11-040C), with or without a condition in front: "If the number of Forwards your

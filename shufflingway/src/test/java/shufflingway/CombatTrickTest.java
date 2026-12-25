@@ -35,6 +35,8 @@ class CombatTrickTest {
 		assertNull(fang.subject());
 		assertEquals(2000, CombatTrick.ofSelf("Delita gains +2000 power until the end of the turn.", "Delita").power());
 		assertEquals(3000, CombatTrick.ofSelf("Until the end of the turn, this Forward gains +3000 power.", "Zack").power());
+		assertEquals(2000, CombatTrick.ofSelf("Dragoon gains +2000 power until the end of the turn. You can only use this ability once per turn.",
+				"Dragoon").power(), "when it can be used is asked elsewhere");
 	}
 
 	@Test
@@ -78,14 +80,17 @@ class CombatTrickTest {
 	@Test
 	void aShieldACardPutsOnItselfIsReadForThatCardAlone() {
 		// 7-077L Noctis, 3-051R Eight, 11-107C Izayoi.
-		assertTrue(CombatTrick.ofSelfShield("During this turn, the next damage dealt to Noctis becomes 0 instead.", "Noctis").shield());
-		assertTrue(CombatTrick.ofSelfShield("During this turn, Eight cannot be chosen by your opponent's Summons or abilities and the next "
-				+ "damage dealt to him becomes 0 instead.", "Eight").shield());
-		assertEquals(2000, CombatTrick.ofSelfShield("During this turn, the next damage dealt to Izayoi is reduced by 2000 instead.", "Izayoi").reduces());
-		assertNull(CombatTrick.ofSelfShield("During this turn, the next damage dealt to Noctis becomes 0 instead.", "Prompto"));
+		assertTrue(Protection.of("During this turn, the next damage dealt to Noctis becomes 0 instead.", "Noctis").inBattle().shield());
+		assertTrue(Protection.of("During this turn, Eight cannot be chosen by your opponent's Summons or abilities and the next "
+				+ "damage dealt to him becomes 0 instead.", "Eight").inBattle().shield());
+		assertEquals(2000, Protection.of("During this turn, the next damage dealt to Izayoi is reduced by 2000 instead.", "Izayoi")
+				.inBattle().reduces());
+		assertNull(Protection.of("During this turn, the next damage dealt to Noctis becomes 0 instead.", "Prompto"));
 		// 16-082H Mont Leonis's stops none from a battle.
-		assertNull(CombatTrick.ofSelfShield("During this turn, the next damage dealt to Mont Leonis by a Summon or an ability, becomes 0 instead.",
-				"Mont Leonis"));
+		Protection montLeonis = Protection.of("During this turn, the next damage dealt to Mont Leonis by a Summon or an ability, "
+				+ "becomes 0 instead.", "Mont Leonis");
+		assertNull(montLeonis.inBattle());
+		assertEquals(0, montLeonis.leftOf(9000, 1, true, 7000));
 	}
 
 	@Test

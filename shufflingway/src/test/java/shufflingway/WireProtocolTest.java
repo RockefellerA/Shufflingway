@@ -345,22 +345,19 @@ class WireProtocolTest {
 
     @Test
     void anAbilityOffAPrimedStackIsSentAsTheTopCard() throws InterruptedException {
-        // The Forward menu hands the payment the primed top card, which is not what the slot's
-        // Forward list holds — so the source was "not on the field" and nothing was sent.
         MainWindow mw = sendingWindow();
         mw.desyncReported = true;
         CardData base = forward("Clive");
         CardData top  = abilityCard("Ifrit", "Forward", "《Dull》: " + BOOST);
         mw.gameState.getIdentity().put(base, true);
         mw.placeCardInForwardZone(base);
-        mw.p1ForwardPrimedTop.set(0, top);
+        mw.stackPrimed(true, 0, top);
 
         mw.sendAbilityActivation(top.actionAbilities().get(0), top, AbilityPayment.none());
 
         GameAction sent = next();
         assertEquals("FORWARD", sent.payload().getString("zone"));
         assertEquals(0, sent.payload().getInt("idx"));
-        assertTrue(sent.payload().getBoolean("primedTop"));
         assertEquals("Ifrit", sent.payload().getString("card"));
     }
 
@@ -942,7 +939,7 @@ class WireProtocolTest {
         tx.p1DeckRandom = new java.util.Random(5);
 
         tx.priming.executePriming(primer, 0, new ArrayList<>(), new ArrayList<>(), Map.of());
-        assertEquals("Ifrit", tx.p1ForwardPrimedTop.get(0).name(), "primed locally, as before");
+        assertEquals("Ifrit", tx.p1ForwardCards.get(0).name(), "primed locally, as before");
 
         GameAction arrived = next();
         assertEquals(ActionType.PRIME, arrived.type());
@@ -954,7 +951,7 @@ class WireProtocolTest {
                 .onActionReceived(arrived);
 
         assertFalse(rx.desyncReported, "the replayed shuffle came out as the sender's did");
-        assertEquals("Ifrit", rx.p2ForwardPrimedTop.get(0).name(), "topped on the opponent's board too");
+        assertEquals("Ifrit", rx.p2ForwardCards.get(0).name(), "topped on the opponent's board too");
         assertEquals(names(tx.gameState.getP1MainDeck()), names(rx.gameState.getP2MainDeck()),
                 "the same deck, in the same order the sender shuffled it into");
         assertEquals(PRIMING_DECK.size() - 1, rx.gameState.getP2MainDeck().size());
@@ -990,7 +987,7 @@ class WireProtocolTest {
         assertNull(tx.p1BackupCards[2]);
         assertNull(rx.p2BackupCards[2]);
         assertTrue(rx.gameState.getP2BreakZone().contains(theirs));
-        assertEquals("Ifrit", rx.p2ForwardPrimedTop.get(0).name());
+        assertEquals("Ifrit", rx.p2ForwardCards.get(0).name());
         assertEquals(0, rx.gameState.getP2CpForElement("Fire"));
     }
 
@@ -1037,7 +1034,7 @@ class WireProtocolTest {
         new RemoteOpponent(rx, null, new MatchSetup(1, List.of("h1"), "Deck", "Host", 7L, false, false))
                 .onActionReceived(action);
 
-        assertNull(rx.p2ForwardPrimedTop.get(0));
+        assertFalse(rx.isPrimedForward(false, 0));
         assertEquals(names(before), names(rx.gameState.getP2MainDeck()), "nothing moved");
     }
 

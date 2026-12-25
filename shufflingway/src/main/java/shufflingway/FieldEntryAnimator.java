@@ -149,22 +149,21 @@ final class FieldEntryAnimator {
 	}
 
 	/**
-	 * Plays the Priming transformation over {@code base}'s Forward slot, then runs
+	 * Plays the Priming transformation of {@code base} into {@code top} over its Forward slot, then runs
 	 * {@code afterwards} — the Priming's auto abilities — so their popups land on the primed card
 	 * rather than over the flames.
 	 *
-	 * <p>{@code base} is the card in the slot and {@code top} the card it was just primed into; the
-	 * top card must already be set. The slot keeps showing {@code base} as it was until the
-	 * animation has loaded and covers it, and is held against re-renders until the last frame.
+	 * <p>{@code top} must already be in the slot. The slot keeps showing {@code base} as it was until
+	 * the animation has loaded and covers it, and is held against re-renders until the last frame.
 	 *
 	 * <p>Everything happens at once when the slot is not on screen: a {@code MainWindow} built under
 	 * test is never shown, and its Priming triggers must have fired by the time the call returns.
 	 */
 	void primeWithAnim(CardData base, CardData top, boolean isP1, Runnable afterwards) {
-		JLabel slot = mw.findFieldSlotLabel(base, isP1);
+		JLabel slot = mw.findFieldSlotLabel(top, isP1);
 		String url  = top.imageUrl();
 		if (mw.frame == null || !mw.frame.isShowing()) {
-			mw.refreshFieldSlotFor(base, isP1);
+			mw.refreshFieldSlotFor(top, isP1);
 			afterwards.run();
 			return;
 		}
@@ -176,7 +175,7 @@ final class FieldEntryAnimator {
 				: null;
 		if (skip != null) {
 			AppLogger.log("Priming animation skipped (" + skip + "): " + base.name() + " -> " + top.name(), null);
-			mw.refreshFieldSlotFor(base, isP1);
+			mw.refreshFieldSlotFor(top, isP1);
 			afterwards.run();
 			return;
 		}
@@ -184,15 +183,15 @@ final class FieldEntryAnimator {
 		BufferedImage shownImg = shown instanceof ImageIcon ii ? HiDpiCanvas.bufferOf(ii.getImage()) : null;
 		JLayeredPane lp      = mw.frame.getRootPane().getLayeredPane();
 		Point        center  = SwingUtilities.convertPoint(slot, slot.getWidth() / 2, slot.getHeight() / 2, lp);
-		CardState    state   = mw.fieldSlotState(base, isP1);
+		CardState    state   = mw.fieldSlotState(top, isP1);
 		String       baseUrl = base.imageUrl();
 		String[]     element = top.elements();
 
 		// From here the slot is held and isBusy() is true, so every path below must reach finish().
 		List<Runnable> queue = new ArrayList<>();
 		queue.add(afterwards);
-		pending.put(base, queue);
-		if (shown != null) heldIcons.put(base, shown);
+		pending.put(top, queue);
+		if (shown != null) heldIcons.put(top, shown);
 		inFlight++;
 		new SwingWorker<BufferedImage[], Void>() {
 			@Override protected BufferedImage[] doInBackground() throws Exception {
@@ -213,21 +212,21 @@ final class FieldEntryAnimator {
 				try { imgs = get(); } catch (InterruptedException | ExecutionException e) { why = e; }
 				if (imgs == null)
 					AppLogger.log("Priming animation skipped: no art for " + base.name() + " -> " + top.name(), why);
-				heldIcons.remove(base);
-				if (imgs == null) { finish(base, isP1, null); return; }
+				heldIcons.remove(top);
+				if (imgs == null) { finish(top, isP1, null); return; }
 				final BufferedImage to = imgs[1];
 				try {
 					mw.primingAnimator.start(imgs[0], to, center, element);
 				} catch (RuntimeException e) {
 					AppLogger.log("Priming animation skipped: " + base.name() + " -> " + top.name(), e);
-					finish(base, isP1, null);
+					finish(top, isP1, null);
 					return;
 				}
 				// The overlay now draws the card, so the slot goes blank beneath it in the same pass.
-				JLabel held = mw.findFieldSlotLabel(base, isP1);
+				JLabel held = mw.findFieldSlotLabel(top, isP1);
 				if (held != null) { held.setIcon(blankIcon()); held.setText(null); }
 				Timer t = new Timer(CardPrimingAnimator.TOTAL_FRAMES * CardPrimingAnimator.FRAME_MS,
-						e -> finish(base, isP1, to));
+						e -> finish(top, isP1, to));
 				t.setRepeats(false);
 				t.start();
 			}

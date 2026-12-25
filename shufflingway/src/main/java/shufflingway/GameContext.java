@@ -2123,6 +2123,12 @@ public interface GameContext {
     void shieldAllOwnForwardsCannotBeChosen(boolean bySummons, boolean byAbilities);
 
     /**
+     * {@link #shieldAllOwnForwardsCannotBeChosen} against both players' Summons and abilities, for a
+     * wording that names no player: 1-064R Aerith's "They cannot be chosen by Summons or abilities this turn."
+     */
+    void shieldAllOwnForwardsCannotBeChosenByAnyone(boolean bySummons, boolean byAbilities);
+
+    /**
      * {@link #shieldAllOwnForwardsCannotBeChosen} over every Character the resolving player
      * controls — Forwards, Backups and Monsters. 13-045R Dryad: "all the Characters you control
      * gain "This Character cannot be chosen by your opponent's abilities.""
@@ -3025,6 +3031,19 @@ public interface GameContext {
     void setAiPowerLossTargetHint(int powerLoss);
 
     /**
+     * Damage a Forward is to deal another by its power: {@code striker}, {@code boost} stronger than it stands
+     * — {@code null} while that is what is being chosen — which is {@code struckBack} by the other's.
+     */
+    record Fight(ForwardTarget striker, boolean struckBack, int boost) {}
+
+    /**
+     * Tells this context that the selection it is about to make is for {@code fight}, so an AI controller picks
+     * the striker that wins it most and then the Forward it wins that from. {@code null} clears it. Advisory,
+     * and scoped to this context instance: no effect on a human's choice.
+     */
+    void setAiFight(Fight fight);
+
+    /**
      * Tells this context the printed-cost ceiling that the payoff of the selection it is about to
      * make is gated on — "If its cost is equal to or less than the number of Job Ninja or Card Name
      * Ninja you control, return it to its owner's hand." (11-107C Izayoi) — so an AI controller
@@ -3053,6 +3072,12 @@ public interface GameContext {
      * Faris). {@code -1} clears it.
      */
     default void setAiTotalPower(int total) {}
+
+    /**
+     * How many different Elements the picks have to have among them for the effect to pay off (30-021H Gestahlian
+     * Empire Cid), or 0 when it asks for none. Advisory, for the AI's own pick.
+     */
+    default void setAiElementsWanted(int elements) {}
 
     /** The most CP the controller could produce now, for an AI hint; {@code -1} when not known. */
     default int aiMostCp() { return -1; }
@@ -3101,6 +3126,8 @@ public interface GameContext {
          * ({@link MainWindow#aiCheapestOwnTargets}), and from the opponent takes their dearest.
          */
         SPEND,
+        /** Dulled as a price: what it misses least this turn first ({@link MainWindow#aiDullsFirst}). */
+        DULL,
         /**
          * Removed and played straight back ({@link ActionResolver#chooseEffectBlinksTarget}). The AI
          * blinks the card whose enters-the-field ability pays off ({@link MainWindow#aiBestOwnBlinkTargets}).
@@ -3171,6 +3198,13 @@ public interface GameContext {
      * opponent's side and the other from the chooser's own. Advisory: no effect on a human's choice.
      */
     default void setAiHelpsSecondPick(boolean helps) {}
+
+    /**
+     * Tells this context that the effect it is about to choose for does the same to its own card, {@code source},
+     * as to the pick — 28-072L Rydia's "Rydia and it gain …" — so another of the chooser's cards is the better
+     * pick. {@code null} clears it. Advisory: no effect on a human's choice.
+     */
+    default void setAiAlsoActsOnSource(CardData source) {}
 
     /**
      * Tells this context that the selection it is about to make acts on Counters already on its pick
@@ -5169,9 +5203,8 @@ public interface GameContext {
     void putBreakZoneTargetOnTopOfDeck(ForwardTarget t);
 
     /**
-     * Moves {@code t}, a card in a Break Zone, to the bottom of the ability user's deck.
-     * The bottom-of-deck twin of {@link #putBreakZoneTargetOnTopOfDeck(ForwardTarget)}, with the
-     * same split between the zone the card is taken from and the deck it lands in.
+     * Moves {@code t}, a card in a Break Zone, to the bottom of its owner's deck: a Break Zone holds
+     * its player's own cards, so that is also "your deck" for one in yours.
      *
      * <p>Callers moving more than one card must supply the targets in descending index order —
      * see {@code ActionResolver.sortedByIdxDesc} — since each removal shifts the ones after it.

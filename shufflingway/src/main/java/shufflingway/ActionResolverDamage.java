@@ -105,8 +105,7 @@ final class ActionResolverDamage {
             int perTarget = roundUpToThousand(damage, ts.size());
             ctx.logEntry("Effect: Divide " + damage + " damage equally among all Forwards ("
                     + perTarget + " each, rounded up to the nearest 1000)");
-            sortedByIdxDesc(ts, true) .forEach(t -> damageTargetMaybeUnreduced(ctx, t, perTarget, unreduced));
-            sortedByIdxDesc(ts, false).forEach(t -> damageTargetMaybeUnreduced(ctx, t, perTarget, unreduced));
+            eachAtOnce(ctx, ts, t -> damageTargetMaybeUnreduced(ctx, t, perTarget, unreduced));
         };
     }
     /**
@@ -137,7 +136,7 @@ final class ActionResolverDamage {
         final boolean byJob = "job".equals(kind);
         final int damage = Integer.parseInt(m.group("amount"));
 
-        return ctx -> {
+        return atOnce(ctx -> {
             if (!byJob) ctx.adviseElementHurtsForwards();
             String named = byJob ? ctx.selectJobNamedAgainstOpponent()
                                  : ctx.selectElement("Name 1 Element (deal " + damage
@@ -165,7 +164,7 @@ final class ActionResolverDamage {
                 damageActingForwards(ctx, p1, damage, false, af -> byJob
                         ? ctx.effectiveHasJob(af.card(), named) : ctx.effectiveHasElement(af.card(), named));
             }
-        };
+        });
     }
 
     static Consumer<GameContext> tryParseDealDamageToForwards(String text, CardData source) {
@@ -213,7 +212,7 @@ final class ActionResolverDamage {
             if (afterDamage == null && !remainingText.isEmpty()) return null;
         }
 
-        return ctx -> {
+        return atOnce(ctx -> {
             String condLabel   = condition  != null ? (condition + " ")   : "";
             String costLabel   = costVal < 0 ? "" : " of cost " + costVal
                     + (costList != null ? costList : costCmp != null ? " or " + costCmp : "");
@@ -277,7 +276,7 @@ final class ActionResolverDamage {
                 damageActingForwards(ctx, true, damage, unreduced, acting);
             }
             if (afterDamage != null) afterDamage.accept(ctx);
-        };
+        });
     }
 
     /**
@@ -349,7 +348,7 @@ final class ActionResolverDamage {
         if (!excluded.equalsIgnoreCase(source.name())) return null;
         final boolean rfgRider = m.group("rider") != null;
 
-        return ctx -> {
+        return atOnce(ctx -> {
             if (xValue <= 0) {
                 ctx.logEntry("Effect: " + source.name()
                         + " — no damage recorded for this trigger, nothing dealt");
@@ -371,7 +370,7 @@ final class ActionResolverDamage {
                 ctx.damageP1Forward(i, xValue);
             }
             sameAmountToActingForwards(ctx, true, xValue, excluded, rfgRider);
-        };
+        });
     }
 
     /** "Deal N damage for every M &lt;type&gt; you control to all the Forwards opponent controls." */
@@ -381,7 +380,7 @@ final class ActionResolverDamage {
         final int per   = Integer.parseInt(m.group("per"));
         final int group = Integer.parseInt(m.group("group"));
         final String type = m.group("type");
-        return ctx -> {
+        return atOnce(ctx -> {
             int damage = per * (ctx.ownFieldCount(type) / group);
             ctx.logEntry("Effect: Deal " + per + " damage for every " + group + " " + type
                     + " you control (" + damage + ") to all Forwards opponent controls");
@@ -391,7 +390,7 @@ final class ActionResolverDamage {
                 if (oppIsP1) ctx.damageP1Forward(i, damage); else ctx.damageP2Forward(i, damage);
             }
             damageActingForwards(ctx, oppIsP1, damage, false, ANY_ACTING_FORWARD);
-        };
+        });
     }
 
     static Consumer<GameContext> tryParseDealDamageToForwardsExceptElement(String text) {
@@ -399,7 +398,7 @@ final class ActionResolverDamage {
         if (!m.find() || m.start() != 0) return null;
         int    damage      = Integer.parseInt(m.group("amount"));
         String excludeElem = m.group("excludeelem").trim();
-        return ctx -> {
+        return atOnce(ctx -> {
             ctx.logEntry("Effect: Deal " + damage + " damage to all Forwards of all Elements except " + excludeElem);
             for (int i = ctx.p2ForwardCount() - 1; i >= 0; i--) {
                 if (ctx.fieldCardHasElement(ctx.p2Forward(i), excludeElem)) continue;
@@ -411,7 +410,7 @@ final class ActionResolverDamage {
                 ctx.damageP1Forward(i, damage);
             }
             damageActingForwards(ctx, true, damage, false, af -> !ctx.fieldCardHasElement(af.card(), excludeElem));
-        };
+        });
     }
     static Consumer<GameContext> tryParseDealDamageToForwardsForEach(String text) {
         Matcher trailing = DEAL_DAMAGE_TO_FORWARDS_TRAILING_FOR_EACH.matcher(text.trim());
@@ -439,8 +438,10 @@ final class ActionResolverDamage {
         boolean bkp = !byCast && charType.matches("(?i)Backups?|Characters?");
         boolean mon = !byCast && charType.matches("(?i)Monsters?|Characters?");
         String elementFilter = element != null ? element.toLowerCase(java.util.Locale.ROOT) : null;
+        String excludeName   = m.group("excludename") != null ? m.group("excludename").trim() : null;
+        Predicate<CardData> spared = c -> excludeName != null && CardFilters.meetsCardNameFilter(c, excludeName);
 
-        return ctx -> {
+        return atOnce(ctx -> {
             // Read at resolution, not at parse: the parsed Consumer is reused for every
             // activation, and the count is a different turn's by the next one.
             int n = byCast ? ctx.selfCardsCastThisTurn()
@@ -456,7 +457,7 @@ final class ActionResolverDamage {
                     + charType + " " + controller;
             String condLabel = condition != null ? (condition + " ") : "";
             String scopeLabel = opponentOnly ? "opponent's " : "all ";
-            String unredLabel = unreduced ? " (cannot be reduced)" : "";
+            String unredLabel = (excludeName != null ? " other than " + excludeName : "") + (unreduced ? " (cannot be reduced)" : "");
             ctx.logEntry("Effect: Deal " + damage + " damage (" + baseDmg + " x " + n + " "
                     + multLabel + ") to " + scopeLabel + condLabel + "Forwards" + unredLabel);
             if (damage <= 0) return;
@@ -467,7 +468,7 @@ final class ActionResolverDamage {
             if (!opponentOnly || oppIsP2) {
                 List<Integer> p2Targets = new ArrayList<>();
                 for (int i = 0; i < ctx.p2ForwardCount(); i++) {
-                    if (meetsCondition(ctx.p2ForwardState(i), ctx.p2ForwardCurrentDamage(i),
+                    if (!spared.test(ctx.p2Forward(i)) && meetsCondition(ctx.p2ForwardState(i), ctx.p2ForwardCurrentDamage(i),
                             ctx.isP2ForwardAttacking(i), ctx.isP2ForwardBlocking(i), condition))
                         p2Targets.add(i);
                 }
@@ -478,12 +479,12 @@ final class ActionResolverDamage {
                         else           ctx.damageP2Forward(idx, damage);
                     }
                 }
-                damageActingForwards(ctx, false, damage, unreduced, meeting(condition));
+                damageActingForwards(ctx, false, damage, unreduced, meeting(condition).and(af -> !spared.test(af.card())));
             }
             if (!opponentOnly || oppIsP1) {
                 List<Integer> p1Targets = new ArrayList<>();
                 for (int i = 0; i < ctx.p1ForwardCount(); i++) {
-                    if (meetsCondition(ctx.p1ForwardState(i), ctx.p1ForwardCurrentDamage(i),
+                    if (!spared.test(ctx.p1Forward(i)) && meetsCondition(ctx.p1ForwardState(i), ctx.p1ForwardCurrentDamage(i),
                             ctx.isP1ForwardAttacking(i), ctx.isP1ForwardBlocking(i), condition))
                         p1Targets.add(i);
                 }
@@ -494,9 +495,9 @@ final class ActionResolverDamage {
                         else           ctx.damageP1Forward(idx, damage);
                     }
                 }
-                damageActingForwards(ctx, true, damage, unreduced, meeting(condition));
+                damageActingForwards(ctx, true, damage, unreduced, meeting(condition).and(af -> !spared.test(af.card())));
             }
-        };
+        });
     }
     static Consumer<GameContext> tryParseForEachJobAndNameDealDamageToForwards(String text) {
         Matcher m = FOR_EACH_JOB_AND_NAME_DEAL_DAMAGE_TO_FORWARDS.matcher(text);
@@ -505,7 +506,7 @@ final class ActionResolverDamage {
         String cardName      = m.group("cardname").trim();
         int    baseDmg       = Integer.parseInt(m.group("amount"));
         boolean opponentOnly = m.group("opponent") != null;
-        return ctx -> {
+        return atOnce(ctx -> {
             int count = ctx.countSelfFieldCards(true, true, true, job, null)
                       + ctx.countSelfFieldCards(true, true, true, null, cardName);
             int damage = baseDmg * count;
@@ -525,7 +526,7 @@ final class ActionResolverDamage {
                     if (i < ctx.p1ForwardCount()) ctx.damageP1Forward(i, damage);
                 damageActingForwards(ctx, true, damage, false, ANY_ACTING_FORWARD);
             }
-        };
+        });
     }
     static Consumer<GameContext> tryParseDealBasePlusBzNameDamageToForwards(String text) {
         Matcher m = DEAL_BASE_PLUS_BZ_NAME_DAMAGE_TO_FORWARDS.matcher(text);
@@ -534,7 +535,7 @@ final class ActionResolverDamage {
         int    per           = Integer.parseInt(m.group("per"));
         String cardName      = m.group("cardname").trim();
         boolean opponentOnly = m.group("opponent") != null;
-        return ctx -> {
+        return atOnce(ctx -> {
             int count  = ctx.countSelfBreakZoneCards(cardName, null);
             int damage = base + per * count;
             boolean oppIsP2 = opponentOnly && ctx.isP1();
@@ -553,7 +554,7 @@ final class ActionResolverDamage {
                     if (i < ctx.p1ForwardCount()) ctx.damageP1Forward(i, damage);
                 damageActingForwards(ctx, true, damage, false, ANY_ACTING_FORWARD);
             }
-        };
+        });
     }
     static Consumer<GameContext> tryParseDealHalfPowerDamageToForwards(String text) {
         Matcher m = DEAL_HALF_POWER_DAMAGE_TO_FORWARDS.matcher(text);
@@ -562,7 +563,7 @@ final class ActionResolverDamage {
         String  condition    = m.group("condition");
         boolean opponentOnly = m.group("opponent") != null;
 
-        return ctx -> {
+        return atOnce(ctx -> {
             String  condLabel  = condition   != null ? (condition + " ")  : "";
             boolean oppIsP2    = opponentOnly && ctx.isP1();
             boolean oppIsP1    = opponentOnly && !ctx.isP1();
@@ -599,7 +600,7 @@ final class ActionResolverDamage {
                 }
                 damageActingForwards(ctx, true, false, meeting(condition), af -> halfPowerDamage(af.power()));
             }
-        };
+        });
     }
     static Consumer<GameContext> tryParseDealPowerMinusNDamageToForwards(String text) {
         Matcher m = DEAL_POWER_MINUS_N_DAMAGE_TO_FORWARDS.matcher(text);
@@ -609,7 +610,7 @@ final class ActionResolverDamage {
         boolean opponentOnly = m.group("opponent") != null;
         int     reduction    = Integer.parseInt(m.group("amount"));
 
-        return ctx -> {
+        return atOnce(ctx -> {
             String  condLabel  = condition != null ? (condition + " ") : "";
             boolean oppIsP2    = opponentOnly && ctx.isP1();
             boolean oppIsP1    = opponentOnly && !ctx.isP1();
@@ -646,7 +647,7 @@ final class ActionResolverDamage {
                 }
                 damageActingForwards(ctx, true, false, meeting(condition), af -> Math.max(0, af.power() - reduction));
             }
-        };
+        });
     }
     static Consumer<GameContext> tryParseDealHalfSourcePowerDamageToForwards(String text, CardData source) {
         Matcher m = DEAL_HALF_SOURCE_POWER_DAMAGE_TO_FORWARDS.matcher(text);
@@ -658,7 +659,7 @@ final class ActionResolverDamage {
         boolean roundUp      = "up".equalsIgnoreCase(m.group("rounding"));
         boolean self         = namesThisCard(sourceName, source);   // this very card: GameContext.powerOf
 
-        return ctx -> {
+        return atOnce(ctx -> {
             int raw       = Math.max(0, self ? ctx.powerOf(source) : ctx.fieldForwardPowerByName(sourceName));
             int damage    = roundUp ? halfPowerDamage(raw) : (raw / 2 / 1000) * 1000;
             String condLabel  = condition   != null ? (condition + " ")   : "";
@@ -698,7 +699,7 @@ final class ActionResolverDamage {
                 }
                 damageActingForwards(ctx, true, damage, false, meeting(condition));
             }
-        };
+        });
     }
     static Consumer<GameContext> tryParseDamageToCombatBlocker(String text) {
         Matcher m = DAMAGE_TO_COMBAT_BLOCKER.matcher(text);
@@ -1064,8 +1065,7 @@ final class ActionResolverDamage {
             // "Your opponent selects": the opponent picks which of their own Forwards to lose.
             List<ForwardTarget> oppTs = ctx.opponentSelectsOwnCharacters(1, false, null, null, null,
                     dmg, "less", true, false, false, "1 Forward of cost " + dmg + " or less");
-            sortedByIdxDesc(oppTs, true) .forEach(ctx::forceTargetToBreakZone);
-            sortedByIdxDesc(oppTs, false).forEach(ctx::forceTargetToBreakZone);
+            eachAtOnce(ctx, oppTs, ctx::forceTargetToBreakZone);
         };
     }
     /**

@@ -41,8 +41,7 @@ final class ActionResolverSearch {
                 if (!ctx.fieldCardHasElement(fwd, elem1) && !ctx.fieldCardHasElement(fwd, elem2))
                     toRemove.add(new ForwardTarget(false, i, ForwardTarget.CardZone.FORWARD));
             }
-            sortedByIdxDesc(toRemove, true) .forEach(ctx::removeTargetFromGame);
-            sortedByIdxDesc(toRemove, false).forEach(ctx::removeTargetFromGame);
+            eachAtOnce(ctx, toRemove, ctx::removeTargetFromGame);
             int deckRfp = toRemove.size() * 2;
             if (deckRfp > 0) {
                 ctx.logEntry("Effect: Remove top " + deckRfp + " card(s) of deck from game (2 × " + toRemove.size() + " removed)");

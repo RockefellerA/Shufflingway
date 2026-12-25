@@ -114,7 +114,7 @@ final class AutoAbilityTriggers {
 	 * abilities it collected through the stack-ordering UI (or CPU defaults).
 	 * Re-entrant calls join the outer batch.
 	 */
-	private void withBatch(Runnable collector) {
+	void withBatch(Runnable collector) {
 		if (pendingBatch != null) { collector.run(); return; }
 		pendingBatch = new ArrayList<>();
 		try {
@@ -158,12 +158,29 @@ final class AutoAbilityTriggers {
 		runOrdered(napItems, !apIsP1, "Non-Active Player");
 	}
 
+	/**
+	 * Whether the order of {@code items} can make a difference: not where they are all one ability of one
+	 * card, triggered several times (15-066C Galuf by two Forwards breaking together), unless its effect
+	 * reads the card or the damage that triggered it (15-055H Bartz's "play it onto the field").
+	 */
+	static boolean orderMatters(List<StackOrderingDialog.Item> items) {
+		StackOrderingDialog.Item first = items.get(0);
+		for (StackOrderingDialog.Item it : items)
+			if (it.source() != first.source() || !it.ability().effectText().equals(first.ability().effectText())
+					|| it.damage() != first.damage()) return true;
+		return NAMES_WHAT_TRIGGERED_IT.matcher(first.ability().effectText()).find();
+	}
+
+	/** "it", "that Forward", "the Forward placed …" with no "choose" or "select" ahead of it to be what it names. */
+	private static final Pattern NAMES_WHAT_TRIGGERED_IT = Pattern.compile(
+			"(?i)^(?:(?!\\b(?:choose|select|search)\\b).)*?\\b(?:it|its|them|that\\s+(?:Forward|Backup|Monster|Character|card)|the\\s+(?:Forward|Backup|Monster|Character|card))\\b");
+
 	private void runOrdered(List<StackOrderingDialog.Item> items, boolean controllerIsP1, String role) {
 		if (items.isEmpty()) return;
-		// Nothing to ask with one trigger, nor of the built-in opponent; and nothing that can be asked
+		// Nothing to ask with one trigger, or one ability several times over; nor of the built-in opponent; and nothing that can be asked
 		// inside a networked cast (see insideCastWhoseChoicesTravelWithThePlay). These go on in the
 		// order they were collected, the first collected at the bottom.
-		boolean askable = items.size() >= 2
+		boolean askable = items.size() >= 2 && orderMatters(items)
 				&& (controllerIsP1 || mw.opponent instanceof RemoteOpponent)
 				&& !mw.insideCastWhoseChoicesTravelWithThePlay();
 		// The built-in opponent resolves one card's abilities in the order they are printed, which is
@@ -2416,7 +2433,11 @@ final class AutoAbilityTriggers {
 
 	private void fireEntersYourFieldWatcher(CardData watcher, CardData enteringCard, boolean enteringIsP1) {
 		for (AutoAbility fa : mw.effectiveAutoAbilities(watcher)) {
-			if (!fa.trigger().equals("enters your field")) continue;
+			// "enters your field other than from your hand" (30-108R Lightning); one that watches only itself
+			// (2-015H Palom) has been asked with its own abilities.
+			boolean notFromHand = fa.trigger().equals("enters your field not from hand")
+					&& mw.enteredOtherThanFromHandThisTurn.contains(enteringCard) && !fa.triggerCard().equalsIgnoreCase(watcher.name());
+			if (!notFromHand && !fa.trigger().equals("enters your field")) continue;
 			if (!matchesEntersFieldSubject(fa.triggerCard(), enteringCard, watcher)) continue;
 			// The arriving card stands as the trigger's subject for the whole resolution, so an
 			// effect can name it alongside a target of its own — Noctis 18-139S. An effect about
@@ -3015,10 +3036,8 @@ final class AutoAbilityTriggers {
 	 * from the two sites where a prime completes, alongside the "primed into" dispatch that watches
 	 * the other end of the same act.
 	 *
-	 * <p>The walk reads each Forward slot through its primed top card, as the attack and damage
-	 * dispatches do, so a Character that has already been replaced by its Eikon no longer watches.
-	 * {@code primingCard} is added back explicitly for exactly that reason: its own top card was
-	 * set just before this call, and its ability was still live at the instant it paid.
+	 * <p>{@code primingCard} watches beside the cards on the field: the row holds the card on top of
+	 * it by now, and its ability was still live at the instant it paid.
 	 */
 	void triggerAutoAbilitiesForPriming(CardData primingCard, boolean isP1) {
 		withBatch(() -> watchingPriming(primingCard, isP1).forEach(w -> executeAutoAbility(w.ability(), w.source(), isP1)));
@@ -3044,15 +3063,7 @@ final class AutoAbilityTriggers {
 	private List<SourcedAuto> watchingPriming(CardData primingCard, boolean isP1) {
 		List<CardData> watchers = new ArrayList<>();
 		watchers.add(primingCard);
-		List<CardData> fwds = isP1 ? mw.p1ForwardCards     : mw.p2ForwardCards;
-		List<CardData> tops = isP1 ? mw.p1ForwardPrimedTop : mw.p2ForwardPrimedTop;
-		for (int i = 0; i < fwds.size(); i++) {
-			CardData top = i < tops.size() ? tops.get(i) : null;
-			CardData eff = top != null ? top : fwds.get(i);
-			if (eff != primingCard) watchers.add(eff);
-		}
-		for (CardData c : (isP1 ? mw.p1BackupCards : mw.p2BackupCards)) if (c != null) watchers.add(c);
-		watchers.addAll(isP1 ? mw.p1MonsterCards : mw.p2MonsterCards);
+		for (CardData c : fieldCards(isP1)) if (c != primingCard) watchers.add(c);
 
 		List<SourcedAuto> out = new ArrayList<>();
 		for (CardData watcher : watchers)
@@ -3474,19 +3485,13 @@ final class AutoAbilityTriggers {
 		return subject.trim().matches("(?i)this\\s+(?:Forward|Character)");
 	}
 
-	/** Whether {@code fa}'s subject is its carrier or a filter — "Rufus or a Job Member of the Turks you control" (8-109L). */
-	private static boolean subjectOffersItsOwnCard(AutoAbility fa, CardData source) {
-		Matcher m = CardData.SELF_OR_FILTER_FORWARD_SUBJECT.matcher(fa.triggerCard().trim());
-		return m.matches() && m.group("self").trim().equalsIgnoreCase(source.name());
-	}
-
 	/**
 	 * True when {@code fa}'s break-zone subject names the card carrying it — "Dark Knight" on Dark
 	 * Knight 1-055C, "Chocobo forming a party" on Chocobo 25-045C.
 	 *
-	 * <p>Such a subject can only ever be answered by the carrier itself, which is why these are
-	 * dispatched from the broken card in {@link #triggerAutoAbilitiesForBreakZone} rather than
-	 * from the board scan: no card still on the field can be the card that just left it.
+	 * <p>Such a subject can only ever be answered by the carrier itself, so only
+	 * {@link #triggerAutoAbilitiesForBreakZone}'s look at the broken card can fire it: no card still
+	 * on the field can be the card that just left it.
 	 */
 	private static boolean subjectNamesItsOwnCard(AutoAbility fa, CardData source) {
 		String subject = fa.triggerCard().trim();
@@ -3514,15 +3519,15 @@ final class AutoAbilityTriggers {
 				for (CardData c : bkps) if (c != null) fireBreakZoneTriggers(c, ownerIsP1, broken, brokenIsP1, partyMembers);
 				for (CardData c : mons) fireBreakZoneTriggers(c, ownerIsP1, broken, brokenIsP1, partyMembers);
 			}
-			// Fire self-break triggers on the broken card itself. It is no longer in any of the
-			// field lists walked above, so nothing there can reach it — including its own
-			// "When [card] is put from the field into the Break Zone, …", which is why that one is
-			// dispatched here rather than through fireBreakZoneTriggers.
+			// A card that left ahead of this one in the same event still answers for it.
+			for (MainWindow.Departed d : mw.departedAlongside())
+				if (d.card() != broken)
+					fireBreakZoneTriggers(d.abilities(), d.card(), d.isP1(), broken, brokenIsP1, partyMembers);
+			// And the broken card answers for its own departure: by name ("When [card] is put from the
+			// field into the Break Zone, …"), or as one of what it watches for ("a Forward you
+			// control" on Cecil 28-011H, "a Backup you control" on Biggs 1-206S). It has left the
+			// field lists walked above, so it is asked here, with the abilities it had as it left.
 			//
-			// Restricted to subjects that name the broken card. A filter subject ("a Forward you
-			// control") arguably describes the broken card too, but firing those here would change
-			// what every existing watcher does when it is the card that broke; that is a separate
-			// question from letting a card see its own departure.
 			// "… by your opponent's Summons or abilities" (11-065H Ardyn): the cause is whatever is
 			// resolving as the card leaves; battle, costs and rules have none.
 			Boolean causeSide = mw.resolvingEffectSide();
@@ -3535,16 +3540,19 @@ final class AutoAbilityTriggers {
 						executeAutoAbility(fa, broken, brokenIsP1);
 					continue;
 				}
+				if (!subjectNamesItsOwnCard(fa, broken)) {
+					fireBreakZoneTriggers(List.of(fa), broken, brokenIsP1, broken, brokenIsP1, partyMembers);
+					continue;
+				}
 				if (!fa.trigger().equals("enters the field or put into break zone")
 						&& !fa.trigger().equals("put into break zone")) continue;
-				if (!subjectNamesItsOwnCard(fa, broken) && !subjectOffersItsOwnCard(fa, broken)) continue;
 				// The subject may still qualify how the card left — "Chocobo forming a party" only
 				// answers for a Chocobo that was in one — so it is put through the same matcher the
 				// board scan uses, with the broken card standing as its own source.
 				if (!isThisCard(fa.triggerCard())
 						&& !matchesBreakZoneSubject(fa, broken, broken, brokenIsP1, brokenIsP1, partyMembers))
 					continue;
-				executeAutoAbility(fa, broken, brokenIsP1);
+				executeAutoAbility(fa, bearerInZone(fa, broken), brokenIsP1);
 			}
 			// Then the delayed ones an action ability left on this card for the turn, in the same
 			// batch as the triggers above. Removed as they trigger: "when … during this turn"
@@ -3555,15 +3563,30 @@ final class AutoAbilityTriggers {
 				List<AutoAbility> pending = (registrantIsP1
 						? mw.p1TempBreakZoneTriggers : mw.p2TempBreakZoneTriggers).remove(broken);
 				if (pending == null) continue;
-				for (AutoAbility fa : pending) executeDelayedAutoAbility(fa, broken, registrantIsP1, null);
+				for (AutoAbility fa : pending) executeDelayedAutoAbility(fa, Priming.remaining(broken), registrantIsP1, null);
 			}
 		});
 		mw.showStackWindowIfNeeded();
 	}
 
+	/**
+	 * The card an ability of a Forward that has left names as itself: "play this Forward from the
+	 * Break Zone" given to a primed Forward finds the card that was beneath, since the top one is
+	 * removed from the game. An ability printed on the top card speaks of that card.
+	 */
+	private static CardData bearerInZone(AutoAbility fa, CardData departed) {
+		return departed.autoAbilities().contains(fa) ? departed : Priming.remaining(departed);
+	}
+
 	private void fireBreakZoneTriggers(CardData card, boolean ownerIsP1, CardData broken,
 			boolean brokenIsP1, Set<CardData> partyMembers) {
-		for (AutoAbility fa : mw.effectiveAutoAbilities(card)) {
+		fireBreakZoneTriggers(mw.effectiveAutoAbilities(card), card, ownerIsP1, broken, brokenIsP1, partyMembers);
+	}
+
+	/** Those of {@code card}'s {@code abilities} that watch for a card like {@code broken}. */
+	private void fireBreakZoneTriggers(List<AutoAbility> abilities, CardData card, boolean ownerIsP1, CardData broken,
+			boolean brokenIsP1, Set<CardData> partyMembers) {
+		for (AutoAbility fa : abilities) {
 			if (fa.trigger().equals("damaged card put into break zone")) {
 				if (matchesDamagedByBreakZoneSubject(fa, card, broken, brokenIsP1, ownerIsP1))
 					executeAutoAbility(fa, card, ownerIsP1);
@@ -3573,7 +3596,7 @@ final class AutoAbilityTriggers {
 			if (!matchesBreakZoneSubject(fa, card, broken, brokenIsP1, ownerIsP1, partyMembers)) continue;
 			// The broken card travels with the trigger: an effect may name it back rather than only
 			// the watcher ("play the Forward placed in the Break Zone onto the field dull").
-			executeAutoAbility(fa, card, ownerIsP1, false, broken);
+			executeAutoAbility(fa, card, ownerIsP1, false, Priming.remaining(broken));
 		}
 	}
 
@@ -3619,9 +3642,19 @@ final class AutoAbilityTriggers {
 		return matchesSingleSubject(subject.replaceFirst("(?i)^the\\s+", "a "), broken, watcher);
 	}
 
+	/** Those of {@code watcher}'s {@code abilities} that watch a kind of card, {@code departing} among it, leave the field. */
+	private void fireLeavesFieldWatchers(List<AutoAbility> abilities, CardData watcher, boolean watcherIsP1,
+			CardData departing, boolean departingIsP1) {
+		for (AutoAbility fa : abilities)
+			if (fa.trigger().equals("leaves the field")
+					&& BZ_SUBJECT_CTRL.matcher(fa.triggerCard().trim()).find()
+					&& matchesBreakZoneSubject(fa, watcher, departing, departingIsP1, watcherIsP1, Set.of()))
+				executeAutoAbility(fa, watcher, watcherIsP1, false, departing);
+	}
+
 	/**
 	 * Fires the "leaves the field" abilities of {@code departing} itself, and those of the cards
-	 * still on the field that watch for a card like it.
+	 * that watch for a card like it.
 	 * Call this after the card has been removed from all field tracking lists.
 	 */
 	void triggerAutoAbilitiesForLeavesField(CardData departing, boolean isP1) {
@@ -3630,28 +3663,33 @@ final class AutoAbilityTriggers {
 		// Fire the departing card's own triggers first — a granted one is still its ability while it
 		// is leaving — then drop everything an outlasts-the-turn effect had handed it.
 		withBatch(() -> {
-			for (AutoAbility fa : List.copyOf(mw.autoAbilitiesOnLeaving.getOrDefault(departing, List.of()))) {
+			List<AutoAbility> own = List.copyOf(mw.autoAbilitiesOnLeaving.getOrDefault(departing, List.of()));
+			for (AutoAbility fa : own) {
 				if (!fa.trigger().equals("leaves the field")
 						&& !fa.trigger().equals("enters the field or leaves the field")) continue;
 				if (!fa.triggerCard().equalsIgnoreCase(departing.name())) continue;
-				executeAutoAbility(fa, departing, isP1);
+				executeAutoAbility(fa, bearerInZone(fa, departing), isP1);
 			}
 			// The cards still on the field that watch for one like it: "a Forward opponent controls"
-			// (Noel 19-136S, Doctor Cid 25-097H), "a Backup you control" (Antlion (IV) 20-065H).
+			// (Noel 19-136S, Doctor Cid 25-097H), "a Backup you control" (Antlion (IV) 20-065H). Then
+			// those that left ahead of it in the same event, and the card itself.
 			for (boolean watcherIsP1 : new boolean[] { true, false })
 				for (CardData watcher : fieldCards(watcherIsP1))
-					for (AutoAbility fa : mw.effectiveAutoAbilities(watcher))
-						if (fa.trigger().equals("leaves the field")
-								&& BZ_SUBJECT_CTRL.matcher(fa.triggerCard().trim()).find()
-								&& matchesBreakZoneSubject(fa, watcher, departing, isP1, watcherIsP1, Set.of()))
-							executeAutoAbility(fa, watcher, watcherIsP1, false, departing);
+					fireLeavesFieldWatchers(mw.effectiveAutoAbilities(watcher), watcher, watcherIsP1, departing, isP1);
+			for (MainWindow.Departed d : mw.departedAlongside())
+				fireLeavesFieldWatchers(d.abilities(), d.card(), d.isP1(), departing, isP1);
+			fireLeavesFieldWatchers(own, departing, isP1, departing, isP1);
+			mw.noteDeparted(departing, isP1);
 			// Then "When that Forward leaves the field this turn, …" (7-055R Chocobo), in the same
 			// batch: the same departure fires both. Removed as they trigger, since a Forward leaves
 			// the field once and one that is replayed owes nothing.
 			List<MainWindow.DelayedTrigger> delayed = mw.delayedLeavesFieldTriggers.remove(departing);
 			if (delayed != null)
 				for (MainWindow.DelayedTrigger d : delayed)
-					executeDelayedAutoAbility(d, departing);
+					executeDelayedAutoAbility(d, Priming.remaining(departing));
+			// And "When it is put from the field into the Break Zone this turn, …" (1-211S Rygdea).
+			for (MainWindow.DelayedTrigger d : mw.takeFieldToBzTriggers(departing))
+				executeDelayedAutoAbility(d, Priming.remaining(departing));
 		});
 		mw.clearPermanentGrants(departing);
 		// Per-turn attack/block restrictions are keyed by instance, so they have to be dropped
@@ -4185,6 +4223,7 @@ final class AutoAbilityTriggers {
 				&& Boolean.FALSE.equals(sacrificedDamageFinishes(payoff, source, isP1, source)))
 			idle = "its damage would break nothing, and nothing it can still play this turn would finish the Forward";
 		if (idle == null) idle = whyNotMakeUpCount(payoff, fa.effectText(), cost, source, isP1);
+		if (idle == null && cost == CPUOptional.Cost.DULL) idle = whyNotDullForHaste(payoff, fa.effectText(), source, isP1);
 		return new CPUOptional.Board(
 				(isP1 ? mw.gameState.getP1MainDeck() : mw.gameState.getP2MainDeck()).size(),
 				(isP1 ? mw.gameState.getP1DamageZone() : mw.gameState.getP2DamageZone()).size(),
@@ -4216,6 +4255,29 @@ final class AutoAbilityTriggers {
 		CpPlan paid = tally == null || tally[0] == 0 ? null : aiPlanCp(false, tally[0], payRunElementNeeds(price), null, true);
 		return mw.cpuSeat().whyNotHoldOwnToo(serve, own, owed, paid == null ? List.of() : paid.dulls(),
 				paid == null ? List.of() : paid.discards(), CPUOptional.selfDamageIn(offer));
+	}
+
+	/** A payoff of nothing but Haste: "Chocobo gains Haste until the end of the turn." */
+	private static final Pattern PAYOFF_IS_HASTE = Pattern.compile(
+			"(?i)^(?<self>.+?)\\s+gains\\s+Haste\\s+until\\s+(?:the\\s+)?end\\s+of\\s+(?:the\\s+)?turn\\.?$");
+
+	/**
+	 * Why {@code isP1} should not dull what {@code offer} asks for so that {@code source} gains Haste (29-050C
+	 * Chocobo), or {@code null} when the attack it buys is worth it: there has to be another card to dull, and one
+	 * that could not attack this turn anyway or is no stronger than {@code source}.
+	 */
+	private String whyNotDullForHaste(String payoff, String offer, CardData source, boolean isP1) {
+		Matcher haste = payoff == null ? null : PAYOFF_IS_HASTE.matcher(payoff.trim());
+		if (haste == null || !haste.matches() || !haste.group("self").equalsIgnoreCase(source.name())) return null;
+		ForwardTarget self = mw.findFieldSlot(source, isP1);
+		if (self == null || !mw.attacksOnlyWithHaste(self)) return source.name() + " has no attack to gain by it";
+		TargetSpec price = ActionResolver.targetSpec(CPUOptional.priceOf(offer).replaceFirst("(?i)^dull\\b", "choose") + ". Dull it.", source);
+		if (price == null) return null;
+		List<ForwardTarget> others = mw.eligibleChoiceTargets(price, source, isP1, false).stream().filter(t -> !t.equals(self)).toList();
+		if (others.size() < price.maxCount()) return "it would have to dull " + source.name() + " itself";
+		int power = mw.fieldForwardPower(isP1, self.zone(), self.idx());
+		return mw.aiDullsFirst(others, price.maxCount(), source).stream().allMatch(t -> !mw.couldAttackThisTurn(t)
+				|| mw.fieldForwardPower(isP1, t.zone(), t.idx()) <= power) ? null : "what it would dull attacks better than " + source.name();
 	}
 
 	/** "choose 2 Characters. Dull them and Freeze them." and nothing more. */
@@ -4786,6 +4848,8 @@ final class AutoAbilityTriggers {
 		List<String> parts = payoffParts(payoff);
 		if (!parts.isEmpty() && opposingChoiceFindsNothing(parts.get(0), source, isP1))
 			return "its payoff opens on a choice with no opposing card to choose, which cancels all of it";
+		if (parts.size() > 1 && fallsOnOwnAlone(parts.get(0), source, isP1))
+			return "its payoff has no opposing card to choose, and would fall on one of its own";
 		List<String> empty = new ArrayList<>();
 		for (String part : parts) {
 			String why = partActsOnNothing(part, source, isP1);
@@ -4921,6 +4985,22 @@ final class AutoAbilityTriggers {
 			if (!mw.eligibleChoiceTargets(spec, source, isP1, false).isEmpty()) return false;
 		}
 		return true;
+	}
+
+	/**
+	 * Whether {@code part} opens on a choice that has to be made and can only be made among the payer's own
+	 * cards, to break, return or damage one: 28-093H Lightning's "choose 1 Forward. Break it." against an
+	 * empty board, whatever the sentences after it are worth.
+	 */
+	private boolean fallsOnOwnAlone(String part, CardData source, boolean isP1) {
+		if (!PAYOFF_CHOICE.matcher(part).find()) return false;
+		TargetSpec spec = ActionResolver.targetSpec(part, source);
+		if (spec == null || spec.upTo() || spec.zone() != null || choiceIsForOwn(part, spec)) return false;
+		GameContext.AiOwnPick pick = ActionResolver.aiOwnPickOf(part);
+		if (pick != GameContext.AiOwnPick.SPEND && pick != GameContext.AiOwnPick.BOUNCE
+				&& !Pattern.compile("(?i)\\bdeal\\s+(?:it|them)\\b").matcher(part).find()) return false;
+		List<ForwardTarget> eligible = mw.eligibleChoiceTargets(spec, source, isP1, false);
+		return !eligible.isEmpty() && eligible.stream().allMatch(t -> t.isP1() == isP1);
 	}
 
 	/** Whether a payoff's choice is aimed at the AI's own cards: a help, or a choice that names them. */
@@ -5093,18 +5173,7 @@ final class AutoAbilityTriggers {
 	}
 
 	/** Locates {@code card} in {@code isP1}'s field zones, or {@code null} if it has left. */
-	private ForwardTarget findFieldTarget(CardData card, boolean isP1) {
-		List<CardData> fwds = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
-		for (int i = 0; i < fwds.size(); i++)
-			if (fwds.get(i) == card) return new ForwardTarget(isP1, i, ForwardTarget.CardZone.FORWARD);
-		CardData[] bkps = isP1 ? mw.p1BackupCards : mw.p2BackupCards;
-		for (int i = 0; i < bkps.length; i++)
-			if (bkps[i] == card) return new ForwardTarget(isP1, i, ForwardTarget.CardZone.BACKUP);
-		List<CardData> mons = isP1 ? mw.p1MonsterCards : mw.p2MonsterCards;
-		for (int i = 0; i < mons.size(); i++)
-			if (mons.get(i) == card) return new ForwardTarget(isP1, i, ForwardTarget.CardZone.MONSTER);
-		return null;
-	}
+	private ForwardTarget findFieldTarget(CardData card, boolean isP1) { return mw.findFieldSlot(card, isP1); }
 
 
 	// =========================================================================================
@@ -9211,7 +9280,7 @@ final class AutoAbilityTriggers {
 
 		new AbilityPaymentDialog(mw.frame, eff, source,
 				mw.playerHand(isP1), mw.cpPayableBackupCards(isP1), mw.playerBackupStates(isP1), mw.playerBackupUrls(isP1),
-				mw::showZoomAt, mw::hideZoom, null, null, mw.lightDarkDiscardGrants(isP1),
+				mw::showZoomAt, mw::hideZoom, null, mw.lightDarkDiscardGrants(isP1),
 				eff.isSpecial() && mw.canPaySpecialCostWithCrystal(source, isP1),
 				(discards, backups, xValue, sCostIdx, breaks) -> {
 					List<ForwardTarget> bzTargets = resolveBzCostTargetsForBzAbility(bzCosts, isP1);
@@ -9253,38 +9322,7 @@ final class AutoAbilityTriggers {
 	}
 
 	/** Finds the field position of {@code source} by object identity, or {@code null} if not found. */
-	private ForwardTarget findSourceOnField(CardData source, boolean isP1) {
-		if (isP1) {
-			for (int i = 0; i < mw.p1ForwardCards.size(); i++) {
-				CardData top = mw.p1ForwardPrimedTop.get(i);
-				if (top == source || mw.p1ForwardCards.get(i) == source)
-					return new ForwardTarget(true, i, ForwardTarget.CardZone.FORWARD);
-			}
-			for (int i = 0; i < mw.p1BackupCards.length; i++) {
-				if (mw.p1BackupCards[i] == source)
-					return new ForwardTarget(true, i, ForwardTarget.CardZone.BACKUP);
-			}
-			for (int i = 0; i < mw.p1MonsterCards.size(); i++) {
-				if (mw.p1MonsterCards.get(i) == source)
-					return new ForwardTarget(true, i, ForwardTarget.CardZone.MONSTER);
-			}
-		} else {
-			for (int i = 0; i < mw.p2ForwardCards.size(); i++) {
-				CardData top = mw.p2ForwardPrimedTop.get(i);
-				if (top == source || mw.p2ForwardCards.get(i) == source)
-					return new ForwardTarget(false, i, ForwardTarget.CardZone.FORWARD);
-			}
-			for (int i = 0; i < mw.p2BackupCards.length; i++) {
-				if (mw.p2BackupCards[i] == source)
-					return new ForwardTarget(false, i, ForwardTarget.CardZone.BACKUP);
-			}
-			for (int i = 0; i < mw.p2MonsterCards.size(); i++) {
-				if (mw.p2MonsterCards.get(i) == source)
-					return new ForwardTarget(false, i, ForwardTarget.CardZone.MONSTER);
-			}
-		}
-		return null;
-	}
+	private ForwardTarget findSourceOnField(CardData source, boolean isP1) { return mw.findFieldSlot(source, isP1); }
 
 
 	// =========================================================================================
@@ -9621,7 +9659,7 @@ final class AutoAbilityTriggers {
 		List<CardData>  fwds  = isP1 ? mw.p1ForwardCards  : mw.p2ForwardCards;
 		List<CardState> fwdSt = isP1 ? mw.p1ForwardStates : mw.p2ForwardStates;
 		for (int i = 0; i < fwds.size(); i++)
-			if (fwds.get(i) == source && fwdSt.get(i) == CardState.ACTIVE)
+			if (fwds.get(i) == Priming.acting(source) && fwdSt.get(i) == CardState.ACTIVE)
 				return new ForwardTarget(isP1, i, ForwardTarget.CardZone.FORWARD);
 		CardData[]  bkps  = isP1 ? mw.p1BackupCards  : mw.p2BackupCards;
 		CardState[] bkpSt = isP1 ? mw.p1BackupStates : mw.p2BackupStates;
@@ -10097,7 +10135,7 @@ final class AutoAbilityTriggers {
 		Set<CardData> party = mw.partyOf(true, c);
 		mw.startBreakAnim(mw.p1BackupLabels[idx]);
 		mw.logEntry(c.name() + " → Break Zone");
-		mw.addToBreakZone(c, true);
+		boolean arrived = mw.addToBreakZone(c, true);
 		mw.p1BackupTempForwardPower.remove(c); mw.p1BackupForwardBoost.remove(c);
 		mw.p1BackupTempTraits.remove(c);       mw.p1BackupForwardDamage.remove(c);
 		mw.dropFromAttackSelection(ForwardTarget.CardZone.BACKUP, idx);
@@ -10112,7 +10150,7 @@ final class AutoAbilityTriggers {
 		mw.syncBzForwardPlayables(true);
 		mw.refreshP1BreakLabel();
 		triggerAutoAbilitiesForLeavesField(c, true);
-		triggerAutoAbilitiesForBreakZone(c, true, party);
+		if (arrived) triggerAutoAbilitiesForBreakZone(c, true, party);
 	}
 
 	void breakP1MonsterSlot(int idx) {
@@ -10121,7 +10159,7 @@ final class AutoAbilityTriggers {
 		CardData c = mw.p1MonsterCards.get(idx);
 		Set<CardData> party = mw.partyOf(true, c);
 		mw.logEntry(c.name() + " → Break Zone");
-		mw.addToBreakZone(c, true);
+		boolean arrived = mw.addToBreakZone(c, true);
 		mw.p1MonsterTempForwardPower.remove(c);
 		mw.p1MonsterPowerBoost.remove(c);
 		mw.p1MonsterTempTraits.remove(c);
@@ -10140,7 +10178,7 @@ final class AutoAbilityTriggers {
 		mw.syncBzForwardPlayables(true);
 		mw.refreshP1BreakLabel();
 		triggerAutoAbilitiesForLeavesField(c, true);
-		triggerAutoAbilitiesForBreakZone(c, true, party);
+		if (arrived) triggerAutoAbilitiesForBreakZone(c, true, party);
 	}
 
 
@@ -10234,6 +10272,14 @@ final class AutoAbilityTriggers {
 	 */
 	List<ActionAbility> abilityCatalogue(CardData card, boolean ownerIsP1) {
 		return abilityGroups(card, ownerIsP1).all();
+	}
+
+	/** The abilities {@code card} acts with: printed, borrowed and granted for the turn, the last two its own while it has them. */
+	List<ActionAbility> actingAbilities(CardData card, boolean ownerIsP1) {
+		AbilityGroups groups = abilityGroups(card, ownerIsP1);
+		List<ActionAbility> out = new ArrayList<>(groups.ownAndBorrowed());
+		out.addAll(groups.granted());
+		return out;
 	}
 
 	private void forEachFieldAbility(CardData card, boolean isFrozen, CardState state, int playedTurn,
@@ -10337,14 +10383,13 @@ final class AutoAbilityTriggers {
 
 		CardData.SpecialAbilityProxy proxy = eff.isSpecial()
 				? mw.effectiveSpecialAbilityProxy(source, isP1) : null;
-		String primerName = eff.isSpecial() ? mw.priming.getPrimerCardName(source, isP1) : null;
 		// 17-002L Edgar's "without paying 《S》": the dialog is shown the ability with no S slot to
 		// fill, and the payment below skips the discard on the same waiver.
 		ActionAbility shown = eff.isSpecial() && mw.specialSCostWaivedThisTurn.contains(source)
 				? eff.withSpecialCostWaived() : eff;
 		new AbilityPaymentDialog(mw.frame, shown, source,
 				mw.playerHand(isP1), mw.cpPayableBackupCards(isP1), mw.playerBackupStates(isP1), mw.playerBackupUrls(isP1),
-				mw::showZoomAt, mw::hideZoom, proxy, primerName, mw.lightDarkDiscardGrants(isP1),
+				mw::showZoomAt, mw::hideZoom, proxy, mw.lightDarkDiscardGrants(isP1),
 				eff.isSpecial() && mw.canPaySpecialCostWithCrystal(source, isP1),
 				(discards, backups, xValue, sCostIdx, breaks) -> payAndReport(ability, eff, source, applyDull,
 						new AbilityPayment(discards, backups, autoResolveBzTargets(source, bzCosts, isP1),
@@ -10525,15 +10570,12 @@ final class AutoAbilityTriggers {
 	 */
 	List<Integer> specialCostCandidateIdxs(CardData source, List<CardData> hand,
 			Collection<Integer> excludedIdxs, boolean isP1) {
-		String primerName = mw.priming.getPrimerCardName(source, isP1);
 		CardData.SpecialAbilityProxy proxy = mw.effectiveSpecialAbilityProxy(source, isP1);
 		List<Integer> eligible = new ArrayList<>();
 		for (int i = 0; i < hand.size(); i++) {
 			if (excludedIdxs.contains(i)) continue;
 			CardData hc = hand.get(i);
-			boolean isSameName = source.name().equalsIgnoreCase(hc.name())
-					|| (primerName != null && primerName.equalsIgnoreCase(hc.name()));
-			if (isSameName || (proxy != null && proxy.meetsSubstitute(hc))) eligible.add(i);
+			if (CardFilters.cardNamesOverlap(source, hc) || (proxy != null && proxy.meetsSubstitute(hc))) eligible.add(i);
 		}
 		return eligible;
 	}
@@ -10556,10 +10598,7 @@ final class AutoAbilityTriggers {
 
 	/** Names accepted for {@code source}'s S cost, for the chooser title. */
 	private String specialCostDescription(CardData source, boolean isP1) {
-		String primerName = mw.priming.getPrimerCardName(source, isP1);
-		StringBuilder sb = new StringBuilder(source.name());
-		if (primerName != null && !primerName.equalsIgnoreCase(source.name()))
-			sb.append(" or ").append(primerName);
+		StringBuilder sb = new StringBuilder(CardFilters.anyOfItsNames(source));
 		CardData.SpecialAbilityProxy proxy = mw.effectiveSpecialAbilityProxy(source, isP1);
 		if (proxy != null) sb.append(" or ").append(proxy.substituteDescription());
 		return sb.toString();
@@ -10580,7 +10619,7 @@ final class AutoAbilityTriggers {
 		if (named == null || !named.equalsIgnoreCase(source.name())) return;
 		List<CardData> fwds = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
 		for (int i = 0; i < fwds.size(); i++) {
-			if (fwds.get(i) != source) continue;
+			if (fwds.get(i) != Priming.acting(source)) continue;
 			GameContext ctx = mw.buildGameContext(isP1);
 			if (isP1) ctx.returnP1ForwardToDeckBottom(i);
 			else      ctx.returnP2ForwardToDeckBottom(i);
@@ -10892,7 +10931,7 @@ final class AutoAbilityTriggers {
 		sortedBz.sort((a, b) -> a.zone() == b.zone() ? Integer.compare(b.idx(), a.idx()) : 0);
 		mw.lastBzCostForwardPower = 0;
 		mw.lastBzCostForwards.clear();
-		for (ForwardTarget t : sortedBz) {
+		mw.asOneDeparture(() -> { for (ForwardTarget t : sortedBz) {
 			mw.pendingCostBreakDestLabel = t.isP1() ? mw.p1BreakLabel : mw.p2BreakLabel;
 			if (t.isP1()) {
 				if (t.zone() == ForwardTarget.CardZone.FORWARD) {
@@ -10915,7 +10954,7 @@ final class AutoAbilityTriggers {
 					case MONSTER -> mw.breakP2MonsterSlot(t.idx());
 				}
 			}
-		}
+		} });
 
 		// Discard costs — paid from hand, no CP generated.
 		// Picked before the commit: apply the cards settled above (looked up by identity since CP

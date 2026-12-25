@@ -77,7 +77,6 @@ public class AbilityPaymentDialog {
     private final Consumer<String> onZoom;
     private final Runnable         onZoomHide;
     private final CardData.SpecialAbilityProxy proxy;
-    private final String           primerName;
     private final Callback         onConfirm;
     private final java.util.Set<String> ldDiscardGrants;
     private final boolean          crystalMayPaySCost;
@@ -90,9 +89,6 @@ public class AbilityPaymentDialog {
     private final Function<CardData, List<String>> cpElements;
 
     /**
-     * @param primerName      name of the primer card beneath {@code source} when the source is a
-     *     primed top card, else {@code null}.  A primed Forward counts as having both names, so a
-     *     card of either name in hand can pay its Special (S) cost.
      * @param ldDiscardGrants Light/Dark elements the player may discard from hand for CP via a
      *     field grant (see {@code MainWindow.lightDarkDiscardGrants}); empty when none apply.
      * @param crystalMayPaySCost whether a Crystal may pay this ability's 《S》 cost in place of the
@@ -106,7 +102,7 @@ public class AbilityPaymentDialog {
     public AbilityPaymentDialog(JFrame owner, ActionAbility ability, CardData source,
             List<CardData> hand, CardData[] backupCards, CardState[] backupStates,
             String[] backupUrls, Consumer<String> onZoom, Runnable onZoomHide,
-            CardData.SpecialAbilityProxy proxy, String primerName,
+            CardData.SpecialAbilityProxy proxy,
             java.util.Set<String> ldDiscardGrants, boolean crystalMayPaySCost,
             Callback onConfirm, Map<Integer, Integer> breakForCpSlots,
             Function<CardData, List<String>> cpElements) {
@@ -122,7 +118,6 @@ public class AbilityPaymentDialog {
         this.onZoom       = onZoom;
         this.onZoomHide   = onZoomHide;
         this.proxy        = proxy;
-        this.primerName   = primerName;
         this.ldDiscardGrants = ldDiscardGrants;
         this.crystalMayPaySCost = crystalMayPaySCost;
         this.onConfirm    = onConfirm;
@@ -576,21 +571,18 @@ public class AbilityPaymentDialog {
     }
 
     /**
-     * Returns {@code true} if {@code handCard} may be committed to the S cost slot: it shares the
-     * source's name, shares the primer's name (a primed Forward counts as having both), or meets
-     * the source's proxy substitute.
+     * Returns {@code true} if {@code handCard} may be committed to the S cost slot: it shares a
+     * name with the source (a primed Forward has both of its cards' names), or meets the source's
+     * proxy substitute.
      */
     private boolean paysSCost(CardData handCard) {
-        return source.name().equalsIgnoreCase(handCard.name())
-                || (primerName != null && primerName.equalsIgnoreCase(handCard.name()))
+        return CardFilters.cardNamesOverlap(source, handCard)
                 || (proxy != null && proxy.meetsSubstitute(handCard));
     }
 
     /** Human-readable list of the card names/descriptions that can pay the S cost. */
     private String sCostDescription() {
-        StringBuilder sb = new StringBuilder(source.name());
-        if (primerName != null && !primerName.equalsIgnoreCase(source.name()))
-            sb.append(" or ").append(primerName);
+        StringBuilder sb = new StringBuilder(CardFilters.anyOfItsNames(source));
         if (proxy != null) sb.append(" or ").append(proxy.substituteDescription());
         return sb.toString();
     }

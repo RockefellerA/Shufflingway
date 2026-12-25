@@ -195,8 +195,8 @@ class DamageResolver {
 		// The to-a-Forward form of the question, so 17-027R Shiva's narrower mark is read here and
 		// not on the path to a player.
 		CardData source = damageSource();
-		if (fromAbility && mw.sourceDamageToForwardIsZeroedThisTurn(source)) {
-			mw.logEntry(source.name() + " — its damage becomes 0 this turn");
+		if (fromAbility && mw.sourceDamageToForwardIsZeroedThisTurn(effectDamageDealer())) {
+			mw.logEntry(effectDamageDealer().name() + " — its damage becomes 0 this turn");
 			return 0;
 		}
 		// "If [card] deals damage … while dull, the damage becomes 0 instead" (2-124H Cagnazzo), here
@@ -1550,6 +1550,15 @@ class DamageResolver {
 		return mw.fieldForwardPower(t.isP1(), t.zone(), t.idx()) <= 0 ? t : routeDamage(t, null).on();
 	}
 
+	private static final Pattern ZEROES_EFFECT_DAMAGE = Pattern.compile(
+			"(?i)^Damage from (?:opposing |your opponent's )?(?:(?<summons>Summons)(?: (?:and|or) (?<both>abilities))?|(?<abilities>abilities))\\b.*becomes 0\\b.*");
+
+	/** Whether what the opponent's Summons, or its abilities, deal the Character at {@code t} becomes 0 for now ({@link #protections}). */
+	boolean takesNoEffectDamage(ForwardTarget t, boolean bySummon) {
+		return protections(t.isP1(), t.zone(), t.idx()).zeroed().stream().map(ZEROES_EFFECT_DAMAGE::matcher)
+				.anyMatch(m -> m.matches() && (m.group("both") != null || (bySummon ? m.group("summons") : m.group("abilities")) != null));
+	}
+
 	/**
 	 * Whether {@code damage} aimed at the Character at {@code t} breaks a card on its side:
 	 * {@link MainWindow#fieldForwardBreakableBy}, asked of whoever takes the damage ({@link #takerOf}).
@@ -1727,6 +1736,12 @@ class DamageResolver {
 		return effectDealer != null ? effectDealer.card() : mw.currentAbilitySource;
 	}
 
+	/** The card dealing the damage of the effect resolving, a Summon included, or {@code null} when nothing is known to be. */
+	CardData effectDamageDealer() {
+		AutoAbilityTriggers.DamageDealer by = effectDealer == null ? abilityDamageDealer() : null;
+		return effectDealer != null ? effectDealer.card() : by == null ? null : by.card();
+	}
+
 	/** Which side {@link #damageSource()} is on. */
 	private boolean damageSourceIsP1() {
 		return effectDealer != null ? effectDealer.isP1() : mw.currentAbilitySourceIsP1;
@@ -1901,23 +1916,30 @@ class DamageResolver {
 						+ " — unrecognised \"deals damage to a Forward\" effect: " + fa.effectText());
 				return false;
 			}
-			mw.logEntry((sourceIsP1 ? "" : "[P2] ") + source.name() + " — Breaktouch! "
-					+ (damagedIsP1 ? "" : "[P2] ") + damaged.name() + " is broken.");
-			mw.breakFieldCard(damagedIsP1, damagedZone, damagedIdx);
-			return true;
+			return breakDamaged(source, sourceIsP1, "Breaktouch!", new ForwardTarget(damagedIsP1, damagedIdx, damagedZone));
 		}
 
 		// Case 2: source is a Summon of matching element; check caster's field for the Summon trigger
 		if (source.isSummon()) {
 			CardData breaker = breakerForSummon(source, sourceIsP1);
-			if (breaker != null) {
-				mw.logEntry((sourceIsP1 ? "" : "[P2] ") + breaker.name() + " — Breaktouch (Summon)! "
-						+ (damagedIsP1 ? "" : "[P2] ") + damaged.name() + " is broken.");
-				mw.breakFieldCard(damagedIsP1, damagedZone, damagedIdx);
-				return true;
-			}
+			if (breaker != null)
+				return breakDamaged(breaker, sourceIsP1, "Breaktouch (Summon)!", new ForwardTarget(damagedIsP1, damagedIdx, damagedZone));
 		}
 		return false;
+	}
+
+	/**
+	 * Breaks the damaged Forward at {@code t} by an ability of {@code source}'s — "When this Forward deals battle
+	 * damage to a Forward, break that Forward." — and returns whether that took it off its slot. An ability
+	 * like any other that breaks without dealing damage: a Forward that cannot be broken, or not by those,
+	 * stays where it is.
+	 */
+	boolean breakDamaged(CardData source, boolean sourceIsP1, String how, ForwardTarget t) {
+		CardData base = mw.fieldCardAt(t.isP1(), t.zone(), t.idx());
+		mw.logEntry((sourceIsP1 ? "" : "[P2] ") + source.name() + " — " + how + " on "
+				+ (t.isP1() ? "" : "[P2] ") + mw.fieldCombatant(t.isP1(), t.zone(), t.idx()).name());
+		runAsAbilityOf(source, sourceIsP1, () -> mw.buildGameContext(sourceIsP1).breakTarget(t));
+		return mw.findFieldSlot(base, t.isP1()) == null;
 	}
 
 	/** The Forward of its caster's that breaks what {@code summon} damages (Ramuh, Lord of Levin 14-090R), or {@code null}. */
@@ -1937,10 +1959,23 @@ class DamageResolver {
 		AutoAbilityTriggers.DamageDealer by = abilityDamageDealer();
 		if (by == null) return false;
 		if (by.card().isSummon()) return breakerForSummon(by.card(), by.isP1()) != null;
-		return mw.fieldSideOf(by.card()) != null && mw.abilitiesWhileDamaging(by.card()).stream()
-				.anyMatch(fa -> fa.trigger().equals("deals damage to forward")
-						&& fa.triggerCard().equalsIgnoreCase(by.card().name())
-						&& AutoAbilityTriggers.FA_BREAKTOUCH_BREAK_IT.matcher(fa.effectText().trim()).matches());
+		return mw.fieldSideOf(by.card()) != null && breaksWhatItDamages(by.card());
+	}
+
+	/** Whether {@code card} breaks every Forward it deals damage to, by an ability of its own (27-125S Luso). */
+	boolean breaksWhatItDamages(CardData card) {
+		return breaksOn("deals damage to forward", card.name(), card);
+	}
+
+	/** Whether {@code card} breaks every Forward that deals it damage, by an ability of its own (17-082R Lich). */
+	boolean breaksItsDamager(CardData card) {
+		return breaksOn("is dealt damage", card.name() + " by a forward", card);
+	}
+
+	private boolean breaksOn(String trigger, String subject, CardData card) {
+		return mw.abilitiesWhileDamaging(card).stream().anyMatch(fa -> fa.trigger().equals(trigger)
+				&& subject.equalsIgnoreCase(fa.triggerCard())
+				&& AutoAbilityTriggers.FA_BREAKTOUCH_BREAK_IT.matcher(fa.effectText().trim()).matches());
 	}
 
 	/**

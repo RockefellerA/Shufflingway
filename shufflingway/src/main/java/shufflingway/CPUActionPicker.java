@@ -38,6 +38,11 @@ import java.util.regex.Pattern;
  *       Forward there would do nothing.</li>
  *   <li>"Cast 1 Summon of cost 7 or less from your hand without paying the cost." (8-042L Dark Fina)
  *       needs a Summon the AI would cast, and then is the one to take where only one is.</li>
+ *   <li>Where only one is taken, a free play from hand comes before an option printed ahead of it that
+ *       only fetches a card — "Draw 1 card." (29-102C Cecil), "Search for 1 Card Name Wakka and add it
+ *       to your hand." (30-016H Lulu).</li>
+ *   <li>An option that breaks a card of the AI's own for something — "Choose 1 Monster of cost 2 or
+ *       less you control. Break it. Draw 1 card." (30-090C Quina) — comes after every other.</li>
  *   <li>An option that only gives up a card of the AI's own — "Select 1 Character you control. Break
  *       it." (13-111C Delita) — is taken last of all, and only to make up an exact count.</li>
  * </ul>
@@ -143,6 +148,15 @@ final class CPUActionPicker {
             "(?i)^(?:Choose|Select)\\s+\\d+\\s+[^.]*?\\byou\\s+control\\.\\s*"
             + "(?:Break\\s+(?:it|them)|Put\\s+(?:it|them)\\s+into\\s+the\\s+Break\\s+Zone|Remove\\s+(?:it|them)\\s+from\\s+the\\s+game)[.!]?$");
 
+    /** "Choose 1 Monster of cost 2 or less you control. Break it. Draw 1 card." (30-090C Quina): a card of the AI's own as the price. */
+    private static final Pattern SELLS_OWN = Pattern.compile(
+            "(?i)^(?:Choose|Select)\\s+\\d+\\s+[^.]*?\\byou\\s+control\\.\\s*"
+            + "(?:Break\\s+(?:it|them)|Put\\s+(?:it|them)\\s+into\\s+the\\s+Break\\s+Zone|Remove\\s+(?:it|them)\\s+from\\s+the\\s+game)\\.\\s+\\S");
+
+    /** An option that puts cards into the AI's hand and does nothing more. */
+    private static final Pattern FETCHES = Pattern.compile(
+            "(?i)^(?:Draw\\s+\\d+\\s+cards?|Search\\s+for\\s[^.]*\\badd\\s+(?:it|them)\\s+to\\s+your\\s+hand)\\.?$");
+
     private enum Kind { NEEDS_DULL_FORWARD, NEEDS_DULL_CHARACTER, DULLS_FORWARD, DULLS_CHARACTER,
                         REMOVES_FORWARD, REMOVES_BACKUP, REMOVES_CHARACTER, CHOOSES_FORWARD,
                         OPP_DISCARDS, SUMMON_DISCOUNT, PLAYS_FROM_HAND, GIVES_UP_OWN, OTHER }
@@ -158,9 +172,17 @@ final class CPUActionPicker {
             for (String a : actions)
                 if (CASTS_FREE.matcher(a.trim()).find() && isLive(a, kindOf(a), board)) return new ArrayList<>(List.of(a));
 
+        if (selectCount == 1)
+            for (String a : actions) {
+                if (!isLive(a, kindOf(a), board) || FETCHES.matcher(a.trim()).matches()) continue;
+                if (kindOf(a) == Kind.PLAYS_FROM_HAND) return new ArrayList<>(List.of(a));
+                break;
+            }
+
         List<String> ordered = new ArrayList<>(actions.size());
         for (String a : actions) if (removesFromOpponentBreakZone(a) && !board.oppBreakZoneEmpty()) ordered.add(a);
-        for (String a : actions) if (!removesFromOpponentBreakZone(a)) ordered.add(a);
+        for (String a : actions) if (!removesFromOpponentBreakZone(a) && !sellsOwn(a)) ordered.add(a);
+        for (String a : actions) if (!removesFromOpponentBreakZone(a) && sellsOwn(a)) ordered.add(a);
 
         // By place rather than by wording: 20-003H Ifrit prints one option twice, and may take both.
         List<String> chosen = new ArrayList<>();
@@ -270,6 +292,9 @@ final class CPUActionPicker {
             return forwards ? Kind.DULLS_FORWARD : Kind.DULLS_CHARACTER;
         return forwards ? Kind.REMOVES_FORWARD : Kind.REMOVES_CHARACTER;
     }
+
+    /** Whether {@code action} breaks a card of the AI's own for something in return. */
+    private static boolean sellsOwn(String action) { return SELLS_OWN.matcher(action.trim()).find(); }
 
     /** Whether {@code action} removes cards from a Break Zone the opponent's cards can be in. */
     static boolean removesFromOpponentBreakZone(String action) {

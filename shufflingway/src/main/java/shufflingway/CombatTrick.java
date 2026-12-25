@@ -27,15 +27,42 @@ import java.util.regex.Pattern;
  *                    (22-037R Alexander), chosen with {@link #FOE_CHOICE}: in a battle, the one it fights
  * @param reduces     how much less the next damage dealt to the Forward is (2-144C Rosa): in a battle, as
  *                    good as that much more power to outlast it by, and none to deal
+ * @param raises      how much more damage the Forward deals to the one it fights (4-011C Sage)
+ * @param exposes     how much more damage it is dealt itself, by a trick that adds to everyone's (2-018C Summoner)
+ * @param doomed      whether it breaks the Forward at the end of the turn, whatever comes of the battle ({@link #ofDoomed})
+ * @param deadly      whether it has the Forward break what it damages in a battle (15-089C Sky Soldier)
+ * @param taker       another Forward of its side that is dealt the next damage in its place (20-073C Kimahri),
+ *                    as it stands; {@code null} for none
  */
 record CombatTrick(String subject, int power, boolean firstStrike, boolean shield, boolean dulls, boolean unbreakable,
-		boolean turns, int reduces) {
+		boolean turns, int reduces, int raises, int exposes, boolean doomed, boolean deadly,
+		ComputerPlayer.Fighter taker) {
 
 	/** The second choice of a trick that {@link #turns} damage, as a text {@link ActionResolver#targetSpec} reads. */
 	static final String FOE_CHOICE = "Choose 1 Forward opponent controls. The next damage is dealt to it.";
 
 	/** The first choice of such a trick, as a text {@link ActionResolver#targetSpec} reads. */
 	String ownChoice() { return subject + " The next damage is not dealt to it."; }
+
+	/** A trick that adds to no damage. */
+	CombatTrick(String subject, int power, boolean firstStrike, boolean shield, boolean dulls, boolean unbreakable, boolean turns, int reduces) {
+		this(subject, power, firstStrike, shield, dulls, unbreakable, turns, reduces, 0, 0, false, false, null);
+	}
+
+	/** One that only adds {@code by} to the damage its Forward deals — and is dealt, when it adds to {@code everyone}'s. */
+	static CombatTrick raising(int by, boolean everyone) {
+		return new CombatTrick(null, 0, false, false, false, false, false, 0, by, everyone ? by : 0, false, false, null);
+	}
+
+	/** One that only has the Forward its {@code subject} picks ({@code null}: whichever fights) break what it damages. */
+	static CombatTrick deadly(String subject) {
+		return new CombatTrick(subject, 0, false, false, false, false, false, 0, 0, 0, false, true, null);
+	}
+
+	/** One that only has {@code taker} dealt the next damage in its Forward's place. */
+	static CombatTrick movedOnto(ComputerPlayer.Fighter taker) {
+		return new CombatTrick(null, 0, false, false, false, false, false, 0, 0, 0, false, false, taker);
+	}
 
 	/** A trick that reduces no damage. */
 	CombatTrick(String subject, int power, boolean firstStrike, boolean shield, boolean dulls, boolean unbreakable, boolean turns) {
@@ -55,9 +82,12 @@ record CombatTrick(String subject, int power, boolean firstStrike, boolean shiel
 	/** A leading EX BURST tag, which changes nothing about what the effect does. */
 	private static final Pattern EX_BURST = Pattern.compile("(?i)^(?:\\[\\[ex\\]\\])?\\s*EX\\s+BURST\\s*(?:\\[\\[/\\]\\])?\\s*");
 
-	/** Sentences a trick may end with that cost nothing: "Draw 1 card.", "If …, [also] draw 1 card." */
-	private static final Pattern HARMLESS_TAIL = Pattern.compile(
-			"(?i)^(?:\\s*(?:If\\s+[^,.]+,\\s+)?(?:also\\s+)?draw\\s+\\d+\\s+cards?\\.)*\\s*$");
+	/**
+	 * Sentences a trick may end with that cost nothing: "Draw 1 card.", "If …, [also] draw 1 card.", and the note of
+	 * when an ability can be used, which is asked before it is ("You can only use this ability once per turn.").
+	 */
+	private static final Pattern HARMLESS_TAIL = Pattern.compile("(?i)^(?:\\s*(?:(?:If\\s+[^,.]+,\\s+)?(?:also\\s+)?draw\\s+\\d+\\s+cards?"
+			+ "|You\\s+can\\s+only\\s+use\\s+this\\s+ability\\s+[^.]*)\\.)*\\s*$");
 
 	/** "choose 1 [filters] Forward [you control / other than X you control]." — the Forward the trick lands on. */
 	private static final String OWN_CHOICE =
@@ -91,6 +121,10 @@ record CombatTrick(String subject, int power, boolean firstStrike, boolean shiel
 	private static final Pattern CHOSEN_DULL_UNBREAKABLE = Pattern.compile("(?is)^" + OWN_CHOICE
 			+ "(?<dull>dull\\s+it\\.\\s+)?it\\s+cannot\\s+be\\s+broken\\s+this\\s+turn\\s*\\.(?<rest>.*)$");
 
+	/** The ability of a Forward that breaks what it damages in a battle, as an effect grants it. */
+	private static final String DEADLY =
+			"When\\s+this\\s+Forward\\s+deals\\s+battle\\s+damage\\s+to\\s+a\\s+Forward,\\s+break\\s+that\\s+Forward\\.?";
+
 	/** "This Forward cannot be broken.", as an effect grants it. */
 	private static final String UNBREAKABLE_GRANT = "[\"']This\\s+(?:Forward|Character)\\s+cannot\\s+be\\s+broken\\.?[\"']";
 
@@ -112,6 +146,14 @@ record CombatTrick(String subject, int power, boolean firstStrike, boolean shiel
 	private static final Pattern NEXT_DAMAGE_TO_FOE = Pattern.compile("(?is)^(?<subject>choose\\s+1\\s+Forward\\s+you\\s+control)"
 			+ "\\s+and\\s+1\\s+Forward\\s+opponent\\s+controls\\.\\s+(?:during\\s+this\\s+turn,\\s+)?the\\s+next\\s+damage\\s+"
 			+ "dealt\\s+to\\s+the\\s+former\\s+is\\s+dealt\\s+to\\s+the\\s+latter\\s+instead\\s*\\.(?<rest>.*)$");
+
+	/**
+	 * "Choose 1 Forward you control. Until the end of the turn, it gains "When this Forward deals battle
+	 * damage to a Forward, break that Forward."" (15-089C Sky Soldier)
+	 */
+	private static final Pattern CHOSEN_GAINS_DEADLY = Pattern.compile("(?is)^" + OWN_CHOICE
+			+ "(?:until\\s+the\\s+end\\s+of\\s+the\\s+turn,\\s+it\\s+gains\\s+(?<q1>[\"'])" + DEADLY + "\\k<q1>\\.?"
+			+ "|it\\s+gains\\s+(?<q2>[\"'])" + DEADLY + "\\k<q2>\\s+until\\s+the\\s+end\\s+of\\s+the\\s+turn\\s*\\.)(?<rest>.*)$");
 
 	private static final Pattern PLUS_POWER = Pattern.compile("(?i)\\+(\\d+)\\s+power");
 
@@ -150,7 +192,28 @@ record CombatTrick(String subject, int power, boolean firstStrike, boolean shiel
 		m = NEXT_DAMAGE_TO_FOE.matcher(text);
 		if (m.matches() && harmless(m.group("rest")))
 			return new CombatTrick(subject(m), 0, false, false, false, false, true);
+		m = CHOSEN_GAINS_DEADLY.matcher(text);
+		if (m.matches() && harmless(m.group("rest"))) return deadly(subject(m));
 		return null;
+	}
+
+	private static final Pattern DOOMS = Pattern.compile("(?i)\\s*At\\s+the\\s+end\\s+of\\s+the\\s+turn,\\s+break\\s+(?<who>[^.]+?)\\s*\\.\\s*$");
+
+	/**
+	 * The trick {@code effectText} plays on a Forward it breaks at the end of the turn — "Choose 1 Forward you
+	 * control. It gains +5000 power until the end of the turn. At the end of the turn, break it." (1-104H
+	 * Kefka), or on the card named {@code selfName} it is printed on (17-013C Berserker; {@code null}: not asked)
+	 * — or {@code null}. No {@link #of} trick: it saves nothing, and is for a Forward lost already.
+	 */
+	static CombatTrick ofDoomed(String effectText, String selfName) {
+		if (effectText == null) return null;
+		Matcher m = DOOMS.matcher(effectText);
+		if (!m.find()) return null;
+		String boost = effectText.substring(0, m.start());
+		CombatTrick t = m.group("who").equalsIgnoreCase("it") ? of(boost)
+				: m.group("who").equalsIgnoreCase(selfName) ? ofSelf(boost, selfName) : null;
+		return t == null ? null : new CombatTrick(t.subject, t.power, t.firstStrike, t.shield, t.dulls, t.unbreakable, t.turns,
+				t.reduces, t.raises, t.exposes, true, t.deadly, t.taker);
 	}
 
 	/** "for each …": a rate, not an amount, which a "gains" clause read for its "+N power" would get wrong. */
@@ -172,24 +235,6 @@ record CombatTrick(String subject, int power, boolean firstStrike, boolean shiel
 		if (!m.matches() || !harmless(m.group("rest"))) return null;
 		String granted = m.group("g1") != null ? m.group("g1") : m.group("g2");
 		return RATE.matcher(granted).find() ? null : gains(null, granted);
-	}
-
-	/**
-	 * The shield {@code effectText} puts on the card it is printed on, named {@code selfName}: "During this
-	 * turn, the next damage dealt to Noctis becomes 0 instead." (7-077L), "… is reduced by 2000 instead."
-	 * (11-107C Izayoi), with or without "[self] cannot be chosen …" ahead of it (3-051R Eight). {@code
-	 * subject} is {@code null}: nothing is chosen, so the caller has to be asking about that very card.
-	 */
-	static CombatTrick ofSelfShield(String effectText, String selfName) {
-		if (effectText == null || selfName == null) return null;
-		String self = Pattern.quote(selfName);
-		Matcher m = Pattern.compile("(?is)^(?:during\\s+this\\s+turn,\\s+)?(?:" + self + "\\s+cannot\\s+be\\s+chosen\\s+by\\s+[^.\"]+?\\s+and\\s+)?"
-				+ "the\\s+next\\s+damage\\s+dealt\\s+to\\s+(?:" + self + "|him|her|it)(?:\\s+by\\s+a\\s+Forward)?\\s+"
-				+ "(?:becomes\\s+0(?:\\s+instead|\\s+this\\s+turn)|is\\s+reduced\\s+by\\s+(?<n>\\d+)\\s+instead)" + REDUCED_TAIL)
-				.matcher(effectText.trim());
-		if (!m.matches() || !harmless(m.group("rest"))) return null;
-		return m.group("n") == null ? new CombatTrick(null, 0, false, true, false)
-				: new CombatTrick(null, 0, false, false, false, false, false, Integer.parseInt(m.group("n")));
 	}
 
 	/** What a "gains …" clause grants; {@code null} when it grants nothing a battle turns on. */

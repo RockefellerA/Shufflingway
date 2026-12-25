@@ -27,8 +27,7 @@ public class GameState {
     // ask whose a counter is, and everything the engine reads is by name; the placer is kept for
     // the board, which draws each player's counters in that player's color. Removal takes the
     // newest first, so the two clients, applying the same removals, agree on whose are left.
-    private final java.util.IdentityHashMap<CardData, Map<String, Deque<Boolean>>> cardCounters =
-            new java.util.IdentityHashMap<>();
+    private final Map<CardData, Map<String, Deque<Boolean>>> cardCounters = new StayMap<>();
 
     /**
      * The counters of one name that one player placed on a card: what the board draws as one orb.
@@ -162,8 +161,10 @@ public class GameState {
     // names it in one ability and reads it back in two others, which is what this is for. It lasts
     // as long as his stay on the field: naming again on a later entry replaces it, and leaving
     // clears it, so a Jack Garland replayed from the Break Zone starts with no Job named.
-    private final java.util.IdentityHashMap<CardData, String> namedJobs =
-            new java.util.IdentityHashMap<>();
+    private final Map<CardData, String> namedJobs = new StayMap<>();
+
+    /** What this holds about each card on the field, for a Forward to keep as it primes ({@link MainWindow#stackPrimed}). */
+    List<Object> stayState() { return List.of(cardCounters, namedJobs); }
 
     /** Records that {@code card} has named {@code job}, replacing any Job it named before. */
     public void setNamedJob(CardData card, String job) {
