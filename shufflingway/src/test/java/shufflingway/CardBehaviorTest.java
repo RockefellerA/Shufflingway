@@ -40259,7 +40259,7 @@ public class CardBehaviorTest {
 			+ "after use instead of putting it in the Break Zone.";
 
 	@Test
-	void terraMakesABreakZoneSummonCastableWithTheElementsSheExcludes() {
+	void terraCastsABreakZoneSummonFreeWithTheElementsSheExcludes() {
 		GameContext ctx = mock(GameContext.class);
 		@SuppressWarnings("unchecked")
 		ArgumentCaptor<Set<String>> excluded =
@@ -40271,7 +40271,7 @@ public class CardBehaviorTest {
 
 		// The third argument is the zone, added when 22-048H Nanaa Mihgo taught this family to
 		// reach across the table. Terra reads her own Break Zone, so it is false.
-		verify(ctx).chooseSummonInBzByMaxCostFreeCastRfgAfterUse(eq(5), excluded.capture(), eq(false), isNull());
+		verify(ctx).chooseSummonInBzByMaxCostFreeCastRfgAfterUse(eq(5), excluded.capture(), eq(false), isNull(), eq(false));
 		assertEquals(Set.of("Light", "Dark"), excluded.getValue());
 	}
 
@@ -41597,11 +41597,11 @@ public class CardBehaviorTest {
 			+ "without paying the cost. If you do so, remove that Summon from the game after use "
 			+ "instead of putting it in the Break Zone.";
 
-	// 19-057L Kefka prints "You may cast it", which used to drop it out of this pattern entirely.
-	// The generic when-you-do-so split then claimed the text, resolved the choose with no cast
-	// registered, and sent the removal sentence to the remove-a-named-card parser.
+	// 19-057L Kefka prints "You may cast it". Unread, that would leave him to the generic
+	// when-you-do-so split, which resolves the choose with nothing cast and sends the removal
+	// sentence to the remove-a-named-card parser.
 	@Test
-	void kefkaMakesTheChosenBreakZoneSummonCastable() {
+	void kefkaMayCastTheChosenBreakZoneSummon() {
 		GameContext ctx = mock(GameContext.class);
 
 		Consumer<GameContext> fn = ActionResolver.parse(KEFKA_19_057L,
@@ -41609,8 +41609,8 @@ public class CardBehaviorTest {
 		assertNotNull(fn);
 		fn.accept(ctx);
 
-		verify(ctx).chooseSummonInBzByMaxCostFreeCastRfgAfterUse(eq(4), any(), eq(false), isNull());
-		// The stray removal the split used to produce, hunting a card called "that Summon".
+		verify(ctx).chooseSummonInBzByMaxCostFreeCastRfgAfterUse(eq(4), any(), eq(false), isNull(), eq(true));
+		// The stray removal the split produces, hunting a card called "that Summon".
 		verify(ctx, never()).removeNamedCardFromGame(any());
 	}
 
@@ -41624,7 +41624,7 @@ public class CardBehaviorTest {
 				makeForward("Man in Black", "Lightning", 5, 9000)).accept(ctx);
 
 		verify(ctx).chooseSummonInBzByMaxCostFreeCastRfgAfterUse(eq(3), any(), eq(false),
-				eq("Lightning"));
+				eq("Lightning"), eq(true));
 		verify(ctx, never()).removeNamedCardFromGame(any());
 	}
 
@@ -41655,10 +41655,10 @@ public class CardBehaviorTest {
 		mw.gameState.getP2BreakZone().addAll(List.of(fire, lightning));
 
 		mw.buildGameContext(false)
-				.chooseSummonInBzByMaxCostFreeCastRfgAfterUse(3, Set.of(), false, "Lightning");
+				.chooseSummonInBzByMaxCostFreeCastRfgAfterUse(3, Set.of(), false, "Lightning", false);
 
-		assertTrue(mw.bzPlayableP2.containsKey(lightning), "the Lightning Summon is the only pick");
-		assertFalse(mw.bzPlayableP2.containsKey(fire), "the Fire Summon is filtered out");
+		assertSame(lightning, mw.gameState.peekStack().source(), "the Lightning Summon is the only pick");
+		assertEquals(List.of(fire), mw.gameState.getP2BreakZone(), "the Fire Summon is filtered out");
 	}
 
 	/** 9-103R Iedolas prints the same ability with no exclusion and must keep excluding nothing. */
@@ -41674,7 +41674,7 @@ public class CardBehaviorTest {
 				+ "Remove that Summon from the game after use instead of putting it in the Break Zone.",
 				makeForward("Iedolas", "Lightning", 3, 0)).accept(ctx);
 
-		verify(ctx).chooseSummonInBzByMaxCostFreeCastRfgAfterUse(eq(4), excluded.capture(), eq(false), isNull());
+		verify(ctx).chooseSummonInBzByMaxCostFreeCastRfgAfterUse(eq(4), excluded.capture(), eq(false), isNull(), eq(false));
 		assertTrue(excluded.getValue().isEmpty());
 	}
 
@@ -62019,7 +62019,7 @@ public class CardBehaviorTest {
 		ActionResolver.parse(NANAA_22_048H_BORROW, makeForward("Nanaa Mihgo", "Wind", 4, 7000)).accept(ctx);
 
 		// The zone flag is the whole difference from 9-103R Iedolas and 29-033L Terra.
-		verify(ctx).chooseSummonInBzByMaxCostFreeCastRfgAfterUse(eq(3), any(), eq(true), isNull());
+		verify(ctx).chooseSummonInBzByMaxCostFreeCastRfgAfterUse(eq(3), any(), eq(true), isNull(), eq(false));
 	}
 
 	@Test
@@ -62031,25 +62031,48 @@ public class CardBehaviorTest {
 				"Choose 1 Summon of cost 4 or less in your Break Zone. Cast it without paying the "
 				+ "cost. Remove that Summon from the game after use instead of putting it in the "
 				+ "Break Zone.", makeForward("Iedolas", "Water", 4, 0)).accept(iedolas);
-		verify(iedolas).chooseSummonInBzByMaxCostFreeCastRfgAfterUse(eq(4), any(), eq(false), isNull());
+		verify(iedolas).chooseSummonInBzByMaxCostFreeCastRfgAfterUse(eq(4), any(), eq(false), isNull(), eq(false));
 	}
 
 	@Test
-	void nanaaPicksTheSummonOutOfTheOpponentsBreakZoneAndLeavesItThere() {
-		// The card removes it "after use", not on choosing, so it stays where it is until cast.
+	void nanaaCastsTheSummonOutOfTheOpponentsBreakZoneAndRemovesItAfterUse() {
 		MainWindow mw = new MainWindow();
-		CardData theirSummon = makeSummon("Their Summon", "Fire", 3, "");
-		mw.gameState.getIdentity().put(theirSummon, false);
-		mw.gameState.getP2BreakZone().add(theirSummon);
+		CardData theirSummon = makeSummon("Their Summon", "Fire", 3, "Draw 1 card.");
+		CardData drawn       = makeForward("Drawn", "Fire", 1, 1000);
+		mw.gameState.getIdentity().put(theirSummon, true);
+		mw.gameState.getIdentity().put(drawn, false);
+		mw.gameState.getP1BreakZone().add(theirSummon);
+		mw.gameState.getP2MainDeck().add(drawn);
 
-		mw.buildGameContext(true)
-				.chooseSummonInBzByMaxCostFreeCastRfgAfterUse(3, Set.of(), true);
+		mw.buildGameContext(false)
+				.chooseSummonInBzByMaxCostFreeCastRfgAfterUse(3, Set.of(), true, null, false);
 
-		assertTrue(mw.gameState.getP2BreakZone().contains(theirSummon),
-				"still in the opponent's Break Zone until it is actually cast");
-		assertTrue(mw.bzPlayableP1.containsKey(theirSummon), "but registered as castable by P1");
-		assertTrue(mw.bzPlayableP1.get(theirSummon).freeCast());
-		assertTrue(mw.bzPlayableP1.get(theirSummon).rfgAfterUse());
+		assertTrue(mw.gameState.getP1BreakZone().isEmpty(), "cast as the ability resolves");
+		assertTrue(mw.p2Turn.summonCastThisTurn);
+		StackEntry cast = mw.gameState.peekStack();
+		assertSame(theirSummon, cast.source());
+		assertFalse(cast.isP1(), "by the player who took it");
+
+		mw.resolveTopOfStack();
+		assertEquals(List.of(drawn), mw.gameState.getP2Hand(), "who has its effect");
+		assertEquals(List.of(theirSummon), mw.gameState.getP1PermanentRfp(), "and its owner has it removed");
+		assertTrue(mw.gameState.getP1BreakZone().isEmpty());
+	}
+
+	@Test
+	void aBreakZoneSummonThatCannotBeCastNowStaysThere() {
+		// Not kept for later in the turn: "Cast it without paying the cost." is now or never.
+		MainWindow mw = new MainWindow();
+		CardData bolt = makeSummon("Bolt", "Fire", 3, "Choose 1 Forward. Deal it 5000 damage.");
+		mw.gameState.getIdentity().put(bolt, false);
+		mw.gameState.getP2BreakZone().add(bolt);
+
+		mw.buildGameContext(false)
+				.chooseSummonInBzByMaxCostFreeCastRfgAfterUse(4, Set.of(), false, null, false);
+
+		assertEquals(List.of(bolt), mw.gameState.getP2BreakZone(), "no Forward for it to choose");
+		assertTrue(mw.gameState.getStack().isEmpty());
+		assertTrue(mw.bzPlayableP2.isEmpty(), "and no leave to cast it later");
 	}
 
 	@Test
@@ -62087,6 +62110,31 @@ public class CardBehaviorTest {
 	}
 
 	@Test
+	void theSummonRelmWatchesForIsCastAgainAsSoonAsItIsUsed() {
+		MainWindow mw = new MainWindow();
+		CardData draw = makeSummon("Draw", "Water", 2, "Draw 1 card.");
+		mw.gameState.getIdentity().put(draw, false);
+		for (int i = 0; i < 3; i++) {
+			CardData c = makeForward("Deck " + i, "Ice", 1, 1000);
+			mw.gameState.getIdentity().put(c, false);
+			mw.gameState.getP2MainDeck().add(c);
+		}
+		mw.p2Turn.summonRecastArmedMaxCost = 4;
+		mw.armSummonRecastIfWatched(draw, false);
+		mw.showFreeSummonOnStack(draw, false);
+
+		mw.resolveTopOfStack();
+		assertEquals(1, mw.gameState.getP2Hand().size());
+		assertSame(draw, mw.gameState.peekStack().source(), "back on the Stack");
+		assertTrue(mw.gameState.getP2PermanentRfp().isEmpty());
+
+		mw.resolveTopOfStack();
+		assertEquals(2, mw.gameState.getP2Hand().size());
+		assertTrue(mw.gameState.getStack().isEmpty(), "once");
+		assertEquals(List.of(draw), mw.gameState.getP2BreakZone());
+	}
+
+	@Test
 	void aNonSummonNeverConsumesTheMarker() {
 		MainWindow mw = new MainWindow();
 		mw.p1Turn.summonRecastArmedMaxCost = 4;
@@ -62107,9 +62155,8 @@ public class CardBehaviorTest {
 	// =========================================================================================
 	// 13-110H Unei — another way into the free-cast borrowing family.
 	//
-	// It ends where Krile, Terra and Nanaa Mihgo end: a Summon the ability user may cast this
-	// turn without paying for it. What differs is how the Summon is picked, and that is where the
-	// new machinery is.
+	// It ends where Terra and Nanaa Mihgo end: a Summon the ability user casts out of a Break Zone
+	// without paying for it. What differs is how the Summon is picked.
 	//
 	// Unei is the only card in the corpus that hands the choice to two players — the controller
 	// puts two Summons up and the opponent takes one away, so what the controller is really
@@ -62149,25 +62196,29 @@ public class CardBehaviorTest {
 	}
 
 	@Test
-	void uneiLeavesTheSummonTheOpponentPassedOverCastableForFree() {
-		MainWindow mw = new MainWindow();
+	void uneiCastsTheSummonTheOpponentPassedOver() {
 		CardData cheap = makeSummon("Cheap", "Ice", 2, "");
 		CardData dear  = makeSummon("Dear",  "Ice", 5, "");
-		mw.gameState.getIdentity().put(cheap, true);
-		mw.gameState.getIdentity().put(dear,  true);
-		mw.gameState.getP1BreakZone().add(cheap);
-		mw.gameState.getP1BreakZone().add(dear);
+		MainWindow mw = new MainWindow() {
+			// P1 answers for itself here: it selects the dear one.
+			@Override List<ForwardTarget> selectBreakZoneTargets(boolean chooserIsP1, List<ForwardTarget> eligible,
+					List<CardData> zone, int count, PickGate gate, String title, String waitPrompt,
+					Supplier<List<ForwardTarget>> cpuPick) {
+				return chooserIsP1 ? eligible.stream().filter(t -> zone.get(t.idx()) == dear).toList()
+						: super.selectBreakZoneTargets(false, eligible, zone, count, gate, title, waitPrompt, cpuPick);
+			}
+		};
+		for (CardData c : List.of(cheap, dear)) {
+			mw.gameState.getIdentity().put(c, false);
+			mw.gameState.getP2BreakZone().add(c);
+		}
 
-		mw.buildGameContext(true).chooseSummonsDiffCostOpponentSelectsOtherFreeCastRfg(2);
+		mw.buildGameContext(false).chooseSummonsDiffCostOpponentSelectsOtherFreeCastRfg(2);
 
-		// The AI opponent removes the option worth most, which leaves the cheaper one.
-		assertTrue(mw.bzPlayableP1.containsKey(cheap), "the Summon left over is castable");
-		assertFalse(mw.bzPlayableP1.containsKey(dear), "the one the opponent selected is not");
-		assertTrue(mw.bzPlayableP1.get(cheap).freeCast());
-		assertTrue(mw.bzPlayableP1.get(cheap).rfgAfterUse(), "removed from the game after use");
-		assertTrue(mw.bzPlayableP1.get(cheap).expiresThisTurn());
-		// Neither moves: the card removes the Summon "after use", not on choosing.
-		assertTrue(mw.gameState.getP1BreakZone().containsAll(List.of(cheap, dear)));
+		assertSame(cheap, mw.gameState.peekStack().source(), "the Summon left over is cast");
+		assertEquals(List.of(dear), mw.gameState.getP2BreakZone(), "the one the opponent selected is not");
+		mw.resolveTopOfStack();
+		assertEquals(List.of(cheap), mw.gameState.getP2PermanentRfp(), "removed from the game after use");
 	}
 
 	@Test
@@ -62180,7 +62231,7 @@ public class CardBehaviorTest {
 
 		mw.buildGameContext(true).chooseSummonsDiffCostOpponentSelectsOtherFreeCastRfg(2);
 
-		assertTrue(mw.bzPlayableP1.isEmpty(), "nothing survives a one-card offer");
+		assertTrue(mw.gameState.getStack().isEmpty(), "nothing survives a one-card offer");
 		assertTrue(mw.gameState.getP1BreakZone().contains(only));
 	}
 

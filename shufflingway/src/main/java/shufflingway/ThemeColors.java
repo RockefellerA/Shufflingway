@@ -33,6 +33,16 @@ public final class ThemeColors {
 	}
 
 	/**
+	 * What the main window is filled with until its board is painted: a dark theme's own ground, or
+	 * for a light one a middle shade, the ground drawn toward the text. That is about as bright as
+	 * the board, where the ground alone, over a whole screen, is a flash of near-white.
+	 */
+	public static Color unpaintedWindow() {
+		Color ground = UIManager.getColor("control");
+		return isDark() ? ground : mix(ground, UIManager.getColor("controlText"), 0.4f);
+	}
+
+	/**
 	 * The shading of a cell with nothing in it — a Summon's Power, a Backup's Job: Classic's light
 	 * grey, or under FlatLaf the table's own background drawn a little toward its text, which reads
 	 * the same way in light and dark.

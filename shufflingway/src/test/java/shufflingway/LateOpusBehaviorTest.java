@@ -7,6 +7,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.Test;
 
@@ -1836,6 +1837,341 @@ class LateOpusBehaviorTest {
 		fightsAsItAttacks(mw);
 		assertEquals(List.of(), p1Field(mw));
 		assertTrue(p2Field(mw).contains("Mine"));
+	}
+
+	@Test
+	void aMonsterActingAsAForwardLeavesTheFieldAsBoth() {
+		MainWindow mw = board();
+		p2(mw, dealt("Mira", "Earth", "Forward", 2, 5000, "Bounty Hunter", "FFL", "When a Monster you control is put from the field into the Break Zone, choose 1 Forward opponent controls. Deal it 2000 damage."),
+				dealt("Cecil", "Fire", "Forward", 4, 8000, "Paladin", "IV", "When a Forward you control is put from the field into the Break Zone, choose 1 Forward opponent controls. Deal it 7000 damage."),
+				dealt("Mandragora", "Earth", "Monster", 2, 7000, "Mandragora", "XI", "During your turn, Mandragora also becomes a Forward with 7000 power."));
+		p1(mw, foe(5, 10000));
+		effect(mw, false, ctx -> ctx.breakTarget(new ForwardTarget(false, 0, ForwardTarget.CardZone.MONSTER)));
+		assertEquals(9000, mw.p1ForwardDamage.get(0), "Mira's 2000 for a Monster and Cecil's 7000 for a Forward");
+	}
+
+	// =========================================================================================
+	// "Cast it without paying the cost.": out of the Break Zone, as the ability resolves
+	// =========================================================================================
+
+	private static CardData iedolas() {
+		return backup("Iedolas", "Water", 4, "《Dull》, put Iedolas into the Break Zone: Choose 1 Summon of cost 4 or less in your Break Zone. Cast it without paying the cost. "
+				+ "Remove that Summon from the game after use instead of putting it in the Break Zone.");
+	}
+
+	private static CardData bolt(int cost, int damage) {
+		return dealt("Bolt" + cost, "Fire", "Summon", cost, 0, null, null, "Choose 1 Forward. Deal it " + damage + " damage.");
+	}
+
+	@Test
+	void iedolasCastsHisSummonAsHisAbilityResolves() {
+		CardData iedolas = iedolas();
+		MainWindow mw = acts(iedolas, "Fire", 0, m -> {
+			p1(m, foe(5, 9000));
+			p2BreakZoneHolds(m, bolt(5, 9000), bolt(4, 9000));
+		});
+		assertEquals(List.of(), p1Field(mw), "broken before anybody does anything else");
+		assertEquals(List.of("Bolt5", "Iedolas"), p2BreakZone(mw));
+		assertEquals(List.of("Bolt4"), names(mw.gameState.getP2PermanentRfp()));
+		assertTrue(mw.bzPlayableP2.isEmpty());
+	}
+
+	@Test
+	void theCpuKeepsIedolasUntilASummonHasSomethingToHit() {
+		holds(iedolas(), "Fire", 0, mw -> p2BreakZoneHolds(mw, bolt(4, 9000)));
+		holds(iedolas(), "Fire", 0, mw -> { p1(mw, foe(5, 9000)); p2BreakZoneHolds(mw, bolt(5, 9000)); });
+	}
+
+	@Test
+	void theCpuTakesNanaasSummonOnlyForWhatItHits() {
+		String text = "When Nanaa Mihgo enters the field, select 1 of the 2 following actions. \"Choose 1 Forward of cost 2 or less in your opponent's Break Zone. Play it onto your field.\" "
+				+ "\"Choose 1 Summon of cost 3 or less in your opponent's Break Zone. Cast it as though you owned it without paying the cost. If you cast it, remove that Summon from the game after use "
+				+ "instead of putting it in the Break Zone.\"";
+		for (boolean target : new boolean[] { false, true }) {
+			MainWindow mw = board();
+			CardData taken = bolt(3, 9000);
+			hold(mw, true, mw.gameState.getP1BreakZone(), taken, fwd("Small", "Fire", 1, 1000));
+			if (target) p1(mw, foe(5, 9000));
+			enters(mw, false, dealt("Nanaa Mihgo", "Wind", "Forward", 4, 5000, null, "XI", text));
+			// With nothing for the Summon to hit, the Forward is the option that does something.
+			assertEquals(target ? List.of("Nanaa Mihgo") : List.of("Nanaa Mihgo", "Small"), p2Field(mw));
+			assertEquals(List.of(), p1Field(mw));
+			assertEquals(target ? List.of(taken) : List.of(), mw.gameState.getP1PermanentRfp(), "removed for its owner");
+		}
+	}
+
+	// =========================================================================================
+	// Battles, trades and payments the CPU weighs
+	// =========================================================================================
+
+	private static CardData ash() {
+		return dealt("Ash", "Earth", "Forward", 3, 7000, "Princess", "SOPFFO", "Brave[[br]]The Forwards with Brave other than Ash you control gain +3000 power.[[br]]"
+				+ "《Dull》: Choose 1 Forward. It gains Brave until the end of the turn.");
+	}
+
+	@Test
+	void theCpuCountsThePowerAshGivesWithBrave() {
+		MainWindow mw = board();
+		p2(mw, fwd("Mine", "Fire", 5, 6000), ash());
+		p1(mw, foe(6, 8000));
+		fightsAsItAttacks(mw);
+		assertEquals(List.of(), p1Field(mw), "6000 and 3000 beat 8000");
+		assertEquals(List.of("Ash", "Mine"), p2Field(mw));
+
+		mw = board();
+		p2(mw, fwd("Mine", "Fire", 5, 6000), ash());
+		p1(mw, foe(6, 10000));
+		fightsAsItAttacks(mw);
+		assertEquals(CardState.ACTIVE, mw.p2ForwardStates.get(mw.p2ForwardCards.size() - 1), "9000 does nothing to 10000");
+
+		// Brave already: she has given it her 3000, and her ability would add nothing.
+		mw = board();
+		p2(mw, fwd("Mine", "Fire", 5, 6000, "Brave[[br]]"), ash());
+		assertEquals(9000, mw.effectiveP2ForwardPower(0));
+		p1(mw, foe(6, 10000));
+		fightsAsItAttacks(mw);
+		assertEquals(CardState.ACTIVE, mw.p2ForwardStates.get(mw.p2ForwardCards.size() - 1));
+	}
+
+	private static MainWindow farisEnters(int theirs, int own) {
+		MainWindow mw = board();
+		p1(mw, foe(theirs, 9000));
+		p2(mw, fwd("Mine", "Water", own, 9000));
+		enters(mw, false, backup("Faris", "Water", 2, "When Faris enters the field, you may remove 1 Forward you control from the game. When you do so, your opponent selects 1 Forward they control. "
+				+ "Put it into the Break Zone."));
+		return mw;
+	}
+
+	@Test
+	void theCpuGivesFarisNoForwardDearerThanTheOneYouWouldGiveUp() {
+		assertEquals(List.of("Mine"), p2Field(farisEnters(1, 6)));
+		for (int own : new int[] { 1, 6 }) {
+			MainWindow mw = farisEnters(6, own);
+			assertEquals(List.of(), p2Field(mw), "cost " + own + " for cost 6");
+			assertEquals(List.of(), p1Field(mw));
+		}
+	}
+
+	@Test
+	void theCpuPricesOnlyTheDullForwardsForCloudOfDarkness() {
+		for (boolean dearerDull : new boolean[] { false, true }) {
+			MainWindow mw = board();
+			p1(mw, foe(1, 9000), foe(6, 9000));
+			mw.p1ForwardStates.set(dearerDull ? 1 : 0, CardState.DULL);
+			p2(mw, fwd("Mine", "Water", 3, 9000));
+			enters(mw, false, dealt("Cloud of Darkness", "Ice", "Forward", 4, 8000, "Cloud of Darkness", "III", "When Cloud of Darkness enters the field, you may put 1 Character you control into the Break Zone. "
+					+ "When you do so, your opponent selects 1 dull Forward he/she controls. Put it into the Break Zone."));
+			assertEquals(dearerDull ? List.of("Cloud of Darkness") : List.of("Cloud of Darkness", "Mine"), p2Field(mw));
+			assertEquals(dearerDull ? List.of("Foe1") : List.of("Foe1", "Foe6"), p1Field(mw));
+		}
+	}
+
+	private static CardData ajido() {
+		return dealt("Ajido-Marujido", "Earth", "Forward", 6, 5000, "Mage", "XI", "When Ajido-Marujido enters the field, choose 1 Forward. If the cost to cast Ajido-Marujido was paid with CP of 3 or more different Elements, "
+				+ "break it.[[br]]When Ajido-Marujido enters the field, choose 1 Forward. If the cost to cast Ajido-Marujido was paid with CP of 5 or more different Elements, remove it from the game.");
+	}
+
+	/** P2 casts Ajido-Marujido with three Backups and two cards of five Elements between them: 6 CP is of four at most, 7 of five. */
+	private static MainWindow ajidoAgainst(CardData... theirs) {
+		MainWindow mw = board();
+		p1(mw, theirs);
+		for (String e : List.of("Earth", "Fire", "Ice")) payers(mw, e, 1);
+		p2HandHolds(mw, ajido(), fwd("A", "Wind", 1, 1000), fwd("B", "Water", 1, 1000));
+		assertTrue(new ComputerPlayer(mw).castFromHandIfAble());
+		resolve(mw);
+		return mw;
+	}
+
+	private static List<String> p1BreakZone(MainWindow mw) { return names(mw.gameState.getP1BreakZone()); }
+
+	private static List<String> p1Removed(MainWindow mw) { return names(mw.gameState.getP1PermanentRfp()); }
+
+	@Test
+	void theCpuPaysMoreForAjidoMarujidoToRemoveAForwardYouWouldGainByLosing() {
+		MainWindow mw = ajidoAgainst(foe(5, 9000));
+		assertEquals(List.of("Foe5"), p1BreakZone(mw), "a break does for a Forward nobody misses");
+		assertEquals(CardState.ACTIVE, mw.p2BackupStates[2], "and it pays 6 CP for him");
+
+		String draws = "When Kefka is put from the field into the Break Zone, draw 1 card.";
+		mw = ajidoAgainst(fwd("Kefka", "Water", 5, 9000, draws));
+		assertEquals(List.of("Kefka"), p1Removed(mw));
+		assertEquals(List.of(), p1BreakZone(mw), "removed ahead of the break");
+
+		mw = ajidoAgainst(fwd("Kefka", "Water", 4, 9000, draws));
+		assertEquals(List.of("Kefka"), p1Removed(mw));
+
+		mw = ajidoAgainst(foe(5, 9000), dealt("Watcher", "Water", "Backup", 1, 0, null, null, "When a Forward you control is put from the field into the Break Zone, draw 1 card."));
+		assertEquals(List.of("Foe5"), p1Removed(mw), "your Watcher sees no break");
+
+		mw = ajidoAgainst(fwd("Dark Knight", "Water", 5, 9000, "When Dark Knight is put from the field into the Break Zone, Dark Knight deals you 1 point of damage."));
+		assertEquals(List.of("Dark Knight"), p1BreakZone(mw), "a break costs you a point of damage");
+	}
+
+	@Test
+	void ajidoMarujidoRemovesTheOneYouWouldGainByAndBreaksTheOther() {
+		CardData kefka = fwd("Kefka", "Water", 5, 9000, "When Kefka is put from the field into the Break Zone, draw 1 card.");
+		MainWindow mw = ajidoAgainst(kefka, foe(4, 9000));
+		assertEquals(List.of("Kefka"), p1Removed(mw));
+		assertEquals(List.of("Foe4"), p1BreakZone(mw));
+	}
+
+	/** P2 casts Ajido-Marujido with a Backup of each of {@code backups} and a card of cost {@code each} for each of {@code cards}. */
+	private static MainWindow ajidoPaidWith(List<String> backups, List<String> cards, int each, CardData... theirs) {
+		MainWindow mw = mayCast(ajido(), backups, cards, each, theirs);
+		assertFalse(names(mw.gameState.getP2Hand()).contains("Ajido-Marujido"));
+		return mw;
+	}
+
+	/** P2, holding {@code card} and a Forward of cost {@code each} for each Element of {@code others}, casts what it will with a Backup of each of {@code backups}. */
+	private static MainWindow mayCast(CardData card, List<String> backups, List<String> others, int each, CardData... theirs) {
+		MainWindow mw = board();
+		p1(mw, theirs);
+		castsHolding(mw, card, backups, others, each);
+		return mw;
+	}
+
+	private static void castsHolding(MainWindow mw, CardData card, List<String> backups, List<String> others, int each) {
+		for (String e : backups) payers(mw, e, 1);
+		p2HandHolds(mw, card);
+		for (int i = 0; i < others.size(); i++) p2HandHolds(mw, fwd("Card" + i + others.get(i), others.get(i), each, 1000));
+		new ComputerPlayer(mw).castFromHandIfAble();
+		resolve(mw);
+	}
+
+	@Test
+	void theCpuPaysMoreForAjidoMarujidoToTakeTwoForwards() {
+		MainWindow mw = ajidoAgainst(foe(5, 9000), foe(4, 9000));
+		assertEquals(List.of(), p1Field(mw), "a third Backup makes five Elements");
+		assertEquals(1, p1Removed(mw).size());
+		assertEquals(1, p1BreakZone(mw).size());
+
+		List<String> two = List.of("Earth", "Fire"), three = List.of("Ice", "Wind", "Water");
+		mw = ajidoPaidWith(two, three, 3, foe(5, 9000), foe(1, 9000));
+		assertEquals(List.of(), p1Field(mw), "one card more");
+		assertEquals(List.of(), names(mw.gameState.getP2Hand()));
+		mw = ajidoPaidWith(two, three, 3, foe(5, 9000));
+		assertEquals(List.of("Foe5"), p1BreakZone(mw));
+		assertEquals(1, mw.gameState.getP2Hand().size(), "nothing for the removal to take");
+	}
+
+	@Test
+	void theCpuPaysTwoCardsMoreForAjidoMarujidoOnlyForAForwardWorthThem() {
+		List<String> five = List.of("Earth", "Fire", "Ice", "Wind", "Water");
+		MainWindow mw = ajidoPaidWith(List.of(), five, 2, foe(5, 9000), foe(4, 9000));
+		assertEquals(List.of(), p1Field(mw), "two cards of cost 2 for a Forward of cost 4");
+		mw = ajidoPaidWith(List.of(), five, 2, foe(5, 9000), foe(3, 9000));
+		assertEquals(List.of("Foe3"), p1Field(mw));
+		assertEquals(List.of("Foe5"), p1BreakZone(mw));
+		assertEquals(2, mw.gameState.getP2Hand().size());
+	}
+
+	@Test
+	void theCpuPaysMoreForAjidoMarujidoToRemoveAForwardThatCannotBeBroken() {
+		String stands = "This Forward cannot be broken.";
+		MainWindow mw = ajidoAgainst(fwd("Wall", "Water", 5, 9000, stands.replace("This Forward", "Wall")));
+		assertEquals(List.of("Wall"), p1Removed(mw));
+		mw = ajidoAgainst(fwd("Wall", "Water", 5, 9000, stands.replace("This Forward", "Wall")), foe(4, 9000));
+		assertEquals(List.of("Wall"), p1Removed(mw));
+		assertEquals(List.of("Foe4"), p1BreakZone(mw));
+	}
+
+	private static CardData lezaford() {
+		return dealt("Lezaford", "Wind", "Forward", 5, 9000, "Sage", "IX", "When Lezaford enters the field, choose 1 Forward. If the cost to cast Lezaford was paid with CP of 3 or more different Elements, break it.");
+	}
+
+	private static CardData lilty() {
+		return dealt("Lilty", "Fire", "Forward", 4, 8000, null, "FFCC", "When Lilty enters the field, choose 1 Forward. If the cost to cast Lilty was paid with CP of 3 or more different Elements, deal it 8000 damage.");
+	}
+
+	private static int activeBackups(MainWindow mw) {
+		return (int) IntStream.range(0, mw.p2BackupCards.length).filter(i -> mw.p2BackupCards[i] != null && mw.p2BackupStates[i] == CardState.ACTIVE).count();
+	}
+
+	@Test
+	void theCpuGivesOneCardMoreForWhatThreeElementsBuy() {
+		List<String> earths = List.of("Earth", "Earth", "Earth", "Earth", "Earth");
+		MainWindow mw = mayCast(ajido(), earths, List.of("Fire", "Ice", "Wind"), 1, foe(5, 9000));
+		assertEquals(List.of("Foe5"), p1BreakZone(mw));
+		assertEquals(1, mw.gameState.getP2Hand().size(), "a Fire card and one of a third Element");
+		assertEquals(3, activeBackups(mw), "two Backups for the rest");
+
+		List<String> two = List.of("Fire", "Fire", "Earth", "Earth");
+		mw = mayCast(lilty(), two, List.of("Wind", "Ice"), 1, foe(4, 8000));
+		assertEquals(List.of("Foe4"), p1BreakZone(mw));
+		assertEquals(1, mw.gameState.getP2Hand().size());
+		mw = mayCast(lilty(), two, List.of("Wind", "Ice"), 1, foe(4, 9000));
+		assertEquals(List.of("Lilty"), p2Field(mw));
+		assertEquals(2, mw.gameState.getP2Hand().size(), "8000 would break nothing");
+
+		mw = mayCast(dealt("Clavat", "Water", "Forward", 4, 8000, null, "FFCC", "When Clavat enters the field, if the cost to cast Clavat was paid with CP of 3 or more different Elements, "
+				+ "your opponent selects 1 Forward they control. Put it into the Break Zone."), List.of("Water", "Water", "Earth", "Earth"), List.of("Wind", "Ice"), 1, foe(4, 9000));
+		assertEquals(List.of("Foe4"), p1BreakZone(mw));
+	}
+
+	@Test
+	void theCpuGivesACardForAFightOnlyWhereItWins() {
+		CardData monk = dealt("Monk", "Earth", "Forward", 4, 7000, "Monk", "FFL", "When Monk enters the field, choose 1 Forward opponent controls. If the cost to cast Monk was paid with CP of 3 or more different Elements, "
+				+ "Monk and the chosen Forward deal damage equal to their respective power to the other.");
+		for (int power : new int[] { 5000, 9000 }) {
+			MainWindow mw = mayCast(monk, List.of("Earth", "Earth", "Fire", "Fire"), List.of("Wind", "Ice"), 1, foe(4, power));
+			assertEquals(List.of("Monk"), p2Field(mw));
+			assertEquals(power < 7000 ? List.of("Foe4") : List.of(), p1BreakZone(mw));
+			assertEquals(power < 7000 ? 1 : 2, mw.gameState.getP2Hand().size());
+		}
+	}
+
+	@Test
+	void theCpuGivesACardToActivateItsForwardsOnlyWhenOneIsDull() {
+		for (CardState state : new CardState[] { CardState.DULL, CardState.ACTIVE }) {
+			MainWindow mw = board();
+			p2(mw, fwd("Mine", "Fire", 3, 5000));
+			mw.p2ForwardStates.set(0, state);
+			castsHolding(mw, dealt("White Mage", "Water", "Forward", 4, 7000, "White Mage", "III", "When White Mage enters the field, if the cost to play White Mage was paid with CP of 2 or more different Elements, "
+					+ "activate all the Forwards you control."), List.of("Water", "Water", "Water", "Water"), List.of("Wind"), 1);
+			assertEquals(List.of("Mine", "White Mage"), p2Field(mw).stream().sorted().toList());
+			assertEquals(CardState.ACTIVE, mw.p2ForwardStates.get(names(mw.p2ForwardCards).indexOf("Mine")));
+			assertEquals(state == CardState.DULL ? 0 : 1, mw.gameState.getP2Hand().size());
+		}
+	}
+
+	@Test
+	void theCpuPaysForKrilesPlayWithThreeElements() {
+		for (int cost : new int[] { 5, 3 }) {
+			MainWindow mw = board();
+			p2(mw, dealt("Krile (XIV)", "Earth", "Forward", 2, 5000, "Scion", "XIV", "《3》《Dull》: If the cost to use this ability was paid with CP of 3 or more different Elements, "
+					+ "play 1 Character of cost 5 or less from your hand onto the field. You can only use this ability during your Main Phase."));
+			payers(mw, "Fire", 2);
+			payers(mw, "Ice", 1);
+			p2HandHolds(mw, fwd("Cheap", "Wind", 1, 1000), fwd("Friend", "Light", cost, 9000));
+			assertEquals(cost == 5, usesInMain(mw, mw.p2ForwardCards.get(0)));
+			assertEquals(cost == 5 ? List.of("Friend", "Krile (XIV)") : List.of("Krile (XIV)"), p2Field(mw), "a card and two Backups are 4 CP");
+			assertEquals(cost == 5 ? 0 : 2, mw.gameState.getP2Hand().size());
+		}
+	}
+
+	private static CardData livia() {
+		return dealt("Livia", "Lightning", "Forward", 3, 9000, null, "XIV", "When Livia enters the field, if the cost to play Livia didn't include CP of 3 or more different Elements, put Livia into the Break Zone.");
+	}
+
+	@Test
+	void theCpuCastsLiviaOnlyWithTheElementsThatKeepHer() {
+		MainWindow mw = mayCast(livia(), List.of("Lightning", "Lightning", "Ice"), List.of("Fire"), 5);
+		assertEquals(List.of("Livia"), p2Field(mw), "a Fire card and two of the Backups");
+		mw = mayCast(livia(), List.of("Lightning", "Lightning", "Lightning"), List.of("Fire"), 5);
+		assertEquals(List.of(), p2Field(mw));
+		assertTrue(names(mw.gameState.getP2Hand()).contains("Livia"), "two Elements at most");
+	}
+
+	@Test
+	void theCpuPaysForNoBreakThatCouldOnlyFallOnItsOwn() {
+		MainWindow mw = mayCast(lezaford(), List.of("Wind", "Wind", "Earth", "Earth"), List.of("Fire", "Ice", "Wind"), 5);
+		assertEquals(List.of("Lezaford"), p2Field(mw), "of Wind and Earth");
+		CardData sephiroth = dealt("Sephiroth", "Dark", "Forward", 5, 10000, "SOLDIER", "VII", "When Sephiroth enters the field, choose 1 Forward. Remove it from the game.");
+		for (CardData card : List.of(lilty(), lezaford(), sephiroth)) {
+			mw = mayCast(card, List.of("Earth", "Fire", "Ice", "Wind", "Water"), List.of(), 1);
+			assertEquals(List.of(), p2Field(mw));
+			assertEquals(List.of(card.name()), names(mw.gameState.getP2Hand()), "held until there is one of yours to choose");
+		}
 	}
 
 	private static CardData[] many(int n) {

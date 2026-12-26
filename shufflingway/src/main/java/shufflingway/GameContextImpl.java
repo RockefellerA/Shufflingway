@@ -10109,7 +10109,7 @@ final class GameContextImpl implements GameContext {
 			 * the Stack ("Choose 1 action ability. Cancel its effect.", 6-125R Leviathan) needs an
 			 * entry of the opponent's there to take. One that is paid for
 			 * needs the price and something for it to buy. One that casts a Summon from hand for free
-			 * (6-064H Ajido-Marujido) needs one there worth casting. A search needs a card in the deck to
+			 * (6-064H Ajido-Marujido), or from a Break Zone (22-048H Nanaa Mihgo), needs one there worth casting. A search needs a card in the deck to
 			 * find, and First Strike for the source alone an active opposing Forward it might fight. An
 			 * option that chooses nothing, or whose choice cannot be decoded, is taken to have them.
 			 */
@@ -10141,6 +10141,7 @@ final class GameContextImpl implements GameContext {
 					int most = casts.group("cost") == null ? Integer.MAX_VALUE : Integer.parseInt(casts.group("cost"));
 					return mw.cpuSeat().bestFreeSummon(c -> c.cost() <= most) != null;
 				}
+				if (ActionResolver.castsBreakZoneSummonFree(option)) return mw.cpuSeat().hasBreakZoneSummonFor(option, source);
 				if (!mw.autoAbilityTriggers.aiCouldTakePaidOption(option, source, isP1)) return false;
 				if (!option.regionMatches(true, 0, "choose ", 0, 7)) return true;
 				Predicate<StackEntry> onStack = ActionResolver.mandatoryCastStackChoice(option, isP1);
@@ -13688,11 +13689,45 @@ final class GameContextImpl implements GameContext {
 				mw.turn(isP1).summonRecastArmedMaxCost = maxCost;
 				logEntry((isP1 ? "" : "[P2] ") + "Next Summon of cost " + maxCost
 						+ " or less cast from hand: removed from the game instead of the Break Zone,"
-						+ " then castable again free");
+						+ " then cast again free");
+			}
+
+			/**
+			 * This player casts {@code summon} without paying its cost, now, out of the Break Zone it is in; it is removed from
+			 * the game after use. It stays there when it cannot be cast, and when a player who {@code may} cast it passes on it.
+			 */
+			private void castFreeFromBreakZone(CardData summon, boolean may) {
+				String side = isP1 ? "" : "[P2] ";
+				if (!castableByEffect(summon)) {
+					logEntry(side + summon.name() + " cannot be cast now — it stays in the Break Zone");
+					return;
+				}
+				if (may) {
+					List<Integer> answer = mw.decide(PlayerChoice.by(isP1, ChoiceKind.MAY)
+							.prompting("Waiting for your opponent to decide on a free Summon...")
+							.locally(() -> List.of(mw.showEffectOptionDialog(
+									"Cast " + summon.name() + " without paying the cost?\nIt is removed from the game after use.",
+									"May Cast Summon", new Object[]{"Cast", "Decline"}) == 0 ? 1 : 0))
+							.byCpu(()   -> List.of(cpuCouldUse(summon) ? 1 : 0))
+							.legalWhen(a -> a.size() == 1 && (a.get(0) == 0 || a.get(0) == 1),
+									"a yes or a no is the only answer that fits"));
+					if (answer.isEmpty() || answer.get(0) != 1) {
+						logEntry(side + "Declined to cast " + summon.name());
+						return;
+					}
+				}
+				boolean inP1Zone = MainWindow.identityIndexOf(mw.gameState.getP1BreakZone(), summon) >= 0;
+				List<CardData> bz = inP1Zone ? mw.gameState.getP1BreakZone() : mw.gameState.getP2BreakZone();
+				int at = MainWindow.identityIndexOf(bz, summon);
+				if (at < 0) return;
+				bz.remove(at);
+				if (inP1Zone) mw.refreshP1BreakLabel(); else mw.refreshP2BreakLabel();
+				mw.rfgAfterUseSummons.add(summon);
+				mw.castSummonFreeNow(isP1, summon, "Break Zone");
 			}
 
 			@Override public void chooseSummonInBzByMaxCostFreeCastRfgAfterUse(int maxCost,
-					Set<String> excludedElements, boolean opponentZone, String elementFilter) {
+					Set<String> excludedElements, boolean opponentZone, String elementFilter, boolean may) {
 				// Kalmia 18-090R shields a player's whole Break Zone from the other player's
 				// effects — checked only when reaching across, never against your own zone.
 				if (opponentZone && mw.bzCardsProtectedFromOppChoice(!isP1)) {
@@ -13723,12 +13758,7 @@ final class GameContextImpl implements GameContext {
 						() -> mw.chooseCardFromBzDialog(candidates,
 								"Choose a " + elemLabel + "Summon of cost ≤ " + maxCost + " in " + zoneLabel),
 						() -> cpuSummonToCast(candidates));
-				if (picked == null) return;
-				PlayableEntry entry = new PlayableEntry(PlayableEntry.SourceZone.BREAK_ZONE, 0, false, true, true, true);
-				mw.registerBorrowedPlayable(isP1, picked, entry);
-				logEntry((isP1 ? "" : "[P2] ") + picked.name()
-						+ " in " + zoneLabel + " is castable this turn (free) — removed from game after use");
-				if (readP1Bz) mw.refreshP1BreakLabel(); else mw.refreshP2BreakLabel();
+				if (picked != null) castFreeFromBreakZone(picked, may);
 			}
 
 			@Override public void chooseSummonsDiffCostOpponentSelectsOtherFreeCastRfg(int count) {
@@ -13742,11 +13772,12 @@ final class GameContextImpl implements GameContext {
 					return;
 				}
 				// The AI names the dearest Summons it can, one per cost — the offer it would rather
-				// have either half of, since the opponent is about to take the better one away.
+				// have either half of, since the opponent is about to take the better one away. It casts
+				// what is left at once, so those it has a use for come first.
 				Supplier<List<ForwardTarget>> cpuChoose = () -> {
 					List<ForwardTarget> byCostDesc = eligible.stream()
-							.sorted(java.util.Comparator.comparingInt(
-									(ForwardTarget t) -> bz.get(t.idx()).cost()).reversed())
+							.sorted(Comparator.comparing((ForwardTarget t) -> cpuCouldUse(bz.get(t.idx())))
+									.thenComparingInt(t -> bz.get(t.idx()).cost()).reversed())
 							.toList();
 					List<ForwardTarget> out = new ArrayList<>();
 					List<CardData> taken = new ArrayList<>();
@@ -13790,17 +13821,11 @@ final class GameContextImpl implements GameContext {
 				ForwardTarget kept = denied.isEmpty() ? null : denied.get(0);
 				if (kept != null)
 					logEntry("Opponent selected " + bz.get(kept.idx()).name());
-				boolean any = false;
-				for (ForwardTarget t : chosen) {
-					if (kept != null && t.idx() == kept.idx()) continue;
-					CardData summon = bz.get(t.idx());
-					mw.registerBorrowedPlayable(isP1, summon, new PlayableEntry(
-							PlayableEntry.SourceZone.BREAK_ZONE, 0, false, true, true, true));
-					logEntry((isP1 ? "" : "[P2] ") + summon.name()
-							+ " is castable this turn (free) — removed from game after use");
-					any = true;
-				}
-				if (!any) logEntry("No Summon left over — nothing becomes castable");
+				// Cards rather than positions: each cast moves the ones behind it.
+				List<CardData> others = chosen.stream().filter(t -> kept == null || t.idx() != kept.idx())
+						.map(t -> bz.get(t.idx())).toList();
+				if (others.isEmpty()) logEntry("No Summon left over — nothing to cast");
+				for (CardData summon : others) castFreeFromBreakZone(summon, true);
 			}
 
 			@Override public void searchSummonsDiffCostOpponentSelectsOneBreakRestToHand(int count) {

@@ -156,9 +156,17 @@ final class CPUOptional {
 	 * @param sweepTheirs          for a payoff that sweeps every Forward, both sides' (14-011H Susano), the
 	 *                             summed printed cost of the opponent's it would break; {@code -1} otherwise
 	 * @param sweepMine            the same of the seat's own
+	 * @param opponentPicks        the payoff is a Forward of the opponent's, for one of the seat's own cards, and
+	 *                             the opponent picks which (22-103C Faris)
 	 */
 	record CardTrade(int cards, int thrownCost, int boughtCost, boolean damageBreaksNothing,
-			boolean noLandingCard, int sweepTheirs, int sweepMine) {
+			boolean noLandingCard, int sweepTheirs, int sweepMine, boolean opponentPicks) {
+		/** A trade whose payoff the opponent picks nothing for. */
+		CardTrade(int cards, int thrownCost, int boughtCost, boolean damageBreaksNothing, boolean noLandingCard,
+				int sweepTheirs, int sweepMine) {
+			this(cards, thrownCost, boughtCost, damageBreaksNothing, noLandingCard, sweepTheirs, sweepMine, false);
+		}
+
 		/** A trade whose payoff is no sweep. */
 		CardTrade(int cards, int thrownCost, int boughtCost, boolean damageBreaksNothing, boolean noLandingCard) {
 			this(cards, thrownCost, boughtCost, damageBreaksNothing, noLandingCard, -1, -1);
@@ -238,7 +246,8 @@ final class CPUOptional {
 	 * standing — one card for a payoff that lands is a fair trade. A payoff that turns on the
 	 * discarded card needs a card in hand that makes it land; a sweep of both sides has to take more
 	 * of the opponent's than of the seat's own; damage that breaks nothing is not worth a card; and two
-	 * or more cards are paid only for what costs at least as much as the cards given up.
+	 * or more cards, or one of its own on the field for one the opponent picks, are paid only for what
+	 * costs at least as much as the cards given up.
 	 */
 	private static Decision cardTrade(CardTrade t) {
 		if (t.noLandingCard()) return new Decision(false, "no card in its hand would make its payoff land");
@@ -248,12 +257,12 @@ final class CPUOptional {
 					+ t.sweepMine() + " of its own");
 		}
 		if (t.damageBreaksNothing()) return new Decision(false, "its damage would break no opposing Forward");
-		if (t.cards() < 2) return null;
+		if (t.cards() < 2 && !t.opponentPicks()) return null;
 		if (t.boughtCost() < 0 || t.thrownCost() < 0)
-			return new Decision(false, "nothing prices what " + t.cards() + " cards would buy");
+			return new Decision(false, "nothing prices what " + t.cards() + (t.cards() == 1 ? " card" : " cards") + " would buy");
 		boolean worth = t.boughtCost() >= t.thrownCost();
 		return new Decision(worth, "a cost-" + t.boughtCost() + " card " + (worth ? "is" : "is not") + " worth "
-				+ t.cards() + " cards costing " + t.thrownCost());
+				+ (t.cards() == 1 ? "one costing " : t.cards() + " cards costing ") + t.thrownCost());
 	}
 
 	/** Whether to put the source into the Break Zone to break an opposing card of printed {@code cost}. */

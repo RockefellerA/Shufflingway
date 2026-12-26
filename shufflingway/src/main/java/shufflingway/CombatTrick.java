@@ -1,5 +1,6 @@
 package shufflingway;
 
+import java.util.EnumSet;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -257,6 +258,24 @@ record CombatTrick(String subject, int power, boolean firstStrike, boolean shiel
 		if (!m.matches() || !harmless(m.group("rest"))) return null;
 		String granted = m.group("g1") != null ? m.group("g1") : m.group("g2");
 		return RATE.matcher(granted).find() ? null : gains(null, granted);
+	}
+
+	/**
+	 * The keywords {@code effectText} has the Forward it chooses gain until the end of the turn ("Choose 1 Forward. It gains Brave
+	 * until the end of the turn."), doing nothing else a trick may not; empty when it is no such effect.
+	 */
+	static EnumSet<CardData.Trait> keywordsGiven(String effectText) {
+		Matcher m = effectText == null ? null : CHOSEN_GAINS.matcher(EX_BURST.matcher(effectText.trim()).replaceFirst(""));
+		return m != null && m.matches() && harmless(m.group("rest"))
+				? ActionResolver.parseTraits(m.group("g1") != null ? m.group("g1") : m.group("g2")) : EnumSet.noneOf(CardData.Trait.class);
+	}
+
+	/** {@code trick}, or no trick at all when {@code null}, whose Forward {@code effectText} chooses, with {@code more} power for that Forward. */
+	static CombatTrick withPower(CombatTrick trick, String effectText, int more) {
+		if (trick != null) return new CombatTrick(trick.subject, trick.power + more, trick.firstStrike, trick.shield, trick.dulls, trick.unbreakable,
+				trick.turns, trick.reduces, trick.raises, trick.exposes, trick.doomed, trick.deadly, trick.taker);
+		Matcher m = CHOSEN_GAINS.matcher(EX_BURST.matcher(effectText.trim()).replaceFirst(""));
+		return m.matches() ? new CombatTrick(subject(m), more, false, false, false) : null;
 	}
 
 	/** What a "gains …" clause grants; {@code null} when it grants nothing a battle turns on. */

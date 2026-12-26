@@ -4,7 +4,8 @@ package shufflingway;
  * Describes a card a player is permitted to cast even though it is not in their hand —
  * the generalized "you can cast it as though you owned it" primitive shared by Lani 12-018H,
  * Zidane 16-048H/24-044H, Bel Dat 20-056H, Shantotto 23-067R, Krile 12-061L,
- * Nanaa Mihgo 22-048H, Mind Flayer 15-120H, and Zidane 14-127H.
+ * Mind Flayer 15-120H, and Zidane 14-127H. A card an effect has its player cast there and then
+ * (Nanaa Mihgo 22-048H) needs no permission, and no entry.
  *
  * <p>The entry is keyed by {@link CardData} identity in {@code MainWindow.bzPlayableP1/P2} and
  * drives, in a data-driven (never per-card) way, how the borrowed card is paid for and where it
@@ -15,7 +16,7 @@ package shufflingway;
  *   <li>{@link #anyElement} — the cost may be paid using CP of any Element.</li>
  *   <li>{@link #freeCast} — cast "without paying the cost".</li>
  *   <li>{@link #rfgAfterUse} — after a Summon resolves, remove it from the game instead of
- *       putting it into the Break Zone (Krile/Nanaa).</li>
+ *       putting it into the Break Zone (Krile).</li>
  *   <li>{@link #expiresThisTurn} — registration lasts only "this turn"; {@code false} means
  *       "at any time you could normally cast it" / "during this game" (persists).</li>
  *   <li>{@link #requiresEmptyHand} — castable only "as long as you have no cards in hand" (Minwu

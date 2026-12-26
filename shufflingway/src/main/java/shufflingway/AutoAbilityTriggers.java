@@ -191,6 +191,7 @@ final class AutoAbilityTriggers {
 			return;
 		}
 		List<StackOrderingDialog.Item> ordered = cpuOrders ? cpuOrder(items) : chosenOrder(items, controllerIsP1, role);
+		ComputerPlayer.AimedRemoval removal = cpuOrders ? mw.cpuSeat().removalAheadOfBreak(ordered) : null;
 		// Run in the order chosen, each going on the Stack beneath the ones before it. The Stack ends
 		// up the same as pushing bottom-first, but every ability chooses its targets as it goes on,
 		// so the player meets the prompts in the order the dialog numbered them. Pushing bottom-first
@@ -198,10 +199,14 @@ final class AutoAbilityTriggers {
 		int base = mw.gameState.stackSize();
 		for (StackOrderingDialog.Item it : ordered) {
 			batchInsertDepth = base;
+			CardData aimedBefore = mw.aiAimedTarget;
+			boolean aimed = removal != null && it == removal.item();
+			if (aimed) mw.aiAimedTarget = removal.at();
 			try {
 				runBatchItem(it);
 			} finally {
 				batchInsertDepth = -1;
+				if (aimed) mw.aiAimedTarget = aimedBefore;
 			}
 		}
 	}
@@ -3652,6 +3657,35 @@ final class AutoAbilityTriggers {
 		return matchesSingleSubject(subject.replaceFirst("(?i)^the\\s+", "a "), broken, watcher);
 	}
 
+	/** What an auto ability does that its own player would rather it did not (1-055C Dark Knight, 5-004R Caius, 6-090H Kain, 12-069H Borghen). */
+	private static final Pattern HARMS_ITS_PLAYER = Pattern.compile("(?i)^(?:[^.,]*\\bdeals\\s+you\\s+\\d+\\s+points?\\s+of\\s+damage\\b"
+			+ "|(?:you\\s+)?discard\\b|your\\s+opponent\\s+(?:draws|gains\\s+control|selects\\s+\\d+\\s+\\w+\\s+in\\s+their\\s+Break\\s+Zone)\\b)");
+
+	/**
+	 * Whether {@code fallen}, on {@code isP1}'s field, sets off an auto ability its player has face up and is glad of when the other
+	 * side's effect breaks it: its own ("When Kefka is put from the field into the Break Zone, …"), or one that watches for a card
+	 * like it ("When a Forward you control is put from the field into the Break Zone, …"). Removed from the game, it sets off neither.
+	 */
+	boolean paysToBeBroken(CardData fallen, boolean isP1) {
+		boolean ownTurn = (mw.gameState.getCurrentPlayer() == GameState.Player.P1) == isP1;
+		int damage = (isP1 ? mw.gameState.getP1DamageZone() : mw.gameState.getP2DamageZone()).size();
+		for (CardData c : fieldCards(isP1))
+			for (AutoAbility fa : mw.effectiveAutoAbilities(c)) {
+				boolean own = subjectNamesItsOwnCard(fa, c);
+				if (own && c != fallen || HARMS_ITS_PLAYER.matcher(fa.effectText().trim()).find()) continue;
+				if (fa.yourTurnOnly() && !ownTurn || fa.opponentTurnOnly() && ownTurn || damage < fa.damageThreshold()) continue;
+				boolean triggers = switch (fa.trigger()) {
+					case "put into break zone" -> own && isThisCard(fa.triggerCard())
+							|| matchesBreakZoneSubject(fa, c, fallen, isP1, isP1, Set.of());
+					case "enters the field or put into break zone", "put into break zone by opponent's effect",
+							"put into break zone any way by opponent's effect" -> own;
+					default -> false;
+				};
+				if (triggers) return true;
+			}
+		return false;
+	}
+
 	/** Those of {@code watcher}'s {@code abilities} that watch a kind of card, {@code departing} among it, leave the field. */
 	private void fireLeavesFieldWatchers(List<AutoAbility> abilities, CardData watcher, boolean watcherIsP1,
 			CardData departing, boolean departingIsP1) {
@@ -4423,14 +4457,33 @@ final class AutoAbilityTriggers {
 
 	/** {@code card}'s own enters-the-field abilities' effects. */
 	static List<String> ownArrivalEffects(CardData card) {
-		List<String> out = new ArrayList<>();
+		return ownArrivals(card).stream().map(fa -> fa.effectText().trim()).toList();
+	}
+
+	/** {@code card}'s own "When [it] enters the field, …" abilities. */
+	static List<AutoAbility> ownArrivals(CardData card) {
+		List<AutoAbility> out = new ArrayList<>();
 		for (AutoAbility fa : card.autoAbilities()) {
 			if (!fa.trigger().equals("enters the field")) continue;
 			String subject = fa.triggerCard() == null ? "" : fa.triggerCard().trim();
-			if (!subject.isEmpty() && !subject.equalsIgnoreCase(card.name())) continue;
-			out.add(fa.effectText().trim());
+			if (subject.isEmpty() || subject.equalsIgnoreCase(card.name())) out.add(fa);
 		}
 		return out;
+	}
+
+	/**
+	 * Whether {@code payoff}, what {@code source} does as it enters, is worth a hand card to {@code isP1}'s side, {@code source} being
+	 * yet to be cast: as the same payoff would be, offered for "discard 1 card" ({@link CPUOptional}). A fight it picks is judged on its
+	 * printed power.
+	 */
+	boolean arrivalWorthACard(String payoff, CardData source, boolean isP1) {
+		if (ActionResolverPatterns.FOLLOWUP_MUTUAL_POWER_DAMAGE.matcher(payoff).find()
+				&& opposingChoiceTargets(payoff, source, isP1).stream().noneMatch(t -> mw.damageResolver.breaksTaker(t, source.power())
+						&& (mw.fieldForwardPower(t.isP1(), t.zone(), t.idx()) < source.power() || fieldCardData(t).cost() >= source.cost()))) return false;
+		AutoAbility offer = ownArrivals(source).get(0).withOptionalEffectText("discard 1 card. When you do so, " + payoff);
+		String text = offer.effectText();
+		return CPUOptional.decide(new CPUOptional.Offer(CPUOptional.costOf(text, source), text, CPUOptional.drawsIn(text), CPUOptional.millsIn(text),
+				CPUOptional.selfDamageIn(text), () -> true), boardOf(isP1, offer, source)).accept();
 	}
 
 	/** "choose 1 Forward opponent controls. Return it to its owner's hand." (21-112C Ninja) and nothing more. */
@@ -4586,8 +4639,14 @@ final class AutoAbilityTriggers {
 				&& Boolean.TRUE.equals(sacrificedDamageFinishes(payoff, source, isP1, null))) weak = false;
 		return new CPUOptional.CardTrade(cards, thrown, boughtCost(payoff, source, isP1),
 				weak, noLandingCard,
-				sweep == null ? -1 : sweep[0], sweep == null ? -1 : sweep[1]);
+				sweep == null ? -1 : sweep[0], sweep == null ? -1 : sweep[1],
+				!discard && PAYOFF_OPPONENT_GIVES_UP_ONE.matcher(payoff.trim()).matches());
 	}
+
+	/** "your opponent selects 1 Forward they control. Put it into the Break Zone." — 22-103C Faris's, and 10-028L Cloud of Darkness's of a dull one. */
+	private static final Pattern PAYOFF_OPPONENT_GIVES_UP_ONE = Pattern.compile(
+			"(?is)^your\\s+opponent\\s+selects\\s+1\\s+(?<dull>dull\\s+)?Forward\\s+(?:they\\s+control|he/she\\s+controls)\\.\\s+"
+			+ "Put\\s+it\\s+into\\s+the\\s+Break\\s+Zone\\s*\\.?$");
 
 	/**
 	 * For a payoff that sweeps every Forward on both sides, the summed printed cost of what it would
@@ -4639,13 +4698,19 @@ final class AutoAbilityTriggers {
 
 	/**
 	 * The printed cost of what {@code payoff} buys: the opposing card it breaks
-	 * ({@link #breakTargetCost}), or the source itself brought back — 14-031R Good King Moggle Mog
+	 * ({@link #breakTargetCost}), the cheapest of those the opponent may give up where the pick is theirs
+	 * ({@link #PAYOFF_OPPONENT_GIVES_UP_ONE}), or the source itself brought back — 14-031R Good King Moggle Mog
 	 * XII's "return [Self] to your hand", 23-002L Caius's "play [Self] from the Break Zone onto the
 	 * field dull". {@code -1} for anything else.
 	 */
 	private int boughtCost(String payoff, CardData source, boolean isP1) {
 		int broken = breakTargetCost(payoff, source, isP1);
 		if (broken >= 0) return broken;
+		Matcher theirs = PAYOFF_OPPONENT_GIVES_UP_ONE.matcher(payoff.trim());
+		if (theirs.matches())
+			return mw.fieldCards(!isP1).stream().filter(c -> c != null && (c.isForward() || mw.actsAsForward(c, !isP1)))
+					.filter(c -> theirs.group("dull") == null || mw.fieldSlotStateAt(mw.findFieldSlot(c, !isP1)) == CardState.DULL)
+					.mapToInt(CardData::cost).min().orElse(-1);
 		String self = Pattern.quote(source.name());
 		if (payoff.trim().matches("(?is)^(?:return\\s+" + self + "\\s+to\\s+your\\s+hand"
 				+ "|play\\s+" + self + "\\s+from\\s+the\\s+Break\\s+Zone\\s+onto\\s+the\\s+field(?:\\s+dull)?)\\s*\\.?$"))

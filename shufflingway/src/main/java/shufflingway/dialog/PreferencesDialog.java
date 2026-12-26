@@ -94,7 +94,7 @@ public class PreferencesDialog extends JDialog {
 				BorderFactory.createEtchedBorder(), "Appearance",
 				TitledBorder.LEFT, TitledBorder.TOP));
 		appearancePanel.add(new JLabel("Theme:"));
-		JComboBox<Theme> themeCombo = new JComboBox<>(Theme.values());
+		JComboBox<Theme> themeCombo = new JComboBox<>(Theme.choices());
 		themeCombo.setSelectedItem(Theme.saved());
 		themeCombo.addActionListener(e -> {
 			Theme chosen = (Theme) themeCombo.getSelectedItem();

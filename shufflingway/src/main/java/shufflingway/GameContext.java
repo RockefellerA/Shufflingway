@@ -6209,49 +6209,23 @@ public interface GameContext {
      * "Choose 1 Summon of cost N or less in your Break Zone. Cast it without paying the cost.
      * Remove that Summon from the game after use instead of putting it in the Break Zone."
      *
-     * <p>Prompts the ability user to pick a matching Summon from their own Break Zone, registers
-     * it as castable this turn (free cost, RFG after use). The card remains in the Break Zone
-     * until cast; it is removed from the game when it resolves rather than going back to the BZ.
-     */
-    default void chooseSummonInBzByMaxCostFreeCastRfgAfterUse(int maxCost) {
-        chooseSummonInBzByMaxCostFreeCastRfgAfterUse(maxCost, java.util.Set.of());
-    }
-
-    /**
-     * As above, but skipping Summons of an excluded Element — 29-033L Terra's "of cost 5 or less
-     * other than Light or Dark in your Break Zone". An empty set excludes nothing.
-     */
-    default void chooseSummonInBzByMaxCostFreeCastRfgAfterUse(int maxCost,
-            java.util.Set<String> excludedElements) {
-        chooseSummonInBzByMaxCostFreeCastRfgAfterUse(maxCost, excludedElements, false);
-    }
-
-    /**
-     * As above, but able to read the <em>opponent's</em> Break Zone — 22-048H Nanaa Mihgo's
-     * "Choose 1 Summon of cost 3 or less in your opponent's Break Zone. Cast it as though you
-     * owned it without paying the cost."
+     * <p>The ability user picks a matching Summon and casts it there and then, as the ability resolves
+     * (9-103R Iedolas). One that cannot be cast as things stand stays in the Break Zone; one that is
+     * cast goes to its owner's removed-from-game zone when it resolves.
      *
-     * <p>The Summon stays where it is until cast, because the card removes it "after use" rather
-     * than on choosing. The Break Zone shield that protects a zone from the other player's choices
-     * (18-090R Kalmia) applies when the zone is the opponent's, exactly as it does everywhere else
-     * a card reaches across the table.
-     */
-    default void chooseSummonInBzByMaxCostFreeCastRfgAfterUse(int maxCost,
-            java.util.Set<String> excludedElements, boolean opponentZone) {
-        chooseSummonInBzByMaxCostFreeCastRfgAfterUse(maxCost, excludedElements, opponentZone, null);
-    }
-
-    /**
-     * As above, but restricted to a single Element — 11-093H Man in Black's "Choose 1 Lightning
-     * Summon of cost 3 or less in your Break Zone". {@code null} admits every Element.
-     *
-     * <p>The positive counterpart of {@code excludedElements}, and read the same way: a
-     * Multi-Element Summon qualifies on any one of its Elements. Passing both is legal and means
-     * both — no printing does, but neither filter is expressed in terms of the other, so nothing
-     * needs to decide which wins.
+     * @param excludedElements Elements no matching Summon may have — 29-033L Terra's "other than Light
+     *                         or Dark"; an empty set excludes nothing
+     * @param opponentZone     whether the Summon is chosen in the opponent's Break Zone (22-048H Nanaa
+     *                         Mihgo), where the shield that protects that zone from the other player's
+     *                         choices applies (18-090R Kalmia)
+     * @param elementFilter    the Element it must have — 11-093H Man in Black's "1 Lightning Summon" —
+     *                         or {@code null} for any; a Multi-Element Summon qualifies on any one of its
+     *                         Elements, and is excluded by any one of them
+     * @param may              "You may cast it": the player may leave the chosen Summon where it is
+     *                         (19-057L Kefka)
      */
     void chooseSummonInBzByMaxCostFreeCastRfgAfterUse(int maxCost,
-            java.util.Set<String> excludedElements, boolean opponentZone, String elementFilter);
+            java.util.Set<String> excludedElements, boolean opponentZone, String elementFilter, boolean may);
 
     /**
      * 13-110H Unei: "Choose {@code count} Summons, each with a different cost, in your Break Zone.
@@ -6269,8 +6243,8 @@ public interface GameContext {
      * say about it, as with {@link #opponentSelectsOwnCharacters}. What the ability user does one
      * sentence earlier is an ordinary choose and is subject to both.
      *
-     * <p>The Summons that survive the selection stay in the Break Zone until cast, and are
-     * registered free and RFG-after-use for this turn only. A Break Zone that cannot field
+     * <p>The Summon that survives the selection is offered as the ability resolves: cast there and
+     * then, and removed from the game after use, or left where it is. A Break Zone that cannot field
      * {@code count} Summons of distinct costs offers as many as it can: with one, the opponent
      * takes it and nothing is left over; with none, the ability fizzles.
      */

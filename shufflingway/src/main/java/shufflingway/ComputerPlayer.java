@@ -35,6 +35,7 @@ import javax.swing.Timer;
 
 import shufflingway.ActionResolverChoose.PickCondition;
 import shufflingway.GameContext.AiOwnPick;
+import shufflingway.dialog.StackOrderingDialog;
 
 /**
  * AI controller for Player 2 (the computer opponent).
@@ -827,7 +828,7 @@ class ComputerPlayer implements OpponentController {
 
 	private void addKnownTrick(List<KnownTrick> out, String what, String text, CardData source, boolean special,
 			ForwardTarget blocker, ForwardTarget attacker) {
-		CombatTrick boost = CombatTrick.of(text);
+		CombatTrick boost = trickOn(text, blocker);
 		if (boost != null && trickReaches(text, boost, source, blocker, attacker, special, true)) {
 			out.add(new KnownTrick(what, boost, null));
 			return;
@@ -1933,7 +1934,7 @@ class ComputerPlayer implements OpponentController {
 
 	/**
 	 * As P1's turn runs out, casts a borrowed Summon whose permission runs out with it — one P2 was
-	 * given on P1's turn (19-057L Kefka, leaving the field in P1's attack) and found no better moment
+	 * given on P1's turn (12-061L Krile's ability) and found no better moment
 	 * for — and returns whether it did. Only at something it can hit, and never by discarding: left
 	 * alone it stays in the Break Zone, which costs P2 nothing.
 	 */
@@ -2100,9 +2101,76 @@ class ComputerPlayer implements OpponentController {
 		});
 		outBackupElems.keySet().retainAll(outBackups);
 		outDiscardElems.keySet().retainAll(outDiscards);
-		if (PAID_WITH_ELEMENTS.matcher(card.textEn()).find() || PAID_WITH_ONE_ELEMENT.matcher(card.textEn()).find())
+		if (PAID_WITH_ELEMENTS.matcher(card.textEn()).find() || PAID_WITH_ONE_ELEMENT.matcher(card.textEn()).find()
+				|| KEPT_BY_ELEMENTS.matcher(card.textEn()).find())
 			spreadOverElements(card, reducedCost, excludeHandIdx, reservedHandIdx, outBackups, outBackupElems, outDiscards, outDiscardElems);
 		return true;
+	}
+
+	/**
+	 * How many different Elements {@code card}'s cost has to be paid with for its arrival to do {@code what} to the 1 Forward it chooses
+	 * ("If the cost to cast Ajido-Marujido was paid with CP of 5 or more different Elements, remove it from the game."); 0 when it does not.
+	 */
+	private static int elementsFor(CardData card, String what) {
+		for (String effect : AutoAbilityTriggers.ownArrivalEffects(card)) {
+			Matcher m = PAID_WITH_ELEMENTS.matcher(effect);
+			if (m.find() && "more".equalsIgnoreCase(m.group("cmp")) && effect.substring(m.end()).trim().equalsIgnoreCase(", " + what + ".")
+					&& effect.toLowerCase(Locale.ROOT).startsWith("choose 1 forward.")) return Integer.parseInt(m.group("n"));
+		}
+		return 0;
+	}
+
+	/**
+	 * Of the {@code n} Forwards of P1's {@code source} would take first — the dearest it can choose — the dearest that sets off an ability P1
+	 * is glad of as it is broken ({@link AutoAbilityTriggers#paysToBeBroken}), or {@code null}.
+	 */
+	private CardData paysP1ToBeBroken(CardData source, int n) {
+		List<ForwardTarget> theirs = choosableByCost(source);
+		if (theirs.isEmpty()) return null;
+		int least = costOf(theirs.get(Math.min(n, theirs.size()) - 1));
+		return theirs.stream().filter(t -> costOf(t) >= least).map(mw.autoAbilityTriggers::fieldCardData)
+				.filter(c -> mw.autoAbilityTriggers.paysToBeBroken(c, true)).findFirst().orElse(null);
+	}
+
+	/** Those of P1's Forwards that {@code source} may choose with "choose 1 Forward", the dearest first. */
+	private List<ForwardTarget> choosableByCost(CardData source) {
+		return p1Combatants().stream().filter(t -> choiceReaches("Choose 1 Forward. Break it.", source, t, false))
+				.sorted(Comparator.comparingInt(this::costOf).reversed()).toList();
+	}
+
+	/**
+	 * The Forward of P1's that {@code source} takes by removing 1 from the game besides breaking 1: the dearest but the one the break
+	 * takes, which may be one that cannot be broken. {@code null} when there is none.
+	 */
+	private ForwardTarget takenBesidesTheBreak(CardData source) {
+		List<ForwardTarget> theirs = choosableByCost(source);
+		ForwardTarget broken = theirs.stream().filter(t -> !unbreakable(t)).findFirst().orElse(null);
+		return theirs.stream().filter(t -> t != broken).findFirst().orElse(null);
+	}
+
+	/** One of P2's own abilities that removes a Forward from the game, and the one of P1's for it to choose. */
+	record AimedRemoval(StackOrderingDialog.Item item, CardData at) {}
+
+	/**
+	 * Where a card of P2's enters both breaking 1 Forward and removing 1 from the game (26-061H Ajido-Marujido, paid for with CP of
+	 * enough Elements), and one of the two it will take cannot be broken, or pays P1 to be, has the removal resolve ahead of the break in
+	 * {@code ordered} and take that one; {@code null}, and the order as it was, for anything else.
+	 */
+	AimedRemoval removalAheadOfBreak(List<StackOrderingDialog.Item> ordered) {
+		for (int i = 0; i < ordered.size(); i++) {
+			StackOrderingDialog.Item item = ordered.get(i);
+			CardData source = item.source();
+			int needed = elementsFor(source, "remove it from the game");
+			if (needed == 0 || mw.lastCastPaymentCard != source || mw.lastCastPaymentDistinctElements < needed
+					|| !item.ability().effectText().trim().toLowerCase(Locale.ROOT).endsWith("remove it from the game.")) continue;
+			ForwardTarget second = takenBesidesTheBreak(source);
+			CardData at = second != null && unbreakable(second) ? mw.autoAbilityTriggers.fieldCardData(second) : paysP1ToBeBroken(source, 2);
+			if (at == null) return null;
+			ordered.remove(i);
+			ordered.add(IntStream.range(0, i).filter(k -> ordered.get(k).source() == source).findFirst().orElse(i), item);
+			return new AimedRemoval(item, at);
+		}
+		return null;
 	}
 
 	/** "If the cost to cast Ajido-Marujido was paid with CP of 3 or more different Elements" (26-061H) — group {@code cmp} absent for exactly that many. */
@@ -2112,6 +2180,60 @@ class ComputerPlayer implements OpponentController {
 	/** "If the cost to cast Graff was only paid with Earth CP" (19-056C). */
 	private static final Pattern PAID_WITH_ONE_ELEMENT = Pattern.compile("(?i)\\bIf\\s+the\\s+cost\\s+to\\s+(?:cast|play)\\s+[^.]+?\\s+was\\s+only\\s+paid\\s+with"
 			+ "\\s+(?<element>\\w+)\\s+CP\\b");
+
+	/** "if the cost to play Livia didn't include CP of 3 or more different Elements, put Livia into the Break Zone." (9-099R) */
+	private static final Pattern KEPT_BY_ELEMENTS = Pattern.compile("(?i)\\bif\\s+the\\s+cost\\s+to\\s+(?:cast|play)\\s+(?<who>[^.]+?)\\s+didn't\\s+include"
+			+ "\\s+CP\\s+of\\s+(?<n>\\d+)\\s+or\\s+more\\s+different\\s+Elements,\\s+put\\s+\\k<who>\\s+into\\s+the\\s+Break\\s+Zone\\b");
+
+	/**
+	 * Something a card does as it enters only where its cost was paid with the Elements {@code met} accepts, which takes at least
+	 * {@code elements} of them: what it {@code does}, that condition aside, or {@code null} for staying on the field ({@link #KEPT_BY_ELEMENTS}).
+	 */
+	private record ElementPayoff(int elements, Predicate<Set<String>> met, String does) {}
+
+	private static List<ElementPayoff> elementPayoffs(CardData card) {
+		List<ElementPayoff> out = new ArrayList<>();
+		for (AutoAbility fa : AutoAbilityTriggers.ownArrivals(card)) {
+			String text = fa.effectText().trim();
+			int least = fa.castPaymentMinElements();
+			Matcher kept = KEPT_BY_ELEMENTS.matcher(text), one = PAID_WITH_ONE_ELEMENT.matcher(text), many = PAID_WITH_ELEMENTS.matcher(text);
+			if (least > 0) {
+				out.add(new ElementPayoff(least, paid -> paid.size() >= least, text));
+			} else if (kept.find()) {
+				int n = Integer.parseInt(kept.group("n"));
+				out.add(new ElementPayoff(n, paid -> paid.size() >= n, null));
+			} else if (one.find()) {
+				String element = one.group("element");
+				out.add(new ElementPayoff(1, paid -> paid.size() == 1 && paid.iterator().next().equalsIgnoreCase(element), withoutClause(text, one)));
+			} else if (many.find() && !"less".equalsIgnoreCase(many.group("cmp"))) {
+				int n = Integer.parseInt(many.group("n"));
+				boolean exactly = many.group("cmp") == null;
+				out.add(new ElementPayoff(n, paid -> exactly ? paid.size() == n : paid.size() >= n, withoutClause(text, many)));
+			}
+		}
+		return out;
+	}
+
+	/** {@code text} without the clause {@code m} matched in it: "choose 1 Forward. Break it." */
+	private static String withoutClause(String text, Matcher m) {
+		String rest = text.substring(m.end()).replaceFirst("^\\s*,\\s*", "");
+		return rest.isEmpty() ? text : text.substring(0, m.start()) + Character.toUpperCase(rest.charAt(0)) + rest.substring(1);
+	}
+
+	private static final Pattern READIES_ITS_FORWARDS = Pattern.compile("(?i)^activate\\s+all\\s+the\\s+Forwards\\s+you\\s+control\\.$");
+
+	/**
+	 * Whether what {@code card} does as it enters for the Elements paid is worth one hand card more to P2 as the board stands. What lasts
+	 * for the turn is good for an attack still to come; a break, for a Forward that can be broken.
+	 */
+	private boolean worthOneCardMore(ElementPayoff payoff, CardData card) {
+		String does = payoff.does();
+		if (does == null) return true;
+		if (READIES_ITS_FORWARDS.matcher(does).matches()) return mw.p2ForwardStates.contains(CardState.DULL);
+		if (AbilityTiming.RAISES_ITS_POWER.matcher(does).find() && !(attacksToCome() && (AbilityTiming.givesHaste(does) || !p2AttackSlots().isEmpty()))) return false;
+		if (does.endsWith(". Break it.") && p1Combatants().stream().filter(t -> choiceReaches(does, card, t, false)).allMatch(this::unbreakable)) return false;
+		return mw.autoAbilityTriggers.arrivalWorthACard(does, card, false);
+	}
 
 	/**
 	 * How many of {@code card}'s clauses on the Elements paid for it go P2's way with those of {@code paid}. One
@@ -2125,13 +2247,17 @@ class ComputerPlayer implements OpponentController {
 			int n = Integer.parseInt(m.group("n"));
 			if (m.group("cmp") == null ? elements == n : m.group("cmp").equalsIgnoreCase("more") ? elements >= n : elements > n) met++;
 		}
+		Matcher kept = KEPT_BY_ELEMENTS.matcher(card.textEn());
+		if (kept.find() && elements >= Integer.parseInt(kept.group("n"))) met++;
 		return met;
 	}
 
 	/**
 	 * Swaps a planned payment for {@code card} for one of as many Backups and as many hand cards whose Elements meet more of
-	 * what its text asks of them ({@link #elementClausesMet}), if there is one — or, for what CP of one Element alone buys
-	 * where that has something to act on, one more hand card in place of two of the Backups.
+	 * what its text asks of them ({@link #elementClausesMet}), if there is one, and none that would have it harm a Forward of
+	 * P2's. Then, for each thing it does only for certain Elements that is worth it ({@link #worthOneCardMore}) and still to be paid
+	 * for, for one of one hand card more. Pays as many as cost no more than a second Forward, removed from the game besides the one
+	 * that is broken (26-061H Ajido-Marujido).
 	 */
 	private void spreadOverElements(CardData card, int reducedCost, int excludeHandIdx, int reservedHandIdx,
 			List<Integer> outBackups, Map<Integer, String> outBackupElems, List<Integer> outDiscards, Map<Integer, String> outDiscardElems) {
@@ -2144,39 +2270,98 @@ class ComputerPlayer implements OpponentController {
 		List<Integer> cards = card.cpBackupElement() != null ? List.of() : IntStream.range(0, hand.size())
 				.filter(i -> i != excludeHandIdx && i != reservedHandIdx && !isKept(kept, hand.get(i)) && CpPaymentUtils.canDiscardForCp(hand.get(i), ldGrants))
 				.boxed().sorted(discardOrder(hand)).toList();
-		String[] elems = p2CastElements(card);
-		int needed = p2CastElementsNeeded(card);
-		int met = elementClausesMet(card, elementsPaid(card, outBackups, outBackupElems, outDiscards, outDiscardElems));
-		List<Integer> dulls = null, gives = null;
-		Map<Integer, String> dullElems = null, giveElems = null;
-		boolean oneMore = AutoAbilityTriggers.ownArrivalEffects(card).stream().anyMatch(e -> PAID_WITH_ONE_ELEMENT.matcher(e).find()
-				&& mw.autoAbilityTriggers.nothingToActOn(e, card, false) == null);
-		for (int more = 0; more <= (oneMore && outBackups.size() > 0 ? 1 : 0) && dulls == null; more++)
-		for (List<Integer> b : combinations(slots, Math.max(0, outBackups.size() - CP_PER_CARD * more)))
-			for (List<Integer> d : combinations(cards, outDiscards.size() + more)) {
-				int[] cp = Arrays.stream(elems).mapToInt(mw.gameState::getP2CpForElement).toArray();
-				Map<Integer, String> be = new LinkedHashMap<>(), de = new LinkedHashMap<>();
-				for (int bi : b) be.put(bi, bookedTo(e -> p2BackupProduces(payable[bi], e, card), elems, cp, 1));
-				for (int di : d) de.put(di, bookedTo(hand.get(di)::containsElement, elems, cp, 2));
-				Map<String, Integer> made = p2PlannedCp(card, elems, b, be, d, de);
-				if (!p2CanAfford(reducedCost, elems, Arrays.stream(elems).mapToInt(made::get).toArray(), made.getOrDefault("", 0), needed)) continue;
-				int now = elementClausesMet(card, elementsPaid(card, b, be, d, de));
-				if (now <= met) continue;
-				met = now;
-				dulls = b;
-				gives = d;
-				dullElems = be;
-				giveElems = de;
+		Set<String> paid = elementsPaid(card, outBackups, outBackupElems, outDiscards, outDiscardElems);
+		ElementPayment planned = new ElementPayment(List.copyOf(outBackups), Map.copyOf(outBackupElems), List.copyOf(outDiscards), Map.copyOf(outDiscardElems), paid);
+		ElementPayment better = planned;
+		List<ElementPayoff> payoffs = elementPayoffs(card);
+		List<ElementPayoff> harmful = payoffs.stream().filter(p -> p.does() != null && leastItsOwnSideLoses(card, p.does()) > 0).toList();
+		ToIntFunction<Set<String>> gain = elements -> elementClausesMet(card, elements) - 2 * (int) harmful.stream().filter(p -> p.met().test(elements)).count();
+		for (List<Integer> b : combinations(slots, outBackups.size()))
+			for (List<Integer> d : combinations(cards, outDiscards.size())) {
+				ElementPayment pays = elementPayment(card, reducedCost, payable, b, d);
+				if (pays != null && gain.applyAsInt(pays.elements()) > gain.applyAsInt(better.elements())) better = pays;
 			}
-		if (dulls == null) return;
+		int reach = elementsInReach(card, payable, slots, cards), toRemove = elementsFor(card, "remove it from the game");
+		for (ElementPayoff payoff : payoffs) {
+			if (harmful.contains(payoff) || payoff.elements() == toRemove || payoff.elements() > reach || payoff.met().test(better.elements()) || !worthOneCardMore(payoff, card)) continue;
+			int most = better.gives().size() + 1, met = elementClausesMet(card, better.elements());
+			ElementPayment more = leastPayment(card, reducedCost, payable, slots, cards, better.gives().size(), given -> given.size() <= most,
+					elements -> payoff.met().test(elements) && elementClausesMet(card, elements) > met);
+			if (more != null) better = more;
+		}
+		if (toRemove > 0 && toRemove <= reach && better.elements().size() < toRemove) {
+			ForwardTarget second = takenBesidesTheBreak(card);
+			int spare = second == null ? 0 : costOf(second), least = better.gives().size(), leastCost = costOfHand(better.gives());
+			ElementPayment removes = second == null && paysP1ToBeBroken(card, 1) == null ? null
+					: leastPayment(card, reducedCost, payable, slots, cards, least, given -> given.size() <= least + 1 || costOfHand(given) - leastCost <= spare,
+							elements -> elements.size() >= toRemove);
+			if (removes != null) better = removes;
+		}
+		if (better == planned) return;
 		outBackups.clear();
-		outBackups.addAll(dulls);
+		outBackups.addAll(better.dulls());
 		outBackupElems.clear();
-		outBackupElems.putAll(dullElems);
+		outBackupElems.putAll(better.dullElems());
 		outDiscards.clear();
-		outDiscards.addAll(gives);
+		outDiscards.addAll(better.gives());
 		outDiscardElems.clear();
-		outDiscardElems.putAll(giveElems);
+		outDiscardElems.putAll(better.giveElems());
+	}
+
+	/** The summed printed cost of the cards at {@code indices} of P2's hand. */
+	private int costOfHand(List<Integer> indices) {
+		return indices.stream().mapToInt(i -> mw.gameState.getP2Hand().get(i).cost()).sum();
+	}
+
+	/**
+	 * The payment for {@code card} out of {@code slots} and {@code cards} of the Elements {@code wanted}: the fewest hand cards, {@code least}
+	 * of them or more, that P2 {@code mayGive}, and then the fewest Backups; {@code null} for none.
+	 */
+	private ElementPayment leastPayment(CardData card, int reducedCost, CardData[] payable, List<Integer> slots, List<Integer> cards, int least,
+			Predicate<List<Integer>> mayGive, Predicate<Set<String>> wanted) {
+		for (int d = least; d <= cards.size(); d++) {
+			List<List<Integer>> given = combinations(cards, d).stream().filter(mayGive).toList();
+			for (int b = 0; b <= slots.size() && !given.isEmpty(); b++)
+				for (List<Integer> dulled : combinations(slots, b))
+					for (List<Integer> gives : given) {
+						ElementPayment pays = elementPayment(card, reducedCost, payable, dulled, gives);
+						if (pays != null && wanted.test(pays.elements())) return pays;
+					}
+		}
+		return null;
+	}
+
+	/** The most different Elements a payment for {@code card} out of {@code slots} and {@code cards} could be of ({@link #elementsPaid}). */
+	private int elementsInReach(CardData card, CardData[] payable, List<Integer> slots, List<Integer> cards) {
+		Set<String> reach = new HashSet<>();
+		List<String> asked = List.of(p2CastElements(card));
+		for (int bi : slots) {
+			reach.add(payable[bi].elements()[0]);
+			asked.stream().filter(e -> p2BackupProduces(payable[bi], e, card)).forEach(reach::add);
+		}
+		for (int di : cards) {
+			CardData given = mw.gameState.getP2Hand().get(di);
+			reach.add(given.elements()[0]);
+			asked.stream().filter(given::containsElement).forEach(reach::add);
+		}
+		return reach.size();
+	}
+
+	/** A payment in P2's Backups to dull and hand cards to give, the Element each is booked to, and the Elements it is of. */
+	private record ElementPayment(List<Integer> dulls, Map<Integer, String> dullElems, List<Integer> gives, Map<Integer, String> giveElems,
+			Set<String> elements) {}
+
+	/** Paying {@code card}'s {@code reducedCost} with all of {@code dulls} and {@code gives}, or {@code null} where they do not cover it. */
+	private ElementPayment elementPayment(CardData card, int reducedCost, CardData[] payable, List<Integer> dulls, List<Integer> gives) {
+		List<CardData> hand = mw.gameState.getP2Hand();
+		String[] elems = p2CastElements(card);
+		int[] cp = Arrays.stream(elems).mapToInt(mw.gameState::getP2CpForElement).toArray();
+		Map<Integer, String> be = new LinkedHashMap<>(), de = new LinkedHashMap<>();
+		for (int bi : dulls) be.put(bi, bookedTo(e -> p2BackupProduces(payable[bi], e, card), elems, cp, 1));
+		for (int di : gives) de.put(di, bookedTo(hand.get(di)::containsElement, elems, cp, 2));
+		Map<String, Integer> made = p2PlannedCp(card, elems, dulls, be, gives, de);
+		if (!p2CanAfford(reducedCost, elems, Arrays.stream(elems).mapToInt(made::get).toArray(), made.getOrDefault("", 0), p2CastElementsNeeded(card))) return null;
+		return new ElementPayment(dulls, be, gives, de, elementsPaid(card, dulls, be, gives, de));
 	}
 
 	/** The one of {@code elems} a source that {@code produces} is booked to, counted into {@code cp}; the first for one that makes none of them. */
@@ -2710,11 +2895,26 @@ class ComputerPlayer implements OpponentController {
 	private boolean regretsEntering(CardData card) {
 		if (losesByEntering(card)) return true;
 		if (card.isSummon()) return false;
-		if (cannotBeKept(card)) return true;
+		if (cannotBeKept(card) || regretsItsElements(card)) return true;
 		int damage = mw.gameState.getP2DamageZone().size();
 		return mw.autoAbilityTriggers.selfEntryAbilitiesOnBlink(card, false, card).stream()
 				.filter(fa -> fa.damageThreshold() <= damage && HAS_TO_CHOOSE_A_FORWARD.matcher(fa.effectText().trim()).find())
 				.anyMatch(fa -> 2 * leastItsOwnSideLoses(card, fa.effectText().trim()) > card.cost());
+	}
+
+	/**
+	 * Whether the Elements P2 would pay for {@code card} with are the wrong ones to cast it for: too few to keep it on the field
+	 * (9-099R Livia), or so many that it has to harm a Forward with none of P1's to choose (14-055C Lezaford), at the same loss
+	 * as in {@link #regretsEntering}.
+	 */
+	private boolean regretsItsElements(CardData card) {
+		List<ElementPayoff> payoffs = elementPayoffs(card);
+		int at = payoffs.isEmpty() ? -1 : MainWindow.identityIndexOf(mw.gameState.getP2Hand(), card);
+		P2Plan plan = at < 0 ? null : planCast(card, at, false);
+		if (plan == null) return false;
+		Set<String> paid = elementsPaid(card, plan.dullBackups(), plan.backupElements(), plan.discardIndices(), plan.discardElements());
+		return payoffs.stream().anyMatch(p -> p.does() == null ? !p.met().test(paid)
+				: p.met().test(paid) && 2 * leastItsOwnSideLoses(card, p.does()) > card.cost());
 	}
 
 	/**
@@ -2767,7 +2967,7 @@ class ComputerPlayer implements OpponentController {
 		Consumer<GameContext> effect = ActionResolver.parse(text, card);
 		if (effect == null) return 0;
 		GameContext ctx = new GameContextImpl(mw, false, false);
-		boolean petrifies = PETRIFIES.matcher(text).find();
+		boolean petrifies = PETRIFIES.matcher(text).find() || REMOVES_CHOSEN.matcher(text).find();
 		int least = Integer.MAX_VALUE;
 		for (ForwardTarget t : p2ForwardSlots()) {
 			if (!choiceReaches(text, card, t, false)) continue;
@@ -2775,7 +2975,7 @@ class ComputerPlayer implements OpponentController {
 			boolean lost = petrifies || hit != null && !unbreakable(t) && mw.fieldForwardBreakableBy(false, t.zone(), t.idx(), hit.damage() + hit.powerLost());
 			least = Math.min(least, lost ? costOf(t) : 0);
 		}
-		if (card.isForward()) {
+		if (card.isForward() && HAS_TO_CHOOSE_A_FORWARD.matcher(text).find()) {
 			DamageForecast.Hit hit = petrifies ? null : DamageForecast.on(new ForwardTarget(false, mw.p2ForwardCards.size(), ForwardTarget.CardZone.FORWARD), effect, ctx, null);
 			boolean lost = petrifies || hit != null && hit.damage() + hit.powerLost() >= card.power();
 			least = Math.min(least, lost ? card.cost() : 0);
@@ -3375,7 +3575,7 @@ class ComputerPlayer implements OpponentController {
 							.filter(e -> CombatTrick.of(e) != null).limit(1).map(e -> new WayToCast(e, null)).toList();
 				}
 				for (WayToCast way : ways) {
-					CombatTrick trick = CombatTrick.of(way.text());
+					CombatTrick trick = trickOn(way.text(), aimedAt);
 					if (trick == null || (beforeBlock && trick.dulls())
 							|| !trickReaches(way.text(), trick, c, aimedAt, foe, false, false)) continue;
 					P2Plan plan = planCast(c, i, way);
@@ -3386,13 +3586,13 @@ class ComputerPlayer implements OpponentController {
 			}
 		}
 		for (BorrowedCast b : borrowedSummons()) {
-			CombatTrick trick = CombatTrick.of(b.text());
+			CombatTrick trick = trickOn(b.text(), aimedAt);
 			if (trick == null || (beforeBlock && trick.dulls())
 					|| !trickReaches(b.text(), trick, b.card(), aimedAt, foe, false, false)) continue;
 			out.add(new TrickPlay(b.what(), trick, b.plan().cardsSpent(), b.plan().reducedCost(), stakeOf(b.plan()), () -> execute(b)));
 		}
 		for (HandUse use : handUses()) {
-			CombatTrick trick = CombatTrick.of(use.effect());
+			CombatTrick trick = trickOn(use.effect(), aimedAt);
 			if (trick == null || (beforeBlock && trick.dulls())
 					|| !trickReaches(use.effect(), trick, use.card(), aimedAt, foe, false, false)) continue;
 			out.add(new TrickPlay(use.what(), trick, cardsSpent(use), use.ability().cpCost().size(), priceOf(use), () -> activate(use)));
@@ -3426,7 +3626,7 @@ class ComputerPlayer implements OpponentController {
 			if (card == null || mw.lostAbilitiesCards.contains(card)) return;
 			for (ActionAbility ability : mw.autoAbilityTriggers.actingAbilities(card, false)) {
 				String text = ability.effectText();
-				CombatTrick trick = CombatTrick.of(text);
+				CombatTrick trick = trickOn(text, aimedAt);
 				boolean own = slot.equals(aimedAt);
 				if (trick == null && own) trick = CombatTrick.ofSelf(text, card.name());
 				if (trick == null) trick = CombatTrick.ofDoomed(text, own ? card.name() : null);
@@ -3441,7 +3641,7 @@ class ComputerPlayer implements OpponentController {
 				if (trick == null) {
 					// A menu with a trick among its options (17-138S Rosa's +1000): that option, declared alone.
 					for (String option : ActionResolverChoose.singleOptionMenuOptions(text, card)) {
-						CombatTrick t = CombatTrick.of(option);
+						CombatTrick t = trickOn(option, aimedAt);
 						if (t == null || (beforeBlock && t.dulls())) continue;
 						trick = t;
 						text = option;
@@ -3572,6 +3772,18 @@ class ComputerPlayer implements OpponentController {
 	private boolean inGroup(String group, CardData source, ForwardTarget t) {
 		String one = group.replaceAll("(?i)\\s+and\\s+", " or ").replaceAll("(?i)\\bForwards\\b", "Forward");
 		return choiceReaches("Choose 1 " + one + " you control. Activate it.", source, t, false);
+	}
+
+	/**
+	 * The trick {@code text} plays on the Forward at {@code t}, or {@code null}: what it says ({@link CombatTrick#of}), and the power
+	 * the keywords it gives bring with them there (Brave, beside 21-062H Ash's "The Forwards with Brave … gain +3000 power.").
+	 */
+	private CombatTrick trickOn(String text, ForwardTarget t) {
+		CombatTrick trick = CombatTrick.of(text);
+		Set<CardData.Trait> keywords = CombatTrick.keywordsGiven(text);
+		CardData card = keywords.isEmpty() || t == null ? null : mw.autoAbilityTriggers.fieldCardData(t);
+		int more = card == null ? 0 : mw.powerFromGaining(keywords, card, t.isP1());
+		return more > 0 ? CombatTrick.withPower(trick, text, more) : trick;
 	}
 
 	/**
@@ -3954,7 +4166,7 @@ class ComputerPlayer implements OpponentController {
 		Duel b = ownDuel();
 		if (b == null) return false;
 		String text = mw.resolvingEffectText(entry);
-		CombatTrick pending = CombatTrick.of(text);
+		CombatTrick pending = trickOn(text, b.foe());
 		if (pending == null) return false;
 		List<ForwardTarget> targets = mw.liveTargets(entry, false);
 		if (pending.subject() != null && (targets == null || !targets.contains(b.foe()))) return false;
@@ -4121,9 +4333,10 @@ class ComputerPlayer implements OpponentController {
 				if (!c.isSummon() || (best != null && c.cost() >= best.card().cost())) continue;
 				if (mw.summonCastBlocked(c, false) || !mw.castRestrictionMet(c, false)) continue;
 				for (WayToCast way : waysToCast(c, i)) {
-					CombatTrick trick = CombatTrick.of(way.text());
-					if (trick == null || attackers.stream().noneMatch(a -> foes.stream().anyMatch(
-							f -> trickReaches(way.text(), trick, c, a, f, false, false)))) continue;
+					if (attackers.stream().noneMatch(a -> {
+						CombatTrick trick = trickOn(way.text(), a);
+						return trick != null && foes.stream().anyMatch(f -> trickReaches(way.text(), trick, c, a, f, false, false));
+					})) continue;
 					P2Plan plan = way.extra() == null ? planCast(c, i, true) : planOffer(c, i, way.extra());
 					if (plan == null || plan.cardsSpent() > 0) continue;
 					best = new HeldCard(c, Set.copyOf(plan.dullBackups()));
@@ -4132,11 +4345,13 @@ class ComputerPlayer implements OpponentController {
 			}
 			int least = best == null ? Integer.MAX_VALUE : best.card().cost();
 			for (HandUse use : handUses()) {
-				CombatTrick trick = CombatTrick.of(use.effect());
 				int price = priceOf(use);
-				if (trick == null || cardsSpent(use.cp()) > 0 || price >= least) continue;
-				if (attackers.stream().noneMatch(a -> foes.stream().anyMatch(f -> worth(Math.max(costOf(a), costOf(f)), price)
-						&& trickReaches(use.effect(), trick, use.card(), a, f, false, false)))) continue;
+				if (cardsSpent(use.cp()) > 0 || price >= least) continue;
+				if (attackers.stream().noneMatch(a -> {
+					CombatTrick trick = trickOn(use.effect(), a);
+					return trick != null && foes.stream().anyMatch(f -> worth(Math.max(costOf(a), costOf(f)), price)
+							&& trickReaches(use.effect(), trick, use.card(), a, f, false, false));
+				})) continue;
 				best  = new HeldCard(use.card(), Set.copyOf(use.cp().dulls()));
 				least = price;
 			}
@@ -6402,6 +6617,7 @@ class ComputerPlayer implements OpponentController {
 		}
 		Matcher borrowed = BORROWS_A_SUMMON.matcher(text.trim());
 		if (borrowed.find()) return !couldCastBorrowed(ability, card, borrowed.group("less") == null ? 0 : Integer.parseInt(borrowed.group("less")));
+		if (ActionResolver.castsBreakZoneSummonFree(text)) return !hasBreakZoneSummonFor(text, card);
 		if (AbilityTiming.CASTS_A_SUMMON_FROM_HAND.matcher(text).find()) {
 			Matcher m = CASTS_A_SUMMON_OF_COST.matcher(text);
 			int most = m.find() ? Integer.parseInt(m.group(1)) : Integer.MAX_VALUE;
@@ -6508,6 +6724,17 @@ class ComputerPlayer implements OpponentController {
 		long left = backupsLeft(ability, card, cp) + (long) CP_PER_CARD * Math.max(0, mw.gameState.getP2Hand().size() - cp.discards().size() - cardsFromHand(ability));
 		return mw.eligibleAbilityChoiceTargets(spec, ability, card, false).stream().map(t -> mw.gameState.getP2BreakZone().get(t.idx()))
 				.anyMatch(c -> c.isSummon() && mw.castCostFor(c, false) - less <= left && !mw.summonCastBlocked(c, false) && summonHasSomethingToHit(c));
+	}
+
+	/**
+	 * Whether one of the Summons {@code text}, on {@code source}, has P2 choose in a Break Zone and cast for nothing would do
+	 * something as the board stands: it is cast as the effect resolves, not kept for a better moment (9-103R Iedolas).
+	 */
+	boolean hasBreakZoneSummonFor(String text, CardData source) {
+		TargetSpec spec = ActionResolver.targetSpec(text, source);
+		return spec != null && mw.eligibleChoiceTargets(spec, source, false, false).stream()
+				.map(t -> (t.isP1() ? mw.gameState.getP1BreakZone() : mw.gameState.getP2BreakZone()).get(t.idx()))
+				.anyMatch(c -> c.isSummon() && !mw.summonCastBlocked(c, false) && mw.castRestrictionMet(c, false) && summonHasSomethingToHit(c));
 	}
 
 	/** The cards {@code ability}'s cost takes from its player's hand, CP aside. */
@@ -9223,7 +9450,42 @@ class ComputerPlayer implements OpponentController {
 		CpPaymentUtils.takeBackSpares(outBackups, outDiscards, () -> p2PaysAbility(ability, outBackups, outDiscards));
 		outBackupElems.keySet().retainAll(outBackups);
 		outDiscardElems.keySet().retainAll(outDiscards);
+		spreadOverElements(ability, source, outBackups, outBackupElems, outDiscards, outDiscardElems);
 		return true;
+	}
+
+	/**
+	 * Swaps a planned payment of {@code ability}, on {@code source}, which plays a card only for CP of so many different Elements
+	 * (27-062L Krile (XIV)), for one of them: the fewest hand cards, one more than planned at most, and then the fewest Backups.
+	 * Whether the card is worth it is asked afterwards ({@link #playsTooLittle}).
+	 */
+	private void spreadOverElements(ActionAbility ability, CardData source, List<Integer> outBackups, Map<Integer, String> outBackupElems,
+			List<Integer> outDiscards, Map<Integer, String> outDiscardElems) {
+		int wanted = ActionResolverHand.elementsPaidToPlay(ability.effectText());
+		if (wanted == 0 || ability.cpBackupElement() != null || ability.cpAllowedElements() != null
+				|| mw.autoAbilityTriggers.paidCpElementCount(false, outBackups, outDiscards, Map.of()) >= wanted) return;
+		CardData[] payable = p2CpBackups();
+		List<CardData> hand = mw.gameState.getP2Hand(), kept = keptInHand();
+		Set<String> ldGrants = mw.lightDarkDiscardGrants(false);
+		List<Integer> slots = mw.backupSlotsToDull(false).stream().filter(bi -> p2BackupCanPay(payable, bi) && payable[bi] != source).toList();
+		List<Integer> cards = IntStream.range(0, hand.size()).filter(i -> !isKept(kept, hand.get(i)) && CpPaymentUtils.canDiscardForCp(hand.get(i), ldGrants))
+				.boxed().sorted(discardOrder(hand)).toList();
+		int planned = outDiscards.size();
+		for (int d = planned; d <= planned + 1; d++)
+			for (int b = 0; b <= slots.size(); b++)
+				for (List<Integer> dulled : combinations(slots, b))
+					for (List<Integer> given : combinations(cards, d)) {
+						if (mw.autoAbilityTriggers.paidCpElementCount(false, dulled, given, Map.of()) < wanted || !p2PaysAbility(ability, dulled, given)) continue;
+						outBackups.clear();
+						outBackups.addAll(dulled);
+						outBackupElems.clear();
+						for (int bi : dulled) outBackupElems.put(bi, payable[bi].elements()[0]);
+						outDiscards.clear();
+						outDiscards.addAll(given);
+						outDiscardElems.clear();
+						for (int di : given) outDiscardElems.put(di, hand.get(di).elements()[0]);
+						return;
+					}
 	}
 
 	/**

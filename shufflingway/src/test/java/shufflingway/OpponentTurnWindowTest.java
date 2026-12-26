@@ -959,12 +959,11 @@ class OpponentTurnWindowTest {
 	@Test
 	void theCpuCountsRydiaForASummonItWasLent() throws Exception {
 		CardData bolt = bolt();
-		MainWindow mw = kefkaFallsAt(GameState.GamePhase.ATTACK, bolt);
+		MainWindow mw = lentAt(GameState.GamePhase.ATTACK, bolt);
 		mw.attackSubStep = 1;
 		CardData attacker = p1Attacker(mw, 10000);
 		placeP2Backup(mw, rydia());
 		mw.opponent = new ScriptedCpu(mw);
-		kefkaBreaks(mw);
 		p1AttacksWith(mw);
 		assertTrue(mw.gameState.getP1BreakZone().contains(attacker));
 	}
@@ -2501,6 +2500,16 @@ class OpponentTurnWindowTest {
 
 	// ---- A Summon lent on P1's turn, for that turn ---------------------------------------------
 
+	/** P1's {@code phase}, with {@code summon} in P2's Break Zone and leave for P2 to cast it for nothing this turn. */
+	private static MainWindow lentAt(GameState.GamePhase phase, CardData summon) {
+		MainWindow mw = p1sTurnAt(phase);
+		mw.gameState.getIdentity().put(summon, false);
+		mw.gameState.getP2BreakZone().add(summon);
+		mw.registerBorrowedPlayable(false, summon,
+				new PlayableEntry(PlayableEntry.SourceZone.BREAK_ZONE, 0, false, true, true, true));
+		return mw;
+	}
+
 	/** P2's Kefka (19-057L), with {@code summons} in its Break Zone, is broken in P1's {@code phase}. */
 	private static MainWindow kefkaFallsAt(GameState.GamePhase phase, CardData... summons) throws Exception {
 		MainWindow mw = p1sTurnAt(phase);
@@ -2524,11 +2533,9 @@ class OpponentTurnWindowTest {
 	@Test
 	void aFreeSummonGivenOnYourTurnIsCastBeforeTheTurnEnds() throws Exception {
 		CardData asura = makeSummon("Asura", "Ice", 2, "Draw 1 card.");
-		MainWindow mw = kefkaFallsAt(GameState.GamePhase.MAIN_2, asura);
+		MainWindow mw = lentAt(GameState.GamePhase.MAIN_2, asura);
 		ScriptedCpu cpu = new ScriptedCpu(mw);
 		mw.opponent = cpu;
-		kefkaBreaks(mw);
-		assertTrue(mw.bzPlayableP2.containsKey(asura));
 
 		onEdt(mw::onNextPhase);
 		playOut(mw, () -> cpu.turnBegan, "P2's turn to begin");
@@ -2542,12 +2549,11 @@ class OpponentTurnWindowTest {
 	@Test
 	void aFreeSummonGivenOnYourTurnBreaksYourNextAttacker() throws Exception {
 		CardData bolt = bolt();
-		MainWindow mw = kefkaFallsAt(GameState.GamePhase.ATTACK, bolt);
+		MainWindow mw = lentAt(GameState.GamePhase.ATTACK, bolt);
 		mw.attackSubStep = 1;
 		CardData attacker = p1Attacker(mw, 7000);
 		ScriptedCpu cpu = new ScriptedCpu(mw);
 		mw.opponent = cpu;
-		kefkaBreaks(mw);
 
 		onEdt(() -> mw.executeP1Attack(List.of(0)));
 		playOut(mw, mw.p1DeclaredAttackers::isEmpty, "the battle to end");
@@ -2560,10 +2566,9 @@ class OpponentTurnWindowTest {
 	@Test
 	void aFreeSummonWithNothingToHitStaysInTheBreakZone() throws Exception {
 		CardData bolt = bolt();
-		MainWindow mw = kefkaFallsAt(GameState.GamePhase.MAIN_2, bolt);
+		MainWindow mw = lentAt(GameState.GamePhase.MAIN_2, bolt);
 		ScriptedCpu cpu = new ScriptedCpu(mw);
 		mw.opponent = cpu;
-		kefkaBreaks(mw);
 
 		onEdt(mw::onNextPhase);
 		playOut(mw, () -> cpu.turnBegan, "P2's turn to begin");
@@ -2574,20 +2579,32 @@ class OpponentTurnWindowTest {
 	}
 
 	@Test
-	void theCpuTakesTheSummonItCanUse() throws Exception {
+	void kefkaCastsTheSummonItCanUseAsHeFalls() throws Exception {
 		CardData bolt = bolt();
 		CardData asura = makeSummon("Asura", "Ice", 2, "Draw 1 card.");
 		CardData big = makeSummon("Big Bolt", "Fire", 4, "Choose 1 Forward opponent controls. Deal it 9000 damage.");
 		MainWindow mw = kefkaFallsAt(GameState.GamePhase.MAIN_2, bolt, asura, big);
 		mw.opponent = new ScriptedCpu(mw);
 		kefkaBreaks(mw);
-		assertEquals(List.of(asura), List.copyOf(mw.bzPlayableP2.keySet()), "no Forward for either Bolt");
+		assertEquals(List.of(asura), mw.gameState.getP2PermanentRfp(), "no Forward for either Bolt");
+		assertEquals(1, mw.gameState.getP2Hand().size(), "the Asura drew");
 
 		MainWindow facing = kefkaFallsAt(GameState.GamePhase.MAIN_2, bolt, asura, big);
 		facing.opponent = new ScriptedCpu(facing);
 		placeP1Forward(facing, makeForward("Target", "Water", 3, 7000));
 		kefkaBreaks(facing);
-		assertEquals(List.of(big), List.copyOf(facing.bzPlayableP2.keySet()), "the dearest it can use");
+		assertEquals(List.of(big), facing.gameState.getP2PermanentRfp(), "the dearest it can use");
+		assertTrue(facing.p1ForwardCards.isEmpty(), "and it broke the Target");
+	}
+
+	@Test
+	void kefkaLeavesASummonWithNothingToHitWhereItIs() throws Exception {
+		CardData bolt = bolt();
+		MainWindow mw = kefkaFallsAt(GameState.GamePhase.MAIN_2, bolt);
+		mw.opponent = new ScriptedCpu(mw);
+		kefkaBreaks(mw);
+		assertTrue(mw.gameState.getP2BreakZone().contains(bolt));
+		assertTrue(mw.bzPlayableP2.isEmpty(), "\"You may cast it\" is now or never");
 	}
 
 	@Test

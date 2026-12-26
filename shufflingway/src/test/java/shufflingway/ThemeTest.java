@@ -1,13 +1,16 @@
 package shufflingway;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
- * Reading Windows' dark mode for the theme a player who has not chosen one gets. The reports are
- * {@code reg query}'s output as Windows 11 prints it, CRLF line endings and blank lines included.
+ * Which theme a saved name loads, and reading Windows' dark mode for the theme a player who has not
+ * chosen one gets. The dark mode reports are {@code reg query}'s output as Windows 11 prints it, CRLF
+ * line endings and blank lines included.
  */
 class ThemeTest {
 
@@ -36,5 +39,17 @@ class ThemeTest {
 		assertFalse(Theme.windowsAppsAreDark(""));
 		assertFalse(Theme.windowsAppsAreDark(
 				"ERROR: The system was unable to find the specified registry key or value.\r\n"));
+	}
+
+	@Test
+	void everyThemeOfferedLoadsAsItself() {
+		assertFalse(List.of(Theme.choices()).contains(Theme.CLASSIC));
+		for (Theme theme : Theme.choices()) assertEquals(theme, Theme.chosen(theme.name()));
+	}
+
+	@Test
+	void aThemeNoLongerOfferedLoadsAsPaladin() {
+		for (String name : List.of("CLASSIC", "SYSTEM", "no such theme", ""))
+			assertEquals(Theme.PALADIN, Theme.chosen(name), name);
 	}
 }

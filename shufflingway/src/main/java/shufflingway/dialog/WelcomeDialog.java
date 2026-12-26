@@ -39,10 +39,11 @@ import shufflingway.DeckManager;
 
 /**
  * Shown at launch until the player ticks "Do not show this again". Walks a new player through the
- * two things a game needs: card data in the database, then a deck built from it.
+ * two things a game needs, card data in the database and then a deck built from it, and says how to
+ * start one.
  *
- * <p>Step 2 stays greyed out while the database is empty, since the Deck Manager has nothing to
- * build from until Step 1 has run.
+ * <p>Steps 2 and 3 stay greyed out while the database is empty, since the Deck Manager has nothing
+ * to build from until Step 1 has run, and there is no deck to play until it does.
  */
 public class WelcomeDialog extends JDialog {
 
@@ -61,6 +62,9 @@ public class WelcomeDialog extends JDialog {
 	private final JLabel  step2Title  = new JLabel("Step 2 — Build a deck");
 	private final JLabel  step2Body   = new JLabel();
 	private final JButton deckManager = new JButton("Open Deck Manager");
+
+	private final JLabel step3Title = new JLabel("Step 3 — Play!");
+	private final JLabel step3Body  = new JLabel();
 
 	public WelcomeDialog(JFrame owner) {
 		super(owner, "Getting Started", true);
@@ -114,7 +118,7 @@ public class WelcomeDialog extends JDialog {
 		content.add(left(step2Title));
 		content.add(Box.createVerticalStrut(4));
 		step2Body.setText("<html><div style='width:380px'>Open the Deck Manager (File → Deck "
-				+ "Manager) to build a deck and save it. Then choose File → New Game to play it.</div></html>");
+				+ "Manager) to build a deck and save it.</div></html>");
 		content.add(left(step2Body));
 		content.add(Box.createVerticalStrut(6));
 		deckManager.addActionListener(e -> {
@@ -125,6 +129,15 @@ public class WelcomeDialog extends JDialog {
 		JPanel dmRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
 		dmRow.add(deckManager);
 		content.add(left(dmRow));
+		content.add(Box.createVerticalStrut(14));
+
+		// Step 3
+		step3Title.setFont(step3Title.getFont().deriveFont(Font.BOLD));
+		content.add(left(step3Title));
+		content.add(Box.createVerticalStrut(4));
+		step3Body.setText("<html><div style='width:380px'>To play against a CPU, use File → New Game.<br/>"
+				+ "To play against a friend, use Multiplayer → Local/Remote.</div></html>");
+		content.add(left(step3Body));
 
 		// Footer
 		JCheckBox dontShow = new JCheckBox("Do not show this again", !AppSettings.isShowWelcome());
@@ -194,7 +207,7 @@ public class WelcomeDialog extends JDialog {
 		}.execute();
 	}
 
-	/** Updates the status indicator and enables Step 2 once the database has cards. */
+	/** Updates the status indicator and enables Steps 2 and 3 once the database has cards. */
 	private void showCardCount(int count) {
 		boolean ready = count > 0;
 		dbDot.setForeground(ready ? READY_COLOR : MISSING_COLOR);
@@ -205,6 +218,8 @@ public class WelcomeDialog extends JDialog {
 		Color text = UIManager.getColor(ready ? "Label.foreground" : "Label.disabledForeground");
 		step2Title.setForeground(text);
 		step2Body.setForeground(text);
+		step3Title.setForeground(text);
+		step3Body.setForeground(text);
 		deckManager.setEnabled(ready);
 	}
 

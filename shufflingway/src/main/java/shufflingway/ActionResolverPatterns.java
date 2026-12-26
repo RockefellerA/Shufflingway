@@ -12714,23 +12714,21 @@ final class ActionResolverPatterns {
      * their own zone, 22-048H Nanaa Mihgo from the opponent's, 19-057L Kefka and 11-093H Man in
      * Black with the permissive wording.
      *
-     * <p>Four optional pieces separate the printings, and only two of them mean anything. Terra's
-     * Element exclusion and Man in Black's positive Element filter each narrow what may be picked.
+     * <p>Five optional pieces separate the printings, and three of them mean something. Terra's
+     * Element exclusion and Man in Black's positive Element filter each narrow what may be picked,
+     * and group {@code may} is there when the player may leave the chosen Summon uncast.
      * The "If you cast it," / "If you do so," hedge on the removal does not — the removal has
      * something to act on only if the Summon was cast — and neither does Nanaa's "as though you
      * owned it", which is what borrowing a card already means here; those two are matched and
      * discarded rather than given branches of their own.
      *
-     * <p>"You may cast it" is likewise matched and discarded, because the primitive this dispatches
-     * to registers the Summon as castable rather than casting it. Every printing in the family is
-     * an offer the player may decline, so the two that spell it out ask for nothing the other three
-     * do not. Without it Kefka and Man in Black fell out of this pattern entirely and were split at
-     * "If you …" by the generic when-you-do-so sequence, which resolved the choose with no cast
-     * registered and handed the removal sentence to the remove-a-named-card parser — hunting the
+     * <p>Left unmatched, "You may cast it" would drop Kefka and Man in Black out of this pattern and
+     * into the generic when-you-do-so sequence, which splits at "If you …", resolves the choose with
+     * nothing cast, and hands the removal sentence to the remove-a-named-card parser — hunting the
      * field for a card literally called "that Summon".
      *
-     * <p>Group {@code zone} is the other one that changes behaviour: it decides which Break Zone is
-     * offered, and a Summon taken from the opponent's is theirs to lose.
+     * <p>Group {@code zone} decides which Break Zone is offered; a Summon taken from the opponent's is
+     * theirs to lose.
      *
      * <p>Anchored to the start of the effect. Admitting the opponent's zone put this wording
      * inside 22-048H Nanaa Mihgo's own quoted options, and unanchored it claimed her whole
@@ -12745,7 +12743,7 @@ final class ActionResolverPatterns {
         "(?:other\\s+than\\s+(?<exclude>(?:Fire|Ice|Wind|Earth|Lightning|Water|Light|Dark)" +
         "(?:\\s+(?:or|and)\\s+(?:Fire|Ice|Wind|Earth|Lightning|Water|Light|Dark))*)\\s+)?" +
         "in\\s+(?<zone>your\\s+opponent'?s|your)\\s+Break\\s+Zone[.!]?\\s+" +
-        "(?:You\\s+may\\s+)?Cast\\s+it\\s+(?:as\\s+though\\s+you\\s+owned\\s+it\\s+)?" +
+        "(?<may>You\\s+may\\s+)?Cast\\s+it\\s+(?:as\\s+though\\s+you\\s+owned\\s+it\\s+)?" +
         "without\\s+paying\\s+the\\s+cost[.!]?\\s+" +
         "(?:If\\s+you\\s+(?:cast\\s+it|do\\s+so),\\s+)?" +
         "[Rr]emove\\s+that\\s+Summon\\s+from\\s+the\\s+game\\s+after\\s+use\\s+instead\\s+of\\s+" +

@@ -39,14 +39,19 @@ final class LaunchSplash {
 
 	private static final int TICK_MS = 15;
 
-	/** Points startup passes, in order, with the columns filled at each: its share of the launch time. */
+	/**
+	 * Points startup passes, in order, with the columns filled at each: roughly its share of the
+	 * launch time. The last is passed with the board still to be painted, which is what gives the
+	 * fill time to be seen reaching the end: the splash goes down the moment the window shows.
+	 */
 	enum Stage {
 		SCREEN_MEASURED(6),
 		THEME_APPLIED(9),
-		WINDOW_STARTED(12),
-		MENUS_BUILT(14),
-		OPPONENT_SIDE_BUILT(18),
-		WINDOW_BUILT(COLUMNS);
+		WINDOW_STARTED(11),
+		MENUS_BUILT(13),
+		OPPONENT_SIDE_BUILT(16),
+		WINDOW_BUILT(18),
+		WINDOW_LAID_OUT(COLUMNS);
 
 		final int columns;
 

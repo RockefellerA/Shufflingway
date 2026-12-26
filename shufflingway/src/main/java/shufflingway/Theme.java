@@ -7,6 +7,7 @@ import com.formdev.flatlaf.FlatSystemProperties;
 import java.awt.Window;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -20,8 +21,7 @@ import static java.util.Map.entry;
 
 /**
  * The look chosen in File → Preferences: Paladin or Dark Knight, FlatLaf's light and dark themes
- * dressed as Cecil's two forms; Latte or Espresso, the same two recoloured in roasted browns; or
- * the classic Swing look Shufflingway had before FlatLaf.
+ * dressed as Cecil's two forms; or Latte or Espresso, the same two recoloured in roasted browns.
  *
  * <p>Only the Swing chrome follows it — menus, dialogs, the title bar, scroll bars, text fields —
  * and the phase tracker, which carries a strip to match each. The board is painted in its own
@@ -30,14 +30,15 @@ import static java.util.Map.entry;
 public enum Theme {
 
 	/**
-	 * Swing's own Metal look with its default Ocean theme, under the OS title bar — what
-	 * Shufflingway always had, never having set a look explicitly.
+	 * Swing's own Metal look with its default Ocean theme, under the OS title bar. Not offered in
+	 * Preferences (see {@link #choices()}): it is the look in force until a theme is applied, which
+	 * the tests and dev tools that apply none run under.
 	 */
 	CLASSIC("Classic (original)"),
 	// Paladin or Dark Knight by the OS's mode, as a choice in the list, as PsaroEditor offers it. A
 	// player who has not chosen already gets exactly that (see saved()); restoring it means this
-	// line and its cases in isDark() and colours(). A saved SYSTEM reads as no choice while it is
-	// out, which comes to the same thing.
+	// line and its cases in isDark() and colours(). A saved SYSTEM reads as Paladin while it is
+	// out, as any theme no longer offered does.
 	// SYSTEM("Match system"),
 	/** Cecil the Paladin, {@link #PALADIN_COLOURS}. */
 	PALADIN("Paladin (Light)"),
@@ -165,19 +166,23 @@ public enum Theme {
 
 	/**
 	 * The saved choice, or {@link #systemDefault()} until the player picks one. The default is not
-	 * saved, so it goes on following the OS from one launch to the next until a choice is made. A
-	 * name this build does not know counts as no choice.
+	 * saved, so it goes on following the OS from one launch to the next until a choice is made.
 	 */
 	public static Theme saved() {
 		String name = AppSettings.getTheme();
-		if (name != null) {
-			try {
-				return valueOf(name);
-			} catch (IllegalArgumentException e) {
-				// fall through to the default
-			}
-		}
-		return systemDefault();
+		return name == null ? systemDefault() : chosen(name);
+	}
+
+	/** The theme saved as {@code name}, or {@link #PALADIN} for one that is not offered any more. */
+	static Theme chosen(String name) {
+		for (Theme theme : choices())
+			if (theme.name().equals(name)) return theme;
+		return PALADIN;
+	}
+
+	/** The themes Preferences offers: every one but {@link #CLASSIC}. */
+	public static Theme[] choices() {
+		return Arrays.stream(values()).filter(theme -> theme != CLASSIC).toArray(Theme[]::new);
 	}
 
 	/**

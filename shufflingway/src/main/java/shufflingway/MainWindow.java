@@ -2347,9 +2347,9 @@ public class MainWindow {
 					LaunchSplash.reached(LaunchSplash.Stage.THEME_APPLIED);
 					MainWindow window = new MainWindow();
 					LaunchSplash.reached(LaunchSplash.Stage.WINDOW_BUILT);
-					window.frame.setVisible(true);
 					ImageIcon icon40 = new ImageIcon(getClass().getResource("/images/shufflingway.png"));
 					window.frame.setIconImage(icon40.getImage());
+					FirstFrame.show(window.frame);
 					if (AppSettings.isShowWelcome())
 						new WelcomeDialog(window.frame).setVisible(true);
 				} catch (Exception e) {
@@ -5403,8 +5403,7 @@ public class MainWindow {
 	 *
 	 * <p>Deliberately not gated on the zone being P1's own. A borrowed registration is keyed by
 	 * card identity and only ever holds cards P1 was actually granted, so dropping that guard adds
-	 * exactly one case: a Summon P1 may cast out of the opponent's Break Zone (22-048H Nanaa
-	 * Mihgo). Without it the registration was made and then unreachable, because the opponent's
+	 * exactly one case: a Summon P1 may cast out of the opponent's Break Zone (12-061L Krile), whose
 	 * zone opens with isP1 false.
 	 */
 	boolean bzCastOffered(CardData card) {
@@ -7339,14 +7338,23 @@ public class MainWindow {
 		for (CardData card : moved) {
 			gameState.removeFromPermanentRfp(card);
 			if (isP1) refreshP1WarpZoneUI(); else refreshP2WarpZoneUI();
-			turn(isP1).summonCastThisTurn = true;
-			noteCardCast(card, isP1);
-			noteDoublecastSummonCast(isP1, card);
-			lastCardWasCast = true;
-			logEntry((isP1 ? "" : "[P2] ") + "Cast \"" + card.name() + "\" for free");
-			showFreeSummonOnStack(card, isP1);
-			lastCardWasCast = false;
+			castSummonFreeNow(isP1, card, BORROW_SOURCE_RFG);
 		}
+	}
+
+	/**
+	 * {@code isP1} casts {@code summon} without paying its cost as an effect resolves, the caller having taken it out of the
+	 * zone {@code from} names.
+	 */
+	void castSummonFreeNow(boolean isP1, CardData summon, String from) {
+		turn(isP1).summonCastThisTurn = true;
+		noteCardCast(summon, isP1);
+		noteDoublecastSummonCast(isP1, summon);
+		logEntry((isP1 ? "" : "[P2] ") + "Cast \"" + summon.name() + "\" from " + from + " for free");
+		if (BORROW_SOURCE_RFG.equals(from)) autoAbilityTriggers.triggerAutoAbilitiesForCastRemovedCard(isP1);
+		lastCardWasCast = true;
+		showFreeSummonOnStack(summon, isP1);
+		lastCardWasCast = false;
 	}
 
 	/**
@@ -15126,7 +15134,7 @@ public class MainWindow {
 		if (fromRfg) autoAbilityTriggers.triggerAutoAbilitiesForCastRemovedCard(isP1);
 
 		// Summons cast under a "remove from the game after use" clause go to the owner's RFP zone
-		// instead of the Break Zone once they resolve (Krile 12-061L, Nanaa Mihgo 22-048H).
+		// instead of the Break Zone once they resolve (Krile 12-061L).
 		if (card.isSummon() && borrowEntry != null && borrowEntry.rfgAfterUse())
 			rfgAfterUseSummons.add(card);
 
@@ -15177,7 +15185,7 @@ public class MainWindow {
 		rfgAfterUseSummons.add(card);
 		recastFreeAfterRfgSummons.add(card);
 		logEntry((isP1 ? "" : "[P2] ") + card.name()
-				+ " — will be removed from the game instead of the Break Zone, then castable again free");
+				+ " — will be removed from the game instead of the Break Zone, then cast again free");
 	}
 
 	private String removeBorrowedSourceCard(CardData card, PlayableEntry entry) {
@@ -15975,6 +15983,7 @@ public class MainWindow {
 		if (glowsOnItsCard(entry)) resolvingAbilityEntry = entry;
 		refreshAbilityGlows();
 		isResolvingStack = true;
+		CardData castAgain = null;
 		// Re-establish the card whose event fired this entry, for the length of its resolution.
 		// The trigger dispatcher sets the same field while it pushes and unwinds it immediately
 		// after, so an effect naming that card back is reached long after the field has been
@@ -16087,18 +16096,9 @@ public class MainWindow {
 						refreshP2WarpZoneUI();
 					}
 					logEntry("\"" + entry.source().name() + "\" → Removed From Game (after use)");
-					// 19-127L Relm: "Then, cast it again without paying the cost." Registered as a
-					// free borrowed play out of the RFG zone rather than pushed straight back onto
-					// the stack — the whole "cast it without paying the cost" family is modelled
-					// that way (9-103R Iedolas, 29-033L Terra, 22-048H Nanaa Mihgo), and it also
-					// keeps a Summon from re-entering the stack while its own resolution is still
-					// unwinding.
-					if (recastFreeAfterRfgSummons.remove(entry.source())) {
-						registerBorrowedPlayable(entry.isP1(), entry.source(), new PlayableEntry(
-								PlayableEntry.SourceZone.RFP, 0, false, true, false, true));
-						logEntry("\"" + entry.source().name()
-								+ "\" may be cast again this turn without paying the cost");
-					}
+					// 19-127L Relm: "Then, cast it again without paying the cost." — once this
+					// resolution has unwound (below).
+					if (recastFreeAfterRfgSummons.remove(entry.source())) castAgain = entry.source();
 				} else {
 					addToBreakZone(entry.source());
 					logEntry("\"" + entry.source().name() + "\" → Break Zone");
@@ -16227,8 +16227,25 @@ public class MainWindow {
 		// changed control — so the flag is re-read once the resolution is complete.
 		refreshCannotLoseTheGame();
 
+		if (castAgain != null && castAgainFree(castAgain, entry.isP1())) return;
 		if (!gameState.getStack().isEmpty()) showStackWindow();
 		else { lastDiscardedForwardPower = 0; lastDiscardedCardName = null; lastDiscardedCard = null; lastDiscardedCostCard = null; lastMilledCards = List.of(); discardedByEffect.clear(); }
+	}
+
+	/**
+	 * Casts {@code summon}, removed from the game after use, again without paying its cost (19-127L Relm); it goes to the Break
+	 * Zone this time. Returns whether it was: one that cannot be cast as things stand stays removed.
+	 */
+	private boolean castAgainFree(CardData summon, boolean isP1) {
+		if (summonCastBlocked(summon, isP1) || !castRestrictionMet(summon, isP1)) {
+			logEntry("\"" + summon.name() + "\" cannot be cast again now — it stays removed from the game");
+			return false;
+		}
+		gameState.removeFromPermanentRfp(summon);
+		refreshP1WarpZoneUI();
+		refreshP2WarpZoneUI();
+		castSummonFreeNow(isP1, summon, BORROW_SOURCE_RFG);
+		return true;
 	}
 
 	/**
@@ -20264,6 +20281,38 @@ public class MainWindow {
 		return n;
 	}
 
+	/** Whether {@code fpg}, on {@code src}, raises {@code target}'s power as the board stands, {@code target} having {@code traits}. */
+	private boolean powerGrantReaches(FieldPowerGrant fpg, CardData src, CardData target, boolean isP1, boolean actsFwd,
+			Set<CardData.Trait> traits) {
+		return !fpg.affectsOpponent()
+				&& fpg.appliesToCard(target, src, actsFwd, traits, jobsNow(target)) && categoryStands(fpg.categoryFilter(), target)
+				&& fpgBzConditionMet(fpg, isP1)
+				&& (!fpg.attackingOnly() || isDeclaredAttacker(target, isP1))
+				&& fpgPartyConditionMet(fpg, src, target, isP1)
+				&& fpgTurnWindowOpen(fpg, isP1);
+	}
+
+	/**
+	 * How much power {@code target}, on {@code isP1}'s side, would gain from its side's field abilities by gaining {@code traits}:
+	 * "The Forwards with Brave other than Ash you control gain +3000 power." (21-062H Ash), for one without Brave.
+	 */
+	int powerFromGaining(Set<CardData.Trait> traits, CardData target, boolean isP1) {
+		boolean actsFwd = actsAsForward(target, isP1);
+		int more = 0;
+		for (CardData src : fieldCardsFor(isP1)) {
+			if (src == null || lostAbilitiesCards.contains(src)) continue;
+			for (FieldPowerGrant fpg : src.fieldPowerGrants()) {
+				if (fpg.traitFilter().isEmpty() || fpg.perJobForward() != null) continue;
+				Set<CardData.Trait> now = fpgTargetTraits(fpg, target, isP1);
+				EnumSet<CardData.Trait> then = EnumSet.copyOf(traits);
+				then.addAll(now);
+				if (powerGrantReaches(fpg, src, target, isP1, actsFwd, then) && !powerGrantReaches(fpg, src, target, isP1, actsFwd, now))
+					more += fpg.powerBonus();
+			}
+		}
+		return more;
+	}
+
 	private int fieldBoostContribution(CardData src, CardData target, boolean isP1, boolean actsFwd) {
 		if (lostAbilitiesCards.contains(src)) return 0;
 		int boost = 0;
@@ -20278,12 +20327,7 @@ public class MainWindow {
 			if (on) boost += icb.powerBonus();
 		}
 		for (FieldPowerGrant fpg : src.fieldPowerGrants())
-			if (!fpg.affectsOpponent()
-					&& fpg.appliesToCard(target, src, actsFwd, fpgTargetTraits(fpg, target, isP1), jobsNow(target)) && categoryStands(fpg.categoryFilter(), target)
-					&& fpgBzConditionMet(fpg, isP1)
-					&& (!fpg.attackingOnly() || isDeclaredAttacker(target, isP1))
-					&& fpgPartyConditionMet(fpg, src, target, isP1)
-					&& fpgTurnWindowOpen(fpg, isP1)) {
+			if (powerGrantReaches(fpg, src, target, isP1, actsFwd, fpgTargetTraits(fpg, target, isP1))) {
 				boost += fpg.perJobForward() == null ? fpg.powerBonus()
 						: fpg.powerBonus() * forwardsOfJob(fpg.perJobForward(), isP1);
 				if (fpg.exBurstDmgPerGroup() > 0) {

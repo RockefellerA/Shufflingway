@@ -3,6 +3,10 @@ package shufflingway.menu;
 import java.awt.BorderLayout;
 import java.awt.FlowLayout;
 import java.awt.Font;
+import java.awt.FontMetrics;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.Rectangle;
 import java.awt.event.ActionEvent;
 import java.awt.event.WindowEvent;
 import java.io.IOException;
@@ -26,9 +30,13 @@ import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.SwingWorker;
 import javax.swing.Timer;
+import javax.swing.UIManager;
+import javax.swing.border.EmptyBorder;
+import javax.swing.plaf.basic.BasicGraphicsUtils;
 
 import scraper.AppPaths;
 import shufflingway.Browser;
+import shufflingway.ThemeColors;
 import shufflingway.UpdateChecker;
 import shufflingway.dialog.WelcomeDialog;
 
@@ -37,6 +45,8 @@ import shufflingway.dialog.WelcomeDialog;
  * Owns Getting Started, all guide links, the update checker, and the About item.
  */
 public class HelpMenu extends JMenu {
+
+    private static final String NO_ERRORS = "No errors recorded.";
 
     private final JFrame owner;
 
@@ -122,10 +132,7 @@ public class HelpMenu extends JMenu {
             content = "(Could not read log: " + ex.getMessage() + ")";
         }
 
-        JTextArea textArea = new JTextArea(content);
-        textArea.setEditable(false);
-        textArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
-        textArea.setLineWrap(false);
+        JTextArea textArea = createLogArea(content);
         JScrollPane scroll = new JScrollPane(textArea);
         scroll.setPreferredSize(new java.awt.Dimension(800, 500));
         textArea.setCaretPosition(textArea.getDocument().getLength());
@@ -155,8 +162,13 @@ public class HelpMenu extends JMenu {
         south.add(clearPanel, BorderLayout.WEST);
         south.add(buttons, BorderLayout.EAST);
 
+        JLabel description = new JLabel(
+                "For troubleshooting and debugging, stack traces of errors can be found here.");
+        description.setBorder(new EmptyBorder(8, 8, 8, 8));
+
         JDialog dlg = new JDialog(owner, "Error Log", false);
         dlg.setLayout(new BorderLayout());
+        dlg.add(description, BorderLayout.NORTH);
         dlg.add(scroll, BorderLayout.CENTER);
         dlg.add(south, BorderLayout.SOUTH);
         dlg.pack();
@@ -170,12 +182,43 @@ public class HelpMenu extends JMenu {
             try {
                 clearLog(logPath);
                 textArea.setText("");
+                textArea.repaint();
             } catch (IOException ex) {
                 JOptionPane.showMessageDialog(dlg, "Could not clear the log:\n" + ex.getMessage(),
                         "Clear Error Log", JOptionPane.ERROR_MESSAGE);
             }
         });
         dlg.setVisible(true);
+    }
+
+    /** The read-only view of the log, which says so in its centre while there is nothing in it. */
+    private static JTextArea createLogArea(String content) {
+        JTextArea area = new JTextArea(content) {
+            @Override
+            protected void paintComponent(Graphics g) {
+                super.paintComponent(g);
+                if (getDocument().getLength() == 0) paintNoErrors(this, g);
+            }
+        };
+        area.setEditable(false);
+        area.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
+        area.setLineWrap(false);
+        return area;
+    }
+
+    private static void paintNoErrors(JTextArea area, Graphics g) {
+        Graphics2D g2 = (Graphics2D) g.create();
+        try {
+            g2.setFont(UIManager.getFont("Label.font"));
+            g2.setColor(ThemeColors.dimText());
+            FontMetrics fm = g2.getFontMetrics();
+            Rectangle vis = area.getVisibleRect();
+            float x = vis.x + (vis.width - fm.stringWidth(NO_ERRORS)) / 2f;
+            float y = vis.y + (vis.height - fm.getHeight()) / 2f + fm.getAscent();
+            BasicGraphicsUtils.drawString(area, g2, NO_ERRORS, x, y);
+        } finally {
+            g2.dispose();
+        }
     }
 
     /**

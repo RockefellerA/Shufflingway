@@ -429,6 +429,7 @@ final class ActionResolverCost {
                 && m.group("zone").toLowerCase(Locale.ROOT).contains("opponent");
         // 11-093H Man in Black names an Element up front; every other printing takes any Summon.
         final String elementFilter = m.group("element");
+        final boolean may = m.group("may") != null;
         String excludeLabel = excluded.isEmpty() ? "" : " other than " + excluded;
         String elementLabel = elementFilter != null ? " " + elementFilter : "";
         return ctx -> {
@@ -436,7 +437,7 @@ final class ActionResolverCost {
                     + excludeLabel + ") from "
                     + (opponentZone ? "opponent's BZ" : "BZ") + " — cast free, RFG after use");
             ctx.chooseSummonInBzByMaxCostFreeCastRfgAfterUse(maxCost, excluded, opponentZone,
-                    elementFilter);
+                    elementFilter, may);
         };
     }
     /**

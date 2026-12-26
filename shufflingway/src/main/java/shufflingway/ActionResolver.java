@@ -9670,6 +9670,11 @@ public class ActionResolver {
     /** "… Remove them from the game. If 2 Characters are removed from the game by this effect, …" (21-081L Irvine) */
     private static final Pattern PICKS_ALL_CHARACTERS = Pattern.compile("(?i)\\bIf\\s+\\d+\\s+Characters\\s+are\\s+removed\\s+from\\s+the\\s+game\\s+by\\s+this\\s+effect\\b");
 
+    /** Whether {@code effectText} chooses a Summon in a Break Zone and has its player cast it there and then for nothing (9-103R Iedolas). */
+    static boolean castsBreakZoneSummonFree(String effectText) {
+        return CHOOSE_SUMMON_IN_BZ_MAX_COST_FREE_CAST_RFG.matcher(effectText).find();
+    }
+
     /** How many different Elements the cards {@code effectText} chooses need among them for it to pay off, 0 when it asks for none. */
     static int elementsWantedOf(String effectText) {
         Matcher m = PICKS_NEED_N_ELEMENTS.matcher(effectText);
