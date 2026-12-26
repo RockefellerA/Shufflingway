@@ -83,6 +83,9 @@ final class FieldEntryAnimator {
 	 */
 	private int inFlight;
 
+	/** Which game the arrivals belong to, counted by {@link #reset}. */
+	private int generation;
+
 	/**
 	 * What a held slot keeps showing until its animation covers it, for a card that was already on
 	 * the field when the hold began — a Forward about to be primed. A held card with no entry here is
@@ -125,6 +128,17 @@ final class FieldEntryAnimator {
 		}
 		// Deferred one EDT pass: the destination slot has no bounds until its zone is laid out.
 		SwingUtilities.invokeLater(() -> play(card, isP1, style, origin));
+	}
+
+	/**
+	 * Forgets every card still arriving, for a new game. Their animations find nothing to finish: the
+	 * cards are not drawn, and the triggers held back for them do not fire.
+	 */
+	void reset() {
+		pending.clear();
+		heldIcons.clear();
+		inFlight = 0;
+		generation++;
 	}
 
 	/** Whether {@code card} is still animating its way onto the field, so its slot is held blank. */
@@ -207,6 +221,7 @@ final class FieldEntryAnimator {
 				return from == null ? null : new BufferedImage[] { from, to };
 			}
 			@Override protected void done() {
+				if (!isEntering(top)) return;   // the game was replaced meanwhile
 				BufferedImage[] imgs = null;
 				Throwable why = null;
 				try { imgs = get(); } catch (InterruptedException | ExecutionException e) { why = e; }
@@ -309,6 +324,7 @@ final class FieldEntryAnimator {
 	 * Summon cast out of the RFG zone goes to the stack instead) or has no artwork.
 	 */
 	private void play(CardData card, boolean isP1, Style style, Point origin) {
+		if (!isEntering(card)) return;   // the game was replaced meanwhile
 		JLabel label = mw.findFieldSlotLabel(card, isP1);
 		String url   = card.imageUrl();
 		// No slot: nothing was set down on the board, so nothing is heard.
@@ -328,6 +344,7 @@ final class FieldEntryAnimator {
 						: CardAnimation.renderBackupCard(CardAnimation.fieldCard(raw), state);
 			}
 			@Override protected void done() {
+				if (!isEntering(card)) return;
 				BufferedImage loaded = null;
 				try { loaded = get(); } catch (InterruptedException | ExecutionException ignored) {}
 				if (loaded == null) { tap(); finish(card, isP1, null); return; }
@@ -338,6 +355,7 @@ final class FieldEntryAnimator {
 				boolean landsFirst = style == Style.LIMIT_BREAK;
 				if (landsFirst) tap();
 				Timer t = new Timer(ms, e -> {
+					if (!isEntering(card)) return;
 					if (!landsFirst) tap();
 					finish(card, isP1, img);
 				});
@@ -374,18 +392,23 @@ final class FieldEntryAnimator {
 	 * {@code rendered} is the image the animation just finished on: painting it straight into the
 	 * slot guarantees the card is on screen before any ability popup, since the regular slot
 	 * refresh only sets its icon once a background worker has re-rendered it.
+	 *
+	 * <p>Does nothing for a card {@link #reset} has forgotten. A trigger can open a choice that the
+	 * player leaves for a new game, so the count is taken down only if it is still this game's.
 	 */
 	private void finish(CardData card, boolean isP1, BufferedImage rendered) {
 		List<Runnable> queued = pending.remove(card);
+		if (queued == null) return;
+		int game = generation;
 		if (rendered != null) {
 			JLabel slot = mw.findFieldSlotLabel(card, isP1);
 			if (slot != null) { slot.setIcon(new ImageIcon(HiDpiCanvas.display(rendered))); slot.setText(null); }
 		}
 		mw.refreshFieldSlotFor(card, isP1);
 		try {
-			if (queued != null) for (Runnable r : queued) r.run();
+			for (Runnable r : queued) r.run();
 		} finally {
-			inFlight--;
+			if (game == generation) inFlight--;
 		}
 	}
 

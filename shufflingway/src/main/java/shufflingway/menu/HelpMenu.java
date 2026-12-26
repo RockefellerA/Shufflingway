@@ -42,7 +42,7 @@ import shufflingway.dialog.WelcomeDialog;
 
 /**
  * Help menu for the main window.
- * Owns Getting Started, all guide links, the update checker, and the About item.
+ * Owns Getting Started, the tutorial, all guide links, the update checker, and the About item.
  */
 public class HelpMenu extends JMenu {
 
@@ -50,13 +50,18 @@ public class HelpMenu extends JMenu {
 
     private final JFrame owner;
 
-    public HelpMenu(JFrame owner) {
+    /** @param startTutorial what the Tutorial item does */
+    public HelpMenu(JFrame owner, Runnable startTutorial) {
         super("Help");
         this.owner = owner;
 
         JMenuItem gettingStarted = new JMenuItem("Getting Started");
         add(gettingStarted);
         gettingStarted.addActionListener((ActionEvent e) -> new WelcomeDialog(owner).setVisible(true));
+
+        JMenuItem tutorial = new JMenuItem("Tutorial");
+        add(tutorial);
+        tutorial.addActionListener((ActionEvent e) -> startTutorial.run());
 
         addSeparator();
 

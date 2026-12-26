@@ -4,6 +4,7 @@ import shufflingway.*;
 
 import java.awt.Color;
 import java.awt.Component;
+import java.awt.Container;
 import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
@@ -24,6 +25,7 @@ import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
 import javax.swing.ImageIcon;
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
@@ -45,6 +47,26 @@ import static shufflingway.CpPaymentUtils.requiredCpMet;
 
 /** CP payment dialog for a standard (non-LB, non-alt-cost) card play. */
 public class StandardPaymentDialog {
+
+    /** Names the button that pays, for {@link #part}. */
+    public static final String CONFIRM = "confirm";
+    /** Client property of a card offered as payment: {@code true} while it is chosen. */
+    public static final String CHOSEN  = "payment.chosen";
+
+    /** The component name of the Backup in {@code slot}, offered for CP. */
+    public static String backupPart(int slot)     { return "backup " + slot; }
+    /** The component name of the hand card at {@code handIdx}, offered to be discarded. */
+    public static String discardPart(int handIdx) { return "discard " + handIdx; }
+
+    /** The component called {@code name} under {@code root}, or {@code null}: how the tutorial finds what to point at. */
+    public static JComponent part(Container root, String name) {
+        for (Component c : root.getComponents()) {
+            if (name.equals(c.getName()) && c instanceof JComponent j) return j;
+            JComponent within = c instanceof Container k ? part(k, name) : null;
+            if (within != null) return within;
+        }
+        return null;
+    }
 
     private final JFrame        owner;
     private final CardData      card;
@@ -188,6 +210,7 @@ public class StandardPaymentDialog {
                 castElemOnly != null ? Map.of(castElemOnly, cost) : costByElem);
         JButton confirmBtn = new JButton("Confirm");
         confirmBtn.setFont(FontLoader.loadPixelFont(11));
+        confirmBtn.setName(CONFIRM);
 
         List<JLabel>  backupLbls  = new ArrayList<>();
         List<Integer> backupSlots = new ArrayList<>();
@@ -262,6 +285,7 @@ public class StandardPaymentDialog {
             }
             for (int i = 0; i < backupLbls.size(); i++) {
                 JLabel lbl = backupLbls.get(i); boolean sel = selectedBackups.contains(backupSlots.get(i));
+                lbl.putClientProperty(CHOSEN, sel);
                 lbl.setBorder(sel ? CardAnimation.createCardGlowBorder(Color.YELLOW)
                         : BorderFactory.createLineBorder(canAddBkp ? Color.GRAY : new Color(80, 80, 80), 1));
                 lbl.setBackground(sel || canAddBkp ? Color.DARK_GRAY : new Color(50, 50, 50));
@@ -270,6 +294,7 @@ public class StandardPaymentDialog {
             breaks.refresh();
             for (int i = 0; i < discardLbls.size(); i++) {
                 JLabel lbl = discardLbls.get(i); boolean sel = selectedDiscards.contains(discardIdxs.get(i));
+                lbl.putClientProperty(CHOSEN, sel);
                 lbl.setBorder(sel ? CardAnimation.createCardGlowBorder(Color.YELLOW)
                         : BorderFactory.createLineBorder(canAddDiscard[0] ? Color.GRAY : new Color(80, 80, 80), 1));
                 lbl.setBackground(sel || canAddDiscard[0] ? Color.DARK_GRAY : new Color(50, 50, 50));
@@ -288,6 +313,7 @@ public class StandardPaymentDialog {
             JPanel bp = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 6)); bp.setAlignmentX(Component.LEFT_ALIGNMENT);
             for (int slot : eligibleBackupSlots) {
                 JLabel lbl = makeCardLabel();
+                lbl.setName(backupPart(slot));
                 final String url = backupUrls[slot];
                 lbl.addMouseListener(new MouseAdapter() {
                     @Override public void mousePressed(MouseEvent e) {
@@ -325,6 +351,7 @@ public class StandardPaymentDialog {
                 boolean payable = CpPaymentUtils.canDiscardForCp(hc, ldDiscardGrants)
                         && (castElems.isEmpty() || castElems.stream().anyMatch(hc::containsElement));
                 JLabel lbl = makeCardLabel();
+                lbl.setName(discardPart(i));
                 lbl.setBackground(payable ? Color.DARK_GRAY : new Color(50, 50, 50));
                 lbl.setBorder(BorderFactory.createLineBorder(payable ? Color.GRAY : new Color(80, 80, 80), 1));
                 lbl.setCursor(payable ? Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) : Cursor.getDefaultCursor());

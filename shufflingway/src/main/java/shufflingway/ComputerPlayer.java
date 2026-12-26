@@ -118,7 +118,7 @@ class ComputerPlayer implements OpponentController {
 	 * settle first — an empty stack, nothing mid-resolution, and no card still arriving on the
 	 * field (see {@link MainWindow#isBoardSettled}).
 	 */
-	private void step(Runnable r) {
+	void step(Runnable r) {
 		Timer t = new Timer(pauseMs, e -> {
 			if (cancelled) return;
 			if (mw.gameState.isP1GameOver()) return;

@@ -13,6 +13,7 @@ import java.awt.Shape;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.geom.AffineTransform;
+import java.awt.geom.Area;
 import java.awt.geom.RoundRectangle2D;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
@@ -335,6 +336,21 @@ public class PlayerHandFanPanel extends JComponent {
 		if (i < 0 || i >= cards.size()) return null;
 		HandFanLayout.Slot s = currentSlots()[i];
 		return new Point((int) Math.round(s.cx()), (int) Math.round(s.cy()));
+	}
+
+	/**
+	 * The part of card {@code i} that shows, in this panel's coordinates: its silhouette as drawn right
+	 * now, less every card drawn over it. {@code null} outside the hand.
+	 */
+	public Shape visibleShape(int i) {
+		if (i < 0 || i >= cards.size()) return null;
+		HandFanLayout.Slot[] slots = currentSlots();
+		Shape outline = outline();
+		Area shape = new Area(HandFanLayout.transformFor(slots[i]).createTransformedShape(outline));
+		for (int k = 0; k < slots.length; k++)
+			if (k != i && stackingOrder.compare(k, i) > 0)
+				shape.subtract(new Area(HandFanLayout.transformFor(slots[k]).createTransformedShape(outline)));
+		return shape;
 	}
 
 	/** The card silhouette in card-local coordinates, matching the rounding {@code toARGB} applies. */

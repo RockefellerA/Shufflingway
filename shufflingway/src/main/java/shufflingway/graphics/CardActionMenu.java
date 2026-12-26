@@ -28,7 +28,7 @@ import shufflingway.UiScale;
 public class CardActionMenu extends JPopupMenu {
 
 	/** The row under the pointer. */
-	static final Color HIGHLIGHT     = new Color(0x48, 0x5c, 0x80);
+	public static final Color HIGHLIGHT     = new Color(0x48, 0x5c, 0x80);
 	/** An option that cannot be taken right now. */
 	static final Color DISABLED_TEXT = new Color(0x86, 0x86, 0x8e);
 

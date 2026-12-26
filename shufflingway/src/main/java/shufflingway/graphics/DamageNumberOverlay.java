@@ -134,6 +134,9 @@ public class DamageNumberOverlay extends JComponent {
 		tick();
 	}
 
+	/** Whether any number is still on its way up. */
+	public boolean isBusy() { return !bursts.isEmpty(); }
+
 	/** The burst for {@code amount} over a slot canvas whose top-left is at {@code canvas}. */
 	Burst burstAt(Point canvas, CardState state, int amount) {
 		Text t = renderNumber(String.valueOf(amount));

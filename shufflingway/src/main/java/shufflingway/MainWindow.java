@@ -193,6 +193,7 @@ import shufflingway.net.GameAction;
 import shufflingway.net.GameConnection;
 import shufflingway.net.MatchSetup;
 import shufflingway.net.NewGameDialog;
+import shufflingway.tutorial.Tutorial;
 
 public class MainWindow {
 
@@ -347,12 +348,12 @@ public class MainWindow {
 	/** Whether {@link #deckShuffleAnimator} is drawing each player's deck pile, which the slot then leaves blank. */
 	private boolean p1DeckShuffling, p2DeckShuffling;
 	/** Damage floating up off the Characters it was dealt to; see {@link #floatDamage}. */
-	private DamageNumberOverlay damageNumbers;
+	DamageNumberOverlay damageNumbers;
 	/**
 	 * Draws P1's attackers and blocker — Forwards, Monsters and Backups — raised out of their rows,
 	 * and P2's blocker lowered out of its row; see {@link #syncCombatLift} and {@link #syncP2BlockerLift}.
 	 */
-	private SlotLiftOverlay   slotLift;
+	SlotLiftOverlay           slotLift;
 	/** The ATB gauges beside Forwards that cannot attack or use 《Dull》 abilities yet; see {@link #refreshNotReadyGauge}. */
 	NotReadyGaugeOverlay      notReadyGauges;
 	/** "WINNER" / "GAME OVER" over the two halves of the board once a player loses; cleared by {@link #resetForNewGame}. */
@@ -384,6 +385,16 @@ public class MainWindow {
 	// The window P1 answers the opponent's Stack entry in, while it is up
 	private StackWindow           stackWindow;
 	private int                   stackWindowGeneration = 0;
+	/**
+	 * Which game this is, counted by {@link #resetForNewGame}. What a timer or an image loader does
+	 * later belongs to the game that asked for it, so it keeps this and drops out if it has moved on.
+	 */
+	private int                   gameGeneration = 0;
+	/**
+	 * Closes each on-board choice now open, with nothing chosen; the innermost is first. See
+	 * {@link #leaveGame}.
+	 */
+	private final Deque<Runnable> openFieldChoices = new ArrayDeque<>();
 	/** Runs while the Stack window is up: passes for P1 when Auto is on and they have no response. */
 	private Timer                 stackAutoPassTimer;
 	/** How long the Stack window shows an entry P1 has no response to. A field so tests need not wait. */
@@ -683,7 +694,7 @@ public class MainWindow {
 	private JPanel p1ForwardPanel;
 
 	/** Turn number on which each backup slot was last filled (0 = empty/unknown). */
-	private final int[] p1BackupPlayedOnTurn = new int[5];
+	final int[]         p1BackupPlayedOnTurn = new int[5];
 
 	/**
 	 * A set of cards compared by identity, as every set and map of per-card state here is:
@@ -753,7 +764,7 @@ public class MainWindow {
 	JPanel p2MonsterPanel;
 
 	int      p2DamageCount = 0;
-	private DamageSlot[] p2DamageSlots = new DamageSlot[7];
+	DamageSlot[] p2DamageSlots = new DamageSlot[7];
 
 	// P2 field state (managed by ComputerPlayer)
 	final JLabel[]     p2BackupLabels        = new JLabel[5];
@@ -771,6 +782,8 @@ public class MainWindow {
 	final List<Integer>   p2ForwardDamage       = new ArrayList<>();
 	/** Drives every P2 decision — the local AI, or a remote human in a networked game. */
 	OpponentController    opponent;
+	/** The tutorial, while it is running; it plays its games on this board. */
+	Tutorial              tutorial;
 	/** The mechanical turn steps both opponent drivers share. */
 	private final TurnPhases turnPhases = new TurnPhases(this);
 
@@ -803,10 +816,10 @@ public class MainWindow {
 	private final float[]        glowAngle = { 0f };
 
 	// Phase tracker strip
-	private PhaseTracker         phaseTracker;
+	PhaseTracker                 phaseTracker;
 
 	// Attack button and selection state for party attacks
-	private JButton              attackButton;
+	JButton                      attackButton;
 	private JButton              skipAttackButton;
 	/**
 	 * The Characters P1 has chosen to attack with, as slot codes ({@link ForwardTarget#slotCode()}):
@@ -2457,7 +2470,7 @@ public class MainWindow {
 				});
 		multiplayerMenu.setInterruptionHandlers(this::onConnectionInterrupted, this::onConnectionResumed);
 		menuBar.add(multiplayerMenu);
-		menuBar.add(new HelpMenu(frame));
+		menuBar.add(new HelpMenu(frame, this::startTutorial));
 
 		if (AppSettings.isDebugEnabled()) {
 			DebugUtility debug = debugUtility;
@@ -3127,6 +3140,11 @@ public class MainWindow {
 	// -------------------------------------------------------------------------
 
 	private void startGame(int deckId, int p2DeckId, DeckFormat format) {
+		leaveGame(() -> startCpuGame(deckId, p2DeckId, format));
+	}
+
+	private void startCpuGame(int deckId, int p2DeckId, DeckFormat format) {
+		if (tutorial != null) tutorial.close();
 		matchSetup = null;              // a local game against the AI
 		gameFormat = format;
 		lastP1DeckId  = deckId;
@@ -3146,6 +3164,7 @@ public class MainWindow {
 	 * {@link MatchSetup#hostDeckRandom()} — and {@link MatchChecksum} verifies that immediately.
 	 */
 	void startMultiplayerGame(MatchSetup setup) {
+		if (tutorial != null) tutorial.close();
 		matchSetup         = setup;
 		gameFormat         = setup.format();
 		refreshDebugMenuAvailability();
@@ -3157,6 +3176,24 @@ public class MainWindow {
 		resetForNewGame();
 		applyTurnPillNames();
 		loadMultiplayerDecks(setup);
+	}
+
+	/** Help → Tutorial: starts it from the first topic, on this board, in place of the game in progress. */
+	void startTutorial() {
+		if (tutorial != null) return;
+		if (multiplayerConnected()) {
+			JOptionPane.showMessageDialog(frame, "The tutorial plays on this board. Disconnect from your match first.",
+					"Tutorial", JOptionPane.INFORMATION_MESSAGE);
+			return;
+		}
+		if (gameInProgress() && !gameState.isP1GameOver()
+				&& JOptionPane.showConfirmDialog(frame, "The tutorial replaces the game in progress. Start it?",
+						"Tutorial", JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE) != JOptionPane.YES_OPTION)
+			return;
+		matchSetup = null;
+		refreshDebugMenuAvailability();
+		applyTurnPillNames();
+		tutorial = Tutorial.open(new TutorialGameImpl(this));
 	}
 
 	/**
@@ -3246,7 +3283,7 @@ public class MainWindow {
 	 */
 	private void schedulePlayAgain(boolean won) {
 		closePlayAgain();
-		if (!asksToPlayAgain) return;
+		if (!asksToPlayAgain || tutorial != null) return;
 		playAgainTimer = new Timer(PLAY_AGAIN_DELAY_MS, e -> showPlayAgain(won));
 		playAgainTimer.setRepeats(false);
 		playAgainTimer.start();
@@ -3345,9 +3382,33 @@ public class MainWindow {
 		return CounterColors.forOpponent(local, match == null ? null : match.remoteCounterColor());
 	}
 
+	/**
+	 * Runs {@code next}, which replaces the game in progress, once nothing of that game is left
+	 * partway through on the call stack.
+	 *
+	 * <p>An on-board choice keeps the event queue going while it waits, so the menu that asks for a
+	 * new game can be running inside an effect of the old one. That effect would carry on afterwards,
+	 * on the new board. So each open choice is closed with nothing chosen and its effect left to
+	 * return, and a modal question it goes on to ask is waited for, before {@code next} runs. With
+	 * nothing open {@code next} runs before this returns.
+	 */
+	void leaveGame(Runnable next) {
+		if (!openFieldChoices.isEmpty()) {
+			openFieldChoices.peek().run();
+			SwingUtilities.invokeLater(() -> leaveGame(next));
+		} else if (anyModalDialogShowing()) {
+			Timer retry = new Timer(BOARD_SETTLE_POLL_MS, e -> leaveGame(next));
+			retry.setRepeats(false);
+			retry.start();
+		} else {
+			next.run();
+		}
+	}
+
 	/** Tears down any in-progress game and clears every piece of per-game state. */
 	void resetForNewGame() {
 		// --- Tear down any in-progress game before resetting state ---
+		gameGeneration++;
 		// Stop timers first so they cannot fire callbacks after state is cleared.
 		stackWindowGeneration++;
 		if (p2AutoPassTimer      != null) { p2AutoPassTimer.stop();         p2AutoPassTimer      = null; }
@@ -3360,6 +3421,9 @@ public class MainWindow {
 		// Reset stack-resolution flags so new abilities can reach the stack window.
 		isResolvingStack         = false;
 		turnFlowGate.reset();
+		fieldEntryAnimator.reset();
+		p1BreakAnimHide = 0;
+		p2BreakAnimHide = 0;
 		currentResolutionIsSummon = false;
 		pendingSummonReturnToP1Hand = null;
 		currentSummonSource      = null;
@@ -3496,6 +3560,7 @@ public class MainWindow {
 
 	/** Loads both decks from the local deck database, for a game against the AI. */
 	private void loadCpuGameDecks(int deckId, int p2DeckId) {
+		final int game = gameGeneration;
 		new SwingWorker<Void, Void>() {
 			List<DeckCardDetail> p1Cards;
 			List<DeckCardDetail> p2Cards;
@@ -3519,6 +3584,7 @@ public class MainWindow {
 
 			@Override
 			protected void done() {
+				if (game != gameGeneration) return;   // another game has been started since
 				try {
 					get(); // surface any exception
 				} catch (InterruptedException | ExecutionException ex) {
@@ -4907,6 +4973,8 @@ public class MainWindow {
 			if (p1BackupLabels[i] != null) {
 				p1BackupLabels[i].setIcon(null);
 				p1BackupLabels[i].setText(null);
+				p1BackupLabels[i].setToolTipText(null);
+				markSlotRender(p1BackupLabels[i]);   // a render still loading is for the old game
 			}
 			p1BackupUrls[i]   = null;
 			p1BackupCards[i]  = null;
@@ -5019,6 +5087,8 @@ public class MainWindow {
 			if (p2BackupLabels[i] != null) {
 				p2BackupLabels[i].setIcon(null);
 				p2BackupLabels[i].setText(null);
+				p2BackupLabels[i].setToolTipText(null);
+				markSlotRender(p2BackupLabels[i]);   // a render still loading is for the old game
 			}
 			p2BackupUrls[i]    = null;
 			p2BackupCards[i]   = null;
@@ -5252,6 +5322,7 @@ public class MainWindow {
 				? perm.get(perm.size() - 1).imageUrl()
 				: zone.get(zone.size() - 1).card.imageUrl();
 		label.setUrl(url);
+		final int game = gameGeneration;
 		new SwingWorker<ImageIcon, Void>() {
 			@Override protected ImageIcon doInBackground() throws Exception {
 				Image img = url == null ? loadCardbackImage() : ImageCache.load(url);
@@ -5259,6 +5330,7 @@ public class MainWindow {
 						: CardAnimation.cardIcon(img, CARD_W, CARD_H);
 			}
 			@Override protected void done() {
+				if (game != gameGeneration) return;
 				try { ImageIcon ic = get(); if (ic != null) { label.setIcon(ic); } }
 				catch (InterruptedException | ExecutionException ignored) {}
 			}
@@ -5772,7 +5844,10 @@ public class MainWindow {
 		// An EX Burst on the drawn card does not reach the stack until this reveal fires, so without
 		// marking it pending the board looks settled and turn flow runs past a burst still owed.
 		turnFlowGate.beginPendingTrigger();
+		final int game = gameGeneration;
 		Timer revealTimer = new Timer(animDelay, e -> {
+			// The new game cleared the gate, so not even the finally below may run for the old one.
+			if (game != gameGeneration) return;
 			try {
 				if (p1DamageSlotPanel != null) {
 					p1DamageSlotPanel.putClientProperty("exBurst", isEx ? Boolean.TRUE : Boolean.FALSE);
@@ -5788,6 +5863,7 @@ public class MainWindow {
 							return ImageCache.load(url);
 						}
 						@Override protected void done() {
+							if (game != gameGeneration) return;
 							// The tile presses in and turns red as its card arrives, to the slash of the point landing.
 							SoundEffects.play(Sound.PLAYER_DAMAGE);
 							try {
@@ -5881,7 +5957,10 @@ public class MainWindow {
 		int animDelay = CardSlideAnimator.TOTAL_FRAMES * CardSlideAnimator.FRAME_MS;
 		// See p1TakeDamage: the EX Burst is owed but unstacked until this reveal fires.
 		turnFlowGate.beginPendingTrigger();
+		final int game = gameGeneration;
 		Timer revealTimer = new Timer(animDelay, e -> {
+			// The new game cleared the gate, so not even the finally below may run for the old one.
+			if (game != gameGeneration) return;
 			try {
 				if (slotIdx >= 0 && slotIdx < p2DamageSlots.length && p2DamageSlots[slotIdx] != null) {
 					DamageSlot slot = p2DamageSlots[slotIdx];
@@ -5893,6 +5972,7 @@ public class MainWindow {
 								return ImageCache.load(url);
 							}
 							@Override protected void done() {
+								if (game != gameGeneration) return;
 								// The tile presses in and turns red as its card arrives, to the slash of the point landing.
 								SoundEffects.play(Sound.PLAYER_DAMAGE);
 								try {
@@ -9893,9 +9973,11 @@ public class MainWindow {
 				CardData cd = dz.get(i);
 				slot.setExBurst(cd.exBurst());
 				final String url = cd.imageUrl();
+				final int game = gameGeneration;
 				new SwingWorker<Image, Void>() {
 					@Override protected Image doInBackground() throws Exception { return ImageCache.load(url); }
 					@Override protected void done() {
+						if (game != gameGeneration) return;
 						try {
 							Image img = get();
 							if (img != null) slot.setCard(img);
@@ -11471,7 +11553,9 @@ public class MainWindow {
 		if (isP1) refreshP1BreakLabel(); else refreshP2BreakLabel();
 		cardSlideAnimator.startSlide(img, start, end, 0);
 		int delayMs = CardSlideAnimator.TOTAL_FRAMES * CardSlideAnimator.FRAME_MS;
+		final int game = gameGeneration;
 		Timer reveal = new Timer(delayMs, e -> {
+			if (game != gameGeneration) return;
 			if (isP1) p1BreakAnimHide = Math.max(0, p1BreakAnimHide - 1);
 			else      p2BreakAnimHide = Math.max(0, p2BreakAnimHide - 1);
 			if (isP1) refreshP1BreakLabel(); else refreshP2BreakLabel();
@@ -11672,7 +11756,9 @@ public class MainWindow {
 			if (destIsP1) refreshP1BreakLabel(); else refreshP2BreakLabel();
 			cardSlideAnimator.startSlide(img, start, end, 0);
 			int delayMs = CardSlideAnimator.TOTAL_FRAMES * CardSlideAnimator.FRAME_MS;
+			final int game = gameGeneration;
 			Timer reveal = new Timer(delayMs, e -> {
+				if (game != gameGeneration) return;
 				if (destIsP1) p1BreakAnimHide = Math.max(0, p1BreakAnimHide - 1);
 				else          p2BreakAnimHide = Math.max(0, p2BreakAnimHide - 1);
 				if (destIsP1) refreshP1BreakLabel(); else refreshP2BreakLabel();
@@ -15842,7 +15928,7 @@ public class MainWindow {
 	 * respond with.
 	 */
 	boolean p1PassesStackByItself() {
-		if (!AppSettings.isAutoAdvanceMainPhases() || gameState.isP1GameOver()) return false;
+		if (!passesByItself() || gameState.isP1GameOver()) return false;
 		StackEntry top = gameState.peekStack();
 		if (top == null || top.isP1() || p1IsRespondingToStack) return false;
 		return p1StackResponse() == null;
@@ -16642,12 +16728,15 @@ public class MainWindow {
 	/**
 	 * Runs {@code after} as soon as {@link #isBoardSettled()} holds — immediately when it already
 	 * does, otherwise polling on the EDT.  Holds the end step open until abilities that triggered
-	 * during it have been resolved (Kadaj returning at the end of the opponent's turn).
+	 * during it have been resolved (Kadaj returning at the end of the opponent's turn).  A wait still
+	 * going when the game is replaced is dropped.
 	 */
 	void runWhenBoardSettled(Runnable after) {
 		if (isBoardSettled()) { after.run(); return; }
+		final int game = gameGeneration;
 		Timer poll = new Timer(BOARD_SETTLE_POLL_MS, null);
 		poll.addActionListener(e -> {
+			if (game != gameGeneration) { ((Timer) e.getSource()).stop(); return; }
 			if (!isBoardSettled()) return;
 			((Timer) e.getSource()).stop();
 			after.run();
@@ -16919,6 +17008,7 @@ public class MainWindow {
 	 * Shared dull/activate rotation for a single card slot: rotates {@code slot}'s image between
 	 * upright (0°) and dulled (90°) over 12 frames, then re-renders it via {@code refresh}.  All the
 	 * per-zone {@code animateDull*}/{@code animateActivate*} methods are thin wrappers over this.
+	 * Dropped where it stands, {@code onComplete} included, if the game is replaced meanwhile.
 	 *
 	 * @param dulling      {@code true} rotates upright→dulled (0°→90°); {@code false} the reverse
 	 * @param stillPresent optional per-frame guard; when it returns {@code false} the animation
@@ -16934,12 +17024,14 @@ public class MainWindow {
 			if (onComplete != null) onComplete.run();
 			return;
 		}
+		final int game = gameGeneration;
 		new SwingWorker<BufferedImage, Void>() {
 			@Override protected BufferedImage doInBackground() throws Exception {
 				Image raw = ImageCache.load(url);
 				return raw == null ? null : CardAnimation.fieldCard(raw);
 			}
 			@Override protected void done() {
+				if (game != gameGeneration) return;
 				BufferedImage card;
 				try {
 					card = get();
@@ -16957,6 +17049,7 @@ public class MainWindow {
 				int[] frame       = { 0 };
 				Timer timer = new Timer(16, null);
 				timer.addActionListener(ae -> {
+					if (game != gameGeneration) { timer.stop(); return; }
 					if (stillPresent != null && !stillPresent.getAsBoolean()) {
 						timer.stop();
 						slot.setIcon(null);
@@ -17223,6 +17316,7 @@ public class MainWindow {
 		Map<CardData.Trait, List<String>> statusDetails = backupStatusDetails(true, idx);
 		List<CardData.Trait> traitTabs = visibleBackupTraitTabs(true, idx, statusDetails);
 		if (slot.getIcon() == null) slot.setIcon(new FieldCardIcon(CardAnimation.renderPlaceholder(state), state));
+		final Object renderToken = markSlotRender(slot);
 		new SwingWorker<ImageIcon, Void>() {
 			@Override protected ImageIcon doInBackground() throws Exception {
 				Image raw = ImageCache.load(url);
@@ -17238,6 +17332,7 @@ public class MainWindow {
 				return new FieldCardIcon(canvas, state);
 			}
 			@Override protected void done() {
+				if (slotRenderSuperseded(slot, renderToken)) return;
 				try {
 					ImageIcon icon = get();
 					if (icon != null && p1BackupUrls[idx] != null) { slot.setIcon(icon); slot.setText(null); }
@@ -22367,9 +22462,11 @@ public class MainWindow {
 
 		boolean nextWasEnabled = nextPhaseButton != null && nextPhaseButton.isEnabled();
 
+		final Runnable[] cancel = { null };
 		Runnable finish = () -> {
 			if (done[0]) return;
 			done[0] = true;
+			openFieldChoices.remove(cancel[0]);
 			if (pulseTimerRef[0] != null) pulseTimerRef[0].stop();
 			for (int i = 0; i < labels.size(); i++) {
 				labels.get(i).setBorder(origBorders.get(labels.get(i)));
@@ -22390,6 +22487,8 @@ public class MainWindow {
 			if (loop != null) loop.exit();
 		};
 
+		cancel[0] = () -> { sel.clear(); finish.run(); };
+		openFieldChoices.push(cancel[0]);
 		fieldTargetingActive = true;
 		refreshOpponentWaitBlock();   // the pick is this player's, even inside a wait for the opponent
 		turnFlowGate.beginChoice();   // paired in finish, which is guarded to run exactly once
@@ -24649,8 +24748,12 @@ public class MainWindow {
 	 * or {@code null} when there is none. With Debug on, a priority window that stays open names it
 	 * ({@link #couldPlayHint}), so a stop that should not have happened shows what was taken for a
 	 * play.
+	 *
+	 * <p>There is none in the tutorial: a play its step has not asked for cannot be clicked, so a
+	 * window held open for one would never close.
 	 */
 	String p1AvailablePlay() {
+		if (tutorial != null) return null;
 		List<CardData> hand = gameState.getP1Hand();
 		for (int i = 0; i < hand.size(); i++)
 			if (p1HandCardHasAnyPlay(hand.get(i), i)) return "play " + hand.get(i).name() + " from your hand";
@@ -24718,6 +24821,15 @@ public class MainWindow {
 		return null;
 	}
 
+	/**
+	 * Whether a priority window P1 can do nothing in passes without a click: the Auto setting. The
+	 * tutorial plays as though it were on, whatever the player has set, but for their own phases, which
+	 * its steps have them end ({@link #mainPhaseAutoAdvanceReady}).
+	 */
+	private boolean passesByItself() {
+		return tutorial != null || AppSettings.isAutoAdvanceMainPhases();
+	}
+
 	/** How long P1's Main Phase waits, with nothing to do, before advancing itself. */
 	private static final int MAIN_PHASE_AUTO_ADVANCE_DELAY_MS = 900;
 	/** How often {@link #pollMainPhaseAutoAdvance} runs. */
@@ -24754,7 +24866,7 @@ public class MainWindow {
 	 * Next is live, and nothing else is under way on screen.
 	 */
 	private boolean heldPriorityAutoPassReady() {
-		if (!AppSettings.isAutoAdvanceMainPhases() || gameState.isP1GameOver()) return false;
+		if (!passesByItself() || gameState.isP1GameOver()) return false;
 		if (nextPhaseButton == null || !nextPhaseButton.isEnabled() || !nextPhaseButton.isShowing()) return false;
 		if (fieldTargetingActive || p2AutoPassTimer != null) return false;
 		if (MenuSelectionManager.defaultManager().getSelectedPath().length > 0) return false;
@@ -24795,7 +24907,7 @@ public class MainWindow {
 	 * this client is waiting on the other.
 	 */
 	private boolean mainPhaseAutoAdvanceReady() {
-		if (!AppSettings.isAutoAdvanceMainPhases()) return false;
+		if (tutorial != null || !AppSettings.isAutoAdvanceMainPhases()) return false;
 		if (gameState.isP1GameOver() || gameState.getCurrentPlayer() != GameState.Player.P1) return false;
 		GameState.GamePhase phase = gameState.getCurrentPhase();
 		boolean attackPrep = phase == GameState.GamePhase.ATTACK && attackSubStep == 0;
@@ -24954,7 +25066,7 @@ public class MainWindow {
 		String play = p1AvailablePlay();
 		// Nothing priority could be spent on: pass straight back, as holdPriorityForPhaseOffer
 		// already does for the same window against a networked opponent.
-		if (AppSettings.isAutoAdvanceMainPhases() && play == null) {
+		if (passesByItself() && play == null) {
 			p1PriorityInP2MainOnDone = null;
 			logEntry("[Priority] P2 passes — nothing you can play, passing automatically.");
 			onPass.run();
@@ -27106,7 +27218,7 @@ public class MainWindow {
 	 * and no one event covers every change to those. Idempotent; started with a game, like
 	 * {@link #startMainPhaseAutoAdvance}, so a window built only to test board state has no timer.
 	 */
-	private void startSlotButtonSync() {
+	void startSlotButtonSync() {
 		if (slotButtonSyncTimer != null) return;
 		slotButtonSyncTimer = new Timer(SLOT_BUTTON_SYNC_MS, e -> syncSlotButtons());
 		slotButtonSyncTimer.start();
@@ -27921,6 +28033,7 @@ public class MainWindow {
 		Map<CardData.Trait, List<String>> statusDetails = backupStatusDetails(false, idx);
 		List<CardData.Trait> traitTabs = visibleBackupTraitTabs(false, idx, statusDetails);
 		if (slot.getIcon() == null) slot.setIcon(new FieldCardIcon(CardAnimation.renderPlaceholder(state), state));
+		final Object renderToken = markSlotRender(slot);
 		new SwingWorker<ImageIcon, Void>() {
 			@Override protected ImageIcon doInBackground() throws Exception {
 				Image raw = ImageCache.load(url);
@@ -27936,6 +28049,7 @@ public class MainWindow {
 				return new FieldCardIcon(canvas, state);
 			}
 			@Override protected void done() {
+				if (slotRenderSuperseded(slot, renderToken)) return;
 				try {
 					ImageIcon icon = get();
 					if (icon != null && p2BackupUrls[idx] != null) { slot.setIcon(icon); slot.setText(null); }
