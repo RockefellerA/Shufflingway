@@ -7,6 +7,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import shufflingway.DeckFormat;
+import shufflingway.UpdateChecker;
 
 import java.io.IOException;
 import java.net.InetAddress;
@@ -154,6 +155,17 @@ class RemoteLobbyExchangeTest {
         assertTrue(LobbyTable.mismatchNote(onVersion("0.2.10"), "0.2.9").contains("Update Shufflingway to play in it"));
         assertTrue(LobbyTable.mismatchNote(onVersion("0.2.9"), "0.2.10").contains("Its players need to update"));
         assertNull(LobbyTable.mismatchNote(new RemoteLobbyExchange.LobbyInfo("Den", "Vivi", false, false, false), "0.2.9"));
+    }
+
+    // Neither side can put it right by updating.
+    @Test
+    void theMismatchNoteAsksNobodyToUpdateWhenEitherIsADevelopmentBuild() {
+        String dev = UpdateChecker.DEV_NETWORK_VERSION;
+        for (String note : List.of(LobbyTable.mismatchNote(onVersion(dev), "0.2.9"),
+                LobbyTable.mismatchNote(onVersion("0.2.9"), dev))) {
+            assertTrue(note.contains("Development builds can only play each other"), note);
+            assertFalse(note.toLowerCase().contains("update"), note);
+        }
     }
 
     private static RemoteLobbyExchange.LobbyInfo onVersion(String version) {

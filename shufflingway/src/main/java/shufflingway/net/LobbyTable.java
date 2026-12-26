@@ -351,7 +351,10 @@ final class LobbyTable extends JScrollPane {
             case CARDS -> "This game uses different card data from yours. Both players need to sync their cards to play together.";
             case VERSION -> l.version().isEmpty() ? "This game is on a different version of Shufflingway from yours."
                     : "This game is on version " + l.version() + "; yours is " + ownVersion + ". "
-                    + (UpdateChecker.isNewer(l.version(), ownVersion) ? "Update Shufflingway to play in it."
+                    + (UpdateChecker.DEV_NETWORK_VERSION.equals(l.version())
+                            || UpdateChecker.DEV_NETWORK_VERSION.equals(ownVersion)
+                            ? "Development builds can only play each other."
+                            : UpdateChecker.isNewer(l.version(), ownVersion) ? "Update Shufflingway to play in it."
                             : "Its players need to update Shufflingway to play with you.");
         };
     }
@@ -368,7 +371,7 @@ final class LobbyTable extends JScrollPane {
             super.getTableCellRendererComponent(t, "", selected, false, row, column);
             LobbyInfo l = (LobbyInfo) value;
             setIcon(null);
-            setToolTipText(mismatchNote(l, UpdateChecker.currentVersion()));
+            setToolTipText(mismatchNote(l, UpdateChecker.networkVersion()));
             setHorizontalAlignment(SwingConstants.LEADING);
             setFont(t.getFont().deriveFont(l.yours() ? Font.BOLD : Font.PLAIN));
             // A game the player cannot join is greyed, unless it is their own.

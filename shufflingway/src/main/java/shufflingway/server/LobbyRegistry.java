@@ -152,8 +152,10 @@ final class LobbyRegistry {
     }
 
     /**
-     * What keeps {@code joiner} from playing {@code creator}, if anything. The same rule a LAN host
-     * applies: matching versions (unless either is a dev build) and card databases.
+     * What keeps {@code joiner} from playing {@code creator}, if anything. They need matching versions
+     * and card databases, as a LAN host requires, except that a client calling itself plain "dev"
+     * passes the version check. A development build that sends {@code UpdateChecker.networkVersion()}
+     * does not call itself that, and is matched like any other version.
      */
     private static Mismatch mismatch(ClientSession creator, ClientSession joiner) {
         boolean dev = "dev".equals(creator.version()) || "dev".equals(joiner.version());

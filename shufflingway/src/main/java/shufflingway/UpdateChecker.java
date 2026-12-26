@@ -140,6 +140,20 @@ public final class UpdateChecker {
         return v != null ? v : "dev";
     }
 
+    /** What a development build calls itself to other players; see {@link #networkVersion()}. */
+    public static final String DEV_NETWORK_VERSION = "dev-local";
+
+    /**
+     * The version this client gives a relay server or a LAN opponent, who must be on the same one to
+     * play: {@link #currentVersion()}, or {@link #DEV_NETWORK_VERSION} on a development build, whose
+     * engine may resolve a card differently from any release's. It is not a plain "dev" because
+     * relay servers and older LAN hosts let that past the version check.
+     */
+    public static String networkVersion() {
+        String v = currentVersion();
+        return "dev".equals(v) ? DEV_NETWORK_VERSION : v;
+    }
+
     private static boolean isWindows() {
         return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
     }

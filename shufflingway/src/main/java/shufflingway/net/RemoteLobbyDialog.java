@@ -287,7 +287,7 @@ public class RemoteLobbyDialog extends JDialog {
                     && l.mismatch() == RemoteLobbyExchange.Mismatch.VERSION);
             statusLabel.setText(joinable ? "Connected. Join a game, or create your own lobby."
                     : otherVersion ? "Connected. The open games are on another version; yours is "
-                            + UpdateChecker.currentVersion() + "."
+                            + UpdateChecker.networkVersion() + "."
                     : "Connected. Nothing to join yet: create a lobby, or wait for one to open.");
         }
         refreshControls();
@@ -537,7 +537,7 @@ public class RemoteLobbyDialog extends JDialog {
                 try (CardDatabase db = new CardDatabase(AppPaths.dbPath())) {
                     localChecksum = db.computeCardChecksum();
                 }
-                GameAction hello = RemoteLobbyExchange.helloAction(UpdateChecker.currentVersion(), localChecksum);
+                GameAction hello = RemoteLobbyExchange.helloAction(UpdateChecker.networkVersion(), localChecksum);
                 conn.send(hello);
                 RemoteLobbyExchange.Welcome welcome = RemoteLobbyExchange.awaitWelcomeOffer(conn);
                 boolean browses = welcome.browses();

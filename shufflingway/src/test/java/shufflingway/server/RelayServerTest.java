@@ -7,6 +7,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import shufflingway.DeckFormat;
+import shufflingway.UpdateChecker;
 import shufflingway.net.ActionType;
 import shufflingway.net.GameAction;
 import shufflingway.net.GameConnection;
@@ -424,6 +425,43 @@ class RelayServerTest {
         GameAction refused = eve.receiveSync();
         assertEquals(ActionType.LOBBY_ERROR, refused.type());
         assertTrue(refused.payload().getString("reason").contains("Version mismatch"));
+    }
+
+    // The tests run from the classes folder, so networkVersion() is a development build's.
+    @Test
+    void aDevelopmentBuildsLobbyIsOpenToAnotherDevelopmentBuildButNotToARelease() throws IOException {
+        String dev = UpdateChecker.networkVersion();
+        assertEquals(UpdateChecker.DEV_NETWORK_VERSION, dev);
+        GameConnection alice = connectListingMismatched("Alice", dev, CHECKSUM);
+        alice.send(RemoteLobbyExchange.createAction("Lab", "", false, false));
+        alice.receiveSync();
+
+        assertEquals(List.of(), list(connectBrowsing("Bob")), "a release that does not ask for mismatched games");
+        GameConnection eve = connectListingMismatched("Eve", VERSION, CHECKSUM);
+        List<RemoteLobbyExchange.LobbyInfo> seen = list(eve);
+        assertEquals(1, seen.size());
+        assertEquals(RemoteLobbyExchange.Mismatch.VERSION, seen.get(0).mismatch());
+        assertEquals(dev, seen.get(0).version());
+        eve.send(RemoteLobbyExchange.joinAction("Lab", ""));
+        assertEquals(ActionType.LOBBY_ERROR, eve.receiveSync().type());
+
+        GameConnection carol = connectListingMismatched("Carol", dev, CHECKSUM);
+        assertTrue(list(carol).get(0).joinable());
+        carol.send(RemoteLobbyExchange.joinAction("Lab", ""));
+        assertEquals(ActionType.LOBBY_SETTINGS, carol.receiveSync().type());
+    }
+
+    @Test
+    void aDevelopmentBuildCannotJoinAReleasesLobby() throws IOException {
+        GameConnection alice = connectBrowsing("Alice");
+        alice.send(RemoteLobbyExchange.createAction("Den", "", false, false));
+        alice.receiveSync();
+
+        GameConnection eve = connectListingMismatched("Eve", UpdateChecker.networkVersion(), CHECKSUM);
+        assertEquals(List.of(mismatched("Den", "Alice", RemoteLobbyExchange.LobbyState.OPEN, "",
+                RemoteLobbyExchange.Mismatch.VERSION)), list(eve));
+        eve.send(RemoteLobbyExchange.joinAction("Den", ""));
+        assertEquals(ActionType.LOBBY_ERROR, eve.receiveSync().type());
     }
 
     @Test

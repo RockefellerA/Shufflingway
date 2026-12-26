@@ -367,7 +367,7 @@ final class LocalHostPanel extends LocalLobbyDialog.Role {
      */
     private static Handshake performHandshake(GameConnection conn) {
         try {
-            String localVersion = UpdateChecker.currentVersion();
+            String localVersion = UpdateChecker.networkVersion();
             String localChecksum;
             try (CardDatabase db = new CardDatabase(AppPaths.dbPath())) {
                 localChecksum = db.computeCardChecksum();
@@ -381,8 +381,7 @@ final class LocalHostPanel extends LocalLobbyDialog.Role {
             String remoteVersion = hello.payload().optString("version", "");
             String remoteChecksum = hello.payload().optString("cardChecksum", "");
 
-            boolean devMode = "dev".equals(localVersion) || "dev".equals(remoteVersion);
-            if (!devMode && !localVersion.equals(remoteVersion)) {
+            if (!localVersion.equals(remoteVersion)) {
                 return Handshake.rejected("Version mismatch (host: " + localVersion + ", joiner: " + remoteVersion + ")");
             }
             if (!localChecksum.equals(remoteChecksum)) {

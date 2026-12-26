@@ -276,7 +276,7 @@ final class LocalJoinPanel extends LocalLobbyDialog.Role {
                 GameConnection conn = new GameConnection(socket);
 
                 SwingUtilities.invokeLater(() -> lobby.setStatus("Verifying…"));
-                String localVersion = UpdateChecker.currentVersion();
+                String localVersion = UpdateChecker.networkVersion();
                 String localChecksum;
                 try (CardDatabase db = new CardDatabase(AppPaths.dbPath())) {
                     localChecksum = db.computeCardChecksum();
