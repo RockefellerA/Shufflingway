@@ -1,4 +1,4 @@
-<a href="https://ko-fi.com/rockefellera" target="_blank"><img width="142" height="18" alt="image" src="https://github.com/user-attachments/assets/deae1d46-12c9-4e5a-9e97-fa2002b94a8f" /></a>
+<a href="https://ko-fi.com/rockefellera" target="_blank"><img height="18" alt="Buy me a coffee on Ko-fi" src="https://img.shields.io/badge/Buy%20me%20a%20coffee-Ko--fi-C8503F?logo=kofi&logoColor=white" /></a>
 <a href="https://discord.gg/k67sWs977y" target="_blank"><img height="18" alt="Join the Shufflingway Discord server" src="https://img.shields.io/badge/Discord-Join%20the%20server-5865F2?logo=discord&logoColor=white" /></a>
 
 
@@ -16,7 +16,7 @@ Shufflingway allows you to play against a CPU or a friend with the application f
 Current card coverage: **100%**
 
 # Installation Guide
-![Latest release](https://img.shields.io/github/v/release/RockefellerA/Shufflingway)
+[![Latest release](https://img.shields.io/github/v/release/RockefellerA/Shufflingway?label=release&cacheSeconds=3600)](https://github.com/RockefellerA/Shufflingway/releases/latest)
 
 Download the installer for your platform:
 
