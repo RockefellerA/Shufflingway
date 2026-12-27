@@ -19,6 +19,18 @@ public final class TutorialWindow {
 		return mw.tutorial;
 	}
 
+	/** The power a Forward on the field has now. */
+	public int power(CardData forward, boolean isP1) {
+		return isP1 ? mw.effectiveP1ForwardPower(mw.p1ForwardCards.indexOf(forward))
+				: mw.effectiveP2ForwardPower(mw.p2ForwardCards.indexOf(forward));
+	}
+
+	/** The power this Monster of the player's has as a Forward, or 0 while it is only a Monster. */
+	public int powerAsForward(CardData monster) {
+		int i = mw.p1MonsterCards.indexOf(monster);
+		return mw.isP1MonsterTemporarilyForward(i) ? mw.p1MonsterForwardPower(i) : 0;
+	}
+
 	/** The tutorial the window is running, or {@code null}. */
 	public Tutorial running() { return mw.tutorial; }
 }

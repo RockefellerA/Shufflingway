@@ -37,6 +37,7 @@ import static shufflingway.CpPaymentUtils.contributingElement;
 import static shufflingway.CpPaymentUtils.matchesAnyElement;
 import shufflingway.dialog.BreakForCpEntries;
 import shufflingway.dialog.CardGridPane;
+import shufflingway.dialog.StandardPaymentDialog;
 import shufflingway.graphics.CardAnimation;
 import static shufflingway.graphics.CardAnimation.CARD_H;
 import static shufflingway.graphics.CardAnimation.CARD_W;
@@ -283,6 +284,7 @@ class Priming {
 		cpLabel.setHorizontalAlignment(SwingConstants.CENTER);
 
 		JButton confirmBtn = new JButton("Confirm (Prime)");
+		confirmBtn.setName(StandardPaymentDialog.CONFIRM);
 		confirmBtn.setFont(FontLoader.loadPixelFont(11));
 
 		List<JLabel>   backupLbls  = new ArrayList<>();
@@ -320,12 +322,14 @@ class Priming {
 
 			for (int i = 0; i < backupLbls.size(); i++) {
 				JLabel lbl = backupLbls.get(i); boolean sel = selectedBackups.contains(backupSlots.get(i));
+				lbl.putClientProperty(StandardPaymentDialog.CHOSEN, sel);
 				lbl.setBorder(sel ? MainWindow.createCardGlowBorder(Color.YELLOW) : BorderFactory.createLineBorder(canAddBackup ? Color.GRAY : new Color(80,80,80), 1));
 				lbl.setBackground(sel || canAddBackup ? Color.DARK_GRAY : new Color(50,50,50));
 				lbl.setCursor(sel || canAddBackup ? Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) : Cursor.getDefaultCursor());
 			}
 			for (int i = 0; i < discardLbls.size(); i++) {
 				JLabel lbl = discardLbls.get(i); boolean sel = selectedDiscards.contains(discardIdxs.get(i));
+				lbl.putClientProperty(StandardPaymentDialog.CHOSEN, sel);
 				lbl.setBorder(sel ? MainWindow.createCardGlowBorder(Color.YELLOW) : BorderFactory.createLineBorder(canAddDiscard[0] ? Color.GRAY : new Color(80,80,80), 1));
 				lbl.setBackground(sel || canAddDiscard[0] ? Color.DARK_GRAY : new Color(50,50,50));
 				lbl.setCursor(sel || canAddDiscard[0] ? Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) : Cursor.getDefaultCursor());
@@ -343,6 +347,7 @@ class Priming {
 			JPanel bp = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 6)); bp.setAlignmentX(Component.LEFT_ALIGNMENT);
 			for (int slot : eligibleBackupSlots) {
 				JLabel lbl = new JLabel("...", SwingConstants.CENTER);
+				lbl.setName(StandardPaymentDialog.backupPart(slot));
 				lbl.setPreferredSize(new Dimension(CARD_W, CARD_H)); lbl.setMinimumSize(new Dimension(CARD_W, CARD_H));
 				lbl.setOpaque(true); lbl.setBackground(Color.DARK_GRAY); lbl.setForeground(Color.WHITE);
 				lbl.setFont(FontLoader.loadPixelFont(10)); lbl.setBorder(BorderFactory.createLineBorder(Color.GRAY, 1));
@@ -380,6 +385,7 @@ class Priming {
 			final int hi = i; CardData hc = hand.get(i);
 			boolean payable = CpPaymentUtils.canDiscardForCp(hc, primingLdGrants);
 			JLabel lbl = new JLabel("...", SwingConstants.CENTER);
+			lbl.setName(StandardPaymentDialog.discardPart(hi));
 			lbl.setPreferredSize(new Dimension(CARD_W, CARD_H)); lbl.setMinimumSize(new Dimension(CARD_W, CARD_H));
 			lbl.setOpaque(true); lbl.setBackground(payable ? Color.DARK_GRAY : new Color(50,50,50));
 			lbl.setForeground(Color.WHITE); lbl.setFont(FontLoader.loadPixelFont(10));

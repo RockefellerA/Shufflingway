@@ -3,6 +3,7 @@ package shufflingway.tutorial;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.awt.BasicStroke;
+import java.awt.Color;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.Point;
@@ -10,19 +11,28 @@ import java.awt.Rectangle;
 import java.awt.Shape;
 import java.awt.geom.Area;
 import java.awt.geom.Point2D;
+import java.awt.image.BufferedImage;
+import java.util.ArrayList;
 import java.util.List;
 
 import javax.swing.JButton;
+import javax.swing.JFrame;
+import javax.swing.JLabel;
 import javax.swing.JMenuBar;
 import javax.swing.JPanel;
 import javax.swing.JRootPane;
+import javax.swing.JTextPane;
 import javax.swing.SwingUtilities;
+import javax.swing.text.StyleConstants;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 import shufflingway.UiScale;
+import shufflingway.graphics.CrystalCostIcon;
+import shufflingway.graphics.ElementCrystalIcon;
+import shufflingway.graphics.SpecialCostIcon;
 import shufflingway.tutorial.CoachOverlay.Target;
 
 /** Where the coach points, what it lets the player click, and where its dialog goes. Shows no window. */
@@ -179,5 +189,51 @@ class CoachOverlayTest {
 		overlay.uninstall();
 		assertSame(menu, SwingUtilities.getDeepestComponentAt(window.getLayeredPane(), 200, 10));
 		assertSame(b, hitAt(130, 120));
+	}
+
+	/** Nothing else in the dialog is red, and the markup would show as brackets round a letter. */
+	@Test
+	void theCostOfASpecialIsShownAsItsIcon() throws Exception {
+		assertEquals(0, TutorialPlayer.onEdt(() -> redIn("It costs 1 Fire CP and an S.")));
+		assertNotEquals(0, TutorialPlayer.onEdt(() -> redIn("It costs 1 Fire CP and an 《S》.")));
+	}
+
+	@Test
+	void eachSymbolIsShownAsItsOwnIcon() throws Exception {
+		assertEquals(List.of(CrystalCostIcon.class, SpecialCostIcon.class),
+				TutorialPlayer.onEdt(() -> iconsIn("Pay 《C》 and an 《S》.")));
+		assertEquals(List.of(), TutorialPlayer.onEdt(() -> iconsIn("Pay a Crystal.")));
+		assertEquals(List.of(ElementCrystalIcon.class, ElementCrystalIcon.class),
+				TutorialPlayer.onEdt(() -> iconsIn("《Fire》 Fire\t《Dark》 Dark")));
+	}
+
+	/** The kinds of icon in the dialog's text, in order. */
+	private static List<Class<?>> iconsIn(String text) {
+		List<Class<?>> icons = new ArrayList<>();
+		for (Component c : new CoachDialog("Abilities", "1 / 1", text, null).getComponents()) {
+			if (!(c instanceof JTextPane p)) continue;
+			for (int i = 0; i < p.getStyledDocument().getLength(); i++)
+				if (StyleConstants.getComponent(p.getStyledDocument().getCharacterElement(i).getAttributes()) instanceof JLabel l)
+					icons.add(l.getIcon().getClass());
+		}
+		return icons;
+	}
+
+	private static int redIn(String text) {
+		CoachDialog d = new CoachDialog("Abilities", "1 / 1", text, null);
+		// A text pane seats what is set into it only on the event thread and in a window, which need not show.
+		JFrame holder = new JFrame();
+		holder.setContentPane(d);
+		holder.pack();
+		BufferedImage i = new BufferedImage(d.getWidth(), d.getHeight(), BufferedImage.TYPE_INT_RGB);
+		d.paint(i.getGraphics());
+		holder.dispose();
+		int red = 0;
+		for (int x = 0; x < i.getWidth(); x++)
+			for (int y = 0; y < i.getHeight(); y++) {
+				Color c = new Color(i.getRGB(x, y));
+				if (c.getRed() > 180 && c.getGreen() < 80 && c.getBlue() < 80) red++;
+			}
+		return red;
 	}
 }

@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -296,13 +297,13 @@ class GameConnectionRejoinTest {
 
     @Test
     void aDirectLinkCountsTheFarSideBackAtOnceAndAsksForWhatItMissed() throws Exception {
-        AtomicInteger stops = new AtomicInteger();
+        Semaphore stops = new Semaphore(0);
         near.enableRejoin(new GameConnection.Rejoin() {
             @Override public GameConnection.Link reconnect() throws IOException {
                 return dialsBack().reconnect();
             }
             @Override public boolean direct() { return true; }
-            @Override public void stop() { stops.incrementAndGet(); }
+            @Override public void stop() { stops.release(); }
         });
         near.setRejoinTimings(5_000, 50);
         near.start();
@@ -314,7 +315,9 @@ class GameConnectionRejoinTest {
         acceptFarEnd();
         assertSync(farReads(), 1);   // with no PEER_BACK: there is no server to send one
         assertEquals("resumed", nextEvent());
-        assertEquals(1, stops.get(), "told to let go of whatever it held open while rejoining");
+        // Comes just after "resumed", on the thread that dialed.
+        assertTrue(stops.tryAcquire(3, TimeUnit.SECONDS), "told to let go of whatever it held open while rejoining");
+        assertEquals(0, stops.availablePermits(), "and only once");
     }
 
     @Test

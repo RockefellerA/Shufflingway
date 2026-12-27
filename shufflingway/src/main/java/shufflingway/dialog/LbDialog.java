@@ -40,6 +40,14 @@ import static shufflingway.graphics.CardAnimation.CARD_W;
 
 public class LbDialog {
 
+    // The button that casts, and the cards while they are chosen, are marked as StandardPaymentDialog's are.
+
+    /** Names the button that closes the window, for {@link StandardPaymentDialog#part}. */
+    public static final String CLOSE = "close";
+
+    /** The component name of the card at {@code idx} in the LB deck. */
+    public static String cardPart(int idx) { return "lb " + idx; }
+
     public interface Callbacks {
         boolean isSpent(int idx);
         /**
@@ -71,6 +79,7 @@ public class LbDialog {
         statusLabel.setFont(FontLoader.loadPixelFont(10));
 
         JButton confirmCastBtn = new JButton("Confirm Cast");
+        confirmCastBtn.setName(StandardPaymentDialog.CONFIRM);
         confirmCastBtn.setFont(FontLoader.loadPixelFont(11));
         confirmCastBtn.setVisible(false);
 
@@ -91,6 +100,7 @@ public class LbDialog {
                 boolean payment       = paymentSet.contains(i);
                 boolean inPaymentMode = castingIdx[0] >= 0;
                 boolean castBlocked   = !inPaymentMode && !spent && cb.isCastBlocked(lcd);
+                lbl.putClientProperty(StandardPaymentDialog.CHOSEN, casting || payment);
 
                 if (casting) {
                     lbl.setBorder(CardAnimation.createCardGlowBorder(new Color(255, 200, 0)));
@@ -150,6 +160,7 @@ public class LbDialog {
             lbl.setOpaque(true);
             lbl.setBackground(Color.DARK_GRAY);
             lbl.setBorder(BorderFactory.createLineBorder(Color.LIGHT_GRAY, 1));
+            lbl.setName(cardPart(i));
             cardLabels.add(lbl);
 
             lbl.addMouseListener(new MouseAdapter() {
@@ -233,6 +244,7 @@ public class LbDialog {
         statusBar.add(cancelCastBtn);
 
         JButton closeBtn = new JButton("Close");
+        closeBtn.setName(CLOSE);
         closeBtn.setFont(FontLoader.loadPixelFont(11));
         closeBtn.addActionListener(ae -> { cb.onZoomHide(); dlg.dispose(); });
 

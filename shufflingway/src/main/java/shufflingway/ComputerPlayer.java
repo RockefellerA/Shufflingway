@@ -190,7 +190,7 @@ class ComputerPlayer implements OpponentController {
 	 * end of Main Phase 1, and a Main Phase 1 the opponent has taken away (16-037R Babus), which
 	 * has to arrive here without having played the phase it skipped.
 	 */
-	private void enterP2AttackPhase() {
+	void enterP2AttackPhase() {
 		mw.gameState.advancePhase(); // MAIN_1 → ATTACK
 		mw.refreshPhaseTracker();
 		// Before the phase's own triggers, for the reason given at the Main Phase 1 check above
@@ -556,7 +556,7 @@ class ComputerPlayer implements OpponentController {
 	 * {@code aim} when one is set ({@link MainWindow#aiAimedTarget}), and hands P1 the block; {@code next}
 	 * runs once the battle is over.
 	 */
-	private void declareAttack(ForwardTarget slot, CardData aim, Runnable next) {
+	void declareAttack(ForwardTarget slot, CardData aim, Runnable next) {
 		int i = slot.idx();
 		CardData attacker = attackingCard(slot);
 		mw.p2Turn.attackDeclarationsThisTurn++;

@@ -81,6 +81,8 @@ final class StackWindow {
 	private final JLabel barKindLabel;
 	private final JButton openRespond;
 	private final JButton barRespond;
+	private final JButton openOk;
+	private final JButton barOk;
 
 	private boolean collapsed = false;
 	private boolean responding = false;
@@ -105,6 +107,8 @@ final class StackWindow {
 		barKindLabel = new JLabel(kind.toUpperCase(Locale.ROOT));
 		openRespond  = button("Respond");
 		barRespond   = button("Respond");
+		openOk       = button("OK");
+		barOk        = button("OK");
 		openPane = buildOpenPane(cardName, effectText, imageUrl);
 		barPane  = buildBarPane(cardName);
 		window.setContentPane(openPane);
@@ -134,6 +138,12 @@ final class StackWindow {
 	boolean isCollapsed() {
 		return collapsed;
 	}
+
+	/** The Respond button of the size on screen; the bar has none once it was pressed. */
+	JButton respondButton() { return collapsed ? barRespond : openRespond; }
+
+	/** The OK button of the size on screen. */
+	JButton okButton() { return collapsed ? barOk : openOk; }
 
 	/** Switches to the collapsed bar, or back to the open window. */
 	void setCollapsed(boolean collapse) {
@@ -202,13 +212,12 @@ final class StackWindow {
 		statusLabel.setFont(FontLoader.loadPixelFont(10));
 		statusLabel.setForeground(Color.LIGHT_GRAY);
 
-		JButton ok = button("OK");
-		ok.addActionListener(e -> actions.pass());
+		openOk.addActionListener(e -> actions.pass());
 		openRespond.addActionListener(e -> respond());
 		JPanel btnPanel = new JPanel(new GridLayout(1, 2, 4, 0));
 		btnPanel.setOpaque(false);
 		btnPanel.add(openRespond);
-		btnPanel.add(ok);
+		btnPanel.add(openOk);
 
 		JPanel bottomPanel = new JPanel(new BorderLayout(4, 4));
 		bottomPanel.setOpaque(false);
@@ -241,13 +250,12 @@ final class StackWindow {
 		middle.add(what);
 		panel.add(middle, BorderLayout.CENTER);
 
-		JButton ok = button("OK");
-		ok.addActionListener(e -> actions.pass());
+		barOk.addActionListener(e -> actions.pass());
 		barRespond.addActionListener(e -> respond());
 		JPanel btnPanel = new JPanel(new GridLayout(1, 0, 4, 0));
 		btnPanel.setOpaque(false);
 		btnPanel.add(barRespond);
-		btnPanel.add(ok);
+		btnPanel.add(barOk);
 		panel.add(btnPanel, BorderLayout.EAST);
 		return panel;
 	}

@@ -165,6 +165,7 @@ public class AbilityPaymentDialog {
         cpLabel.setFont(FontLoader.loadPixelFont(11));
         cpLabel.setHorizontalAlignment(SwingConstants.CENTER);
         JButton confirmBtn = new JButton("Confirm");
+        confirmBtn.setName(StandardPaymentDialog.CONFIRM);
         confirmBtn.setFont(FontLoader.loadPixelFont(11));
 
         List<JLabel>  backupLbls    = new ArrayList<>();
@@ -255,6 +256,7 @@ public class AbilityPaymentDialog {
 
             for (int i = 0; i < backupLbls.size(); i++) {
                 JLabel lbl = backupLbls.get(i); boolean sel = selectedBackups.contains(backupSlots.get(i));
+                lbl.putClientProperty(StandardPaymentDialog.CHOSEN, sel);
                 lbl.setBorder(sel ? CardAnimation.createCardGlowBorder(Color.YELLOW)
                         : BorderFactory.createLineBorder(canAddBackup[0] ? Color.GRAY : new Color(80, 80, 80), 1));
                 lbl.setBackground(sel || canAddBackup[0] ? Color.DARK_GRAY : new Color(50, 50, 50));
@@ -262,6 +264,7 @@ public class AbilityPaymentDialog {
             }
             for (int i = 0; i < discardLbls.size(); i++) {
                 JLabel lbl = discardLbls.get(i); boolean sel = selectedDiscards.contains(discardIdxs.get(i));
+                lbl.putClientProperty(StandardPaymentDialog.CHOSEN, sel);
                 lbl.setBorder(sel ? CardAnimation.createCardGlowBorder(Color.YELLOW)
                         : BorderFactory.createLineBorder(canAddDiscard[0] ? Color.GRAY : new Color(80, 80, 80), 1));
                 lbl.setBackground(sel || canAddDiscard[0] ? Color.DARK_GRAY : new Color(50, 50, 50));
@@ -273,6 +276,7 @@ public class AbilityPaymentDialog {
                 int     hi2    = sameNamedIdxs.get(i);
                 boolean inSlot = sCostIdx[0] == hi2;
                 boolean selCp  = selectedDiscards.contains(hi2);
+                lbl.putClientProperty(StandardPaymentDialog.CHOSEN, inSlot || selCp);
                 if (inSlot) {
                     lbl.setBorder(BorderFactory.createLineBorder(new Color(80, 80, 80), 1));
                     lbl.setBackground(new Color(50, 50, 50));
@@ -310,6 +314,7 @@ public class AbilityPaymentDialog {
             JPanel bp = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 6)); bp.setAlignmentX(Component.LEFT_ALIGNMENT);
             for (int slot : eligibleBackupSlots) {
                 JLabel lbl = makeCardLabel();
+                lbl.setName(StandardPaymentDialog.backupPart(slot));
                 final String url = backupUrls[slot];
                 lbl.addMouseListener(new MouseAdapter() {
                     @Override public void mousePressed(MouseEvent ev) {
@@ -415,6 +420,7 @@ public class AbilityPaymentDialog {
             boolean payable   = !sameNamed && CpPaymentUtils.canDiscardForCp(hc, ldDiscardGrants) && hc != source
                     && CpPaymentUtils.discardMayPayFor(ability, hc);
             JLabel lbl = makeCardLabel();
+            lbl.setName(StandardPaymentDialog.discardPart(hi));
             lbl.setBackground(payable || sameNamed ? Color.DARK_GRAY : new Color(50, 50, 50));
             lbl.setBorder(sameNamed
                     ? BorderFactory.createLineBorder(S_COST_AMBER, 2)

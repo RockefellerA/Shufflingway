@@ -135,7 +135,9 @@ public class WelcomeDialog extends JDialog {
 		step3Title.setFont(step3Title.getFont().deriveFont(Font.BOLD));
 		content.add(left(step3Title));
 		content.add(Box.createVerticalStrut(4));
-		step3Body.setText("<html><div style='width:380px'>To play against a CPU, use File → New Game.<br/>"
+		step3Body.setText("<html><div style='width:380px'>If you're new to FFTCG or need a refresher, use "
+				+ "Help → Tutorial.<br/>"
+				+ "To play against a CPU, use File → New Game.<br/>"
 				+ "To play against a friend, use Multiplayer → Local/Remote.</div></html>");
 		content.add(left(step3Body));
 
@@ -222,6 +224,9 @@ public class WelcomeDialog extends JDialog {
 		step3Body.setForeground(text);
 		deckManager.setEnabled(ready);
 	}
+
+	/** Whether Step 1 has been done, here or in the Card Browser. */
+	public static boolean hasCardData() { return countCards() > 0; }
 
 	/** Cards in the database; 0 when it or its table does not exist yet. */
 	private static int countCards() {

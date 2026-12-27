@@ -16,6 +16,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
+import java.util.function.BooleanSupplier;
 
 import javax.swing.JButton;
 import javax.swing.JDialog;
@@ -32,6 +33,8 @@ import javax.swing.SwingWorker;
 import javax.swing.Timer;
 import javax.swing.UIManager;
 import javax.swing.border.EmptyBorder;
+import javax.swing.event.MenuEvent;
+import javax.swing.event.MenuListener;
 import javax.swing.plaf.basic.BasicGraphicsUtils;
 
 import scraper.AppPaths;
@@ -52,6 +55,11 @@ public class HelpMenu extends JMenu {
 
     /** @param startTutorial what the Tutorial item does */
     public HelpMenu(JFrame owner, Runnable startTutorial) {
+        this(owner, startTutorial, WelcomeDialog::hasCardData);
+    }
+
+    /** @param hasCardData whether there is card data, which the tutorial needs; asked each time the menu opens */
+    HelpMenu(JFrame owner, Runnable startTutorial, BooleanSupplier hasCardData) {
         super("Help");
         this.owner = owner;
 
@@ -62,10 +70,19 @@ public class HelpMenu extends JMenu {
         JMenuItem tutorial = new JMenuItem("Tutorial");
         add(tutorial);
         tutorial.addActionListener((ActionEvent e) -> startTutorial.run());
+        addMenuListener(new MenuListener() {
+            @Override public void menuSelected(MenuEvent e) {
+                boolean ready = hasCardData.getAsBoolean();
+                tutorial.setEnabled(ready);
+                tutorial.setToolTipText(ready ? null : "Fetch the card data in Getting Started first");
+            }
+            @Override public void menuDeselected(MenuEvent e) {}
+            @Override public void menuCanceled(MenuEvent e) {}
+        });
 
         addSeparator();
 
-        JMenu guides = new JMenu("Guides");
+        JMenu guides = new JMenu("Official Guides");
         add(guides);
         addGuideItem(guides, "How to Play (Basics)",
                 "This will open the FFTCG Starter Guide in your browser. Continue?",

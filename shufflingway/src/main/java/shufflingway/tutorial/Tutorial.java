@@ -8,11 +8,13 @@ import java.awt.KeyEventDispatcher;
 import java.awt.KeyboardFocusManager;
 import java.awt.Point;
 import java.awt.Rectangle;
+import java.awt.Window;
 import java.awt.event.KeyEvent;
 import java.io.IOException;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -20,8 +22,8 @@ import java.util.Set;
 import java.util.concurrent.ExecutionException;
 
 import javax.swing.JButton;
-import javax.swing.JDialog;
 import javax.swing.JOptionPane;
+import javax.swing.RootPaneContainer;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import javax.swing.Timer;
@@ -71,9 +73,10 @@ public final class Tutorial {
 	private boolean betweenSteps;
 
 	private CoachDialog  dialog;
-	/** The overlay on the payment dialog, and the dialog it is on, while one is up. */
-	private CoachOverlay paymentOverlay;
-	private JDialog      paymentDialog;
+	/** An overlay on a window over the board, and what the window held when it was put on. */
+	private record Popup(Container content, CoachOverlay overlay) {}
+	/** The windows up over the board that steps happen in: the payment dialog, the Stack's and the EX Burst prompt. */
+	private final Map<Window, Popup> popups = new LinkedHashMap<>();
 	/** What {@link #dialog} was last placed around; it is placed again when this changes. */
 	private List<Object> placedAround = List.of();
 
@@ -83,14 +86,16 @@ public final class Tutorial {
 	private Tutorial(TutorialGame game) {
 		this.game   = game;
 		this.board  = new TutorialBoard(game);
-		this.topics = new TutorialTopics(board).all();
-		this.contents = new CoachContents(topics.stream().map(TutorialTopic::title).toList(), this::play, this::leave);
+		List<TutorialSection> sections = new TutorialTopics(board).sections();
+		this.topics = sections.stream().flatMap(s -> s.topics().stream()).toList();
+		this.contents = new CoachContents(sections, this::play, this::leave);
+		board.setContents(contents);
 		this.cpuPassMsOutside = game.cpuPassMs();
 	}
 
 	private boolean blocksKey(KeyEvent e) {
 		Component root = e.getComponent() == null ? null : SwingUtilities.getRoot(e.getComponent());
-		return root != null && (root == game.frame() || root == paymentDialog);
+		return root != null && (root == game.frame() || popups.containsKey(root));
 	}
 
 	/**
@@ -160,7 +165,7 @@ public final class Tutorial {
 			contents.setCurrent(i);
 			contents.open(false);
 			topics.get(i).stage().deal(game, serial -> game.print(cards.get(serial)));
-			show(0);
+			goTo(0);
 		});
 	}
 
@@ -179,7 +184,7 @@ public final class Tutorial {
 		closed = true;
 		ticker.stop();
 		KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(keyBlocker);
-		coachPayment(null);
+		coachPopups(List.of());
 		if (overlay != null) overlay.uninstall();
 		game.setCpuPassMs(cpuPassMsOutside);
 		game.tutorialClosed();
@@ -191,19 +196,28 @@ public final class Tutorial {
 
 	private List<TutorialStep> steps() { return topics.get(topic).steps(); }
 
-	/** The step on screen, or {@code null} between steps and while a board is being dealt. */
-	TutorialStep step() { return step < 0 || betweenSteps ? null : steps().get(step); }
+	/** The step on screen, or {@code null} between steps, while the game goes on after a {@code pause} and while a board is being dealt. */
+	TutorialStep step() { return step < 0 || dialog == null ? null : steps().get(step); }
+
+	/**
+	 * Whether the step on screen asks for {@code choice} in the menu of the card it points at: a prompt that
+	 * has the player choose there ends with the choice, word for word.
+	 */
+	public boolean asksFor(String choice) {
+		TutorialStep now = step();
+		return now != null && now.prompt != null && now.prompt.endsWith("then " + choice);
+	}
 
 	private void tick() {
 		if (step < 0) return;
-		coachPayment(board.paymentDialog());
+		coachPopups(board.popups());
 		if (betweenSteps) {
 			if (readyFor(steps().get(step))) show(step);
 			return;
 		}
 		TutorialStep now = steps().get(step);
 		if (now.kind != TutorialStep.Kind.TELL && now.isDone()) { next(); return; }
-		if (now.kind == TutorialStep.Kind.PAY && paymentDialog == null) { goTo(stepThatOpened(step)); return; }
+		if (now.kind == TutorialStep.Kind.PAY && board.paymentDialog() == null) { goTo(stepThatOpened(step)); return; }
 		refresh();
 	}
 
@@ -215,8 +229,12 @@ public final class Tutorial {
 	}
 
 	private boolean readyFor(TutorialStep s) {
-		return s.kind == TutorialStep.Kind.PAY ? paymentDialog != null
-				: game.isSettled();
+		return s.isReady() && switch (s.kind) {
+			case PAY   -> board.paymentDialog() != null;
+			case PAUSE -> game.isCpuWaiting() && game.isSettled();
+			case ASK   -> (game.isSettled() || game.isAsking()) && s.target().get() != null;
+			default    -> game.isSettled() || game.isAsking();
+		};
 	}
 
 	private void next() {
@@ -224,6 +242,13 @@ public final class Tutorial {
 		contents.setFinished(topic);
 		if (topic + 1 < topics.size()) play(topic + 1);
 		else leave();
+	}
+
+	/** Lets the game go on after a {@code pause}, in full view; {@link #tick} moves on once the step is done. */
+	private void resumeGame() {
+		setDialog(null);
+		aim(null);
+		game.letCpuGoOn();
 	}
 
 	/** Shows step {@code i}, once the board is ready for it. */
@@ -251,6 +276,8 @@ public final class Tutorial {
 		if (i > 0 && steps().get(i - 1).kind == TutorialStep.Kind.TELL
 				&& (s.kind == TutorialStep.Kind.TELL || s.kind == TutorialStep.Kind.ASK))
 			buttons.add(CoachDialog.backward("Back", () -> { SoundEffects.play(Sound.TICK); show(i - 1); }));
+		if (s.kind == TutorialStep.Kind.PAUSE)
+			buttons.add(CoachDialog.forward("Next", () -> { SoundEffects.play(Sound.TICK); resumeGame(); }));
 		if (s.kind == TutorialStep.Kind.TELL) {
 			String label = i + 1 < steps().size() ? "Next" : topic + 1 < topics.size() ? "Next topic" : "Finish";
 			buttons.add(CoachDialog.forward(label, () -> { SoundEffects.play(Sound.TICK); next(); }));
@@ -279,7 +306,9 @@ public final class Tutorial {
 	}
 
 	private List<CoachOverlay> overlays() {
-		return paymentOverlay == null ? List.of(overlay) : List.of(overlay, paymentOverlay);
+		List<CoachOverlay> all = new ArrayList<>(List.of(overlay));
+		for (Popup p : popups.values()) all.add(p.overlay());
+		return all;
 	}
 
 	private void refresh() {
@@ -291,15 +320,16 @@ public final class Tutorial {
 	/** Puts the contents list and the dialog where they belong, when something they are placed around has moved. */
 	private void place() {
 		Rectangle area = boardArea();
-		Rectangle payment = paymentDialog == null ? new Rectangle()
-				: new Rectangle(SwingUtilities.convertPoint(paymentDialog, 0, 0, overlay), paymentDialog.getSize());
-		List<Object> around = List.of(area, payment, contents.getBounds());
+		List<Rectangle> windows = new ArrayList<>();
+		for (Window w : board.windowsOverBoard())
+			windows.add(new Rectangle(SwingUtilities.convertPoint(w, 0, 0, overlay), w.getSize()));
+		List<Object> around = List.of(area, windows, contents.getBounds());
 		if (around.equals(placedAround)) return;
 
 		// Beside the CPU's piles, which stand in the corner.
 		Rectangle piles = SwingUtilities.convertRectangle(game.cpuDeck().getParent(), game.cpuDeck().getBounds(), overlay);
 		contents.setLocation(piles.x + piles.width + UiScale.scale(14), area.y + UiScale.scale(8));
-		placedAround = List.of(area, payment, contents.getBounds());
+		placedAround = List.of(area, windows, contents.getBounds());
 		if (dialog == null) return;
 
 		List<Rectangle> cardsInPlay = new ArrayList<>();
@@ -307,16 +337,21 @@ public final class Tutorial {
 			Rectangle r = t.boundsIn(overlay);
 			if (r != null) cardsInPlay.add(r);
 		}
-		payment.grow(UiScale.scale(10), UiScale.scale(10));
-		overlay.placeDialog(area, whereToSpeak(steps().get(step), area),
-				paymentDialog == null ? List.of(contents.getBounds()) : List.of(contents.getBounds(), payment), cardsInPlay);
+		List<Rectangle> avoid = new ArrayList<>(List.of(contents.getBounds()));
+		for (Rectangle w : windows) {
+			Rectangle clear = new Rectangle(w);
+			clear.grow(UiScale.scale(10), UiScale.scale(10));
+			avoid.add(clear);
+		}
+		overlay.placeDialog(area, whereToSpeak(steps().get(step), area), avoid, cardsInPlay);
 	}
 
 	/** Where the dialog would stand with nothing in its way: the middle of the board, but for two kinds of step. */
 	private Point whereToSpeak(TutorialStep s, Rectangle area) {
-		if (s.kind == TutorialStep.Kind.PAY && s.target().get() != null) {
-			// Beside the payment dialog, on the side of what it points at, so the arrow crosses little of it.
-			Rectangle r = s.target().get().boundsIn(overlay);
+		CoachOverlay.Target t = s.target().get();
+		if (t != null && SwingUtilities.getWindowAncestor(t.component()) != game.frame()) {
+			// Beside the window it is in, on the side of what it points at, so the arrow crosses little of it.
+			Rectangle r = t.boundsIn(overlay);
 			if (r != null) return new Point((int) r.getCenterX(), (int) r.getCenterY());
 		}
 		if (s.kind == TutorialStep.Kind.WATCH)   // over the hand, which is no use now, and off the rows to be watched
@@ -332,17 +367,26 @@ public final class Tutorial {
 		return SwingUtilities.convertRectangle(pane, main.getBounds(), overlay);
 	}
 
-	/** Puts an overlay on the payment dialog while one is up, and forgets it once it has closed. */
-	private void coachPayment(JDialog payment) {
-		if (payment == paymentDialog) return;
-		if (paymentOverlay != null) paymentOverlay.uninstall();
-		paymentDialog = payment;
-		paymentOverlay = null;
-		if (payment == null) return;
-		CoachOverlay o = new CoachOverlay(payment.getRootPane());
-		o.setDialogElsewhere(() -> dialog == null || !dialog.isShowing() ? null
-				: SwingUtilities.convertRectangle(overlay, dialog.getBounds(), o));
-		paymentOverlay = o;
+	/**
+	 * Puts an overlay on each of the windows {@code up} over the board that has none, and forgets those that
+	 * have closed. The Stack's window swaps its whole content when it shrinks to a bar, and gets a new one then.
+	 */
+	private void coachPopups(List<Window> up) {
+		popups.entrySet().removeIf(e -> {
+			boolean stays = up.contains(e.getKey())
+					&& ((RootPaneContainer) e.getKey()).getContentPane() == e.getValue().content();
+			if (!stays) e.getValue().overlay().uninstall();
+			return !stays;
+		});
+		if (popups.size() == up.size()) return;
+		for (Window w : up) {
+			if (popups.containsKey(w)) continue;
+			RootPaneContainer in = (RootPaneContainer) w;
+			CoachOverlay o = new CoachOverlay(in.getRootPane());
+			o.setDialogElsewhere(() -> dialog == null || !dialog.isShowing() ? null
+					: SwingUtilities.convertRectangle(overlay, dialog.getBounds(), o));
+			popups.put(w, new Popup(in.getContentPane(), o));
+		}
 		aim(betweenSteps ? null : steps().get(step));
 	}
 }

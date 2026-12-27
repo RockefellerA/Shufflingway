@@ -74,6 +74,15 @@ class NotReadyMarkerTest {
 	private static CardData backup(String name)  { return card(name, "Backup"); }
 	private static CardData monster(String name) { return card(name, "Monster"); }
 
+	/** Places a Monster on {@code isP1}'s field that is a Forward too, as one is held back by its entry. */
+	private static CardData placeMonsterForward(MainWindow mw, boolean isP1, String name) {
+		CardData mon = monster(name);
+		if (isP1) mw.placeCardInMonsterZone(mon); else mw.placeP2CardInMonsterZone(mon);
+		(isP1 ? mw.p1MonsterTempForwardPower : mw.p2MonsterTempForwardPower).put(mon, 5000);
+		mw.refreshFieldSlotFor(mon, isP1);
+		return mon;
+	}
+
 	private static final ForwardTarget.CardZone BACKUP  = ForwardTarget.CardZone.BACKUP;
 	private static final ForwardTarget.CardZone MONSTER = ForwardTarget.CardZone.MONSTER;
 
@@ -286,13 +295,13 @@ class NotReadyMarkerTest {
 
 	// ── Backups and Monsters ─────────────────────────────────────────────
 
-	// The 《Dull》 half of the restriction holds for every character, so a Backup or a Monster waits
-	// out the same window as a Forward. A Backup enters dull, but an effect can activate it early.
+	// The 《Dull》 half of the restriction holds for a Backup too, and for a Monster while it is a Forward,
+	// over the same window as a Forward's. A Backup enters dull, but an effect can activate it early.
 	@Test
-	void backupsAndMonstersAreHeldBackUntilTheirControllersNextTurnBegins() {
+	void backupsAndMonsterForwardsAreHeldBackUntilTheirControllersNextTurnBegins() {
 		MainWindow mw = inP1Main1();
 		mw.placeCardInFirstBackupSlot(backup("Support"));
-		mw.placeCardInMonsterZone(monster("Familiar"));
+		placeMonsterForward(mw, true, "Familiar");
 		assertEquals(1, mw.notReadyPhases(true, BACKUP, 0), "the Backup, entering in Main Phase 1");
 		assertEquals(1, mw.notReadyPhases(true, MONSTER, 0), "and the Monster");
 
@@ -304,11 +313,33 @@ class NotReadyMarkerTest {
 		assertNull(mw.notReadyPhases(true, MONSTER, 0));
 	}
 
+	// CR 11.6.2.2: "Monster" cards can use abilities with the Dull icon in their cost on the turn they are
+	// played, but once one becomes a Forward the same rules as for Forwards apply.
 	@Test
-	void theOpponentsBackupsAndMonstersAreMarkedTheSameWay() {
+	void aMonsterIsHeldBackOnlyWhileItIsAForward() {
+		MainWindow mw = inP1Main1();
+		mw.placeCardInForwardZone(forward("Target"));   // something for its ability to choose
+		CardData mon = monster("Familiar");
+		ActionAbility dull = mon.actionAbilities().get(0);
+		mw.placeCardInMonsterZone(mon);
+		int entered = mw.p1MonsterPlayedOnTurn.get(0);
+		assertEquals(mw.gameState.getTurnNumber(), entered);
+		assertNull(mw.notReadyPhases(true, MONSTER, 0), "only a Monster: nothing holds it back");
+		assertTrue(mw.canActivateAbility(dull, false, CardState.ACTIVE, entered, mon, true));
+
+		mw.p1MonsterTempForwardPower.put(mon, 5000);
+		assertEquals(1, mw.notReadyPhases(true, MONSTER, 0), "a Forward too: it waits like one");
+		assertFalse(mw.canActivateAbility(dull, false, CardState.ACTIVE, entered, mon, true));
+
+		mw.p1MonsterTempForwardPower.remove(mon);
+		assertTrue(mw.canActivateAbility(dull, false, CardState.ACTIVE, entered, mon, true), "a Monster again");
+	}
+
+	@Test
+	void theOpponentsBackupsAndMonsterForwardsAreMarkedTheSameWay() {
 		MainWindow mw = inP1Main1();
 		mw.placeP2CardInFirstBackupSlot(backup("Their Support"));
-		mw.placeP2CardInMonsterZone(monster("Their Familiar"));
+		placeMonsterForward(mw, false, "Their Familiar");
 		assertEquals(5, mw.notReadyPhases(false, BACKUP, 0), "before the opponent's first turn");
 		assertEquals(5, mw.notReadyPhases(false, MONSTER, 0));
 		nextTurn(mw);
@@ -341,11 +372,11 @@ class NotReadyMarkerTest {
 	}
 
 	@Test
-	void aBackupOrMonsterWithHasteIsNotMarked() {
+	void aBackupOrMonsterForwardWithHasteIsNotMarked() {
 		MainWindow mw = inP1Main1();
-		CardData bk = backup("Swift Support"), mon = monster("Swift Familiar");
+		CardData bk = backup("Swift Support");
 		mw.placeCardInFirstBackupSlot(bk);
-		mw.placeCardInMonsterZone(mon);
+		CardData mon = placeMonsterForward(mw, true, "Swift Familiar");
 		mw.p1BackupTempTraits.put(bk, EnumSet.of(CardData.Trait.HASTE));
 		mw.p1MonsterTempTraits.put(mon, EnumSet.of(CardData.Trait.HASTE));
 		assertNull(mw.notReadyPhases(true, BACKUP, 0));
@@ -360,13 +391,13 @@ class NotReadyMarkerTest {
 	}
 
 	@Test
-	void backupsAndMonstersWearThePreparingTab() {
+	void backupsAndMonsterForwardsWearThePreparingTab() {
 		AppSettings.setNotReadyIndicator(NotReadyIndicator.TAB);
 		MainWindow mw = inP1Main1();
 		mw.placeCardInFirstBackupSlot(backup("Support"));
-		mw.placeCardInMonsterZone(monster("Familiar"));
+		placeMonsterForward(mw, true, "Familiar");
 		mw.placeP2CardInFirstBackupSlot(backup("Their Support"));
-		mw.placeP2CardInMonsterZone(monster("Their Familiar"));
+		placeMonsterForward(mw, false, "Their Familiar");
 		for (boolean isP1 : new boolean[] { true, false }) {
 			assertTrue(mw.visibleBackupTraitTabs(isP1, 0, mw.backupStatusDetails(isP1, 0))
 					.contains(CardData.Trait.PREPARING), (isP1 ? "P1" : "P2") + "'s Backup");
@@ -388,12 +419,12 @@ class NotReadyMarkerTest {
 	}
 
 	@Test
-	void backupsAndMonstersShowTheGauge() {
+	void backupsAndMonsterForwardsShowTheGauge() {
 		AppSettings.setNotReadyIndicator(NotReadyIndicator.ATB);
 		MainWindow mw = inP1Main1();
-		CardData bk = backup("Support"), mon = monster("Familiar"), theirs = backup("Their Support");
+		CardData bk = backup("Support"), theirs = backup("Their Support");
 		mw.placeCardInFirstBackupSlot(bk);
-		mw.placeCardInMonsterZone(mon);
+		CardData mon = placeMonsterForward(mw, true, "Familiar");
 		mw.placeP2CardInFirstBackupSlot(theirs);
 		assertEquals(1, mw.notReadyGauges.phasesShown(bk));
 		assertEquals(1, mw.notReadyGauges.phasesShown(mon));
@@ -412,12 +443,12 @@ class NotReadyMarkerTest {
 	}
 
 	@Test
-	void switchingIndicatorsReachesBackupsAndMonsters() {
+	void switchingIndicatorsReachesBackupsAndMonsterForwards() {
 		AppSettings.setNotReadyIndicator(NotReadyIndicator.ATB);
 		MainWindow mw = inP1Main1();
-		CardData bk = backup("Support"), mon = monster("Familiar");
+		CardData bk = backup("Support");
 		mw.placeCardInFirstBackupSlot(bk);
-		mw.placeCardInMonsterZone(mon);
+		CardData mon = placeMonsterForward(mw, true, "Familiar");
 
 		AppSettings.setNotReadyIndicator(NotReadyIndicator.TAB);
 		mw.notReadyIndicatorChanged();

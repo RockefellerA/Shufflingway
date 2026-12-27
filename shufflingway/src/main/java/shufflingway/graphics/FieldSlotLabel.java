@@ -6,7 +6,9 @@ import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.Insets;
 import java.awt.Rectangle;
+import java.awt.Shape;
 import java.awt.event.MouseEvent;
+import java.awt.geom.AffineTransform;
 import java.util.List;
 import java.util.function.Supplier;
 
@@ -166,6 +168,16 @@ public class FieldSlotLabel extends JLabel {
 		if (icon == null) return;
 		Rectangle ir = iconBounds(this, icon);
 		paintOverlays((Graphics2D) g, ir.x, ir.y);
+	}
+
+	/** The outline of button {@code i} in this label's coordinates, or {@code null} while it is not drawn. */
+	public Shape buttonShape(int i) {
+		CardState state = buttonState();
+		Icon icon = getIcon();
+		if (state == null || icon == null || i >= buttons.size()) return null;
+		Rectangle ir = iconBounds(this, icon);
+		return AffineTransform.getTranslateInstance(ir.x, ir.y)
+				.createTransformedShape(ActionButton.layout(state, buttons.size()).get(i));
 	}
 
 	/** The index of the button under label point {@code (x, y)}, or -1. */

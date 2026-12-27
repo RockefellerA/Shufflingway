@@ -13,6 +13,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import javax.swing.JButton;
 import javax.swing.JDialog;
@@ -29,20 +31,19 @@ import shufflingway.dialog.StandardPaymentDialog;
 import shufflingway.graphics.CardAnimation;
 
 /**
- * The cast payment window driven for real for Wol 9-121L, whose line names four Elements and asks
- * for two of them: which cards it offers, and when it lets the player confirm. The window is modal
- * and shown on screen, so this runs only with {@code -Pdisplay}.
+ * The cast payment window driven for real: which cards it offers, what it says is owed, and when it
+ * lets the player confirm. The window is modal and shown on screen, so this runs only with
+ * {@code -Pdisplay}.
  */
 @Tag("display")
 class StandardPaymentDialogTest {
-
-    private static final String TITLE = "Play Wol";
 
     @AfterEach
     void tearDown() throws Exception {
         SwingUtilities.invokeAndWait(() -> { for (Window w : Window.getWindows()) w.dispose(); });
     }
 
+    /** Wol 9-121L, whose line names four Elements and asks for two of them. */
     @Test
     void wolTakesOnlyHisFourElementsAndWantsTwoOfThem() throws Exception {
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
@@ -61,7 +62,7 @@ class StandardPaymentDialogTest {
                 (discards, dulled, elems, breaks) -> { paid.add(discards); paid.add(dulled); },
                 false, null, Set.of(), b -> List.of(b.elements()), Map.of()).show());
 
-        JDialog dlg = awaitDialog();
+        JDialog dlg = awaitDialog("Play Wol");
         List<JLabel> cards = onEdt(() -> all(dlg, JLabel.class).stream()
                 .filter(l -> l.getPreferredSize().width == CardAnimation.CARD_W && l.getPreferredSize().height == CardAnimation.CARD_H).toList());
         assertEquals(6, cards.size(), "the 4 Fire Backups, not the Ice one, and both hand cards");
@@ -82,18 +83,42 @@ class StandardPaymentDialogTest {
         assertEquals(List.of(List.of(1), List.of(3, 4)), paid);
     }
 
+    /** Bard 27-024C, an Ice card of 1 CP whose extra cost is 《Earth》《3》. */
+    @Test
+    void anExtraCostsElementIsNamedBesideTheCardsOwn() throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        CardData bard = card("Bard", "Ice", "Backup", 1, "");
+        List<CardData> hand = List.of(bard, card("Ice", "Ice", "Forward", 1, ""), card("Fire", "Fire", "Forward", 1, ""),
+                card("Earth", "Earth", "Forward", 1, ""));
+        assertEquals(List.of("Cost 1 Ice CP", "Hand cards (Ice, non-Light/Dark)"), told(bard, 1, hand, null));
+        assertEquals(List.of("Cost 5 Ice/Earth CP", "Hand cards (Ice/Earth, non-Light/Dark)"),
+                told(bard, 5, hand, new String[] { "Earth" }));
+    }
+
+    /** What the window says {@code card} costs and which hand cards pay for it, when asked for {@code cost} CP. */
+    private static List<String> told(CardData card, int cost, List<CardData> hand, String[] extraElements) throws Exception {
+        SwingUtilities.invokeLater(() -> new StandardPaymentDialog(null, card, 0, cost, hand, new CardData[5], new CardState[5],
+                new String[5], u -> {}, () -> {}, (discards, dulled, elems, breaks) -> {}, false, extraElements, Set.of(),
+                b -> List.of(b.elements()), Map.of()).show());
+        JDialog dlg = awaitDialog("Play " + card.name());
+        List<String> told = onEdt(() -> all(dlg, JLabel.class).stream().map(JLabel::getText).filter(t -> t != null)
+                .map(Pattern.compile("Cost \\d.* CP|Hand cards \\(.*?\\)")::matcher).filter(Matcher::find).map(Matcher::group).toList());
+        SwingUtilities.invokeAndWait(dlg::dispose);
+        return told;
+    }
+
     private static CardData card(String name, String element, String type, int cost, String text) {
         return MainWindow.buildCardData(new DeckCardDetail(null, name, element, cost, type.equals("Forward") ? 5000 : 0, type,
                 false, 0, false, text, false, null, null, null));
     }
 
-    private static JDialog awaitDialog() throws Exception {
+    private static JDialog awaitDialog(String title) throws Exception {
         JDialog found = null;
         for (int i = 0; i < 100 && found == null; i++) {
             Thread.sleep(50);
             found = onEdt(() -> {
                 for (Window w : Window.getWindows())
-                    if (w instanceof JDialog d && d.isShowing() && TITLE.equals(d.getTitle())) return d;
+                    if (w instanceof JDialog d && d.isShowing() && title.equals(d.getTitle())) return d;
                 return null;
             });
         }

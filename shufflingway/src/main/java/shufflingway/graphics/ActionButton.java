@@ -135,7 +135,7 @@ public final class ActionButton {
 	private static final float ONE_NUDGE = 1f;
 
 	/** The fill of the Special glyph's S. */
-	private static final Color SPECIAL_RED = new Color(0xd8, 0x1e, 0x1e);
+	static final Color SPECIAL_RED = new Color(0xd8, 0x1e, 0x1e);
 
 	/** The glow on a button that can be pressed. */
 	public static final Color GLOW = new Color(60, 150, 255);

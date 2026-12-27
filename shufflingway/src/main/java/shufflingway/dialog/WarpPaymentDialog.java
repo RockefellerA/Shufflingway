@@ -139,6 +139,7 @@ public class WarpPaymentDialog {
         // none, so every cell is generic.
         CpPaymentBar cpBar = new CpPaymentBar(totalCost, costByElem);
         JButton confirmBtn = new JButton("Confirm Warp");
+        confirmBtn.setName(StandardPaymentDialog.CONFIRM);
         confirmBtn.setFont(FontLoader.loadPixelFont(11));
 
         List<JLabel>  backupLbls  = new ArrayList<>();
@@ -206,6 +207,7 @@ public class WarpPaymentDialog {
 
             for (int i = 0; i < backupLbls.size(); i++) {
                 JLabel lbl = backupLbls.get(i); boolean sel = selectedBackups.contains(backupSlots.get(i));
+                lbl.putClientProperty(StandardPaymentDialog.CHOSEN, sel);
                 lbl.setBorder(sel ? CardAnimation.createCardGlowBorder(Color.YELLOW)
                         : BorderFactory.createLineBorder(canAddBkp ? Color.GRAY : new Color(80, 80, 80), 1));
                 lbl.setBackground(sel || canAddBkp ? Color.DARK_GRAY : new Color(50, 50, 50));
@@ -213,6 +215,7 @@ public class WarpPaymentDialog {
             }
             for (int i = 0; i < discardLbls.size(); i++) {
                 JLabel lbl = discardLbls.get(i); boolean sel = selectedDiscards.contains(discardIdxs.get(i));
+                lbl.putClientProperty(StandardPaymentDialog.CHOSEN, sel);
                 lbl.setBorder(sel ? CardAnimation.createCardGlowBorder(Color.YELLOW)
                         : BorderFactory.createLineBorder(canAddDiscard[0] ? Color.GRAY : new Color(80, 80, 80), 1));
                 lbl.setBackground(sel || canAddDiscard[0] ? Color.DARK_GRAY : new Color(50, 50, 50));
@@ -231,6 +234,7 @@ public class WarpPaymentDialog {
             JPanel bp = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 6)); bp.setAlignmentX(Component.LEFT_ALIGNMENT);
             for (int slot : eligibleBackupSlots) {
                 JLabel lbl = makeCardLabel();
+                lbl.setName(StandardPaymentDialog.backupPart(slot));
                 final String url = backupUrls[slot];
                 lbl.addMouseListener(new MouseAdapter() {
                     @Override public void mousePressed(MouseEvent e) {
@@ -267,6 +271,7 @@ public class WarpPaymentDialog {
             final int hi = i; CardData hc = hand.get(i);
             boolean payable = CpPaymentUtils.canDiscardForCp(hc, ldDiscardGrants);
             JLabel lbl = makeCardLabel();
+            lbl.setName(StandardPaymentDialog.discardPart(hi));
             lbl.setBackground(payable ? Color.DARK_GRAY : new Color(50, 50, 50));
             lbl.setBorder(BorderFactory.createLineBorder(payable ? Color.GRAY : new Color(80, 80, 80), 1));
             lbl.setCursor(payable ? Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) : Cursor.getDefaultCursor());

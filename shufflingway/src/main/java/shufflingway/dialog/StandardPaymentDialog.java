@@ -48,6 +48,8 @@ import static shufflingway.CpPaymentUtils.requiredCpMet;
 /** CP payment dialog for a standard (non-LB, non-alt-cost) card play. */
 public class StandardPaymentDialog {
 
+    // The names and property below are used by AbilityPaymentDialog, WarpPaymentDialog, LbDialog, LbPaymentDialog and Priming too.
+
     /** Names the button that pays, for {@link #part}. */
     public static final String CONFIRM = "confirm";
     /** Client property of a card offered as payment: {@code true} while it is chosen. */
@@ -173,6 +175,8 @@ public class StandardPaymentDialog {
                 : String.join("/", castElems);
         final String[] elems = !castElems.isEmpty() ? castElems.toArray(String[]::new) : mergeExtraElements(card.elements());
         final boolean  isLD  = castElems.isEmpty() && (card.isLightOrDark() || anyElementCast);
+        // What the texts say is owed: the card's own Elements and an extra cost's.
+        final String   named = castElems.isEmpty() && !isLD ? String.join("/", elems) : elem;
 
         Map<String, Integer> bankCpByElem = new LinkedHashMap<>();
         if (isLD) bankCpByElem.put(elem, 0);
@@ -384,7 +388,7 @@ public class StandardPaymentDialog {
                 ? "<html><center>" + (backupElemOnly.isEmpty() ? "Backups" : backupElemOnly + " Backups")
                         + " only: dull for 1 CP each.<br>Hand discards are not allowed for this card.</center></html>"
                 : "<html><center>Backups: dull for 1 CP. Hand cards ("
-                        + CpPaymentUtils.discardEligibility(elem, isLD, !castElems.isEmpty(), ldDiscardGrants)
+                        + CpPaymentUtils.discardEligibility(named, isLD, !castElems.isEmpty(), ldDiscardGrants)
                         + "): discard for 2 CP." + (castMinElems > 1 ? "<br>Use CP of " + castMinElems
                                 + " or more different Elements." : "") + "</center></html>",
                 SwingConstants.CENTER);
@@ -412,7 +416,7 @@ public class StandardPaymentDialog {
         JPanel south = new JPanel(new FlowLayout(FlowLayout.CENTER, 12, 6));
         south.add(confirmBtn); south.add(cancelBtn);
 
-        JLabel title = new JLabel("Pay for: " + card.name() + "  (Cost " + cost + " " + elem + " CP)",
+        JLabel title = new JLabel("Pay for: " + card.name() + "  (Cost " + cost + " " + named + " CP)",
                 SwingConstants.CENTER);
         title.setFont(FontLoader.loadPixelFont(11));
 

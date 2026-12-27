@@ -27,6 +27,7 @@ import java.awt.KeyboardFocusManager;
 import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.RenderingHints;
+import java.awt.Shape;
 import java.awt.Toolkit;
 import java.awt.Window;
 import java.awt.desktop.QuitStrategy;
@@ -35,6 +36,8 @@ import java.awt.event.ComponentEvent;
 import java.awt.event.HierarchyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.awt.geom.AffineTransform;
+import java.awt.geom.Area;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
@@ -283,9 +286,9 @@ public class MainWindow {
 	// P1 zone labels that change during gameplay
 	JLabel p1DeckLabel;
 	JLabel p2DeckLabel;
-	private CrystalDisplay p1CrystalDisplay;
+	CrystalDisplay p1CrystalDisplay;
 	private CrystalDisplay p2CrystalDisplay;
-	private JButton p1LimitButton;
+	JButton p1LimitButton;
 	private JButton p2LimitButton;
 	JLabel p1BreakLabel;
 	JLabel p2BreakLabel;
@@ -296,10 +299,10 @@ public class MainWindow {
 	private JButton playableCardsButton;
 	private GrayscaleLabel p1RemoveLabel;
 	private GrayscaleLabel p2RemoveLabel;
-	private JButton        p1RemoveButton;
+	JButton                p1RemoveButton;
 	private JButton        p2RemoveButton;
 	/** The game log and chat bar; built partway through {@link #initialize}, so {@code null} before that. */
-	private GameLogPanel gameLog;
+	GameLogPanel gameLog;
 	// Multiplayer menu reference (to access active connection)
 	private MultiplayerMenu multiplayerMenu;
 	// Non-null for the duration of a networked game; null for a game against the AI.
@@ -333,7 +336,7 @@ public class MainWindow {
 	private JPanel        nextBtnRow;         // the Auto/Wait stack beside the Next/Attack/Skip buttons
 	private JPanel        autoAdvanceStack;   // Auto over Wait, on the side panel's outer edge
 	private JPanel        resizeHandle;       // draggable divider between board and sidebar
-	private JPanel        cardPreviewPanel;   // custom-painted card preview
+	JPanel                cardPreviewPanel;   // custom-painted card preview
 	private BufferedImage previewImage;       // current card to draw (null = empty)
 	private float         previewAlpha  = 0f; // 0 = transparent, 1 = fully opaque
 	private Timer fadeTimer;      // drives fade-in / fade-out animation
@@ -377,13 +380,13 @@ public class MainWindow {
 	// Player field/board panels — retained so the Preferences field-color dropdowns can retint them
 	private GradientPanel p1Board;
 	private GradientPanel p2Board;
-	private BoardEdgeFadePanel p1ZonesPanel;
+	BoardEdgeFadePanel p1ZonesPanel;
 	private BoardEdgeFadePanel p2ZonesPanel;
 	// Opening hand confirmation popup
 	private JWindow openingHandPopup;
 	// Hand hover popover (deck zone mouseover)
 	// The window P1 answers the opponent's Stack entry in, while it is up
-	private StackWindow           stackWindow;
+	StackWindow                   stackWindow;
 	private int                   stackWindowGeneration = 0;
 	/**
 	 * Which game this is, counted by {@link #resetForNewGame}. What a timer or an image loader does
@@ -691,7 +694,7 @@ public class MainWindow {
 	final boolean[]       p1BackupFrozen       = new boolean[5];
 	final boolean[]       p2BackupFrozen       = new boolean[5];
 	final List<Boolean>   p1MonsterFrozen      = new ArrayList<>();
-	private JPanel p1ForwardPanel;
+	JPanel p1ForwardPanel;
 
 	/** Turn number on which each backup slot was last filled (0 = empty/unknown). */
 	final int[]         p1BackupPlayedOnTurn = new int[5];
@@ -793,8 +796,8 @@ public class MainWindow {
 	final Set<Integer> p2SpentLbIndices = new HashSet<>();
 
 	// Damage zone UI
-	private JPanel     p1DamageSlotPanel;
-	private DamageSlot[] p1DamageSlots = new DamageSlot[7];
+	JPanel     p1DamageSlotPanel;
+	DamageSlot[] p1DamageSlots = new DamageSlot[7];
 	ShieldIcon         p1ShieldIcon;
 	ShieldIcon         p2ShieldIcon;
 	/**
@@ -820,7 +823,7 @@ public class MainWindow {
 
 	// Attack button and selection state for party attacks
 	JButton                      attackButton;
-	private JButton              skipAttackButton;
+	JButton                      skipAttackButton;
 	/**
 	 * The Characters P1 has chosen to attack with, as slot codes ({@link ForwardTarget#slotCode()}):
 	 * Forwards, and Monsters and Backups acting as Forwards, in any mix that forms a valid party.
@@ -903,7 +906,7 @@ public class MainWindow {
 
 	// In-place field targeting: while active, the normal field-card click handlers
 	// (attack selection, context menus) are suppressed so clicks pick effect targets.
-	private boolean fieldTargetingActive = false;
+	boolean fieldTargetingActive = false;
 
 	/**
 	 * "When [card] is put from the field into the Break Zone during this turn, …" — a delayed auto
@@ -2032,7 +2035,7 @@ public class MainWindow {
 	/** Outstanding player choices and queued triggers; keeps {@link #isBoardSettled} false until they clear. */
 	final TurnFlowGate turnFlowGate       = new TurnFlowGate();
 	/** True while P1 has clicked "Respond" in the stack window and not yet cast or passed. */
-	private boolean p1IsRespondingToStack = false;
+	boolean p1IsRespondingToStack = false;
 	/**
 	 * How many of the next cards to reach the field have their enter-the-field auto-abilities
 	 * suppressed — "Its auto-ability will not trigger" (22-058H Qator Bashtar, 20-045C Botanist),
@@ -4115,15 +4118,21 @@ public class MainWindow {
 		openingHandPopup.setVisible(true);
 	}
 
+	/** The component name of the window {@link #showEffectOptionDialog} asks in. */
+	static final String EFFECT_PROMPT = "effect prompt";
+
 	/**
 	 * Native {@link JOptionPane} effect prompt, but centered where the two fields meet (like the
 	 * opening-hand popup) rather than over the whole window.  Returns the index of the chosen
-	 * option, or {@link JOptionPane#CLOSED_OPTION} if dismissed.
+	 * option, or {@link JOptionPane#CLOSED_OPTION} if dismissed, which it cannot be in the tutorial:
+	 * a step there waits for one of its buttons.
 	 */
 	int showEffectOptionDialog(String message, String title, Object[] options) {
 		JOptionPane pane = new JOptionPane(effectPromptMessage(message), JOptionPane.PLAIN_MESSAGE,
 				JOptionPane.DEFAULT_OPTION, null, options, options[0]);
 		JDialog dlg = pane.createDialog(frame, title);
+		dlg.setName(EFFECT_PROMPT);
+		if (tutorial != null) dlg.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
 		positionAtFieldDivider(dlg);
 		dlg.setVisible(true);
 		dlg.dispose();
@@ -11163,6 +11172,11 @@ public class MainWindow {
 			@Override public void popupMenuWillBecomeInvisible(PopupMenuEvent e) { releaseHandHover(); }
 		});
 
+		// A step of the tutorial waits for one way of playing the card, and would never end after another.
+		if (tutorial != null)
+			for (Component c : menu.getComponents())
+				if (c instanceof JMenuItem item && !tutorial.asksFor(item.getText())) item.setEnabled(false);
+
 		menu.show(over, e.getX(), e.getY());
 	}
 
@@ -15925,10 +15939,10 @@ public class MainWindow {
 	/**
 	 * Whether the opponent's entry on top of the Stack passes without P1 clicking OK: Auto is on —
 	 * Wait means P1 always clicks — they have not pressed Respond, and there is nothing they could
-	 * respond with.
+	 * respond with. Never in the tutorial, which has them read the window and answer it.
 	 */
 	boolean p1PassesStackByItself() {
-		if (!passesByItself() || gameState.isP1GameOver()) return false;
+		if (tutorial != null || !passesByItself() || gameState.isP1GameOver()) return false;
 		StackEntry top = gameState.peekStack();
 		if (top == null || top.isP1() || p1IsRespondingToStack) return false;
 		return p1StackResponse() == null;
@@ -17275,6 +17289,22 @@ public class MainWindow {
 				? String.join("<br>", lines.stream().map(MainWindow::escapeTooltipHtml).toList())
 				: TraitTab.description(hit, primed);
 		return "<html><b>" + TraitTab.displayName(hit, primed) + "</b><br>" + body + "</html>";
+	}
+
+	/** The trait tabs that show beside the card in {@code slot}, in its coordinates, or {@code null} when it has none. */
+	static Shape traitTabsShape(JLabel slot) {
+		Icon icon = slot.getIcon();
+		@SuppressWarnings("unchecked")
+		List<CardData.Trait> traits = (List<CardData.Trait>) slot.getClientProperty(SLOT_TIP_TRAITS);
+		CardState state = (CardState) slot.getClientProperty(SLOT_TIP_STATE);
+		if (icon == null || traits == null || state == null) return null;
+		Area tabs = new Area();
+		for (TraitTab.Tab tab : TraitTab.layout(state, traits)) tabs.add(new Area(tab.bounds()));
+		tabs.intersect(new Area(TraitTab.visibleStrip(state)));
+		if (tabs.isEmpty()) return null;
+		tabs.transform(AffineTransform.getTranslateInstance(
+				(slot.getWidth() - icon.getIconWidth()) / 2, (slot.getHeight() - icon.getIconHeight()) / 2));
+		return tabs;
 	}
 
 	/** Escapes card-derived text for an HTML tooltip; card names may carry {@code &}. */
@@ -18976,7 +19006,7 @@ public class MainWindow {
 			// check used to ignore Haste entirely — a Forward with printed Haste could not use its
 			// own 《Dull》 ability on the turn it arrived. Cherukiki 19-109H and Zangan 26-070H hand
 			// out this half of Haste on its own, and are read by the same query.
-			if (withinEntryRestriction(playedTurn, isP1)
+			if (withinEntryRestriction(playedTurn, isP1) && !isMonsterFreeOfEntryRestriction(source)
 					&& !canPayDullCostWhileSummoningSick(source, ability, isP1)) return false;
 		}
 		// Wakka 16-138S's Reel Counters buy the whole cost, so the question below is not "can this
@@ -23199,7 +23229,8 @@ public class MainWindow {
 
 	/**
 	 * Whether a Character on {@code isP1}'s field that entered on {@code playedTurn} is still held
-	 * back by its entry, Haste aside: it may not pay a 《Dull》 cost until it has been controlled
+	 * back by its entry, Haste and {@link #isMonsterFreeOfEntryRestriction a Monster's freedom from
+	 * it} aside: it may not pay a 《Dull》 cost until it has been controlled
 	 * since the beginning of its controller's most recent turn (CR 11.6.2.2, 15.2.2.3). That window
 	 * holds the attack restriction's too — a Forward must have been controlled since the beginning
 	 * of the turn to attack (CR 10.1.2.1.1), and it attacks only on its controller's turn — so it is
@@ -23216,16 +23247,28 @@ public class MainWindow {
 	}
 
 	/**
+	 * Whether {@code card} is a Monster and not a Forward as it stands. Its entry does not hold it back:
+	 * it may pay a 《Dull》 cost on the turn it enters. While it is a Forward too, it waits as any
+	 * Forward does (CR 11.6.2.2, 11.7.2.2).
+	 */
+	private boolean isMonsterFreeOfEntryRestriction(CardData card) {
+		return card.isMonster() && !sourceIsActingForward(card);
+	}
+
+	/**
 	 * For the character in {@code isP1}'s {@code zone} slot {@code idx}, if it cannot attack or use
 	 * 《Dull》 abilities yet because it entered too recently, how many of its wait's phases have gone
 	 * by — how full its ATB gauge ({@link NotReadyMarker}) is; {@code null} once it is ready, while
 	 * it has Haste, or for an empty slot. Haste is read live, so one that loses it before it is ready
 	 * is marked again. Marked whether active or dull, so one an effect dulls while it is not ready
 	 * keeps its mark, and loses it on the same turn boundary as any other. A Backup enters dull, but
-	 * an effect can activate it before it is ready, so it is marked all the same.
+	 * an effect can activate it before it is ready, so it is marked all the same. A Monster is
+	 * marked only while it is a Forward too.
 	 */
 	Integer notReadyPhases(boolean isP1, ForwardTarget.CardZone zone, int idx) {
 		if (!withinEntryRestriction(entryTurn(isP1, zone, idx), isP1)) return null;
+		if (zone == ForwardTarget.CardZone.MONSTER
+				&& isMonsterFreeOfEntryRestriction((isP1 ? p1MonsterCards : p2MonsterCards).get(idx))) return null;
 		boolean haste = switch (zone) {
 			case FORWARD    -> effectiveHasTrait(isP1, idx, CardData.Trait.HASTE);
 			case BACKUP     -> effectiveBackupHasTrait(isP1, idx, CardData.Trait.HASTE);
@@ -23521,7 +23564,7 @@ public class MainWindow {
 		return -1;
 	}
 
-	private boolean p1InBlockDeclaration() {
+	boolean p1InBlockDeclaration() {
 		return pendingP2Attacker != null || pendingP2PartyIndices != null;
 	}
 
@@ -24749,11 +24792,14 @@ public class MainWindow {
 	 * ({@link #couldPlayHint}), so a stop that should not have happened shows what was taken for a
 	 * play.
 	 *
-	 * <p>There is none in the tutorial: a play its step has not asked for cannot be clicked, so a
-	 * window held open for one would never close.
+	 * <p>In the tutorial there is only the one its script waits for: a play its step has not asked for
+	 * cannot be clicked, so a window held open for one would never close.
 	 */
 	String p1AvailablePlay() {
-		if (tutorial != null) return null;
+		if (tutorial != null) {
+			String awaited = opponent instanceof ScriptedOpponent cpu ? cpu.awaitedAnswer() : null;
+			return awaited == null ? null : "play " + awaited + " from your hand";
+		}
 		List<CardData> hand = gameState.getP1Hand();
 		for (int i = 0; i < hand.size(); i++)
 			if (p1HandCardHasAnyPlay(hand.get(i), i)) return "play " + hand.get(i).name() + " from your hand";
@@ -24823,8 +24869,9 @@ public class MainWindow {
 
 	/**
 	 * Whether a priority window P1 can do nothing in passes without a click: the Auto setting. The
-	 * tutorial plays as though it were on, whatever the player has set, but for their own phases, which
-	 * its steps have them end ({@link #mainPhaseAutoAdvanceReady}).
+	 * tutorial plays as though it were on, whatever the player has set, but for their own phases
+	 * ({@link #mainPhaseAutoAdvanceReady}) and the opponent's entries on the Stack
+	 * ({@link #p1PassesStackByItself}), which its steps have them end.
 	 */
 	private boolean passesByItself() {
 		return tutorial != null || AppSettings.isAutoAdvanceMainPhases();
@@ -24841,7 +24888,7 @@ public class MainWindow {
 	 * Idempotent; started when a game begins rather than with the window, so a window built only
 	 * to test board state never has a timer running under it.
 	 */
-	private void startMainPhaseAutoAdvance() {
+	void startMainPhaseAutoAdvance() {
 		if (mainPhaseAutoAdvanceTimer != null) return;
 		mainPhaseAutoAdvanceTimer = new Timer(MAIN_PHASE_AUTO_ADVANCE_POLL_MS, e -> pollMainPhaseAutoAdvance());
 		mainPhaseAutoAdvanceTimer.start();
@@ -25272,7 +25319,7 @@ public class MainWindow {
 	}
 
 	/** True while P1 holds priority at a combat checkpoint and has not yet passed it with Next. */
-	private boolean p1IsHoldingCombatPriority() {
+	boolean p1IsHoldingCombatPriority() {
 		return p1CombatPriorityOnPass != null;
 	}
 

@@ -6329,11 +6329,17 @@ final class AutoAbilityTriggers {
 	/** An EX Burst effect whose first words are "you may search". */
 	private static final Pattern OPENS_WITH_YOU_MAY_SEARCH = Pattern.compile("(?i)^\\s*you\\s+may\\s+search\\b");
 
-	/** The local player's EX Burst prompt: the card, its effect, OK or Decline. */
+	/** The component name of the button in {@link #askExBurst}'s prompt that uses the burst. */
+	static final String EX_BURST_OK = "ex burst ok";
+
+	/**
+	 * The local player's EX Burst prompt: the card, its effect, OK or Decline. Closing it declines, but
+	 * not in the tutorial, whose next step plays the burst out.
+	 */
 	private boolean askExBurst(CardData card, String effect) {
 		JDialog dlg = new JDialog(mw.frame, "EX Burst — " + card.name(), true);
 		dlg.setResizable(false);
-		dlg.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+		dlg.setDefaultCloseOperation(mw.tutorial != null ? JDialog.DO_NOTHING_ON_CLOSE : JDialog.DISPOSE_ON_CLOSE);
 
 		JLabel cardLabel = new JLabel("...", SwingConstants.CENTER);
 		cardLabel.setPreferredSize(new Dimension(CARD_W, CARD_H));
@@ -6382,6 +6388,7 @@ final class AutoAbilityTriggers {
 		declineBtn.setFont(FontLoader.loadPixelFont(11));
 		declineBtn.addActionListener(ae -> { mw.hideZoom(); dlg.dispose(); });
 		JButton okBtn = new JButton("OK");
+		okBtn.setName(EX_BURST_OK);
 		okBtn.setFont(FontLoader.loadPixelFont(11));
 		okBtn.addActionListener(ae -> { activated[0] = true; mw.hideZoom(); dlg.dispose(); });
 
