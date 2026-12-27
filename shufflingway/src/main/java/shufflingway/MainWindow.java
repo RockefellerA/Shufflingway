@@ -4232,7 +4232,7 @@ public class MainWindow {
 	 * own menu enables or greys its Play item. They were the same expression written twice, and a
 	 * fan that says yes over a menu that says no is worse than either answer alone.
 	 */
-	private boolean canCastFromHand(CardData card, int handIdx) {
+	boolean canCastFromHand(CardData card, int handIdx) {
 		return castTimingWindowOpen(card) && !characterCastConflict(card)
 				&& canAffordCard(card, handIdx)
 				&& (!card.isBackup() || hasAvailableBackupSlot())

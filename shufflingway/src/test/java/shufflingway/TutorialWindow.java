@@ -31,6 +31,11 @@ public final class TutorialWindow {
 		return mw.isP1MonsterTemporarilyForward(i) ? mw.p1MonsterForwardPower(i) : 0;
 	}
 
+	/** Whether the player can play the card at {@code handIdx} now, for its printed cost. */
+	public boolean canPlayFromHand(int handIdx) {
+		return mw.canCastFromHand(mw.gameState.getP1Hand().get(handIdx), handIdx);
+	}
+
 	/** The tutorial the window is running, or {@code null}. */
 	public Tutorial running() { return mw.tutorial; }
 }

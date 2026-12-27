@@ -39,6 +39,8 @@ final class TutorialTopics {
 	// Of other Elements and decks, for what the starter's cards don't show.
 	private static final String BOMB         = "29-018C";  // Fire Monster, 1 CP; Fire, dull, break itself: 4000 damage to a Forward, draw a card
 	private static final String RED_CAP      = "11-021C";  // Fire Monster, 3 CP; also a Forward with 7000 during the player's turn
+	private static final String BACKUP_CLOUD = "10-006R";  // Fire Backup, 2 CP: another Cloud, for the player who has one
+	private static final String OTHER_RED_MAGE = "4-002C";  // Fire Backup, 2 CP: another Red Mage, and a Multicard
 	private static final String ATLAS        = "10-064R";  // Earth Forward, 3 CP, 7000; 1000 more at 2 damage, 2000 more at 5
 	private static final String SCARMIGLIONE = "2-085H";   // Earth Forward, 2 CP, 5000, Back Attack
 	private static final String EARTH_EVOKER = "1-105C";   // Backup, 1 CP
@@ -591,13 +593,14 @@ final class TutorialTopics {
 
 	/**
 	 * Four turns after {@link #exBursts} began. The player took no more damage, and has played Red Cap with
-	 * Evoker and a Squire; the CPU has played Knight, and keeps Bartz back.
+	 * Evoker and a Squire; the CPU has played Knight, and keeps Bartz back. The two cards left in hand at the
+	 * end cost the same and could each pay for the other, so only its name keeps Cloud from being played.
 	 */
 	private TutorialTopic monsters() {
-		return new TutorialTopic("Monsters",
+		return new TutorialTopic("Monsters & Multicards",
 				TutorialStage.onTurn(15).decks(YOUR_DECK, CPU_DECK)
-						.hand(BOMB, BLACK_BELT)
-						.draws(SAMURAI)
+						.hand(BOMB, BACKUP_CLOUD)
+						.draws(OTHER_RED_MAGE)
 						.breakZone(IFRIT, CLOUD, BLACK_BELT, BLACK_BELT, SQUIRE, IFRIT, SAMURAI, BLACK_MAGE, TIFA, SQUIRE)
 						.damage(SQUIRE, IFRIT)
 						.played(1, SQUIRE)
@@ -646,7 +649,28 @@ final class TutorialTopics {
 				tell("Some Monsters can become Forwards, and then the rules for Forwards apply to them. During your turn, Red "
 						+ "Cap is also a Forward with 7000 power, so it can attack. On your opponent's turn it's only a "
 						+ "Monster, so it can't block.")
-						.at(on.yours("Red Cap")).when(on.broken("Knight"))));
+						.at(on.yours("Red Cap")).when(on.broken("Knight")),
+				tell("Forwards, Backups and Monsters are all Characters. Every card that isn't a Summon is one, so an ability "
+						+ "that says \"Character\" can mean any of the three.")
+						.at(on.yourSide()),
+				tell("Each player can only have one Character of each name on their field. You already have a Cloud, so you "
+						+ "can't play this one, even though it's a different card and a Backup.")
+						.at(on.inHand("Cloud")),
+				tell("Multicards are the exception. They have a symbol of three stacked cards beside their name, and you can "
+						+ "have any number with the same name on your field.")
+						.at(on.inHand("Red Mage")),
+				ask("Click Red Mage, then Play",
+						"You already have a Red Mage on the field, so let's play a second one.")
+						.at(on.inHand("Red Mage")).until(on.paying()),
+				pay("Click Cloud",
+						"You can't play this Cloud, but you can still discard it for 2 CP.")
+						.at(on.payingWith("Cloud")).until(on.chosenToPay("Cloud")),
+				pay("Click Confirm",
+						"Cloud is a Fire card like Red Mage, so the cost is paid.")
+						.at(on.confirmButton()).until(on.played("Red Mage", 2)),
+				tell("You now have two Red Mages, and each of them can make CP and use its own ability. Many Multicards are "
+						+ "named after a job, such as Squire, Samurai and Evoker.")
+						.at(on.yourBackupZone())));
 	}
 
 	/**
@@ -656,9 +680,9 @@ final class TutorialTopics {
 	private TutorialTopic partyAttacks() {
 		return new TutorialTopic("Party Attacks",
 				TutorialStage.onTurn(17).decks(YOUR_DECK, CPU_DECK)
-						.hand(BLACK_BELT, SAMURAI, BLACK_MAGE)
+						.hand(SAMURAI, BLACK_MAGE)
 						.breakZone(IFRIT, CLOUD, BLACK_BELT, BLACK_BELT, SQUIRE, IFRIT, SAMURAI, BLACK_MAGE, TIFA, SQUIRE, BOMB,
-								RED_CAP)
+								BACKUP_CLOUD, RED_CAP)
 						.damage(SQUIRE, IFRIT)
 						.played(1, SQUIRE)
 						.played(3, SAMURAI)
@@ -666,6 +690,7 @@ final class TutorialTopics {
 						.played(7, TIFA)
 						.played(9, RED_MAGE)
 						.played(11, YOUNG_CLOUD)
+						.played(15, OTHER_RED_MAGE)
 						.played(2, CPU_EVOKER)
 						.played(6, CPU_BARTZ)
 						.played(16, CPU_TRION)
@@ -714,11 +739,12 @@ final class TutorialTopics {
 				TutorialStage.onTurn(19).decks(YOUR_DECK, CPU_DECK)
 						.hand(SAMURAI, BLACK_MAGE, KAIN)
 						.breakZone(IFRIT, CLOUD, BLACK_BELT, BLACK_BELT, SQUIRE, IFRIT, SAMURAI, BLACK_MAGE, TIFA, SQUIRE, BOMB,
-								RED_CAP, SQUIRE, YOUNG_CLOUD, SAMURAI)
+								BACKUP_CLOUD, RED_CAP, SQUIRE, YOUNG_CLOUD, SAMURAI)
 						.damage(SQUIRE, IFRIT, BLACK_BELT)
 						.played(5, EVOKER)
 						.played(7, TIFA)
 						.played(9, RED_MAGE)
+						.played(15, OTHER_RED_MAGE)
 						.played(2, CPU_EVOKER)
 						.played(18, CPU_CECIL)
 						.cpuHand(CPU_VIKING)

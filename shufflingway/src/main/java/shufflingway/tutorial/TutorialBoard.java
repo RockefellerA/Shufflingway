@@ -279,6 +279,11 @@ final class TutorialBoard {
 	/** The card has reached the player's field, though it may still be sliding there. */
 	BooleanSupplier played(String name) { return () -> fieldCard(name, true) != null; }
 
+	/** The player has {@code copies} cards of this name on the field: for playing a Multicard they already have one of. */
+	BooleanSupplier played(String name, int copies) {
+		return () -> game.fieldCards(true).stream().filter(c -> c.name().equals(name)).count() >= copies;
+	}
+
 	/** This card of the player's has left the field. */
 	BooleanSupplier gone(String name) { return () -> fieldCard(name, true) == null; }
 

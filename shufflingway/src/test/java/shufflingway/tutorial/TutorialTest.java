@@ -343,16 +343,23 @@ class TutorialTest {
 	}
 
 	@Test
-	void monstersDoWhatTheirTopicSays() throws Exception {
+	void monstersAndMulticardsDoWhatTheirTopicSays() throws Exception {
 		Tutorial t = open();
 		GameState game = onEdt(() -> window.game().state());
-		playTopicUntil(t, "Monsters", "Bomb on the field", () -> reads(t, "Monsters sit apart"));
+		playTopicUntil(t, "Monsters & Multicards", "Bomb on the field", () -> reads(t, "Monsters sit apart"));
 		assertFalse(onEdt(() -> window.game().isDull(yours("Bomb"), true)), "it enters active");
 		playOnUntil(t, "Red Cap", () -> reads(t, "Some Monsters can become"));
 		assertEquals(List.of("Bartz"), onEdt(() -> names(false)), "Bomb broke Knight");
-		assertEquals(List.of("Black Belt", "Samurai"), onEdt(() -> game.getP1Hand().stream().map(CardData::name).toList()), "and drew a card");
+		assertEquals(List.of("Cloud", "Red Mage"), onEdt(() -> game.getP1Hand().stream().map(CardData::name).toList()), "and drew a card");
 		assertTrue(onEdt(() -> game.getP1BreakZone().stream().anyMatch(c -> c.name().equals("Bomb"))));
 		assertEquals(7000, onEdt(() -> window.powerAsForward(yours("Red Cap"))));
+
+		playOnUntil(t, "the second Cloud", () -> reads(t, "Each player can only have one"));
+		assertEquals(List.of(false, true), onEdt(() -> List.of(window.canPlayFromHand(0), window.canPlayFromHand(1))),
+				"each could pay for the other, so only the name stops Cloud");
+		playOnUntil(t, "the last step", () -> reads(t, "You now have two Red Mages"));
+		assertEquals(2, onEdt(() -> window.game().fieldCards(true).stream().filter(c -> c.name().equals("Red Mage")).count()));
+		assertEquals(List.of(), onEdt(game::getP1Hand));
 	}
 
 	private CardData yours(String name) {
@@ -562,7 +569,7 @@ class TutorialTest {
 	}
 
 	@Test
-	void aPaymentClosedAtConfirmIsNotMadeInMonsters() throws Exception { closeEachPaymentAtConfirm("Monsters", 2); }
+	void aPaymentClosedAtConfirmIsNotMadeInMonstersAndMulticards() throws Exception { closeEachPaymentAtConfirm("Monsters & Multicards", 3); }
 
 	@Test
 	void aPaymentClosedAtConfirmIsNotMadeInPriming() throws Exception { closeEachPaymentAtConfirm("Priming", 1); }
