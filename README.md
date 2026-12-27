@@ -5,15 +5,12 @@
 
 # <img width="64" height="62" alt="shufflingway icon" src="shufflingway/src/main/resources/images/shufflingway.png" /> Shufflingway
 
-Lightweight FFTCG client and fan project.
+Lightweight unofficial FFTCG client.
 
-Includes a deck manager, full card browser, game board and CPU opponent.
+Includes a deck manager, full card browser, game board, CPU opponent, multiplayer, and tutorials.
 
-Links to rules and guides are found in the Help menu.
-
-<img width="2560" height="1392" alt="deck-manager-paladin" src="https://github.com/user-attachments/assets/7d659248-b0ad-4d0b-adbe-4d7a9a5c94b6" />
 <img width="2560" height="1392" alt="game-board-paladin" src="https://github.com/user-attachments/assets/1fbae982-95f9-43b3-9dcc-8c736e722bd6" />
-
+<img width="2560" height="1392" alt="deck-manager-paladin" src="https://github.com/user-attachments/assets/7d659248-b0ad-4d0b-adbe-4d7a9a5c94b6" />
 
 Shufflingway allows you to play against a CPU or a friend with the application facilitating the flow of the game, tracking the game state and resolving card interactions.
 
@@ -42,4 +39,5 @@ Once the application has been installed, you can update to any new releases from
 
 * Opus 30 is now live! Cards can be fetched via the Card Browser card update button.
 * Sound effects and animations are being carefully added over time.
-* A new set of themes have been added to change the look and feel.
+* You can now see TCGPlayer card prices in the Card Browser.
+* Tutorials have been added!
