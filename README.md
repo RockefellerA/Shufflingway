@@ -1,6 +1,9 @@
 <a href="https://ko-fi.com/rockefellera" target="_blank">
   <img width="142" height="18" alt="image" src="https://github.com/user-attachments/assets/deae1d46-12c9-4e5a-9e97-fa2002b94a8f" />
 </a>
+<a href="https://discord.gg/k67sWs977y" target="_blank">
+  <img height="18" alt="Join the Shufflingway Discord server" src="https://img.shields.io/badge/Discord-Join%20the%20server-5865F2?logo=discord&logoColor=white" />
+</a>
 
 
 # <img width="64" height="62" alt="shufflingway icon" src="shufflingway/src/main/resources/images/shufflingway.png" /> Shufflingway
