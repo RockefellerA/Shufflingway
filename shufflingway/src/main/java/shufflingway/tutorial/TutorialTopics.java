@@ -28,7 +28,7 @@ final class TutorialTopics {
 	private static final String SAMURAI    = "1-014C";   // Forward, 3 CP, 6000, Brave
 	private static final String BLACK_BELT = "1-099C";   // Earth Forward, 4 CP, 8000
 	private static final String TIFA       = "1-189S";   // Forward, 4 CP, 8000; S and Fire: dull a Forward, 6000 damage to it
-	private static final String CLOUD      = "1-187S";   // Forward, 6 CP
+	private static final String CLOUD      = "15-139S";  // Fire and Earth Forward, 6 CP
 	private static final String YOUNG_CLOUD = "1-009C";  // Forward, 2 CP, 5000 (7000 with Tifa); enters: 2000 damage to a Forward
 	private static final String BLACK_MAGE = "1-010C";   // Backup, 2 CP; Fire, dull, break itself: 4000 damage to a Forward
 	private static final String EVOKER     = "1-011C";   // Backup, 1 CP
@@ -199,7 +199,16 @@ final class TutorialTopics {
 						.at(on.yours("Squire")),
 				tell("Ifrit went to your Break Zone, where used and broken cards go. CP doesn't carry over: "
 						+ "any you make beyond the cost is lost, so try to pay exactly.")
-						.at(on.yourBreakZone())));
+						.at(on.yourBreakZone()),
+				tell("Some cards have more than one Element. The red and yellow dots on Cloud's crystal show that it is "
+						+ "both 《Fire》 Fire and 《Earth》 Earth.\n"
+						+ "To play a Multi-Element card, you need at least 1 CP of each of its Elements. Cloud costs 6 CP, so "
+						+ "at least 1 has to be Fire and at least 1 has to be Earth. The other 4 can be any Element.")
+						.at(on.inHand("Cloud")),
+				tell("You can also discard a Multi-Element card for CP, but both CP have to be the same Element. Cloud "
+						+ "can make 2 《Fire》 Fire CP or 2 《Earth》 Earth CP, but not 1 of each.\n"
+						+ "A Multi-Element Backup can make 1 CP of any one of its Elements.")
+						.at(on.inHand("Cloud"))));
 	}
 
 	private TutorialTopic playingBackups() {
@@ -220,7 +229,8 @@ final class TutorialTopics {
 						"Play Black Mage. It costs 2 CP.")
 						.at(on.inHand("Black Mage")).until(on.paying()),
 				pay("Click Cloud",
-						"Cloud costs too much to play any time soon, so it is a good card to pay with.")
+						"Cloud costs too much to play any time soon, so it is a good card to pay with. It can make the "
+						+ "Fire CP that Black Mage needs.")
 						.at(on.payingWith("Cloud")).until(on.chosenToPay("Cloud")),
 				pay("Click Confirm",
 						"The payment cost is satisfied.")

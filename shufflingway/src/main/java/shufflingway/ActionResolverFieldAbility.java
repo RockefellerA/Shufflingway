@@ -298,13 +298,8 @@ final class ActionResolverFieldAbility {
         if (job == null) return ctx -> ctx.oppForwardsLoseAllAbilitiesUntilEndOfTurn();
         return ctx -> {
             ctx.logEntry("Effect: All Job " + job + " Forwards opponent controls lose all their abilities until end of turn");
-            boolean oppIsP1 = !ctx.isP1();
-            int n = oppIsP1 ? ctx.p1ForwardCount() : ctx.p2ForwardCount();
-            for (int i = 0; i < n; i++) {
-                CardData c = oppIsP1 ? ctx.p1Forward(i) : ctx.p2Forward(i);
-                if (c != null && ctx.effectiveHasJob(c, job))
-                    ctx.targetLoseAllAbilitiesUntilEndOfTurn(new ForwardTarget(oppIsP1, i, ForwardTarget.CardZone.FORWARD));
-            }
+            for (ForwardTarget t : ctx.forwardsOf(!ctx.isP1()))
+                if (ctx.effectiveHasJob(ctx.targetCard(t), job)) ctx.targetLoseAllAbilitiesUntilEndOfTurn(t);
         };
     }
 
@@ -980,8 +975,8 @@ final class ActionResolverFieldAbility {
                 if (costJob != null && c.cost() != jobCount) return false;
                 if (counterMin > 0 && ctx.getCounters(c, counterFilter) < counterMin) return false;
                 if (powerVal >= 0) {
-                    // Only Forwards have power; a Backup or Monster never meets a power filter.
-                    if (t.zone() != ForwardTarget.CardZone.FORWARD) return false;
+                    // Only Forwards have power; a Backup or Monster meets a power filter only while it is one.
+                    if (!isForwardAt(ctx, t)) return false;
                     int p = ctx.effectiveTargetPower(t);
                     if (powerOrLess ? p > powerVal : p < powerVal) return false;
                 }

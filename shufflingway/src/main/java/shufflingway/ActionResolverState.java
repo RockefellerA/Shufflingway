@@ -204,26 +204,46 @@ final class ActionResolverState {
     static Consumer<GameContext> tryParseIfNDiffElements(String text, CardData source, int xValue) {
         Matcher m = IF_N_DIFF_ELEMENTS_AMONG.matcher(text.trim());
         if (!m.matches()) return null;
-        boolean exact   = m.group("exactly") != null;
-        int    min     = Integer.parseInt(exact ? m.group("mine") : m.group("minm"));
         String typeRaw = m.group("type").trim();
-        String typeLow = typeRaw.toLowerCase(java.util.Locale.ROOT);
-        boolean inclFwd = typeLow.startsWith("forward") || typeLow.startsWith("character");
-        boolean inclBkp = typeLow.startsWith("backup")  || typeLow.startsWith("character");
-        boolean inclMon = typeLow.startsWith("monster")  || typeLow.startsWith("character");
         Consumer<GameContext> inner = parse(m.group("effect").trim(), source, xValue);
         if (inner == null) return null;
-        String want = (exact ? "exactly " : "") + min;
+        String want = m.group("exactly") != null ? "exactly " + m.group("mine") : m.group("minm");
         String typePlural = typeRaw.endsWith("s") ? typeRaw : typeRaw + "s";
         return ctx -> {
-            int distinct = ctx.selfDistinctElementCount(inclFwd, inclBkp, inclMon);
-            if (exact ? distinct == min : distinct >= min) {
+            int distinct = diffElementsAmong(m, ctx);
+            if (isDiffElementCountAsked(m, distinct)) {
                 ctx.logEntry("Effect: " + distinct + " distinct element(s) among " + typePlural + " — condition met");
                 inner.accept(ctx);
             } else {
                 ctx.logEntry("Effect: " + distinct + " distinct element(s) among " + typePlural + " (need " + want + ") — skipped");
             }
         };
+    }
+
+    /**
+     * Whether the condition {@code effectText} opens on, asking for a number of different Elements
+     * among the cards you control, holds right now, or {@code null} when it asks nothing of the kind.
+     * The look a conditional auto-ability takes as it triggers
+     * ({@link ActionResolverGate#triggerConditionHolds}); {@link #tryParseIfNDiffElements} takes the
+     * second as it resolves, and both count alike.
+     */
+    static Boolean diffElementsConditionHolds(String effectText, GameContext ctx) {
+        Matcher m = IF_N_DIFF_ELEMENTS_AMONG.matcher(effectText.trim());
+        return m.matches() ? isDiffElementCountAsked(m, diffElementsAmong(m, ctx)) : null;
+    }
+
+    /** How many different Elements are among the cards {@code m}, a match of {@link ActionResolverPatterns#IF_N_DIFF_ELEMENTS_AMONG}, names. */
+    private static int diffElementsAmong(Matcher m, GameContext ctx) {
+        String  type       = m.group("type").toLowerCase(java.util.Locale.ROOT);
+        boolean characters = type.startsWith("character");
+        return ctx.selfDistinctElementCount(characters || type.startsWith("forward"),
+                characters || type.startsWith("backup"), characters || type.startsWith("monster"));
+    }
+
+    /** Whether {@code distinct} Elements are what {@code m} asks for: "exactly 3" is not met by 4, "3 or more" is. */
+    private static boolean isDiffElementCountAsked(Matcher m, int distinct) {
+        return m.group("exactly") != null ? distinct == Integer.parseInt(m.group("mine"))
+                                          : distinct >= Integer.parseInt(m.group("minm"));
     }
 
     /**
@@ -379,14 +399,18 @@ final class ActionResolverState {
         Consumer<GameContext> inner = parse(m.group("inner").trim(), source, xValue);
         if (inner == null) return null;
         return ctx -> {
-            boolean holds = ctx.crystalCount() > 0;
-            if (holds == negated) {
+            if (!crystalHeldAsAsked(m, ctx)) {
                 ctx.logEntry("Effect: " + (negated ? "you hold a 《C》" : "you hold no 《C》")
                         + " — skipped");
                 return;
             }
             inner.accept(ctx);
         };
+    }
+
+    /** Whether the ability user holds a 《C》, or holds none, as {@code m}, a match of {@link ActionResolverPatterns#CRYSTAL_HELD_GATE}, asks. */
+    static boolean crystalHeldAsAsked(Matcher m, GameContext ctx) {
+        return ctx.crystalCount() > 0 != (m.group("negated") != null);
     }
 
     /**
@@ -1369,7 +1393,7 @@ final class ActionResolverState {
         // Condor's second gate. An unreadable one declines the whole sentence.
         final ControlCondition ctrl;
         if (m.group("ctrl") != null) {
-            ctrl = CardData.parseControlCondition(m.group("ctrl").trim().replaceFirst("(?i)^you\\s+control\\s+", ""));
+            ctrl = besidesBeingNoForward(m);
             if (ctrl == null) return null;
         } else {
             ctrl = null;
@@ -1399,6 +1423,34 @@ final class ActionResolverState {
                 else                    ctx.grantSelfAutoAbilityPermanently(source, grant);
             }
         };
+    }
+
+    /**
+     * Whether {@code t}, the text of an ability of {@code source}'s, is one that makes it a Forward for
+     * good and may trigger now, or {@code null} when it is no such ability or prints no condition: not
+     * while {@code source} is a Forward ("if [Self] is not a Forward", 7-070R Zaghnal; "This ability
+     * will not trigger if [Self] is a Forward", 30-048R Malebranche), and 7-050R Condor's only with 5
+     * or more Backups besides. {@link #tryParseSelfBecomeForwardPermanently} reads the same sentence
+     * as it resolves.
+     */
+    static Boolean becomesForwardConditionHolds(String t, CardData source, GameContext ctx) {
+        Matcher m = SELF_BECOME_FORWARD_PERMANENT.matcher(t);
+        if (source == null || !m.matches() || !m.group("name").trim().equalsIgnoreCase(source.name())) return null;
+        String guard = m.group("guard");
+        if (guard == null) {
+            Matcher reminder = NO_TRIGGER_WHILE_A_FORWARD.matcher(t);
+            if (reminder.find()) guard = reminder.group("name");
+        }
+        if (guard == null || !guard.trim().equalsIgnoreCase(source.name())) return null;
+        if (ctx.isForwardNow(source)) return false;
+        if (m.group("ctrl") == null) return true;
+        ControlCondition ctrl = besidesBeingNoForward(m);
+        return ctrl == null ? null : ctx.controlConditionMet(ctrl);
+    }
+
+    /** What {@code m}, a match of {@link ActionResolverPatterns#SELF_BECOME_FORWARD_PERMANENT} with a {@code ctrl}, asks you to control, or {@code null} unread. */
+    private static ControlCondition besidesBeingNoForward(Matcher m) {
+        return CardData.parseControlCondition(m.group("ctrl").trim().replaceFirst("(?i)^you\\s+control\\s+", ""));
     }
 
     /**

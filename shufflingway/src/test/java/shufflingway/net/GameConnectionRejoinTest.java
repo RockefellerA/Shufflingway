@@ -455,6 +455,43 @@ class GameConnectionRejoinTest {
     }
 
     @Test
+    void aDropIsReportedBeforeItsRedialCanEndTheGame() throws Exception {
+        BlockingQueue<String> told = new LinkedBlockingQueue<>();
+        near.addListener(new ConnectionListener() {
+            @Override public void onActionReceived(GameAction action) { }
+            @Override public void onInterrupted(boolean ourEnd, String reason) {
+                try {
+                    Thread.sleep(200);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                told.add("interrupted");
+            }
+            @Override public void onDisconnected(String reason) { told.add("ended"); }
+        });
+        near.enableRejoin(() -> { throw new GameConnection.RejoinRefused("That game has ended"); });
+        near.start();
+        farEnd.close();
+        assertEquals("interrupted", told.poll(5, TimeUnit.SECONDS), "a listener slow to hear of the drop still hears it first");
+        assertEquals("ended", told.poll(5, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void leavingAsTheDropIsReportedStopsTheRedial() throws Exception {
+        near.addListener(new ConnectionListener() {
+            @Override public void onActionReceived(GameAction action) { }
+            @Override public void onInterrupted(boolean ourEnd, String reason) { near.close(); }
+            @Override public void onDisconnected(String reason) { }
+        });
+        near.enableRejoin(dialsBack());
+        near.start();
+        farEnd.close();
+        assertTrue(nextEvent().startsWith("interrupted ours: "));
+        assertNull(events.poll(300, TimeUnit.MILLISECONDS), "no report: this side chose to go");
+        assertEquals(0, dials.get());
+    }
+
+    @Test
     void leavingAGameAlreadyOverSaysNothing() throws Exception {
         BlockingQueue<String> farewells = new LinkedBlockingQueue<>();
         near.enableRejoin(new GameConnection.Rejoin() {

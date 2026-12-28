@@ -1045,6 +1045,43 @@ class OpponentTurnWindowTest {
 		assertTrue(mw.gameState.getP2BreakZone().contains(summoner));
 	}
 
+	/**
+	 * Whether the CPU answers 1-004C Ifrit, aimed at its 4000-power Forward of cost {@code cost}, with 1-053C Summoner
+	 * and the Ice Backup beside it, and {@code others} more Backups in the row.
+	 */
+	private static boolean summonerAnswersIfrit(int cost, int others) throws Exception {
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.MAIN_1);
+		CardData guard = makeForward("Guard", "Fire", cost, 4000);
+		placeP2Forward(mw, guard);
+		CardData summoner = dealt("Summoner", "Ice", "Backup", 3, 0,
+				"《Ice》, put Summoner into the Break Zone: Choose 1 Summon. Cancel its effect.");
+		placeP2Backup(mw, summoner);
+		placeP2Backup(mw, makeBackup("Icicle", "Ice", 2));
+		for (int i = 0; i < others; i++) placeP2Backup(mw, makeBackup("Aide " + i, "Water", 2));
+		mw.opponent = new ScriptedCpu(mw);
+
+		p1CastsAt(mw, dealt("Ifrit", "Fire", "Summon", 1, 0, "[[ex]]EX BURST[[/]] Choose 1 Forward. Deal it 4000 damage."),
+				p2Slot(mw, guard));
+		playOut(mw, () -> mw.gameState.getStack().isEmpty(), "the Stack to empty");
+
+		boolean answered = mw.gameState.getP2BreakZone().contains(summoner);
+		assertEquals(answered, mw.p2ForwardCards.contains(guard), "the Forward is saved by the cancel alone");
+		return answered;
+	}
+
+	@Test
+	void summonerSavesAForwardThatCostsAsMuchAsSheDoes() throws Exception {
+		assertTrue(summonerAnswersIfrit(4, 0));
+		assertTrue(summonerAnswersIfrit(3, 0), "an even trade");
+		assertFalse(summonerAnswersIfrit(2, 0), "she is worth more than it");
+	}
+
+	@Test
+	void summonerCountsForLessInAFullRow() throws Exception {
+		assertTrue(summonerAnswersIfrit(2, 3));
+		assertFalse(summonerAnswersIfrit(1, 3));
+	}
+
 	@Test
 	void theCpuLetsAnEntryThatTakesNothingOfItsOwnResolve() throws Exception {
 		MainWindow mw = p1sTurnAt(GameState.GamePhase.MAIN_1);
@@ -2179,6 +2216,138 @@ class OpponentTurnWindowTest {
 		assertTrue(mw.gameLogText().contains("none of its targets remain, effect cancelled"));
 	}
 
+	/** {@code text}, cast on {@code target} by {@code isP1} in answer to what is on the Stack, resolves ahead of it. */
+	private static void answeredWith(MainWindow mw, boolean isP1, String text, ForwardTarget target) {
+		CardData answer = makeSummon("Answer", "Water", 1, text);
+		mw.gameState.getIdentity().put(answer, isP1);
+		mw.pushSummonOnStack(answer, isP1, 0, 0, false, List.of(target), true);
+		mw.resolveTopOfStack();
+	}
+
+	private static String gains(int power) { return "Choose 1 Forward. It gains +" + power + " power until the end of the turn."; }
+
+	private static String loses(int power) { return "Choose 1 Forward. It loses " + power + " power until the end of the turn."; }
+
+	/** Whether P2's Forward of {@code power} is still there after P1's Summon reading {@code text} at it, and P2's {@code answer} first. */
+	private static boolean outlives(int power, String text, String answer) throws Exception {
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.MAIN_1);
+		CardData guard = p2Forward(mw, "Guard", power);
+		CardData aimed = makeSummon("Aimed", "Fire", 1, text);
+		onEdt(() -> {
+			mw.gameState.getIdentity().put(aimed, true);
+			mw.pushSummonOnStack(aimed, true, 0, 0, false, List.of(p2Slot(mw, guard)), true);
+			if (answer != null) answeredWith(mw, false, answer, p2Slot(mw, guard));
+			while (!mw.gameState.getStack().isEmpty()) mw.resolveTopOfStack();
+		});
+		return mw.p2ForwardCards.contains(guard);
+	}
+
+	@Test
+	void aForwardWhosePowerNoLongerFitsYourChoiceIsNoLongerItsTarget() throws Exception {
+		// Rule 11.11.2 again. 6-069C Machinist's words, then 4-051H Alexander's.
+		String upTo5000 = "Choose 1 Forward of power 5000 or less. Break it.";
+		assertFalse(outlives(4000, upTo5000, null));
+		assertTrue(outlives(4000, upTo5000, gains(3000)), "7000 power");
+		assertFalse(outlives(4000, upTo5000, gains(1000)), "5000 is still within it");
+
+		String from9000 = "Choose 1 Forward of power 9000 or more. Break it.";
+		assertFalse(outlives(9000, from9000, null));
+		assertTrue(outlives(9000, from9000, loses(3000)), "6000 power");
+		assertFalse(outlives(10000, from9000, loses(1000)), "9000 is still within it");
+	}
+
+	@Test
+	void morePowerSavesAForwardFromDamageButNotFromAPlainBreak() throws Exception {
+		assertFalse(outlives(4000, "Choose 1 Forward. Deal it 4000 damage.", null));
+		assertTrue(outlives(4000, "Choose 1 Forward. Deal it 4000 damage.", gains(3000)));
+		assertFalse(outlives(4000, "Choose 1 Forward. Break it.", gains(3000)));
+	}
+
+	@Test
+	void anAbilitysPowerLimitIsAskedAgainAsItResolves() throws Exception {
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.MAIN_1);
+		CardData guard = p2Forward(mw, "Guard", 4000);
+		CardData machinist = dealt("Machinist", "Earth", "Backup", 2, 0, "《Earth》《Earth》《1》《Dull》, put Machinist into the Break "
+				+ "Zone: Choose 1 Forward of power 5000 or less. Break it.");
+		onEdt(() -> {
+			mw.gameState.getIdentity().put(machinist, true);
+			mw.gameState.pushStack(new StackEntry(machinist, machinist.actionAbilities().get(0), true, 0, List.of(p2Slot(mw, guard))));
+			answeredWith(mw, false, gains(3000), p2Slot(mw, guard));
+			while (!mw.gameState.getStack().isEmpty()) mw.resolveTopOfStack();
+		});
+
+		assertTrue(mw.p2ForwardCards.contains(guard));
+		assertTrue(mw.gameLogText().contains("none of its targets remain, effect cancelled"));
+	}
+
+	@Test
+	void theOtherHalfOfAChoiceStillResolvesWhenAForwardOutgrowsIt() throws Exception {
+		// Rule 11.11.2.1, on 23-016R Bahamut.
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.MAIN_1);
+		CardData weak = makeForward("Weak", "Water", 4, 9000), fallen = makeForward("Fallen", "Water", 3, 7000);
+		placeP1Forward(mw, weak);
+		mw.gameState.getIdentity().put(fallen, true);
+		mw.gameState.getP1BreakZone().add(fallen);
+		CardData bahamut = makeSummon("Bahamut", "Fire", 5, "Choose 1 Forward with 9000 power or less and up to 1 Forward in your "
+				+ "opponent's Break Zone. Remove them from the game.");
+		onEdt(() -> {
+			mw.gameState.getIdentity().put(bahamut, false);
+			mw.pushSummonOnStack(bahamut, false, 0, 0, false, null, false);
+			answeredWith(mw, true, gains(1000), new ForwardTarget(true, 0, ForwardTarget.CardZone.FORWARD));
+			while (!mw.gameState.getStack().isEmpty()) mw.resolveTopOfStack();
+		});
+
+		assertEquals(List.of(weak), mw.p1ForwardCards, "10000 power is over 9000");
+		assertEquals(List.of(fallen), mw.gameState.getP1RemovedFromGame());
+	}
+
+	@Test
+	void aForwardReadiedOutOfOneHalfOfAChoiceIsNoLongerItsTarget() throws Exception {
+		// 10-030H Shiva: each half asks a state of its own, and each is asked again.
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.MAIN_1);
+		CardData awake = makeForward("Awake", "Water", 4, 9000), asleep = makeForward("Asleep", "Water", 4, 9000);
+		placeP1Forward(mw, awake);
+		placeP1Forward(mw, asleep);
+		mw.p1ForwardStates.set(1, CardState.DULL);
+		CardData shiva = makeSummon("Shiva", "Ice", 4, "Choose 1 active Forward and 1 dull Forward. Dull the former and deal the "
+				+ "latter 9000 damage.");
+		onEdt(() -> {
+			mw.gameState.getIdentity().put(shiva, false);
+			mw.pushSummonOnStack(shiva, false, 0, 0, false, null, false);
+			assertEquals(2, mw.gameState.peekStack().preSelectedTargets().size());
+			mw.p1ForwardStates.set(1, CardState.ACTIVE);
+			mw.resolveTopOfStack();
+		});
+
+		assertEquals(List.of(awake, asleep), mw.p1ForwardCards, "active, it was no dull Forward to damage");
+		assertEquals(CardState.DULL, mw.p1ForwardStates.get(0), "the other half still resolved");
+	}
+
+	/** Whether 6-112H Shuyin, 7000 power, takes P1's 6000-power Forward once it has gained {@code its} power and he {@code his}. */
+	private static boolean shuyinTakesIt(int its, int his) throws Exception {
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.MAIN_1);
+		CardData prey = makeForward("Prey", "Fire", 3, 6000);
+		placeP1Forward(mw, prey);
+		CardData shuyin = dealt("Shuyin", "Water", "Forward", 5, 7000, "When Shuyin enters the field, choose 1 Forward with a power "
+				+ "inferior to Shuyin's. You gain control of this Forward until the end of the turn.");
+		onEdt(() -> {
+			mw.gameState.getIdentity().put(shuyin, false);
+			placeP2Forward(mw, shuyin);
+			assertEquals(1, mw.gameState.getStack().size(), "his ability waits on the Stack");
+			if (his > 0) answeredWith(mw, false, gains(his), p2Slot(mw, shuyin));
+			if (its > 0) answeredWith(mw, true, gains(its), new ForwardTarget(true, 0, ForwardTarget.CardZone.FORWARD));
+			while (!mw.gameState.getStack().isEmpty()) mw.resolveTopOfStack();
+		});
+		return mw.p2ForwardCards.contains(prey);
+	}
+
+	@Test
+	void aLimitSetByTheSourcesOwnPowerMovesWithIt() throws Exception {
+		assertTrue(shuyinTakesIt(0, 0));
+		assertFalse(shuyinTakesIt(1000, 0), "7000 is not inferior to 7000");
+		assertTrue(shuyinTakesIt(1000, 1000), "7000 is inferior to 8000");
+	}
+
 	@Test
 	void rosaReadiesTheDullForwardYourSummonChoseAndItFizzles() throws Exception {
 		MainWindow mw = p1sTurnAt(GameState.GamePhase.MAIN_1);
@@ -3190,5 +3359,108 @@ class OpponentTurnWindowTest {
 
 		assertTrue(mw.gameLogText().contains("[P2] Blocker blocks!"));
 		assertTrue(blockedThisTurn(mw, false, blocker));
+	}
+
+	// ---- The order of the End Phase (rule 9.5.1) ------------------------------------------------
+
+	/** Five cards on each player's deck, for the turn that follows. */
+	private static void p1Deck(MainWindow mw) {
+		for (int i = 0; i < 5; i++) {
+			CardData filler = makeForward("P1 Deck " + i, "Ice", 1, 1000);
+			mw.gameState.getIdentity().put(filler, true);
+			mw.gameState.getP1MainDeck().add(filler);
+		}
+	}
+
+	/** P2's Main Phase 2, against {@code ScriptedCpu}, with P2's {@code name} on the field. */
+	private static MainWindow p2sMainPhase2With(String name, String text) {
+		MainWindow mw = new MainWindow();
+		mw.gameState.startFirstTurn(GameState.Player.P2);
+		while (mw.gameState.getCurrentPhase() != GameState.GamePhase.MAIN_2) mw.gameState.advancePhase();
+		for (int i = 0; i < 5; i++) {
+			CardData filler = makeForward("Deck " + i, "Ice", 1, 1000);
+			mw.gameState.getIdentity().put(filler, false);
+			mw.gameState.getP2MainDeck().add(filler);
+		}
+		p1Deck(mw);
+		placeP2Forward(mw, makeTextCard(name, "Ice", "Forward", 3, 7000, "Knight", text));
+		mw.opponent = new ScriptedCpu(mw);
+		return mw;
+	}
+
+	/** Ends P2's turn and lets it run until P1's begins. */
+	private static void p2EndsTheTurn(MainWindow mw) throws Exception {
+		onEdt(() -> ((ComputerPlayer) mw.opponent).doEndPhase());
+		playOut(mw, () -> mw.gameState.getCurrentPlayer() == GameState.Player.P1
+				&& mw.gameState.getCurrentPhase() == GameState.GamePhase.MAIN_1, "P1's turn");
+	}
+
+	@Test
+	void damageIsStillThereWhenP2sEndOfTurnAbilityResolves() throws Exception {
+		// 20-002H Auron, waiting on P1's pass as P1's turn ends.
+		for (int damage : new int[] { 3000, 4000 }) {
+			MainWindow mw = p1sTurnAt(GameState.GamePhase.MAIN_2);
+			placeP2Forward(mw, makeTextCard("Auron", "Fire", "Forward", 4, 8000, null, "At the end of each player's turn, "
+					+ "if Auron has received 4000 damage or more, draw 1 card."));
+			mw.p2ForwardDamage.set(0, damage);
+			ScriptedCpu cpu = new ScriptedCpu(mw);
+			mw.opponent = cpu;
+
+			onEdt(mw::onNextPhase);
+			playOut(mw, () -> cpu.turnBegan, "P2's turn");
+
+			assertEquals(damage >= 4000 ? 1 : 0, mw.gameState.getP2Hand().size(), damage + " damage");
+			assertEquals(0, (int) mw.p2ForwardDamage.get(0), "gone once the turn is over");
+		}
+	}
+
+	@Test
+	void theAttackIsStillOnRecordWhenP2sEndOfTurnAbilityResolves() throws Exception {
+		// 16-042R Lasswell, waiting on P1's pass as his own turn ends.
+		MainWindow mw = p2sMainPhase2With("Lasswell", "At the end of each of your turns, if a Job Knight you controlled "
+				+ "attacked this turn, your opponent discards 1 card from their hand.");
+		CardData held = makeForward("Held", "Fire", 2, 5000);
+		mw.gameState.getIdentity().put(held, true);
+		mw.gameState.getP1Hand().add(held);
+		mw.recordAttackDeclared(mw.p2ForwardCards.get(0));
+
+		p2EndsTheTurn(mw);
+
+		assertTrue(mw.gameState.getP1BreakZone().contains(held), mw.gameLogText());
+		assertTrue(mw.attacksMadeThisTurn.isEmpty(), "gone once the turn is over");
+	}
+
+	@Test
+	void theCpuDiscardsToFiveAfterItsEndOfTurnDraw() throws Exception {
+		MainWindow mw = p2sMainPhase2With("Drawer", "At the end of each of your turns, draw 1 card.");
+		for (int i = 0; i < 5; i++) {
+			CardData c = makeForward("Hand " + i, "Ice", 2, 5000);
+			mw.gameState.getIdentity().put(c, false);
+			mw.gameState.getP2Hand().add(c);
+		}
+
+		p2EndsTheTurn(mw);
+
+		assertEquals(5, mw.gameState.getP2Hand().size());
+		assertEquals(1, mw.gameState.getP2BreakZone().size(), "it drew a sixth and let one go");
+	}
+
+	@Test
+	void whatACardReturningAtTheEndOfTheTurnGrantsEndsWithThatTurn() throws Exception {
+		// The card comes back as the turn ends, and its arrival gives a boost for that turn alone.
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.MAIN_2);
+		placeP2Forward(mw, makeForward("Ally", "Ice", 3, 7000));
+		CardData back = makeTextCard("Returner", "Ice", "Forward", 2, 5000, null,
+				"When Returner enters the field, all the Forwards you control gain +2000 power until the end of the turn.");
+		mw.gameState.getIdentity().put(back, false);
+		mw.endOfTurnEffects.add(ctx -> mw.placeP2CardInForwardZone(back));
+		ScriptedCpu cpu = new ScriptedCpu(mw);
+		mw.opponent = cpu;
+
+		onEdt(mw::onNextPhase);
+		playOut(mw, () -> cpu.turnBegan, "P2's turn");
+
+		assertTrue(mw.gameLogText().contains("Returner — pushed to stack"), mw.gameLogText());
+		assertEquals(7000, mw.effectiveP2ForwardPower(0), "the boost does not carry into the next turn");
 	}
 }

@@ -11150,8 +11150,9 @@ final class ActionResolverPatterns {
      * Flanborg and 7-111R Geosgaeno — prints the same promotion with two additions, both optional
      * here. It guards the sentence with "if [Self] is not a Forward," and it extends the reminder
      * with "This ability will not trigger if [Self] is a Forward." Those say the same thing twice:
-     * the promotion is a one-way door, and the ability is spent once through it. The guard is
-     * enforced at resolution rather than read off the text, so the two are one rule and not two.
+     * the promotion is a one-way door, and the ability is spent once through it. Either is asked as
+     * the ability triggers ({@link ActionResolverState#becomesForwardConditionHolds}), and the board
+     * answers again at resolution, when another copy of it on the Stack may have come first.
      *
      * <p>{@code traits} carries the keywords some of the cycle grants alongside the power — Varuna's
      * Brave. {@code grant} is a quoted ability granted with it (Gremlin, Condor, Flanborg), granted
@@ -11205,6 +11206,14 @@ final class ActionResolverPatterns {
         // Opus 30 prints the guard after the reminder rather than inside it: 30-048R Malebranche,
         // 30-119S Yeti.
         "(?:\\s*This\\s+ability\\s+will\\s+not\\s+trigger\\s+if\\s+[^.]+?\\s+is\\s+a\\s+Forward\\.?)?\\s*$"
+    );
+    /**
+     * "This ability will not trigger if [Self] is a Forward" — group {@code name}. The reminder of the
+     * set-7 cycle, which says "if [Self] is not a Forward" too, and the only word of it on 30-048R
+     * Malebranche and 30-119S Yeti.
+     */
+    static final Pattern NO_TRIGGER_WHILE_A_FORWARD = Pattern.compile(
+        "(?i)\\bThis\\s+ability\\s+will\\s+not\\s+trigger\\s+if\\s+(?<name>[^.]+?)\\s+is\\s+a\\s+Forward\\b"
     );
 
     /**

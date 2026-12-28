@@ -4709,6 +4709,7 @@ public class ActionResolver {
                 for (int i = ctx.p1ForwardCount() - 1; i >= 0; i--)
                     if (i < ctx.p1ForwardCount()) ctx.damageP1Forward(i, damage);
             }
+            damageActingForwards(ctx, !ctx.isP1(), damage, false, ANY_ACTING_FORWARD);
         });
     }
 
@@ -5193,7 +5194,7 @@ public class ActionResolver {
                 return;
             }
             for (ForwardTarget ft : new ArrayList<>(ts)) {
-                CardData fwd = ft.isP1() ? ctx.p1Forward(ft.idx()) : ctx.p2Forward(ft.idx());
+                CardData fwd = fieldCardAt(ctx, ft);
                 if (fwd == null) continue;
                 if (fwd.cost() != discardCost) {
                     ctx.logEntry("Effect: " + fwd.name() + " costs " + fwd.cost()
@@ -5255,7 +5256,11 @@ public class ActionResolver {
             final boolean nbMore = "more".equalsIgnoreCase(nbGrantM.group("cmp"));
             return (ctx, ts) -> {
                 for (ForwardTarget x : ts) {
-                    if (x.zone() != ForwardTarget.CardZone.FORWARD) continue;
+                    if (x.zone() != ForwardTarget.CardZone.FORWARD) {
+                        if (nbCost >= 0) ctx.limitActingForwardBlockedByCost(x, nbCost, nbMore);
+                        else             ctx.limitActingForward(x, GameContext.CombatLimit.CANNOT_BE_BLOCKED);
+                        continue;
+                    }
                     if (nbCost >= 0) {
                         if (x.isP1()) ctx.setP1ForwardCannotBeBlockedByCost(x.idx(), nbCost, nbMore);
                         else          ctx.setP2ForwardCannotBeBlockedByCost(x.idx(), nbCost, nbMore);
@@ -5279,7 +5284,7 @@ public class ActionResolver {
         if (FOLLOWUP_GAINS_QUOTED_CANNOT_ATTACK_OR_BLOCK.matcher(t).matches())
             return (ctx, ts) -> {
                 for (ForwardTarget x : ts) {
-                    if (x.zone() != ForwardTarget.CardZone.FORWARD) continue;
+                    if (x.zone() != ForwardTarget.CardZone.FORWARD) { ctx.setTargetCannotAttackOrBlockThisTurn(x); continue; }
                     if (x.isP1()) { ctx.setP1ForwardCannotAttack(x.idx()); ctx.setP1ForwardCannotBlock(x.idx()); }
                     else          { ctx.setP2ForwardCannotAttack(x.idx()); ctx.setP2ForwardCannotBlock(x.idx()); }
                 }
@@ -5353,8 +5358,7 @@ public class ActionResolver {
                     + " if possible.";
             return (ctx, ts) -> {
                 for (ForwardTarget x : ts) {
-                    if (x.zone() != ForwardTarget.CardZone.FORWARD) continue;
-                    ctx.grantFieldAbilityUntilEndOfTurn(x, granted);
+                    if (isForwardAt(ctx, x)) ctx.grantFieldAbilityUntilEndOfTurn(x, granted);
                 }
             };
         }
@@ -5375,11 +5379,7 @@ public class ActionResolver {
         if (retDrawM.find()) {
             int draws = Integer.parseInt(retDrawM.group("draw"));
             return (ctx, ts) -> {
-                for (ForwardTarget ft : ts) {
-                    if (ft.zone() != ForwardTarget.CardZone.FORWARD) continue;
-                    if (ft.isP1()) ctx.returnP1ForwardToHand(ft.idx());
-                    else           ctx.returnP2ForwardToHand(ft.idx());
-                }
+                returnTargetsToOwnersHand(ctx, ts);
                 ctx.drawCards(draws);
             };
         }
@@ -5408,30 +5408,10 @@ public class ActionResolver {
         //
         // Read ahead of the plain bottom form, which its text contains.
         if (FOLLOWUP_PUT_TOP_OR_BOTTOM_OF_DECK.matcher(t).find())
-            return (ctx, ts) -> {
-                for (ForwardTarget x : ts) {
-                    if (x.zone() != ForwardTarget.CardZone.FORWARD) continue;
-                    if (x.isP1()) {
-                        if (ctx.askTopOrBottom(ctx.p1Forward(x.idx()).name())) ctx.returnP1ForwardToDeckTop(x.idx());
-                        else                                                  ctx.returnP1ForwardToDeckBottom(x.idx());
-                    } else {
-                        if (ctx.askTopOrBottom(ctx.p2Forward(x.idx()).name())) ctx.returnP2ForwardToDeckTop(x.idx());
-                        else                                                  ctx.returnP2ForwardToDeckBottom(x.idx());
-                    }
-                }
-            };
+            return ActionResolver::putOnTopOrBottomOfOwnersDeck;
 
         if (FOLLOWUP_PUT_BOTTOM_OF_DECK.matcher(t).find())
-            return (ctx, ts) -> {
-                // Highest index first, per side: a ForwardTarget is a slot and the zone list closes
-                // up behind each removal, exactly as the followup branch this mirrors notes.
-                sortedByIdxDesc(ts, true)
-                        .filter(x -> x.zone() == ForwardTarget.CardZone.FORWARD)
-                        .forEach(x -> ctx.returnP1ForwardToDeckBottom(x.idx()));
-                sortedByIdxDesc(ts, false)
-                        .filter(x -> x.zone() == ForwardTarget.CardZone.FORWARD)
-                        .forEach(x -> ctx.returnP2ForwardToDeckBottom(x.idx()));
-            };
+            return (ctx, ts) -> putOnOwnersDeck(ctx, ts, true);
 
         // Power reduce — both word orders
         Matcher reduceM = FOLLOWUP_POWER_REDUCE.matcher(t);
@@ -5623,24 +5603,10 @@ public class ActionResolver {
         // Both deck placements are scoped to the field, as their choose-chain twins are: a card
         // already in a Break Zone has no field slot to be returned from.
         if (TARGET_ACTION_PUT_BOTTOM_OF_OWNERS_DECK.matcher(t).matches())
-            return (ctx, ts) -> {
-                sortedByIdxDesc(ts, true)
-                        .filter(x -> x.zone() == ForwardTarget.CardZone.FORWARD)
-                        .forEach(x -> ctx.returnP1ForwardToDeckBottom(x.idx()));
-                sortedByIdxDesc(ts, false)
-                        .filter(x -> x.zone() == ForwardTarget.CardZone.FORWARD)
-                        .forEach(x -> ctx.returnP2ForwardToDeckBottom(x.idx()));
-            };
+            return (ctx, ts) -> putOnOwnersDeck(ctx, ts, true);
 
         if (TARGET_ACTION_PUT_TOP_OF_OWNERS_DECK.matcher(t).matches())
-            return (ctx, ts) -> {
-                sortedByIdxDesc(ts, true)
-                        .filter(x -> x.zone() == ForwardTarget.CardZone.FORWARD)
-                        .forEach(x -> ctx.returnP1ForwardToDeckTop(x.idx()));
-                sortedByIdxDesc(ts, false)
-                        .filter(x -> x.zone() == ForwardTarget.CardZone.FORWARD)
-                        .forEach(x -> ctx.returnP2ForwardToDeckTop(x.idx()));
-            };
+            return (ctx, ts) -> putOnOwnersDeck(ctx, ts, false);
 
         if (TARGET_ACTION_PLAY_ONTO_FIELD.matcher(t).matches())
             return (ctx, ts) -> {
@@ -5784,10 +5750,14 @@ public class ActionResolver {
     static int resolveInsteadDamage(GameContext ctx, ForwardTarget t,
             DamageInsteadCondition cond, int base, int alt) {
         boolean condMet = switch (cond) {
-            case DamageInsteadCondition.TargetIsActive() ->
-                (t.isP1() ? ctx.p1ForwardState(t.idx()) : ctx.p2ForwardState(t.idx())) == CardState.ACTIVE;
+            case DamageInsteadCondition.TargetIsActive() -> {
+                if (t.zone() == ForwardTarget.CardZone.FORWARD)
+                    yield (t.isP1() ? ctx.p1ForwardState(t.idx()) : ctx.p2ForwardState(t.idx())) == CardState.ACTIVE;
+                GameContext.ActingForward af = actingForwardAt(ctx, t);
+                yield af != null && af.state() == CardState.ACTIVE;
+            }
             case DamageInsteadCondition.TargetIsMultiElement() ->
-                ctx.fieldCardHasElement(t.isP1() ? ctx.p1Forward(t.idx()) : ctx.p2Forward(t.idx()), "Multi-Element");
+                ctx.fieldCardHasElement(fieldCardAt(ctx, t), "Multi-Element");
             default -> insteadConditionMet(ctx, cond);
         };
         return condMet ? alt : base;
@@ -6026,10 +5996,14 @@ public class ActionResolver {
         };
     }
 
+    /** The name of the card on the field at {@code t}, or {@code null} for one in a Break Zone. */
     static String getTargetCardName(GameContext ctx, ForwardTarget t) {
-        if (t.zone() == ForwardTarget.CardZone.FORWARD)
-            return (t.isP1() ? ctx.p1Forward(t.idx()) : ctx.p2Forward(t.idx())).name();
-        return null;
+        CardData c = switch (t.zone()) {
+            case FORWARD         -> t.isP1() ? ctx.p1Forward(t.idx()) : ctx.p2Forward(t.idx());
+            case BACKUP, MONSTER -> ctx.targetCard(t);
+            case BREAK_ZONE      -> null;
+        };
+        return c == null ? null : c.name();
     }
 
     /**
@@ -6248,6 +6222,55 @@ public class ActionResolver {
      */
     static void returnTargetsToOwnersHand(GameContext ctx, List<ForwardTarget> ts) {
         eachAtOnce(ctx, ts, t -> returnTargetToOwnersHand(ctx, t));
+    }
+
+    /**
+     * Puts every target in {@code ts} that is on the field on top, or with {@code toBottom} at the
+     * bottom, of its owner's deck, each from the row it stands in.
+     */
+    static void putOnOwnersDeck(GameContext ctx, List<ForwardTarget> ts, boolean toBottom) {
+        eachAtOnce(ctx, ts, t -> putOnOwnersDeck(ctx, t, toBottom));
+    }
+
+    private static void putOnOwnersDeck(GameContext ctx, ForwardTarget t, boolean toBottom) {
+        switch (t.zone()) {
+            case FORWARD -> {
+                if (toBottom) { if (t.isP1()) ctx.returnP1ForwardToDeckBottom(t.idx()); else ctx.returnP2ForwardToDeckBottom(t.idx()); }
+                else          { if (t.isP1()) ctx.returnP1ForwardToDeckTop(t.idx());    else ctx.returnP2ForwardToDeckTop(t.idx()); }
+            }
+            case BACKUP, MONSTER -> ctx.putSupportTargetOnDeck(t, toBottom);
+            default -> { }
+        }
+    }
+
+    /** {@link #putOnOwnersDeck(GameContext, List, boolean)}, the player choosing the top or the bottom for each. */
+    static void putOnTopOrBottomOfOwnersDeck(GameContext ctx, List<ForwardTarget> ts) {
+        for (boolean side : new boolean[] { true, false })
+            sortedByIdxDesc(ts, side).forEach(t -> {
+                CardData card = fieldCardAt(ctx, t);
+                if (card != null) putOnOwnersDeck(ctx, t, !ctx.askTopOrBottom(card.name()));
+            });
+    }
+
+    /** The card on the field at {@code t}, whichever row that is; {@code null} for a Break Zone slot. */
+    static CardData fieldCardAt(GameContext ctx, ForwardTarget t) {
+        return switch (t.zone()) {
+            case FORWARD         -> t.isP1() ? ctx.p1Forward(t.idx()) : ctx.p2Forward(t.idx());
+            case BACKUP, MONSTER -> ctx.targetCard(t);
+            default              -> null;
+        };
+    }
+
+    /** Whether {@code t} is a Forward now: a card in the Forward row, or a Monster or Backup acting as one. */
+    static boolean isForwardAt(GameContext ctx, ForwardTarget t) {
+        return t.zone() == ForwardTarget.CardZone.FORWARD || ctx.isForwardNow(fieldCardAt(ctx, t));
+    }
+
+    /** The Monster or Backup acting as a Forward at {@code t}, as it stands in combat; {@code null} when there is none. */
+    static GameContext.ActingForward actingForwardAt(GameContext ctx, ForwardTarget t) {
+        for (GameContext.ActingForward af : ctx.actingForwards(t.isP1()))
+            if (af.slot().equals(t)) return af;
+        return null;
     }
 
     /** Deals {@code amount} damage to {@code t}, bypassing reduction effects when {@code unreduced}. */
@@ -7561,7 +7584,7 @@ public class ActionResolver {
                 CardData from = e.source();
                 if (from == null) return false;
                 if (opponentsOnly && e.isP1() == mine) return false;
-                if (!matchesCardKind(from, typeLower)) return false;
+                if (!matchesCardKind(ctx, from, typeLower)) return false;
                 if (costVal < 0) return true;
                 return costIsMore ? from.cost() >= costVal : from.cost() <= costVal;
             };
@@ -7571,10 +7594,10 @@ public class ActionResolver {
         };
     }
 
-    /** Whether {@code card} is the card kind {@code typeLower} names ("forward", "character", …). */
-    private static boolean matchesCardKind(CardData card, String typeLower) {
+    /** Whether {@code card} is the card kind {@code typeLower} names ("forward", "character", …), as it stands now. */
+    private static boolean matchesCardKind(GameContext ctx, CardData card, String typeLower) {
         return switch (typeLower) {
-            case "forward"   -> card.isForward();
+            case "forward"   -> card.isForward() || ctx.isForwardNow(card);
             case "backup"    -> card.isBackup();
             case "monster"   -> card.isMonster();
             case "character" -> card.isForward() || card.isBackup() || card.isMonster();
@@ -7624,20 +7647,20 @@ public class ActionResolver {
      * less/more]", read off a matcher carrying the {@code opponents}, {@code type}, {@code cost}
      * and {@code cmp} groups. Shared by the cancel and the choose readings so both hold the same
      * source to the same qualifiers. The groups are read now; the returned function takes the
-     * resolving player's side, which is only known once the effect runs.
+     * context the effect resolves in, for the resolving player's side and the board.
      */
-    private static Function<Boolean, Predicate<StackEntry>> autoAbilityTriggeredFromFilter(Matcher m) {
+    private static Function<GameContext, Predicate<StackEntry>> autoAbilityTriggeredFromFilter(Matcher m) {
         boolean opponentsOnly = m.group("opponents") != null;
         String  typeLower     = m.group("type").toLowerCase(Locale.ROOT);
         int     costVal       = m.group("cost") != null ? Integer.parseInt(m.group("cost")) : -1;
         boolean costIsMore    = "more".equalsIgnoreCase(m.group("cmp"));
         Predicate<StackEntry> isAuto = parseAbilityTypeFilter("auto-ability");
-        return mine -> e -> {
+        return ctx -> e -> {
             if (!isAuto.test(e)) return false;
             CardData from = e.source();
             if (from == null) return false;
-            if (opponentsOnly && e.isP1() == mine) return false;
-            if (!matchesCardKind(from, typeLower)) return false;
+            if (opponentsOnly && e.isP1() == ctx.isP1()) return false;
+            if (!matchesCardKind(ctx, from, typeLower)) return false;
             if (costVal < 0) return true;
             return costIsMore ? from.cost() >= costVal : from.cost() <= costVal;
         };
@@ -7654,9 +7677,9 @@ public class ActionResolver {
         if (!m.matches()) return null;
         boolean returnSource  = m.group("returnit") != null;
         String  described     = describeAutoAbilityTriggeredFrom(m);
-        Function<Boolean, Predicate<StackEntry>> filterFor = autoAbilityTriggeredFromFilter(m);
+        Function<GameContext, Predicate<StackEntry>> filterFor = autoAbilityTriggeredFromFilter(m);
         return ctx -> {
-            Predicate<StackEntry> filter = filterFor.apply(ctx.isP1());
+            Predicate<StackEntry> filter = filterFor.apply(ctx);
             ctx.logEntry("Effect: Cancel an auto-ability triggered from " + described);
             StackEntry cancelled = ctx.cancelFilteredAbilityOnStack(filter,
                     "Choose an auto-ability triggered from " + described + " to cancel:", false);
@@ -7682,11 +7705,11 @@ public class ActionResolver {
         if (!rest.isEmpty() && then == null) return null;
         String described = describeAutoAbilityTriggeredFrom(m);
         String type      = m.group("type");
-        Function<Boolean, Predicate<StackEntry>> filterFor = autoAbilityTriggeredFromFilter(m);
+        Function<GameContext, Predicate<StackEntry>> filterFor = autoAbilityTriggeredFromFilter(m);
         return ctx -> {
             ctx.logEntry("Effect: Choose an auto-ability triggered from " + described
                     + "; put that " + type + " into the Break Zone");
-            StackEntry chosen = ctx.chooseAbilityOnStack(filterFor.apply(ctx.isP1()),
+            StackEntry chosen = ctx.chooseAbilityOnStack(filterFor.apply(ctx),
                     "Choose an auto-ability triggered from " + described + ":");
             ForwardTarget slot = chosen != null ? ctx.fieldSlotOf(chosen.source()) : null;
             if (slot != null) ctx.forceTargetToBreakZone(slot);

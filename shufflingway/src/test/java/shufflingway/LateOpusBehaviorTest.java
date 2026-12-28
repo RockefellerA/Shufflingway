@@ -939,7 +939,7 @@ class LateOpusBehaviorTest {
 		assertEquals(3, mw.castCostFor(c, false));
 		runs(mw, false, "Your opponent discards 1 card.");
 		assertEquals(0, mw.castCostFor(c, false));
-		mw.turnPhases().runP2EndOfTurnCleanup();
+		mw.turnPhases().runEndPhase(false, () -> { });
 		mw.turnPhases().runP1TurnStart();
 		assertEquals(3, mw.castCostFor(c, false));
 	}
@@ -1081,13 +1081,13 @@ class LateOpusBehaviorTest {
 
 	@Test
 	void theCpuGivesSylvestreUpForWhatABackupIsWorthNotForAllItCost() {
-		for (int cost : new int[] { 5, 4 }) {
+		for (int cost : new int[] { 4, 3 }) {
 			MainWindow mw = board();
 			p2(mw, fwd("Saved", "Fire", cost, 9000), dealt("Sylvestre", "Water", "Backup", 6, 0, "Emperor of Sanbreque", "XVI", "《Water》《Water》《Water》《Dull》, put Sylvestre into the Break Zone: Choose 1 ability that is choosing only 1 Forward you control. Cancel its effect."));
 			payers(mw, "Water", 3);
 			faces(mw, false, "Choose 1 Forward. Break it.", slot(false, 0));
-			assertEquals(cost == 5 ? List.of("Saved") : List.of(), p2Field(mw));
-			assertEquals(cost == 5, mw.p2BackupCards[0] == null, "a cost-6 Backup, worth 4 on the field");
+			assertEquals(cost == 4 ? List.of("Saved") : List.of(), p2Field(mw));
+			assertEquals(cost == 4, mw.p2BackupCards[0] == null, "a cost-6 Backup, worth 4 on the field");
 		}
 	}
 
@@ -1396,7 +1396,7 @@ class LateOpusBehaviorTest {
 			p2HandHolds(mw, c);
 			uses(mw, c, 0);
 			assertEquals(List.of(), p1Field(mw));
-			if (nextTurn) mw.turnPhases().runP2EndOfTurnCleanup();
+			if (nextTurn) mw.turnPhases().runEndPhase(false, () -> { });
 			for (int i = 0; i < 3; i++) mw.p2BackupStates[i] = CardState.ACTIVE;
 			assertEquals(!nextTurn, new ComputerPlayer(mw).tryP2BzPlay());
 		}
@@ -1600,7 +1600,7 @@ class LateOpusBehaviorTest {
 			CardData c = dealt("Auron", "Fire", "Forward", 5, 9000, "Guardian", "X", "《0》: During this turn, the next damage dealt to you becomes 0 and deal Auron 8000 damage instead. You can only use this ability once per turn.");
 			p2(mw, c);
 			uses(mw, c, 0);
-			if (nextTurn) mw.turnPhases().runP2EndOfTurnCleanup();
+			if (nextTurn) mw.turnPhases().runEndPhase(false, () -> { });
 			mw.p2TakeDamage();
 			resolve(mw);
 			assertEquals(nextTurn ? 1 : 0, mw.gameState.getP2DamageZone().size());
@@ -1680,7 +1680,7 @@ class LateOpusBehaviorTest {
 			p2(mw, kefka);
 			if (!alone) p1(mw, foe(5, 9000));
 			mw.gameState.placeCounters(kefka, "Magic", 3);
-			mw.autoAbilityTriggers.triggerAutoAbilitiesForEndOfYourTurn(false);
+			mw.autoAbilityTriggers.triggerAutoAbilitiesForEndOfTurn(false);
 			resolve(mw);
 			assertEquals(alone ? 3 : 2, mw.gameState.getCounters(kefka, "Magic"));
 		}
@@ -1771,7 +1771,7 @@ class LateOpusBehaviorTest {
 		assertEquals(3, mw.castCostFor(bahamut, false));
 		attacks(mw, c);
 		assertEquals(1, mw.castCostFor(bahamut, false));
-		mw.turnPhases().runP2EndOfTurnCleanup();
+		mw.turnPhases().runEndPhase(false, () -> { });
 		assertEquals(5, mw.castCostFor(bahamut, false));
 	}
 

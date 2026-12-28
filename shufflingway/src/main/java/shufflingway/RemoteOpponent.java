@@ -153,6 +153,9 @@ class RemoteOpponent implements OpponentController {
 
 	/** The opponent discarded from hand without generating CP (the end-phase trim to five). */
 	private void applyDiscard(JSONObject payload) {
+		// The hand limit comes after everything that triggered as the turn ended, and the discard names
+		// hand positions: whatever this client still has to do of that comes first.
+		if (mw.gameState.getStack().isEmpty() && !mw.isResolvingStack) mw.turnPhases().finishEndPhase();
 		List<Integer> selected = new ArrayList<>(indices(payload, "indices"));
 		List<CardData> hand = mw.gameState.getP2Hand();
 		for (int idx : selected) {
@@ -989,6 +992,7 @@ class RemoteOpponent implements OpponentController {
 			mw.reportDesync("opponent advanced a phase before this client's game had begun");
 			return;
 		}
+		mw.turnPhases().finishEndPhase();
 
 		// An extra turn wraps END to ACTIVE without handing the turn over, so it takes the
 		// matching transition here — otherwise this client would think the turn had come back.
@@ -1049,8 +1053,7 @@ class RemoteOpponent implements OpponentController {
 
 			case END -> {
 				mw.logEntry("[P2] End Phase");
-				mw.turnPhases().runP2EndOfTurnCleanup();
-				mw.p2Turn.resetCastTracking();
+				mw.turnPhases().runEndPhase(false, () -> mw.p2Turn.resetCastTracking());
 			}
 		}
 	}

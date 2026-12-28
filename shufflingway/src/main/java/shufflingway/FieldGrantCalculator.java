@@ -87,7 +87,7 @@ class FieldGrantCalculator {
             String granted = CardData.selfGrantedFieldAbility(text, src.name());
             if (granted != null) text = granted;
             CardData.NonDmgBreakShieldGrant g = CardData.parseFieldNonDmgBreakShieldGrant(text);
-            if (g != null && g.appliesToCard(target, mw.jobsNow(target))
+            if (g != null && g.appliesToCard(target, actsFwd, mw.jobsNow(target))
                     && mw.categoryStands(g.category(), target))
                 out.add(CardData.Trait.CANNOT_BE_BROKEN_BY_NON_DMG);
         }
@@ -231,15 +231,14 @@ class FieldGrantCalculator {
      * {@link #computeConditionalTraitsForTarget}, which is exactly why
      * {@code MainWindow.fpgTargetTraits} resolves its trait filter off the raw maps.
      *
-     * <p>Only Forwards print the wording today. The Monster arm is here because
-     * {@code fieldForwardPower} would answer 0 for a Monster that is not currently acting as a
-     * Forward, and a wrong number is worse than a longer switch.
+     * <p>A Monster or Backup acting as a Forward has the power it was given as one. The arms for one
+     * that is not are here because {@code fieldForwardPower} would answer 0 for it.
      */
     int currentPower(CardData card, boolean isP1) {
         ForwardTarget slot = mw.findFieldSlot(card, isP1);
         if (slot == null) return card.power();
+        if (mw.isFieldForward(card, isP1)) return mw.fieldForwardPower(isP1, slot.zone(), slot.idx());
         return switch (slot.zone()) {
-            case FORWARD -> mw.fieldForwardPower(isP1, slot.zone(), slot.idx());
             case MONSTER -> isP1 ? mw.effectiveP1MonsterPower(slot.idx())
                                  : mw.effectiveP2MonsterPower(slot.idx());
             default      -> card.power();

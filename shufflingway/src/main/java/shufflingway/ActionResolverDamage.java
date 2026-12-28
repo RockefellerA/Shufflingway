@@ -100,6 +100,8 @@ final class ActionResolverDamage {
             List<ForwardTarget> ts = new ArrayList<>();
             if (inclP2) for (int i = 0; i < ctx.p2ForwardCount(); i++) ts.add(new ForwardTarget(false, i, ForwardTarget.CardZone.FORWARD));
             if (inclP1) for (int i = 0; i < ctx.p1ForwardCount(); i++) ts.add(new ForwardTarget(true, i, ForwardTarget.CardZone.FORWARD));
+            if (inclP2) for (GameContext.ActingForward af : ctx.actingForwards(false)) ts.add(af.slot());
+            if (inclP1) for (GameContext.ActingForward af : ctx.actingForwards(true)) ts.add(af.slot());
             if (ts.isEmpty()) return;
 
             int perTarget = roundUpToThousand(damage, ts.size());
@@ -299,7 +301,7 @@ final class ActionResolverDamage {
     }
 
     /** {@link #damageActingForwards} dealing each the same {@code damage}. */
-    private static void damageActingForwards(GameContext ctx, boolean p1Side, int damage, boolean unreduced,
+    static void damageActingForwards(GameContext ctx, boolean p1Side, int damage, boolean unreduced,
             Predicate<GameContext.ActingForward> include) {
         damageActingForwards(ctx, p1Side, unreduced, include, af -> damage);
     }
@@ -309,7 +311,7 @@ final class ActionResolverDamage {
         return af -> meetsCondition(af.state(), af.damage(), af.attacking(), af.blocking(), condition);
     }
 
-    private static final Predicate<GameContext.ActingForward> ANY_ACTING_FORWARD = af -> true;
+    static final Predicate<GameContext.ActingForward> ANY_ACTING_FORWARD = af -> true;
 
     /**
      * {@link #tryParseDealSameAmountToAllForwardsExcept}'s sweep over the acting Forwards on one
@@ -792,8 +794,8 @@ final class ActionResolverDamage {
             ToIntFunction<GameContext> amount) {
         return ctx -> {
             int damage = amount.applyAsInt(ctx);
-            int blockerIdx = ctx.combatBlockerIdxForAttacker(attackerName, ctx.isP1());
-            if (blockerIdx < 0) {
+            ForwardTarget blocker = ctx.combatBlockerOf(attackerName);
+            if (blocker == null) {
                 ctx.logEntry("Effect: Deal " + damage + " damage to blocker of " + attackerName + " — no blocker");
                 return;
             }
@@ -802,8 +804,7 @@ final class ActionResolverDamage {
                 return;
             }
             ctx.logEntry("Effect: Deal " + damage + " damage to Forward blocking " + attackerName);
-            if (ctx.isP1()) ctx.damageP2Forward(blockerIdx, damage);
-            else            ctx.damageP1Forward(blockerIdx, damage);
+            ctx.damageTarget(blocker, damage);
         };
     }
     static Consumer<GameContext> tryParseDoubleOutgoingDamageThisTurn(String text, CardData source) {
@@ -985,7 +986,8 @@ final class ActionResolverDamage {
     }
     /**
      * Parses "if [CardName] has received N damage or more, draw M card(s)." —
-     * the inner effect of "At the end of each player's turn, …" auto abilities.
+     * the inner effect of "At the end of each player's turn, …" auto abilities. The damage is the
+     * source's own ({@link #ownDamageReceived}).
      */
     static Consumer<GameContext> tryParseIfSelfFwdReceivedDamageDraw(String text, CardData source) {
         if (source == null) return null;
@@ -996,19 +998,24 @@ final class ActionResolverDamage {
         int minDamage = Integer.parseInt(m.group("damage"));
         int drawCount = Integer.parseInt(m.group("draw"));
         return ctx -> {
-            int fwdCount = ctx.isP1() ? ctx.p1ForwardCount() : ctx.p2ForwardCount();
-            for (int i = 0; i < fwdCount; i++) {
-                CardData fwd = ctx.isP1() ? ctx.p1Forward(i) : ctx.p2Forward(i);
-                if (fwd.name().equalsIgnoreCase(targetName)) {
-                    int dmg = ctx.isP1() ? ctx.p1ForwardCurrentDamage(i) : ctx.p2ForwardCurrentDamage(i);
-                    if (dmg >= minDamage) {
-                        ctx.logEntry(source.name() + " — draw " + drawCount + " (" + dmg + " damage)");
-                        ctx.drawCards(drawCount);
-                    }
-                    return;
-                }
-            }
+            int dmg = ownDamageReceived(source, ctx);
+            if (dmg < minDamage) return;
+            ctx.logEntry(source.name() + " — draw " + drawCount + " (" + dmg + " damage)");
+            ctx.drawCards(drawCount);
         };
+    }
+    /** The damage {@code source}, this very card, has received as a Forward; 0 when it is not one now. */
+    static int ownDamageReceived(CardData source, GameContext ctx) {
+        ForwardTarget at = ctx.fieldSlotOf(source);
+        return at == null ? 0 : damageOn(ctx, at);
+    }
+
+    /** The damage standing on the Forward at {@code t}, which it received this turn; 0 for a card that is not one now. */
+    static int damageOn(GameContext ctx, ForwardTarget t) {
+        if (t.zone() == ForwardTarget.CardZone.FORWARD)
+            return t.isP1() ? ctx.p1ForwardCurrentDamage(t.idx()) : ctx.p2ForwardCurrentDamage(t.idx());
+        GameContext.ActingForward af = actingForwardAt(ctx, t);
+        return af == null ? 0 : af.damage();
     }
     /**
      * Parses "If you have received N points of damage, put [CardName] into the Break Zone."
@@ -1155,10 +1162,13 @@ final class ActionResolverDamage {
         if (source != null && source.name().equalsIgnoreCase(cardName)) {
             named = ctx.fieldSlotOf(source);
         } else {
-            for (boolean p1 : new boolean[] { ctx.isP1(), !ctx.isP1() })
+            for (boolean p1 : new boolean[] { ctx.isP1(), !ctx.isP1() }) {
                 for (int i = 0; named == null && i < (p1 ? ctx.p1ForwardCount() : ctx.p2ForwardCount()); i++)
                     if ((p1 ? ctx.p1Forward(i) : ctx.p2Forward(i)).name().equalsIgnoreCase(cardName))
                         named = new ForwardTarget(p1, i, ForwardTarget.CardZone.FORWARD);
+                for (GameContext.ActingForward af : ctx.actingForwards(p1))
+                    if (named == null && af.card().name().equalsIgnoreCase(cardName)) named = af.slot();
+            }
         }
         if (named == null) ctx.logEntry(cardName + " is not on the field — nothing to shield");
         return named;
@@ -1263,7 +1273,7 @@ final class ActionResolverDamage {
                     true, false, false, null, null, null, null, false, null, false);
             if (ts.isEmpty()) return;
             ForwardTarget t = ts.get(0);
-            CardData chosen = t.isP1() ? ctx.p1Forward(t.idx()) : ctx.p2Forward(t.idx());
+            CardData chosen = fieldCardAt(ctx, t);
             if (chosen == null) return;
             if (chosen.actionAbilities().isEmpty()) {
                 ctx.logEntry(chosen.name() + " has no special/action ability — not broken");
@@ -1294,7 +1304,7 @@ final class ActionResolverDamage {
             if (ts.isEmpty()) return;
             ForwardTarget target = ts.get(0);
             ctx.dealDamageToSelf(damageAmount);
-            CardData chosen = target.isP1() ? ctx.p1Forward(target.idx()) : ctx.p2Forward(target.idx());
+            CardData chosen = fieldCardAt(ctx, target);
             int chosenCost = chosen != null ? chosen.cost() : -1;
             // The ability user's damage, not P1's — "the damage you have received" is the
             // controller's, and the log line below already called it "own damage zone".

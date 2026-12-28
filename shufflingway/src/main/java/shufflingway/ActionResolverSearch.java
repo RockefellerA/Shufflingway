@@ -41,6 +41,10 @@ final class ActionResolverSearch {
                 if (!ctx.fieldCardHasElement(fwd, elem1) && !ctx.fieldCardHasElement(fwd, elem2))
                     toRemove.add(new ForwardTarget(false, i, ForwardTarget.CardZone.FORWARD));
             }
+            for (boolean side : new boolean[] { true, false })
+                for (GameContext.ActingForward af : ctx.actingForwards(side))
+                    if (!ctx.fieldCardHasElement(af.card(), elem1) && !ctx.fieldCardHasElement(af.card(), elem2))
+                        toRemove.add(af.slot());
             eachAtOnce(ctx, toRemove, ctx::removeTargetFromGame);
             int deckRfp = toRemove.size() * 2;
             if (deckRfp > 0) {
@@ -846,8 +850,7 @@ final class ActionResolverSearch {
             ctx.revealTopDeckCostParityEffect(
                 ctx2 -> {
                     ctx2.logEntry("Even cost — returning chosen Forward to owner's hand");
-                    if (t.isP1()) ctx2.returnP1ForwardToHand(t.idx());
-                    else          ctx2.returnP2ForwardToHand(t.idx());
+                    returnTargetsToOwnersHand(ctx2, List.of(t));
                 },
                 ctx2 -> {
                     ctx2.logEntry("Odd cost — dealing 4000 damage, dulling and freezing chosen Forward");

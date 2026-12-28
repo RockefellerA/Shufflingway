@@ -677,7 +677,7 @@ class LimitBehaviorTest {
 		assertEquals(5000, mw.effectiveP1ForwardPower(t), "only the Forwards you control");
 		assertFalse(mw.effectiveP1HasTrait(t, CardData.Trait.BRAVE));
 
-		mw.turnPhases().runP2EndOfTurnCleanup();
+		mw.turnPhases().runEndPhase(false, () -> { });
 		assertEquals(5000, mw.effectiveP2ForwardPower(a));
 		assertFalse(mw.effectiveP2HasTrait(a, CardData.Trait.BRAVE), "until the end of the turn");
 	}
@@ -688,7 +688,7 @@ class LimitBehaviorTest {
 		CardData maat = makeMaat();
 		placeP2Forward(mw, maat);
 
-		mw.turnPhases().runP2EndOfTurnCleanup();
+		mw.turnPhases().runEndPhase(false, () -> { });
 
 		assertTrue(mw.effectiveP2HasTrait(mw.p2ForwardCards.indexOf(maat), CardData.Trait.BRAVE));
 	}
@@ -962,7 +962,7 @@ class LimitBehaviorTest {
 
 		int t = mw.p1ForwardCards.indexOf(theirs);
 		assertEquals(2000, mw.effectiveP1ForwardPower(t));
-		mw.turnPhases().runP2EndOfTurnCleanup();
+		mw.turnPhases().runEndPhase(false, () -> { });
 		assertEquals(9000, mw.effectiveP1ForwardPower(t), "until the end of the turn");
 	}
 
@@ -2136,7 +2136,7 @@ class LimitBehaviorTest {
 
 		assertTrue(mw.effectiveP2HasTrait(m, CardData.Trait.HASTE));
 		assertEquals(2, mw.gameState.getP1Hand().size(), "one Ice Character, himself");
-		mw.turnPhases().runP2EndOfTurnCleanup();
+		mw.turnPhases().runEndPhase(false, () -> { });
 		assertFalse(mw.effectiveP2HasTrait(m, CardData.Trait.HASTE), "until the end of the turn");
 	}
 
@@ -2443,7 +2443,7 @@ class LimitBehaviorTest {
 		assertEquals(7000, mw.effectiveP2ForwardPower(a));
 		assertEquals(9000, mw.effectiveP2ForwardPower(mw.p2ForwardCards.indexOf(red)), "Red XIII is one of them");
 		assertEquals(5000, mw.effectiveP1ForwardPower(mw.p1ForwardCards.indexOf(theirs)), "only yours");
-		mw.turnPhases().runP2EndOfTurnCleanup();
+		mw.turnPhases().runEndPhase(false, () -> { });
 		assertEquals(5000, mw.effectiveP2ForwardPower(a), "until the end of the turn");
 	}
 
@@ -2791,7 +2791,7 @@ class LimitBehaviorTest {
 		placeP1Forward(mw, active);
 		mw.p1ForwardStates.set(mw.p1ForwardCards.indexOf(dull), CardState.DULL);
 
-		resolveWhatQueues(mw, seph, () -> mw.autoAbilityTriggers.triggerAutoAbilitiesForEndOfYourTurn(false));
+		resolveWhatQueues(mw, seph, () -> mw.autoAbilityTriggers.triggerAutoAbilitiesForEndOfTurn(false));
 
 		assertTrue(mw.gameState.getP1BreakZone().contains(dull));
 		assertTrue(mw.p1ForwardCards.contains(active), "a dull Forward");
@@ -2809,7 +2809,7 @@ class LimitBehaviorTest {
 		mw.p1ForwardStates.set(mw.p1ForwardCards.indexOf(dull), CardState.DULL);
 		int before = mw.gameState.getStack().size();
 
-		mw.autoAbilityTriggers.triggerAutoAbilitiesForEndOfYourTurn(true);
+		mw.autoAbilityTriggers.triggerAutoAbilitiesForEndOfTurn(true);
 
 		assertEquals(before, mw.gameState.getStack().size(), "\"each of your turns\"");
 		assertTrue(mw.p1ForwardCards.contains(dull));
@@ -2893,7 +2893,7 @@ class LimitBehaviorTest {
 
 		assertEquals(3000, mw.effectiveP1ForwardPower(t));
 		assertEquals(9000, mw.effectiveP2ForwardPower(mw.p2ForwardCards.indexOf(graff)), "not his own");
-		mw.turnPhases().runP2EndOfTurnCleanup();
+		mw.turnPhases().runEndPhase(false, () -> { });
 		assertEquals(7000, mw.effectiveP1ForwardPower(t), "until the end of the turn");
 	}
 
@@ -3641,7 +3641,7 @@ class LimitBehaviorTest {
 
 		assertEquals(1000, mw.effectiveP1ForwardPower(t));
 		assertEquals(CardState.DULL, mw.p2BackupStates[0], "one Wind Character, himself");
-		mw.turnPhases().runP2EndOfTurnCleanup();
+		mw.turnPhases().runEndPhase(false, () -> { });
 		assertEquals(9000, mw.effectiveP1ForwardPower(t), "until the end of the turn");
 	}
 
@@ -4076,7 +4076,7 @@ class LimitBehaviorTest {
 
 		assertEquals(5000, mw.effectiveP1ForwardPower(t));
 		assertEquals(4000, p1Damage(mw, theirs));
-		mw.turnPhases().runP2EndOfTurnCleanup();
+		mw.turnPhases().runEndPhase(false, () -> { });
 		assertEquals(9000, mw.effectiveP1ForwardPower(t), "the loss lasts until the end of the turn");
 	}
 
@@ -4332,7 +4332,7 @@ class LimitBehaviorTest {
 		CardData anyAttacker = makeForward("Anyone", "Ice", 2, 3000);
 		assertTrue(mw.forwardCompelledToBlock(theirs, anyAttacker), "it names no attacker, so it binds against all");
 		assertFalse(mw.forwardCompelledToBlock(mw.p2ForwardCards.get(0), anyAttacker), "the CPU aims it across the table");
-		mw.turnPhases().runP2EndOfTurnCleanup();
+		mw.turnPhases().runEndPhase(false, () -> { });
 		assertFalse(mw.forwardCompelledToBlock(theirs, anyAttacker), "until the end of the turn");
 	}
 

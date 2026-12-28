@@ -1,6 +1,10 @@
 package shufflingway;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.spy;
 import static shufflingway.TestCards.*;
 
 import java.util.Arrays;
@@ -4970,10 +4974,11 @@ class OfficialFaqBehaviorTest {
 		MainWindow mw = new MainWindow();
 		CardData shantotto = shantotto_7_071R();
 		seatBackup(mw, false, shantotto);
-		resolveActionAs(mw, false, shantotto, 0);
-		long elements = List.of("Fire", "Ice", "Wind", "Earth", "Lightning", "Water").stream()
-				.filter(e -> mw.effectiveContainsElement(shantotto, e)).count();
-		assertEquals(1, elements, "the named Element replaces Earth");
+		GameContext ctx = spy(mw.buildGameContext(false));
+		doReturn("Fire").when(ctx).selectElement(anyString(), any());
+		ActionResolver.resolve(shantotto.actionAbilities().get(0), shantotto, mw.gameState, ctx, 0);
+		assertEquals(Set.of("Fire"), mw.elementsNow(shantotto), "the named Element replaces Earth");
+		assertEquals(List.of("Fire"), mw.cpElementsOf(shantotto, false, null), "and is the CP she makes");
 	}
 
 	// =========================================================================================

@@ -324,6 +324,11 @@ final class ActionResolverPower {
             second.accept(ctx);
         };
     }
+    /** Whether {@code text} chooses a Forward "with a power inferior to [source]'s" (6-112H Shuyin). */
+    static boolean choosesBelowSourcesPower(String text, CardData source) {
+        Matcher m = text == null || source == null ? null : CHOOSE_FWD_POWER_INFERIOR_TO_SOURCE.matcher(text);
+        return m != null && m.find() && m.group("sourcename").trim().equalsIgnoreCase(source.name());
+    }
     /**
      * Shuyin: "Choose 1 Forward [control?] with a power inferior to [source]'s. [followup]"
      * The power ceiling is computed at runtime as sourcePower − 1000 (strictly inferior,
@@ -1391,9 +1396,7 @@ final class ActionResolverPower {
      *
      * <p>Built out of the per-target trait removal rather than a new mass primitive:
      * {@code reduceTarget} already takes the trait set, and a 0 power change makes it a
-     * trait-only edit. Iterating backwards keeps the indices valid, in step with every other
-     * whole-board effect here - though nothing removed by a trait strip can leave the field, so
-     * the ordering is belt and braces.
+     * trait-only edit. Nothing leaves the field for losing a trait, so the slots hold throughout.
      */
     static Consumer<GameContext> tryParseAllOppForwardsLoseTraitsEot(String text) {
         Matcher m = ALL_OPP_FORWARDS_LOSE_TRAITS_EOT.matcher(text.trim());
@@ -1402,11 +1405,7 @@ final class ActionResolverPower {
         if (traits.isEmpty()) return null;
         return ctx -> {
             ctx.logEntry("Effect: all opponent Forwards lose " + traits + " until end of turn");
-            boolean oppIsP1 = !ctx.isP1();
-            int count = oppIsP1 ? ctx.p1ForwardCount() : ctx.p2ForwardCount();
-            for (int i = count - 1; i >= 0; i--) {
-                ctx.reduceTarget(new ForwardTarget(oppIsP1, i, ForwardTarget.CardZone.FORWARD), 0, traits);
-            }
+            for (ForwardTarget t : ctx.forwardsOf(!ctx.isP1())) ctx.reduceTarget(t, 0, traits);
         };
     }
 

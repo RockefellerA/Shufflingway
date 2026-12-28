@@ -259,7 +259,7 @@ class DamageResolver {
 
 		// Self unconditional outgoing flat boost from the source card's own field ability
 		// (ability damage to a Forward), e.g. Foulander's attack-trigger damage.
-		if (fromAbility && card.isForward() && source != null) {
+		if (fromAbility && source != null && (card.isForward() || mw.sourceIsActingForward(card))) {
 			int boost = mw.selfOutgoingFlatBoostVsForward(source, damageSourceIsP1())
 					+ mw.costBasedOutgoingBoost(source, card);
 			if (damageSourceIsP1() != isP1)
@@ -751,7 +751,8 @@ class DamageResolver {
 					if (rc != null && !mw.meetsCategoryFilter(damaged, rc)) continue;
 					if (rj != null && !mw.meetsJobFilterEffective(damaged, rj))      continue;
 					if (re != null && !mw.effectiveElements(damaged).contains(re))   continue;
-					if (rt != null && rt.toLowerCase().startsWith("forward") && !damaged.isForward()) continue;
+					if (rt != null && rt.toLowerCase().startsWith("forward")
+							&& !damaged.isForward() && !mw.sourceIsActingForward(damaged)) continue;
 					reduced.add("Damage is reduced by " + red.group("amount") + via + ".");
 					continue;
 				}
@@ -1050,7 +1051,8 @@ class DamageResolver {
 					if (re != null && !mw.effectiveElements(damaged).contains(re))   continue;
 					// "Forwards" binds the type; "Characters" and the bare form do not, and the
 					// damaged card is a combatant either way.
-					if (rt != null && rt.toLowerCase().startsWith("forward") && !damaged.isForward()) continue;
+					if (rt != null && rt.toLowerCase().startsWith("forward")
+							&& !damaged.isForward() && !mw.sourceIsActingForward(damaged)) continue;
 					int by = Integer.parseInt(red.group("amount"));
 					int before = amount;
 					amount = Math.max(0, amount - by);
@@ -1197,7 +1199,7 @@ class DamageResolver {
 	int applyCasterSideElementForwardDamageBoosts(int amount) {
 		CardData source = damageSource();
 		if (source == null) return amount;
-		boolean sourceIsForward = source.isForward();
+		boolean sourceIsForward = source.isForward() || mw.sourceIsActingForward(source);
 		boolean casterIsP1 = damageSourceIsP1();
 		for (CardData booster : mw.fieldCards(casterIsP1)) {
 			// A card stripped of its abilities prints nothing, so it boosts nothing.
@@ -1439,26 +1441,27 @@ class DamageResolver {
 	 * Applies incoming-damage modifiers, writes the result to the damage accumulator,
 	 * and breaks the forward if accumulated damage reaches its effective power.
 	 */
-	void applyDamageToMonster(boolean isP1, int idx, int amount) {
+	void applyDamageToMonster(boolean isP1, int idx, int amount, boolean unreduced) {
 		List<CardData> mons = isP1 ? mw.p1MonsterCards : mw.p2MonsterCards;
 		if (idx >= mons.size() || amount <= 0) return;
 		boolean asFwd = isP1 ? mw.isP1MonsterTemporarilyForward(idx) : mw.isP2MonsterTemporarilyForward(idx);
-		if (asFwd && divertAbilityDamage(new ForwardTarget(isP1, idx, ForwardTarget.CardZone.MONSTER), amount, true, false)) return;
-		landDamageOnMonster(isP1, idx, amount);
+		if (asFwd && divertAbilityDamage(new ForwardTarget(isP1, idx, ForwardTarget.CardZone.MONSTER), amount, true, unreduced)) return;
+		landDamageOnMonster(isP1, idx, amount, unreduced);
 	}
 
 	/** {@link #applyDamageToMonster} on the Monster that takes the damage, whoever it was aimed at. */
-	private void landDamageOnMonster(boolean isP1, int idx, int amount) {
+	private void landDamageOnMonster(boolean isP1, int idx, int amount, boolean unreduced) {
 		List<CardData> mons    = isP1 ? mw.p1MonsterCards  : mw.p2MonsterCards;
 		List<Integer>  dmgList = isP1 ? mw.p1MonsterDamage : mw.p2MonsterDamage;
 		boolean asFwd = isP1 ? mw.isP1MonsterTemporarilyForward(idx) : mw.isP2MonsterTemporarilyForward(idx);
 		// A Monster acting as a Forward is a Forward for every eligible purpose, its incoming-damage
 		// modifiers included — 7-111R Geosgaeno's granted "the damage is reduced by 1000 instead".
 		// Both callers are ability damage.
-		if (asFwd) amount = modifyIncomingDamage(isP1, ForwardTarget.CardZone.MONSTER, idx, amount, true, false);
+		if (asFwd) amount = modifyIncomingDamage(isP1, ForwardTarget.CardZone.MONSTER, idx, amount, true, unreduced);
 		EffectDealer dealer = settleEffectDealer();
 		if (amount <= 0) {
 			mw.logEntry((isP1 ? "" : "[P2] ") + mons.get(idx).name() + " — damage reduced to 0");
+			mw.fireShieldKickbacks();
 			return;
 		}
 		int accum  = dmgList.get(idx) + amount;
@@ -1476,6 +1479,7 @@ class DamageResolver {
 			idx = mw.identityIndexOf(mons, damaged.card());
 			if (idx < 0 || mw.breakOnDealtDamageGrant(isP1, ForwardTarget.CardZone.MONSTER, idx, damaged.card(), amount)) {
 				dealerActsOnDamaged(dealer, damaged, isP1, amount);
+				mw.fireShieldKickbacks();
 				return;
 			}
 		}
@@ -1492,6 +1496,7 @@ class DamageResolver {
 			mw.enforceForwardBreakRuleProcess();
 		}
 		if (asFwd) dealerActsOnDamaged(dealer, damaged, isP1, amount);
+		mw.fireShieldKickbacks();
 	}
 
 	void applyDamageToForward(boolean isP1, int idx, int rawAmount, boolean fromAbility, boolean unreduced) {
@@ -1620,8 +1625,8 @@ class DamageResolver {
 		if (!route.moved()) return false;
 		ForwardTarget on = route.on();
 		switch (on.zone()) {
-			case MONSTER -> landDamageOnMonster(on.isP1(), on.idx(), amount);
-			case BACKUP  -> landDamageOnBackup(on.isP1(), on.idx(), amount);
+			case MONSTER -> landDamageOnMonster(on.isP1(), on.idx(), amount, unreduced);
+			case BACKUP  -> landDamageOnBackup(on.isP1(), on.idx(), amount, unreduced);
 			default      -> landDamageOnForward(on.isP1(), on.idx(), amount, fromAbility, unreduced);
 		}
 		return true;
@@ -1997,20 +2002,27 @@ class DamageResolver {
 	}
 
 	/** Applies ability/combat damage to a backup that is currently acting as a Forward. */
-	void applyDamageToBackup(boolean isP1, int idx, int amount) {
+	void applyDamageToBackup(boolean isP1, int idx, int amount, boolean unreduced) {
 		CardData[] backs = isP1 ? mw.p1BackupCards : mw.p2BackupCards;
 		if (idx < 0 || idx >= backs.length || backs[idx] == null || amount <= 0) return;
 		boolean asFwd = isP1 ? mw.isP1BackupTemporarilyForward(idx) : mw.isP2BackupTemporarilyForward(idx);
 		if (!asFwd) return;
-		if (divertAbilityDamage(new ForwardTarget(isP1, idx, ForwardTarget.CardZone.BACKUP), amount, true, false)) return;
-		landDamageOnBackup(isP1, idx, amount);
+		if (divertAbilityDamage(new ForwardTarget(isP1, idx, ForwardTarget.CardZone.BACKUP), amount, true, unreduced)) return;
+		landDamageOnBackup(isP1, idx, amount, unreduced);
 	}
 
 	/** {@link #applyDamageToBackup} on the Backup that takes the damage, whoever it was aimed at. */
-	private void landDamageOnBackup(boolean isP1, int idx, int amount) {
+	private void landDamageOnBackup(boolean isP1, int idx, int amount, boolean unreduced) {
 		CardData[] backs = isP1 ? mw.p1BackupCards : mw.p2BackupCards;
 		CardData c = backs[idx];
+		// As in landDamageOnMonster: both callers are ability damage, to a card that is a Forward.
+		amount = modifyIncomingDamage(isP1, ForwardTarget.CardZone.BACKUP, idx, amount, true, unreduced);
 		EffectDealer dealer = settleEffectDealer();
+		if (amount <= 0) {
+			mw.logEntry((isP1 ? "" : "[P2] ") + c.name() + " — damage reduced to 0");
+			mw.fireShieldKickbacks();
+			return;
+		}
 		CardRef damaged = mw.gameState.refTo(c);
 		Map<CardData, Integer> dmgMap = isP1 ? mw.p1BackupForwardDamage : mw.p2BackupForwardDamage;
 		int accum = dmgMap.getOrDefault(c, 0) + amount;
@@ -2024,14 +2036,20 @@ class DamageResolver {
 		// See landDamageOnForward: a Backup acting as a Forward can carry the grant too.
 		if (backs[idx] != c || mw.breakOnDealtDamageGrant(isP1, ForwardTarget.CardZone.BACKUP, idx, c, amount)) {
 			dealerActsOnDamaged(dealer, damaged, isP1, amount);
+			mw.fireShieldKickbacks();
 			return;
 		}
-		if (effPow > 0 && accum >= effPow) {
+		boolean shielded = effPow > 0 && accum >= effPow
+				&& mw.effectiveBackupHasTrait(isP1, idx, CardData.Trait.CANNOT_BE_BROKEN);
+		if (shielded) mw.logEntry((isP1 ? "" : "[P2] ") + c.name() + " survives lethal damage (cannot be broken)");
+		if (effPow > 0 && accum >= effPow && !shielded) {
 			if (isP1) mw.autoAbilityTriggers.breakP1BackupSlot(idx); else mw.breakP2BackupSlot(idx);
 			mw.autoAbilityTriggers.triggerAutoAbilitiesForBrokenByOpponent(c, isP1);
 		} else {
 			if (isP1) mw.refreshP1BackupSlot(idx); else mw.refreshP2BackupSlot(idx);
+			mw.enforceForwardBreakRuleProcess();
 		}
 		dealerActsOnDamaged(dealer, damaged, isP1, amount);
+		mw.fireShieldKickbacks();
 	}
 }

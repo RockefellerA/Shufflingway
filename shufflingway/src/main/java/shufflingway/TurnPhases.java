@@ -12,9 +12,10 @@ import java.util.List;
  * with {@link RemoteOpponent} there are two drivers, and both must apply identical state
  * changes or the clients diverge.
  *
- * <p>Nothing here makes a decision or paces itself. Callers own sequencing — advancing the
- * phase, waiting for the board to settle, and any choice a player has to make (the end-phase
- * discard down to five is a decision, so it stays with the caller).
+ * <p>Nothing here makes a decision, and callers own the sequencing: advancing the phase, and any
+ * choice a player has to make (the end-phase discard down to five is a decision, so it stays with
+ * the caller). Only the End Phase waits for the board to settle by itself ({@link #runEndPhase}):
+ * its steps have to come in the same order whoever drives the turn.
  */
 class TurnPhases {
 
@@ -208,17 +209,58 @@ class TurnPhases {
 
 	// ── End Phase ────────────────────────────────────────────────────────
 
+	/** What is left of an End Phase that is waiting for the Stack to empty, or {@code null}. */
+	private Runnable endPhaseRest;
+
 	/**
-	 * End-of-turn cleanup for a turn P2 has just finished: fires end-of-turn triggers and clears
-	 * everything that only lasts "until the end of the turn" on both sides of the board.
+	 * The End Phase of {@code turnIsP1}'s turn, in the order of rule 9.5.1: the end-of-turn abilities go
+	 * on the Stack together, and only once they have resolved does what lasted the turn come to an end.
+	 * Any earlier, and damage and what was done this turn are gone when an ability that waited for the
+	 * other player's pass asks about them (20-002H Auron, 16-042R Lasswell).
 	 *
 	 * <p>Does not discard down to five (a decision) and does not advance the phase.
+	 *
+	 * @param after run last, with the board settled; at once when nothing holds the phase open
 	 */
-	void runP2EndOfTurnCleanup() {
-		mw.autoAbilityTriggers.triggerAutoAbilitiesForEndOfYourTurn(false);
-		mw.autoAbilityTriggers.triggerAutoAbilitiesForEndOfEachPlayersTurn();
-		mw.autoAbilityTriggers.triggerAutoAbilitiesForEndOfOpponentTurn(true);
-		mw.fireEndOfTurnEffects(false);
+	void runEndPhase(boolean turnIsP1, Runnable after) {
+		mw.autoAbilityTriggers.triggerAutoAbilitiesForEndOfTurn(turnIsP1);
+		onceSettled(() -> {
+			mw.fireEndOfTurnEffects(turnIsP1);
+			onceSettled(() -> {
+				if (turnIsP1) mw.clearP1sTurn();
+				else          clearP2sTurn();
+				onceSettled(after);
+			});
+		});
+	}
+
+	/**
+	 * Runs what is left of an End Phase now, whether or not the board reads as settled. For the phase a
+	 * remote opponent moves on to: their client finished this one before it said so, and this client only
+	 * looks again on a timer ({@link MainWindow#runWhenBoardSettled}).
+	 */
+	void finishEndPhase() {
+		while (endPhaseRest != null) {
+			Runnable rest = endPhaseRest;
+			endPhaseRest = null;
+			rest.run();
+		}
+	}
+
+	/** Forgets an End Phase still under way: the game it belonged to is being replaced. */
+	void dropEndPhase() { endPhaseRest = null; }
+
+	private void onceSettled(Runnable rest) {
+		endPhaseRest = rest;
+		mw.runWhenBoardSettled(() -> {
+			if (endPhaseRest != rest) return;   // finishEndPhase got there first
+			endPhaseRest = null;
+			rest.run();
+		});
+	}
+
+	/** Ends everything that only lasts "until the end of the turn", on both sides, as P2's turn does. */
+	private void clearP2sTurn() {
 		for (int i = 0; i < mw.p2ForwardDamage.size(); i++) mw.p2ForwardDamage.set(i, 0);
 		for (int i = 0; i < mw.p2ForwardPowerBoost.size(); i++) mw.p2ForwardPowerBoost.set(i, 0);
 		for (int i = 0; i < mw.p2ForwardPowerReduction.size(); i++) mw.p2ForwardPowerReduction.set(i, 0);

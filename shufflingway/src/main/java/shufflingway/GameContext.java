@@ -604,6 +604,18 @@ public interface GameContext {
     default boolean lacksChoice(TwoSetChoice choice) { return false; }
 
     /**
+     * The cards {@code pick} may not take because {@code later}, the picks made after it, would then find
+     * fewer than they could: with one Backup, which is also a Forward, "Choose 1 Forward and 1 Backup"
+     * (2-047L Rinoa) leaves it for the Backup. A player may leave an "up to" pick short, so only the CPU
+     * is held to filling those. A question only: nothing is chosen.
+     *
+     * @param taken    the cards earlier picks took, which none of these can
+     * @param isSelect whether the text says "select", which "cannot be chosen" does not stop
+     */
+    default List<ForwardTarget> neededByLaterPicks(List<ForwardTarget> taken, TargetSpec pick, List<TargetSpec> later,
+            boolean isSelect) { return List.of(); }
+
+    /**
      * Runs {@code primitive}, one that chooses and then acts on the choice, for its choice alone:
      * the player chooses, nothing is done, and the choice is handed back under {@code name}.
      * {@code null} when this context cannot.
@@ -1491,8 +1503,9 @@ public interface GameContext {
      * Bars the exact cards at {@code excluded} from the next field selection this context makes,
      * until {@link #clearSelectionExclusions()} lifts it.
      *
-     * <p>What "other" means in "choose up to 2 Backups and up to 2 <em>other</em> Backups"
-     * (Melvien 18-115L): a different card, not a different name. The general selection can only
+     * <p>How the picks of one effect are kept to different cards, and what "other" means in "choose
+     * up to 2 Backups and up to 2 <em>other</em> Backups" (Melvien 18-115L): a different card, not a
+     * different name. The general selection can only
      * exclude by name, which both under- and over-excludes here — it lets the second pick take the
      * first group's other member, and it bars a copy that was never chosen. This is the same
      * slot-identity exclusion the tiered-damage selection makes its successive prompts with.
@@ -2503,7 +2516,9 @@ public interface GameContext {
 
     /**
      * Returns the number of cards of {@code cardType} ("Forward", "Backup", "Monster",
-     * or "Character") the active player currently controls on the field.
+     * or "Character") the active player currently controls on the field. Here and in every count of
+     * field cards below, a Monster or Backup acting as a Forward is one of the Forwards, and a card
+     * that is two of the types asked for counts once.
      */
     int ownFieldCount(String cardType);
 
@@ -2531,10 +2546,10 @@ public interface GameContext {
     /** Returns {@code true} if the active player has cast a Summon this turn. */
     boolean selfSummonCastThisTurn();
 
-    /** Returns the number of Forwards the active player controls. */
+    /** Returns the number of Forwards the active player controls, Monsters and Backups acting as Forwards included. */
     int selfForwardCount();
 
-    /** Returns the number of Forwards the opponent controls. */
+    /** Returns the number of Forwards the opponent controls, Monsters and Backups acting as Forwards included. */
     int opponentForwardCount();
 
     /**
@@ -2549,7 +2564,8 @@ public interface GameContext {
 
     /**
      * Returns the count of distinct elements among the active player's field cards of the given types.
-     * Multi-element cards (e.g. Fire/Ice) contribute each of their elements independently.
+     * Multi-element cards (e.g. Fire/Ice) contribute each of their elements independently, and an
+     * Element a card has gained or become counts in place of what is printed.
      */
     int selfDistinctElementCount(boolean inclForwards, boolean inclBackups, boolean inclMonsters);
 
@@ -2591,9 +2607,9 @@ public interface GameContext {
     int yourHandSize();
 
     /**
-     * Counts P1's field cards matching all supplied filters.
+     * Counts P1's field cards matching all supplied filters, each card once.
      *
-     * @param inclForwards   include Forwards
+     * @param inclForwards   include Forwards, Monsters and Backups acting as Forwards among them
      * @param inclBackups    include Backups
      * @param inclMonsters   include Monsters
      * @param jobFilter      bar-separated job name(s); {@code null} = any
@@ -2865,7 +2881,16 @@ public interface GameContext {
 
     // ---- Computed-damage queries -----------------------------------------------
 
-    /** Returns the highest effective power among all P1 Forwards on the field; {@code 0} if none. */
+    /**
+     * The slots of {@code ofP1}'s Forwards now, a Monster or Backup acting as a Forward among them: what
+     * "all the Forwards opponent controls" reaches.
+     */
+    List<ForwardTarget> forwardsOf(boolean ofP1);
+
+    /**
+     * Returns the highest effective power among all P1 Forwards on the field; {@code 0} if none. Here and in
+     * the three below, a Monster or Backup acting as a Forward is one of them.
+     */
     int highestP1ForwardPower();
 
     /** Returns the highest effective power among all P2 Forwards on the field; {@code 0} if none. */
@@ -2915,11 +2940,23 @@ public interface GameContext {
     int powerOf(CardData card);
 
     /**
-     * Returns the index of the opponent's forward currently blocking the named card in active
-     * combat, alone or in a party.  {@code attackerIsP1} indicates the side of the named attacker.
-     * Returns {@code -1} if there is no current blocker for that card.
+     * The opponent's Forward blocking the ability user's card called {@code attackerName}, attacking
+     * alone or in a party — a Monster or Backup acting as a Forward included — or {@code null} when
+     * nothing blocks that card.
      */
-    int combatBlockerIdxForAttacker(String attackerName, boolean attackerIsP1);
+    ForwardTarget combatBlockerOf(String attackerName);
+
+    /**
+     * Whether {@code card}, this very card, is {@code state} on the field now: "dull", "active" or
+     * "attacking". One that has left the field is none of them. "If [Self] is dull" (15-046C Dancer).
+     */
+    boolean isInState(CardData card, String state);
+
+    /**
+     * Whether {@code card}, this very card, is a Forward on the field now: in the Forward row, or a
+     * Monster or Backup an effect has made one. "If [Self] is not a Forward" (7-070R Zaghnal).
+     */
+    boolean isForwardNow(CardData card);
 
     /**
      * The Forwards {@code card} is in Battle with: the one blocking it, alone or in a party, or
@@ -2929,7 +2966,7 @@ public interface GameContext {
      *
      * <p>Both directions, because 2-114C Ninja's "the Forward that blocks <b>or is blocked by</b>
      * Ninja" is one phrase for either role, and the ability can be activated from either side of the
-     * pairing. {@link #combatBlockerIdxForAttacker} answers only the attacking half.
+     * pairing. {@link #combatBlockerOf} answers only the attacking half.
      */
     List<ForwardTarget> combatBattlePartnersOf(CardData card);
 
@@ -3432,6 +3469,8 @@ public interface GameContext {
                 if (p1) dullP2Forward(i); else dullP1Forward(i);
             }
         }
+        for (ActingForward af : actingForwards(!p1))
+            if (af.power() > 0 && af.power() <= sp) dullTarget(af.slot());
     }
 
     /**
@@ -3471,6 +3510,11 @@ public interface GameContext {
                         ? (side ? p1Forward(i) : p2Forward(i)) : null;
                 if (after != before) broken++;
             }
+            for (ActingForward af : actingForwards(side).reversed()) {
+                if (af.power() <= 0 || af.power() >= sourcePower) continue;
+                breakTarget(af.slot());
+                if (locateOnField(af.card()) == null) broken++;
+            }
         }
         return broken;
     }
@@ -3480,16 +3524,14 @@ public interface GameContext {
      * sides of the table — 15-053H Diabolos's upgraded branch, the corpus's only board-wide form
      * of the single-target {@link #setTargetBasePower(ForwardTarget, int)}.
      *
-     * <p>Highest index first within each side, for the reason the single-target followup gives:
+     * <p>Last slot first within each side, for the reason the single-target followup gives:
      * dropping to the new power can break a Forward outright, and that shifts the index of every
-     * Forward above it in the same row.
+     * Forward above it in the same row. The rows a side's slots come from each stand together.
      */
     default void setAllForwardsBasePower(int power) {
         logEntry("Effect: all Forwards' base power becomes " + power + " until end of turn");
         for (boolean side : new boolean[]{true, false}) {
-            int count = side ? p1ForwardCount() : p2ForwardCount();
-            for (int i = count - 1; i >= 0; i--)
-                setTargetBasePower(new ForwardTarget(side, i, ForwardTarget.CardZone.FORWARD), power);
+            for (ForwardTarget t : forwardsOf(side).reversed()) setTargetBasePower(t, power);
         }
     }
 
@@ -3501,8 +3543,8 @@ public interface GameContext {
     void retriggerAutoAbility(CardData source, String triggerType);
 
     /**
-     * Returns the effective power of the target Forward or Monster.
-     * Returns {@code 0} for Backups or out-of-range indices.
+     * The power of the card at {@code t} as the Forward it is now, a Monster or Backup acting as one
+     * included. A resting Monster has its own power; a resting Backup and an empty slot have 0.
      */
     int effectiveTargetPower(ForwardTarget t);
 
@@ -4602,13 +4644,15 @@ public interface GameContext {
      */
     void grantSelfCannotBlockUntilEndOfTurn(CardData source);
 
-    /** What an effect bars a chosen card from; see {@link #limitActingForward}. */
+    /** What an effect bars a chosen card from, or holds it to, in combat; see {@link #limitActingForward}. */
     enum CombatLimit {
         CANNOT_ATTACK, CANNOT_BLOCK, CANNOT_BE_BLOCKED,
         /** Until the end of its controller's next turn, as {@link #setP1ForwardCannotAttackPersistent}. */
         CANNOT_ATTACK_LASTING,
         /** {@link #CANNOT_ATTACK_LASTING}, for blocking. */
-        CANNOT_BLOCK_LASTING
+        CANNOT_BLOCK_LASTING,
+        /** If possible, this turn. */
+        MUST_ATTACK, MUST_BLOCK
     }
 
     /**
@@ -4810,7 +4854,7 @@ public interface GameContext {
     /** During this turn, the power of Forwards the opponent controls cannot be increased by Summons or abilities. */
     void setOppFwdPowerBoostSuppressedThisTurn();
 
-    /** Causes all opponent Forwards to lose all abilities until end of turn. */
+    /** Causes all opponent Forwards, those acting as Forwards included, to lose all abilities until end of turn. */
     void oppForwardsLoseAllAbilitiesUntilEndOfTurn();
 
     /**
@@ -4839,7 +4883,7 @@ public interface GameContext {
      */
     void targetLoseCategoriesUntilEndOfTurn(ForwardTarget t);
 
-    /** Causes the chosen target Forward to lose all abilities until end of turn. */
+    /** Causes the chosen Character, whichever row it is in, to lose all abilities until end of turn. */
     void targetLoseAllAbilitiesUntilEndOfTurn(ForwardTarget t);
 
     /**
@@ -5285,11 +5329,14 @@ public interface GameContext {
     void returnP2ForwardToDeckTop(int idx);
 
     /**
-     * Removes the Backup {@code t} names from the field and puts it on the top, or with
+     * Removes the Backup or Monster at {@code t} from the field and puts it on the top, or with
      * {@code toBottom} the bottom, of its owner's deck — 22-122L Tidus's "Choose 1 Backup. Put it
-     * on top of its owner's deck." The Backup counterpart of {@link #returnP1ForwardToDeckTop}.
+     * on top of its owner's deck." The Forward row has {@link #returnP1ForwardToDeckTop}.
      */
-    void putBackupTargetOnDeck(ForwardTarget t, boolean toBottom);
+    void putSupportTargetOnDeck(ForwardTarget t, boolean toBottom);
+
+    /** {@link #putSupportTargetOnDeck}, beneath the top {@code position} cards of that deck. */
+    void putSupportTargetUnderDeckTop(ForwardTarget t, int position);
 
     /** Removes P1's forward at {@code idx} from the field and places it {@code position} cards from the top of P1's deck. */
     void returnP1ForwardUnderDeckTop(int idx, int position);
@@ -6548,7 +6595,7 @@ public interface GameContext {
 
     /**
      * Counts the Warp Counters on the named card in the ability user's Warp zone, or 0 when no
-     * card of that name is waiting there.
+     * card of that name is waiting there. An ability naming its own card means that copy of it.
      *
      * <p>Warp Counters are not ordinary counters: they live on the {@code WarpEntry} in the Warp
      * zone rather than in the counter map {@link #getCounters} reads, and the card they sit on is
@@ -7053,8 +7100,8 @@ public interface GameContext {
     void changeSourceCardElementAndJobUntilEOT(CardData source, String element, String job);
 
     /**
-     * Changes {@code source}'s element to {@code element} until the end of the turn.
-     * {@code source} must currently be in a Forward slot. Reverted at end of turn.
+     * Changes {@code source}'s element to {@code element} until the end of the turn, whichever row
+     * of the field it is in: 12-105L Yuna is a Forward, 7-071R Shantotto a Backup.
      */
     void changeSourceCardElementUntilEOT(CardData source, String element);
 

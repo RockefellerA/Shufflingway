@@ -24,11 +24,12 @@ public record FieldPartyAnyElement(
         String partnerJob       // null = any Forward; else the Job every partner of another Element must have
 ) {
     /**
-     * Returns {@code true} if this grant applies to {@code card}.
+     * Returns {@code true} if this grant applies to {@code card}. {@code actsAsForward} is whether a
+     * Monster or Backup is a Forward right now.
      * Callers must ensure the card and the grant source belong to the same player.
      */
-    public boolean appliesToCard(CardData card, Set<String> jobsNow) {
-        if (!card.isForward()) return false;
+    public boolean appliesToCard(CardData card, boolean actsAsForward, Set<String> jobsNow) {
+        if (!card.isForward() && !actsAsForward) return false;
         if (!CardFilters.meetsJobFilter(card, jobFilter, jobsNow)) return false;
         if (!CardFilters.meetsCategoryFilter(card, categoryFilter)) return false;
         if (!CardFilters.meetsCardNameFilter(card, cardNameFilter)) return false;

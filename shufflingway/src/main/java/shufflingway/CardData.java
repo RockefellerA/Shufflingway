@@ -1937,11 +1937,12 @@ public record CardData(
         /**
          * True when {@code c} is inside the protected set, using the shared field-filter rules.
          *
-         * @param jobsNow      {@code c}'s Jobs when they are not the printed ones ({@code MainWindow#jobsNow}), else {@code null}
+         * @param actsAsForward whether {@code c}, a Monster or Backup, is a Forward right now
+         * @param jobsNow       {@code c}'s Jobs when they are not the printed ones ({@code MainWindow#jobsNow}), else {@code null}
          */
-        boolean appliesToCard(CardData c, Set<String> jobsNow) {
+        boolean appliesToCard(CardData c, boolean actsAsForward, Set<String> jobsNow) {
             if (c == null) return false;
-            boolean typeOk = (inclForwards && c.isForward())
+            boolean typeOk = (inclForwards && (c.isForward() || actsAsForward))
                           || (inclBackups  && c.isBackup())
                           || (inclMonsters && (c.isMonster() || c.alsoCountsAsMonster()));
             return typeOk
@@ -2640,9 +2641,9 @@ public record CardData(
      * The stand-in is always the printing card itself, so only the filter is carried.
      */
     record DamageRedirectGrant(String cardNameFilter, String categoryFilter, String exceptCardName) {
-        /** Whether damage dealt to {@code c} is taken by the printing card instead. */
-        boolean coversCard(CardData c) {
-            if (c == null || !c.isForward()) return false;
+        /** Whether damage dealt to {@code c}, a Forward by type or {@code acting} as one, is taken by the printing card instead. */
+        boolean coversCard(CardData c, boolean acting) {
+            if (c == null || !c.isForward() && !acting) return false;
             if (exceptCardName != null && CardFilters.meetsCardNameFilter(c, exceptCardName)) return false;
             return CardFilters.meetsCardNameFilter(c, cardNameFilter)
                     && CardFilters.meetsCategoryFilter(c, categoryFilter);

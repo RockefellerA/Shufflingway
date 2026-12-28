@@ -1649,10 +1649,11 @@ final class AutoAbilityTriggers {
 		 * True when {@code c} is inside the filtered set, using the shared field-filter rules.
 		 *
 		 * @param jobsNow      {@code c}'s Jobs when they are not the printed ones ({@code MainWindow#jobsNow}), else {@code null}
+		 * @param forwardNow   whether {@code c} is a Monster or Backup acting as a Forward
 		 */
-		boolean coversCard(CardData c, Set<String> jobsNow) {
+		boolean coversCard(CardData c, Set<String> jobsNow, boolean forwardNow) {
 			if (c == null) return false;
-			boolean typeOk = (inclForwards && c.isForward())
+			boolean typeOk = (inclForwards && (c.isForward() || forwardNow))
 			              || (inclBackups  && c.isBackup())
 			              || (inclMonsters && (c.isMonster() || c.alsoCountsAsMonster()));
 			return typeOk
@@ -2222,7 +2223,7 @@ final class AutoAbilityTriggers {
 		// Check if the opponent suppresses this Forward's ETF abilities.
 		// Suppresses only the entering card's own abilities and the opponent's same-side watchers.
 		// The controller's own "enters opponent's field" watchers are NOT suppressed.
-		boolean ownEtfSuppressed = card.isForward() && oppSuppressesForwardEtf(!isP1);
+		boolean ownEtfSuppressed = isForwardOnField(card) && oppSuppressesForwardEtf(!isP1);
 		withBatch(() -> {
 			if (!ownEtfSuppressed) {
 				for (AutoAbility fa : mw.effectiveAutoAbilities(card)) {
@@ -2815,8 +2816,14 @@ final class AutoAbilityTriggers {
 		return CardFilters.meetsCardNameFilter(enteringCard, subject);
 	}
 
-	/** Whether {@code c} is a Forward by its type, or was one as it left the field ({@link MainWindow#forwardsOnLeaving}). */
-	private boolean wasForward(CardData c) { return c.isForward() || mw.forwardsOnLeaving.contains(c); }
+	/**
+	 * Whether {@code c} is a Forward by its type or as a Monster or Backup acting as one, or was one as it
+	 * left the field ({@link MainWindow#forwardsOnLeaving}).
+	 */
+	private boolean wasForward(CardData c) { return isForwardOnField(c) || mw.forwardsOnLeaving.contains(c); }
+
+	/** Whether {@code c} is a Forward by its type, or a Monster or Backup acting as one on either field. */
+	private boolean isForwardOnField(CardData c) { return c.isForward() || mw.sourceIsActingForward(c); }
 
 	private boolean meetsSubjectTypeFilter(CardData c, String type) {
 		return switch (type.toLowerCase(java.util.Locale.ROOT).replaceAll("s$", "")) {
@@ -3349,17 +3356,7 @@ final class AutoAbilityTriggers {
 		if (isP1) mw.p1Turn.currentPartyAttackers = new ArrayList<>(partyMembers);
 		else      mw.p2Turn.currentPartyAttackers = new ArrayList<>(partyMembers);
 		withBatch(() -> {
-			List<CardData> fwds = new ArrayList<>(isP1 ? mw.p1ForwardCards : mw.p2ForwardCards);
-			for (CardData card : fwds) {
-				for (AutoAbility fa : mw.effectiveAutoAbilities(card)) {
-					if (!fa.trigger().equals("party attacks")) continue;
-					if (!partyAttackMatchesFilter(fa, partyMembers)) continue;
-					executeAutoAbility(fa, card, isP1);
-				}
-			}
-			CardData[] bkps = isP1 ? mw.p1BackupCards : mw.p2BackupCards;
-			for (CardData card : bkps) {
-				if (card == null) continue;
+			for (CardData card : fieldCards(isP1)) {
 				for (AutoAbility fa : mw.effectiveAutoAbilities(card)) {
 					if (!fa.trigger().equals("party attacks")) continue;
 					if (!partyAttackMatchesFilter(fa, partyMembers)) continue;
@@ -3766,7 +3763,7 @@ final class AutoAbilityTriggers {
 		mw.showStackWindowIfNeeded();
 		// If a Forward just left, check the other player's field cards for
 		// "if your opponent doesn't control Forwards" field abilities
-		if (departing.isForward()) mw.fireOppNoForwardsFieldAbilities(!isP1);
+		if (wasForward(departing)) mw.fireOppNoForwardsFieldAbilities(!isP1);
 	}
 
 
@@ -3960,7 +3957,7 @@ final class AutoAbilityTriggers {
 		if (chosen.isEmpty()) return;
 		if (bySummon) triggerChosenByOpponentEvent(chosenSideIsP1, chosen, "chosen by summon or ability", "chosen by summon");
 		else          triggerChosenByOpponentEvent(chosenSideIsP1, chosen, "chosen by summon or ability");
-		if (bySummon || actingCard == null || !actingCard.isForward()) return;
+		if (bySummon || actingCard == null || !isForwardOnField(actingCard)) return;
 		ForwardTarget actingTarget = findFieldTarget(actingCard, actingIsP1);
 		if (actingTarget == null) return;
 		for (CardData watcher : fieldCards(chosenSideIsP1))
@@ -4434,9 +4431,7 @@ final class AutoAbilityTriggers {
 			ForwardTarget t = mw.damageResolver.takerOf(aimed);
 			if (t.isP1() != aimed.isP1()) continue;   // it would be dealt to the AI's own side
 			if (mw.fieldForwardBreakableBy(t.isP1(), t.zone(), t.idx(), 0)) continue;   // doomed already
-			boolean unbreakable = t.zone() == ForwardTarget.CardZone.FORWARD
-					&& mw.effectiveHasTrait(t.isP1(), t.idx(), CardData.Trait.CANNOT_BE_BROKEN);
-			if (unbreakable) continue;
+			if (mw.fieldForwardTrait(t.isP1(), t.zone(), t.idx(), CardData.Trait.CANNOT_BE_BROKEN)) continue;
 			if (mw.fieldForwardBreakableBy(t.isP1(), t.zone(), t.idx(), damage)) return true;
 			if (cpu != null && cpu.followUpFinishes(t, damage, spent)) return true;
 		}
@@ -4659,9 +4654,9 @@ final class AutoAbilityTriggers {
 		if (all.matches()) {
 			int[] taken = new int[2];
 			for (boolean side : new boolean[] { isP1, !isP1 })
-				taken[side == isP1 ? 1 : 0] = Stream.concat(mw.playerForwardCards(side).stream(),
-								all.group("monsters") == null ? Stream.empty() : mw.playerMonsterCards(side).stream())
-						.filter(c -> c != null && (all.group("other") == null || !c.name().equalsIgnoreCase(all.group("other").trim())))
+				taken[side == isP1 ? 1 : 0] = mw.slotsOfType(side, true, false, all.group("monsters") != null).stream()
+						.map(mw::fieldCardDataOrNull)
+						.filter(c -> (all.group("other") == null || !c.name().equalsIgnoreCase(all.group("other").trim())))
 						.mapToInt(CardData::cost).sum();
 			return taken;
 		}
@@ -4688,12 +4683,8 @@ final class AutoAbilityTriggers {
 
 	/** The slots of {@code isP1}'s Forwards, but for any named {@code except} ({@code null}: none). */
 	private List<ForwardTarget> forwardSlots(boolean isP1, String except) {
-		List<CardData> fwds = mw.playerForwardCards(isP1);
-		List<ForwardTarget> out = new ArrayList<>();
-		for (int i = 0; i < fwds.size(); i++)
-			if (fwds.get(i) != null && (except == null || !fwds.get(i).name().equalsIgnoreCase(except)))
-				out.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.FORWARD));
-		return out;
+		return mw.slotsOfType(isP1, true, false, false).stream()
+				.filter(t -> except == null || !mw.fieldCardDataOrNull(t).name().equalsIgnoreCase(except)).toList();
 	}
 
 	/**
@@ -4758,7 +4749,7 @@ final class AutoAbilityTriggers {
 				.filter(c -> c != null)
 				.filter(c -> switch (type) {
 					case "backup"  -> c.isBackup();
-					case "forward" -> c.isForward();
+					case "forward" -> isForwardOnField(c);
 					case "monster" -> c.countsAsMonster();
 					default        -> c.isForward() || c.isBackup() || c.isMonster();
 				})
@@ -4885,7 +4876,7 @@ final class AutoAbilityTriggers {
 		Matcher all = PAYOFF_OPPOSING_FORWARDS_OF_COST.matcher(filled);
 		if (all.find()) {
 			int cost = Integer.parseInt(all.group(1));
-			long n = mw.playerForwardCards(!isP1).stream().filter(f -> f != null && f.cost() == cost).count();
+			long n = mw.controlledForwards(!isP1).stream().filter(f -> f.cost() == cost).count();
 			return n > 0 ? (int) n : -1;
 		}
 		Matcher search = PAYOFF_SEARCHES_FORWARD_OF_COST.matcher(filled);
@@ -5085,16 +5076,16 @@ final class AutoAbilityTriggers {
 		Matcher opposing = PAYOFF_OPPOSING_FORWARDS.matcher(part);
 		if (opposing.find()) {
 			if (opposing.group("dull") != null)
-				return (isP1 ? mw.p2ForwardStates : mw.p1ForwardStates).contains(CardState.DULL)
+				return mw.slotsOfType(!isP1, true, false, false).stream().anyMatch(t -> mw.fieldSlotStateAt(t) == CardState.DULL)
 						? null : "no dull opposing Forward to reach";
-			return mw.playerForwardCards(!isP1).isEmpty() && (opposing.group("monsters") == null || mw.playerMonsterCards(!isP1).isEmpty())
+			return mw.slotsOfType(!isP1, true, false, opposing.group("monsters") != null).isEmpty()
 					? "no opposing Forward to reach" : null;
 		}
 		List<String> menu = ActionResolverChoose.singleOptionMenuOptions(part, source);
 		if (!menu.isEmpty())
 			return new GameContextImpl(mw, isP1, false).aiFindsNothingIn(menu, source) ? IDLE_MENU : null;
 		if (PAYOFF_OWN_FORWARDS.matcher(part).find())
-			return mw.playerForwardCards(isP1).isEmpty() ? "no Forward of its own to reach" : null;
+			return mw.forwardCount(isP1) == 0 ? "no Forward of its own to reach" : null;
 		if (PAYOFF_GAINS_CRYSTALS.matcher(part).find())
 			return ownCardsUseCrystals(isP1) ? null : "no card of its own that spends Crystals";
 		if (PAYOFF_PLAYS_FROM_HAND.matcher(part).find()) {
@@ -5745,18 +5736,21 @@ final class AutoAbilityTriggers {
 	}
 
 	/**
-	 * Fires "end of your turn" auto-abilities for all cards controlled by {@code isP1}, including
-	 * any granted to their Forwards by a card on the field (Vayne 9-022L).
+	 * Fires every end-of-turn auto-ability as {@code turnIsP1}'s turn ends: "end of your turn" on their
+	 * field, "end of opponent's turn" on the other, and "end of each player's turn" on both. They
+	 * trigger together (rule 9.5.1.1), so each condition is asked before any of them has resolved, and
+	 * a player with several orders them in one go. Then come the ones a card on the field grants to
+	 * that player's Forwards (Vayne 9-022L).
 	 */
-	void triggerAutoAbilitiesForEndOfYourTurn(boolean isP1) {
-		triggerAutoAbilitiesForEvent("end of your turn", isP1);
-		mw.fireGrantedEndOfTurnForwardAbilities(isP1);
-	}
-
-	/** Fires "end of each player's turn" auto-abilities for all cards on both sides. */
-	void triggerAutoAbilitiesForEndOfEachPlayersTurn() {
-		triggerAutoAbilitiesForEvent("end of each player's turn", true);
-		triggerAutoAbilitiesForEvent("end of each player's turn", false);
+	void triggerAutoAbilitiesForEndOfTurn(boolean turnIsP1) {
+		withBatch(() -> {
+			collectEventTriggers("end of your turn", turnIsP1);
+			collectEventTriggers("end of each player's turn", true);
+			collectEventTriggers("end of each player's turn", false);
+			collectEventTriggers("end of opponent's turn", !turnIsP1);
+		});
+		mw.showStackWindowIfNeeded();
+		mw.fireGrantedEndOfTurnForwardAbilities(turnIsP1);
 	}
 
 	/**
@@ -5961,11 +5955,6 @@ final class AutoAbilityTriggers {
 			if (matchesSingleSubject(part, damaged, watcher)) return true;
 		}
 		return false;
-	}
-
-	/** Fires "end of opponent's turn" auto-abilities for all cards controlled by {@code isP1}. */
-	void triggerAutoAbilitiesForEndOfOpponentTurn(boolean isP1) {
-		triggerAutoAbilitiesForEvent("end of opponent's turn", isP1);
 	}
 
 	/** Fires "beginning of main phase 1" auto-abilities for all cards controlled by {@code isP1}. */
@@ -6610,18 +6599,7 @@ final class AutoAbilityTriggers {
 
 	private void triggerUnlessGated(AutoAbility fa, CardData source, boolean isP1, boolean paidExtraCost,
 			CardData triggerCard) {
-		// Checked before batching as well as at dispatch: an ability whose gate fails did not trigger
-		// at all, so it must not appear in the stack-ordering dialog beside the triggers that did
-		// (17-140S Golbez's discount drawback on a full-price cast; 17-088R Alisaie's "Damage 3 --"
-		// entry trigger below 3 damage).
-		if (triggerGateFails(fa, source, isP1)) return;
-		// A conditional auto-ability whose condition fails as it triggers does not trigger (rule
-		// 11.8.13): 17-022H Umaro's discard with 5 or more Category VI Characters. A plain context,
-		// not buildGameContext, which resets per-ability flags a resolution in progress may hold.
-		if (Boolean.FALSE.equals(triggerConditionHolds(fa, source, isP1))) {
-			mw.logEntry("[AutoAbility] " + source.name() + " — its condition is not met, so it does not trigger");
-			return;
-		}
+		if (!conditionsHoldAtTrigger(fa, source, isP1, paidExtraCost)) return;
 		if (pendingBatch != null) {
 			pendingBatch.add(new StackOrderingDialog.Item(fa, source, isP1, paidExtraCost, triggerCard,
 					mw.triggeringEnteredCard, mw.lastDealtDamageAmount));
@@ -6631,21 +6609,60 @@ final class AutoAbilityTriggers {
 	}
 
 	/**
-	 * {@link ActionResolverGate#triggerConditionHolds} for {@code fa} of {@code source}'s. The
+	 * Whether {@code fa} of {@code source}'s triggers on the event in progress, logging why when it
+	 * does not. Checked before batching as well as at dispatch: an ability whose gate fails did not
+	 * trigger at all, so it must not appear in the stack-ordering dialog beside the triggers that did
+	 * (17-140S Golbez's discount drawback on a full-price cast; 17-088R Alisaie's "Damage 3 --"
+	 * entry trigger below 3 damage). {@code source}'s own payment stands in for the length of the
+	 * question, as it does at dispatch: a card an effect put onto the field was not paid for, whatever
+	 * the last cast was paid with.
+	 */
+	private boolean conditionsHoldAtTrigger(AutoAbility fa, CardData source, boolean isP1, boolean paidExtraCost) {
+		CastPaymentRecord lastCast = mw.standInOwnCastPayment(source);
+		try {
+			if (triggerGateFails(fa, source, isP1)) return false;
+			// "If you paid the extra cost, …" with nothing in front of it (14-128H Prishe, 27-064C
+			// Summoner) is a condition too, and leaves nothing behind when the cost was not paid.
+			String text = extraCostBranch(fa, paidExtraCost);
+			if (text.isBlank()) {
+				mw.logEntry("[AutoAbility] " + source.name() + " — extra cost not paid, so it does not trigger");
+				return false;
+			}
+			// A conditional auto-ability whose condition fails as it triggers does not trigger (rule
+			// 11.8.13): 17-022H Umaro's discard with 5 or more Category VI Characters.
+			if (Boolean.FALSE.equals(triggerConditionHolds(text, source, isP1))) {
+				mw.logEntry("[AutoAbility] " + source.name() + " — its condition is not met, so it does not trigger");
+				return false;
+			}
+			return true;
+		} finally {
+			if (lastCast != null) lastCast.restore(mw);
+		}
+	}
+
+	/** {@code fa}'s text as its extra cost left it: an "If you paid the extra cost, …" clause carried out or gone. */
+	private static String extraCostBranch(AutoAbility fa, boolean paidExtraCost) {
+		return paidExtraCost ? ActionResolver.applyExtraCostPaid(fa.effectText())
+				: ActionResolver.stripExtraCostClause(fa.effectText());
+	}
+
+	/**
+	 * {@link ActionResolverGate#triggerConditionHolds} for {@code text}, an ability of {@code source}'s. The
 	 * condition is the source's own text, so the resolution fields name it for the length of the
 	 * question: "other than [its own name]" leaves out that card alone, not a second copy. A
 	 * condition only {@link #FA_CONDITION_GATE_MAY} reads — 15-061H Lehko Habhoka's "3 or 4 cards",
-	 * 22-122L Tidus's "Forwards and/or Backups" — is asked of that shape's own reader.
+	 * 22-122L Tidus's "Forwards and/or Backups" — is asked of that shape's own reader. A plain
+	 * context, not buildGameContext, which resets per-ability flags a resolution in progress may hold.
 	 */
-	private Boolean triggerConditionHolds(AutoAbility fa, CardData source, boolean isP1) {
+	private Boolean triggerConditionHolds(String text, CardData source, boolean isP1) {
 		boolean  savedIsSummon = mw.currentResolutionIsSummon;
 		CardData savedSource   = mw.currentAbilitySource;
 		mw.currentResolutionIsSummon = false;
 		mw.currentAbilitySource      = source;
 		try {
-			Boolean holds = ActionResolverGate.triggerConditionHolds(fa.effectText(), new GameContextImpl(mw, isP1, false));
+			Boolean holds = ActionResolverGate.triggerConditionHolds(text, source, new GameContextImpl(mw, isP1, false));
 			if (holds != null) return holds;
-			Matcher gate = FA_CONDITION_GATE_MAY.matcher(fa.effectText().trim());
+			Matcher gate = FA_CONDITION_GATE_MAY.matcher(text.trim());
 			return gate.find() ? conditionGateHolds(gate, conditionGateCount(gate, isP1)) : null;
 		} finally {
 			mw.currentResolutionIsSummon = savedIsSummon;
@@ -6821,9 +6838,8 @@ final class AutoAbilityTriggers {
 		// Only the paid branch is checked. The unpaid one is either an unconditional lead-in, in
 		// which case the ordinary parse() check on the printed text has already claimed the card
 		// and this arm never decides anything (Samurai 27-009C and its four siblings), or nothing
-		// at all — Summoner 27-064C's whole ability sits behind the condition, and the executor
-		// answers a blank rewrite with "extra cost not paid, no effect", which is implemented
-		// behaviour rather than a gap.
+		// at all — Summoner 27-064C's whole ability sits behind the condition, so unpaid it does
+		// not trigger (conditionsHoldAtTrigger), which is implemented behaviour rather than a gap.
 		//
 		// Phrased to only ever claim, never disclaim: unlike the arms above, parse() on the printed
 		// text is not known to be null here, so returning this comparison directly would let a card
@@ -6973,22 +6989,9 @@ final class AutoAbilityTriggers {
 		// out once here, ahead of the inline shapes as well as the push below, so every route
 		// resolves the branch that was taken — Fina 8-060L's "select 2 of the 2" upgrade is read by
 		// the inline select shape, which on the printed text only ever offered 1.
-		String branchText = paidExtraCost
-				? ActionResolver.applyExtraCostPaid(fa.effectText())
-				: ActionResolver.stripExtraCostClause(fa.effectText());
-		String resolvedText = ActionResolverGate.pastExactElementsGate(branchText, source, mw.buildGameContext(effectIsP1));
-		if (resolvedText == null) {
-			mw.logEntry("[AutoAbility] " + source.name() + " — cast payment condition not met, does not trigger");
-			return;
-		}
-
-		// Nothing left after stripping means the whole ability was the condition and the condition
-		// was not met — 27-064C Summoner, the only printing with no unconditional lead-in in front
-		// of its clause. Not a parse failure, so it is not reported as one.
-		if (resolvedText.isBlank()) {
-			mw.logEntry("[AutoAbility] " + source.name() + " — extra cost not paid, no effect");
-			return;
-		}
+		// One left with no text did not trigger (conditionsHoldAtTrigger).
+		String branchText   = extraCostBranch(fa, paidExtraCost);
+		String resolvedText = ActionResolverGate.pastExactElementsGate(branchText, source);
 		AutoAbility resolvedFa = resolvedText.equals(fa.effectText()) ? fa : fa.withEffectText(resolvedText);
 
 		// The "when you do so" family and its siblings (INLINE_SHAPES) pay a cost or make a choice
@@ -7651,14 +7654,8 @@ final class AutoAbilityTriggers {
 		if (m.group("castmin") != null) return mw.turn(isP1).cardsCastThisTurn;
 		String types = m.group("ctrltypes").toLowerCase(Locale.ROOT);
 		boolean any = types.contains("character");
-		int count = 0;
-		if (any || types.contains("forward"))
-			for (CardData c : isP1 ? mw.p1ForwardCards : mw.p2ForwardCards) if (c != null) count++;
-		if (any || types.contains("backup"))
-			for (CardData c : isP1 ? mw.p1BackupCards : mw.p2BackupCards) if (c != null) count++;
-		if (any || types.contains("monster"))
-			for (CardData c : isP1 ? mw.p1MonsterCards : mw.p2MonsterCards) if (c != null) count++;
-		return count;
+		return mw.slotsOfType(isP1, any || types.contains("forward"), any || types.contains("backup"),
+				any || types.contains("monster")).size();
 	}
 
 	/** Whether {@code count} ({@link #conditionGateCount}) is within the bounds {@code m} prints. */
@@ -8513,7 +8510,7 @@ final class AutoAbilityTriggers {
 						"Auto Ability", options.toArray()),
 				() -> {
 					if (subEffect.toLowerCase(Locale.ROOT).contains("forward")
-							&& mw.playerForwardCards(!effectIsP1).isEmpty()) {
+							&& mw.forwardCount(!effectIsP1) == 0) {
 						mw.logEntry("[AutoAbility] [AI] declines optional ability — no opponent Forwards to target");
 						return options.size() - 1;
 					}
@@ -9052,7 +9049,8 @@ final class AutoAbilityTriggers {
 		for (CardData c : field) {
 			if (c == null) continue;
 			if (requiredType != null && !c.type().equalsIgnoreCase(requiredType)
-					&& !(requiredType.equalsIgnoreCase("Monster") && c.alsoCountsAsMonster())) continue;
+					&& !(requiredType.equalsIgnoreCase("Monster") && c.alsoCountsAsMonster())
+					&& !(requiredType.equalsIgnoreCase("Forward") && mw.actsAsForward(c, isP1))) continue;
 			if (jobFilter != null && !c.job().toLowerCase(java.util.Locale.ROOT).contains(jobFilter)) continue;
 			return true;
 		}
@@ -10097,28 +10095,12 @@ final class AutoAbilityTriggers {
 
 	/**
 	 * Every field card of {@code type} the given player controls — "N Backups you control", with
-	 * no filter beyond the type. "Character" means Forwards and Backups, the way it does elsewhere.
+	 * no filter beyond the type. "Character" means all three; a Monster or Backup acting as a Forward is one.
 	 */
 	List<ForwardTarget> ownFieldCardsOfType(String type, boolean isP1) {
-		List<ForwardTarget> result = new ArrayList<>();
-		String t = type == null ? "" : type.replaceAll("(?i)s$", "");
-		boolean wantsCharacter = t.equalsIgnoreCase("Character");
-		if (wantsCharacter || t.equalsIgnoreCase("Forward")) {
-			List<CardData> fwds = mw.playerForwardCards(isP1);
-			for (int i = 0; i < fwds.size(); i++)
-				result.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.FORWARD));
-		}
-		if (wantsCharacter || t.equalsIgnoreCase("Backup")) {
-			CardData[] bkps = mw.playerBackupCards(isP1);
-			for (int i = 0; i < bkps.length; i++)
-				if (bkps[i] != null) result.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.BACKUP));
-		}
-		if (t.equalsIgnoreCase("Monster")) {
-			List<CardData> mons = mw.playerMonsterCards(isP1);
-			for (int i = 0; i < mons.size(); i++)
-				result.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.MONSTER));
-		}
-		return result;
+		String t = type == null ? "" : type.toLowerCase(Locale.ROOT).replaceAll("s$", "");
+		boolean any = t.equals("character");
+		return mw.slotsOfType(isP1, any || t.equals("forward"), any || t.equals("backup"), any || t.equals("monster"));
 	}
 
 	/**
@@ -10193,17 +10175,10 @@ final class AutoAbilityTriggers {
 				&& (except == null || !meetsCardNameFilter(c, except.trim()))
 				&& (!single || !c.multicard())
 				&& (!borrowed || Boolean.valueOf(!isP1).equals(mw.gameState.getIdentity().get(c)));
-		if (any || type.equals("monster"))
-			for (int i = 0; i < mons.size(); i++)
-				if (fits.test(mons.get(i))) result.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.MONSTER));
-		for (int i = 0; i < fwds.size(); i++)
-			if ((any || type.equals("forward") || type.equals("monster") && fwds.get(i).alsoCountsAsMonster())
-					&& fits.test(fwds.get(i)))
-				result.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.FORWARD));
-		if (any || type.equals("backup"))
-			for (int i = 0; i < bkps.length; i++)
-				if (bkps[i] != null && fits.test(bkps[i]))
-					result.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.BACKUP));
+		for (ForwardTarget t : mw.slotsOfType(isP1, any || type.equals("forward"), any || type.equals("backup"),
+				any || type.equals("monster")))
+			if (fits.test(mw.fieldCardDataOrNull(t))) result.add(t);
+		result.sort(Comparator.comparing(t -> t.zone() != ForwardTarget.CardZone.MONSTER));
 		return result;
 	}
 
@@ -10343,25 +10318,31 @@ final class AutoAbilityTriggers {
 		CardData[]     bkps = mw.playerBackupCards(isP1);
 		for (int i = 0; i < fwds.size(); i++) {
 			CardData c = fwds.get(i);
-			if (!matchesRfgFieldFilter(c, rfg)) continue;
+			if (!matchesRfgFieldFilter(c, rfg, isP1)) continue;
 			result.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.FORWARD));
 		}
 		for (int i = 0; i < bkps.length; i++) {
 			if (bkps[i] == null) continue;
-			if (!matchesRfgFieldFilter(bkps[i], rfg)) continue;
+			if (!matchesRfgFieldFilter(bkps[i], rfg, isP1)) continue;
 			result.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.BACKUP));
 		}
 		for (int i = 0; i < mons.size(); i++) {
-			if (!matchesRfgFieldFilter(mons.get(i), rfg)) continue;
+			if (!matchesRfgFieldFilter(mons.get(i), rfg, isP1)) continue;
 			result.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.MONSTER));
 		}
 		return result;
 	}
 
-	private boolean matchesRfgFieldFilter(CardData c, RemoveFromGameCost rfg) {
+	/** Whether {@code c}, on {@code isP1}'s field, is of a field cost's {@code cardType}: a Monster or Backup acting as a Forward is one. */
+	private boolean fieldCardMeetsCostType(CardData c, String cardType, boolean isP1) {
+		return matchesDiscardType(c, cardType) || !c.isForward() && mw.actsAsForward(c, isP1)
+				&& matchesDiscardType(c, cardType.replaceAll("(?i)\\bForward\\b", "Character"));
+	}
+
+	private boolean matchesRfgFieldFilter(CardData c, RemoveFromGameCost rfg, boolean isP1) {
 		if (rfg.cardName()    != null && !meetsCardNameFilter(c, rfg.cardName()))     return false;
 		if (rfg.element()     != null && !mw.effectiveContainsElement(c, rfg.element()))           return false;
-		if (rfg.cardType()    != null && !matchesDiscardType(c, rfg.cardType()))      return false;
+		if (rfg.cardType()    != null && !fieldCardMeetsCostType(c, rfg.cardType(), isP1)) return false;
 		if (rfg.excludeName() != null &&  c.name().equalsIgnoreCase(rfg.excludeName())) return false;
 		return true;
 	}
@@ -10376,17 +10357,17 @@ final class AutoAbilityTriggers {
 		List<CardData> mons = mw.playerMonsterCards(isP1);
 		CardData[]     bkps = mw.playerBackupCards(isP1);
 		for (int i = 0; i < fwds.size(); i++)
-			if (matchesRfthFilter(fwds.get(i), rth)) result.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.FORWARD));
+			if (matchesRfthFilter(fwds.get(i), rth, isP1)) result.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.FORWARD));
 		for (int i = 0; i < bkps.length; i++)
-			if (bkps[i] != null && matchesRfthFilter(bkps[i], rth)) result.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.BACKUP));
+			if (bkps[i] != null && matchesRfthFilter(bkps[i], rth, isP1)) result.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.BACKUP));
 		for (int i = 0; i < mons.size(); i++)
-			if (matchesRfthFilter(mons.get(i), rth)) result.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.MONSTER));
+			if (matchesRfthFilter(mons.get(i), rth, isP1)) result.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.MONSTER));
 		return result;
 	}
 
-	private boolean matchesRfthFilter(CardData c, ReturnToHandCost rth) {
+	private boolean matchesRfthFilter(CardData c, ReturnToHandCost rth, boolean isP1) {
 		if (rth.cardName()    != null && !meetsCardNameFilter(c, rth.cardName()))       return false;
-		if (rth.cardType()    != null && !matchesDiscardType(c, rth.cardType()))        return false;
+		if (rth.cardType()    != null && !fieldCardMeetsCostType(c, rth.cardType(), isP1)) return false;
 		if (rth.category()    != null && !mw.meetsCategoryFilter(c, rth.category()))    return false;
 		if (rth.excludeName() != null &&  c.name().equalsIgnoreCase(rth.excludeName())) return false;
 		return true;
@@ -11242,21 +11223,19 @@ final class AutoAbilityTriggers {
 		mw.lastBzCostForwards.clear();
 		mw.asOneDeparture(() -> { for (ForwardTarget t : sortedBz) {
 			mw.pendingCostBreakDestLabel = t.isP1() ? mw.p1BreakLabel : mw.p2BreakLabel;
+			CardData paid = fieldCardData(t);
+			boolean  acting = mw.actsAsForward(paid, t.isP1());
+			if (acting || t.zone() == ForwardTarget.CardZone.FORWARD) {
+				mw.lastBzCostForwardPower += acting ? mw.fieldForwardPower(t.isP1(), t.zone(), t.idx()) : paid.power();
+				mw.lastBzCostForwards.add(paid);
+			}
 			if (t.isP1()) {
-				if (t.zone() == ForwardTarget.CardZone.FORWARD) {
-					CardData bf = mw.p1ForwardCards.get(t.idx());
-					if (bf != null) { mw.lastBzCostForwardPower += bf.power(); mw.lastBzCostForwards.add(bf); }
-				}
 				switch (t.zone()) {
 					case FORWARD -> mw.putP1ForwardIntoBreakZone(t.idx());
 					case BACKUP  -> breakP1BackupSlot(t.idx());
 					case MONSTER -> breakP1MonsterSlot(t.idx());
 				}
 			} else {
-				if (t.zone() == ForwardTarget.CardZone.FORWARD) {
-					CardData bf = mw.p2ForwardCards.get(t.idx());
-					if (bf != null) { mw.lastBzCostForwardPower += bf.power(); mw.lastBzCostForwards.add(bf); }
-				}
 				switch (t.zone()) {
 					case FORWARD -> mw.putP2ForwardIntoBreakZone(t.idx());
 					case BACKUP  -> mw.breakP2BackupSlot(t.idx());

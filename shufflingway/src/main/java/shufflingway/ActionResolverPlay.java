@@ -243,10 +243,13 @@ final class ActionResolverPlay {
         if (!m.matches()) return null;
         if (!m.group("name").trim().equalsIgnoreCase(source.name())) return null;
         return ctx -> {
-            if (ctx.selfForwardCount() > 0 && ctx.opponentForwardCount() > 0) return;
+            if (!aPlayerControlsNoForwards(ctx)) return;
             ctx.logEntry("Effect: a player controls no Forwards — put " + source.name() + " into the Break Zone");
             ctx.putSourceIntoBreakZone(source);
         };
+    }
+    static boolean aPlayerControlsNoForwards(GameContext ctx) {
+        return ctx.selfForwardCount() == 0 || ctx.opponentForwardCount() == 0;
     }
     /** No-op recogniser for multi-play grant field abilities handled as static card properties. */
     static Consumer<GameContext> tryParseMultiPlayGrant(String text) {

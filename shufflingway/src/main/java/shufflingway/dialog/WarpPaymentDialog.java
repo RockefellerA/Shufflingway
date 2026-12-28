@@ -28,7 +28,6 @@ import javax.swing.JScrollPane;
 import javax.swing.SwingConstants;
 import javax.swing.SwingWorker;
 
-import shufflingway.BackupCpGrant;
 import shufflingway.CardData;
 import shufflingway.CardState;
 import shufflingway.CpPaymentUtils;

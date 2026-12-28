@@ -15,6 +15,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
 
+import javax.swing.SwingUtilities;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.jupiter.api.Test;
@@ -1232,6 +1234,22 @@ class MultiplayerSetupTest {
     }
 
     @Test
+    void anLbCastRecordsTheElementsThatPaidForItNotItsOwn() {
+        for (boolean isP1 : new boolean[] { true, false }) {
+            MainWindow mw = new MainWindow();
+            seatLbDeck(mw, isP1);
+            List<CardData> hand = isP1 ? mw.gameState.getP1Hand() : mw.gameState.getP2Hand();
+            hand.add(backup("Water Discard", "Water", 3));
+            CardData cast = (isP1 ? mw.gameState.getP1LbDeck() : mw.gameState.getP2LbDeck()).get(0);
+
+            mw.executeLbPlay(isP1, cast, 0, Set.of(1), List.of(0, 2), List.of(), Map.of());
+
+            assertEquals(Set.of("Fire", "Water"), mw.lastCastPaymentElements);
+            assertEquals(2, mw.lastCastPaymentDistinctElements);
+        }
+    }
+
+    @Test
     void anLbCastOverwritesTheRecordLeftByAnEarlierCast() {
         // The bug this closes: with no record of its own, an LB cast left the previous cast's
         // standing, and a "what was this paid with" gate answered for the wrong payment.
@@ -1836,5 +1854,71 @@ class MultiplayerSetupTest {
         assertNull(CastPayment.fromAnswer(List.of()), "empty is backing out of the cast");
         assertNull(CastPayment.fromAnswer(List.of(0, 0, 0, 1, 2, 99)),
                 "an Element outside the list is malformed");
+    }
+
+    // =========================================================================================
+    // The End Phase on the other client. Both clients clear the turn only once its end-of-turn
+    // abilities have resolved, and this one finds out on a timer: the opponent's next message can
+    // arrive first, and has to find that work done.
+    // =========================================================================================
+
+    /** P2's turn just ended here, a Forward of theirs damaged, with their end-of-turn draw resolved and nothing since. */
+    private static RemoteOpponent endPhaseStillWaiting(MainWindow mw) {
+        mw.gameState.startFirstTurn(GameState.Player.P2);
+        while (mw.gameState.getCurrentPhase() != GameState.GamePhase.MAIN_2) mw.gameState.advancePhase();
+        for (int i = 0; i < 6; i++) {
+            mw.gameState.getP1MainDeck().add(backup("P1 " + i, "Fire", 2));
+            mw.gameState.getP2MainDeck().add(backup("P2 " + i, "Fire", 2));
+        }
+        CardData drawer = TestCards.makeTextCard("Drawer", "Ice", "Forward", 3, 7000, null,
+                "At the end of each of your turns, draw 1 card.");
+        mw.gameState.getIdentity().put(drawer, false);
+        mw.placeP2CardInForwardZone(drawer);
+        mw.p2ForwardDamage.set(0, 3000);
+        RemoteOpponent remote = new RemoteOpponent(mw, null, hostSetup(1L, true));
+        remote.onActionReceived(RemoteOpponent.phaseAdvanceAction(
+                GameState.GamePhase.END, mw.gameState.getTurnNumber(), false));
+        assertEquals(1, mw.gameState.stackSize());
+        assertEquals(3000, (int) mw.p2ForwardDamage.get(0), "still there while the ability waits");
+        mw.resolveTopOfStack();
+        return remote;
+    }
+
+    @Test
+    void theOpponentsNextPhaseFindsTheirEndPhaseFinished() throws Exception {
+        MainWindow mw = new MainWindow();
+        SwingUtilities.invokeAndWait(() -> {
+            RemoteOpponent remote = endPhaseStillWaiting(mw);
+            int turn = mw.gameState.getTurnNumber();
+            remote.onActionReceived(RemoteOpponent.phaseAdvanceAction(GameState.GamePhase.ACTIVE, turn + 1, false));
+
+            assertEquals(GameState.Player.P1, mw.gameState.getCurrentPlayer());
+            assertEquals(0, (int) mw.p2ForwardDamage.get(0));
+            mw.p2ForwardDamage.set(0, 1000);
+            mw.p2Turn.cardsCastThisTurn = 2;
+        });
+        Thread.sleep(300);   // past the timer that was waiting for the board to settle
+        SwingUtilities.invokeAndWait(() -> {
+            assertEquals(1000, (int) mw.p2ForwardDamage.get(0), "the turn is not cleared a second time");
+            assertEquals(2, mw.p2Turn.cardsCastThisTurn);
+        });
+    }
+
+    @Test
+    void theOpponentsHandLimitDiscardComesAfterWhatTheirTurnsEndStillOwes() throws Exception {
+        MainWindow mw = new MainWindow();
+        SwingUtilities.invokeAndWait(() -> {
+            CardData returned = backup("Returned", "Fire", 2);
+            for (int i = 0; i < 4; i++) mw.gameState.getP2Hand().add(backup("Hand " + i, "Fire", 2));
+            // Queued for the end of the turn, behind the draw: the hand is six cards on their client.
+            mw.endOfTurnEffects.add(ctx -> mw.gameState.getP2Hand().add(returned));
+            RemoteOpponent remote = endPhaseStillWaiting(mw);
+            assertEquals(5, mw.gameState.getP2Hand().size());
+
+            remote.onActionReceived(RemoteOpponent.discardAction(List.of(5)));
+
+            assertEquals(5, mw.gameState.getP2Hand().size());
+            assertEquals(List.of(returned), mw.gameState.getP2BreakZone(), "the sixth card, which they named");
+        });
     }
 }

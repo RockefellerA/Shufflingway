@@ -51,8 +51,8 @@ public record StackChoice(String primitive, List<ForwardTarget> targets, List<In
         return new StackChoice(primitive, targets, amounts, spec, newPicks);
     }
 
-    /** "dull" or "active" when the selection asked its targets to be so, else {@code null}. */
-    String state() {
+    /** "dull" or "active" when a selection by {@code spec} asks its targets to be so, else {@code null}. */
+    static String stateAsked(TargetSpec spec) {
         if (spec == null || spec.zone() != null || spec.condition() == null) return null;
         String condition = spec.condition().toLowerCase(Locale.ROOT);
         return condition.equals("dull") || condition.equals("active") ? condition : null;

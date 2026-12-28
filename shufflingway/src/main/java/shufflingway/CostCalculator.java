@@ -480,9 +480,8 @@ class CostCalculator {
 		if (cr.opponentTurnOnly() && ownTurn)  return false;
 		if ((cr.yourTurnOnly() || cr.mainPhaseOnly()) && !ownTurn) return false;
 
-		List<CardData> ownForwards = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
-		if (cr.requiresNoForwards() && !ownForwards.isEmpty()) return false;
-		if (cr.requiresAForward()   &&  ownForwards.isEmpty()) return false;
+		if (cr.requiresNoForwards() && !controlled(isP1, "Forward").isEmpty()) return false;
+		if (cr.requiresAForward()   &&  controlled(isP1, "Forward").isEmpty()) return false;
 
 		List<CardData> opponentHand = isP1 ? mw.gameState.getP2Hand() : mw.gameState.getP1Hand();
 		if (cr.maxOpponentHandSize() >= 0

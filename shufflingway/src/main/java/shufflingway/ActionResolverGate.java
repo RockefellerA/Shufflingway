@@ -36,10 +36,8 @@ final class ActionResolverGate {
      * would answer about the wrong card. Anything that is not the source falls through with
      * {@code null}, exactly as an unreadable condition does.
      *
-     * <p>The state itself is asked through {@link ControlCondition#forNamedCardState}, the same
-     * question 17-100C Mog's standing boost asks, so the two cannot disagree about what "dull"
-     * means. That reads the field rather than the card object, which is also what makes a Dancer
-     * that has left the field before the trigger resolves correctly do nothing.
+     * <p>The state is this very card's ({@link GameContext#isInState}), not that of another Dancer
+     * beside it, and a Dancer that has left the field before the trigger resolves is in none.
      */
     static Consumer<GameContext> tryParseIfSelfIsStateGate(String text, CardData source, int xValue) {
         if (source == null) return null;
@@ -47,15 +45,12 @@ final class ActionResolverGate {
         if (!m.matches()) return null;
         String name = m.group("name").trim();
         if (!CardFilters.meetsCardNameFilter(source, name)) return null;
-        ControlCondition cc = ControlCondition.forNamedCardState(name,
-                ControlCondition.NamedCardState.valueOf(
-                        m.group("state").toUpperCase(java.util.Locale.ROOT)));
         String innerText = m.group("effect").trim();
         Consumer<GameContext> inner = parse(innerText, source, xValue);
         if (inner == null) return null;
-        final String stateLabel = m.group("state").toLowerCase(java.util.Locale.ROOT);
+        final String stateLabel = m.group("state").toLowerCase(Locale.ROOT);
         return ctx -> {
-            if (!ctx.controlConditionMet(cc)) {
+            if (!ctx.isInState(source, stateLabel)) {
                 ctx.logEntry("Effect: " + name + " is not " + stateLabel + " — skipped");
                 return;
             }
@@ -70,15 +65,17 @@ final class ActionResolverGate {
      * and an opposing Sophie in a mirror match is not this one.
      */
     static Consumer<GameContext> tryParseIfSelfPowerAtLeastGate(String text, CardData source, int xValue) {
-        if (source == null) return null;
-        return leadingConditionGate(text, source, xValue, cond ->
-                cond instanceof DamageInsteadCondition.NamedPowerAtLeast np
-                        && np.name().equalsIgnoreCase(source.name())
-                        ? ctx -> {
-                            ForwardTarget slot = ctx.fieldSlotOf(source);
-                            return slot != null && ctx.effectiveTargetPower(slot) >= np.min();
-                        }
-                        : null);
+        return source == null ? null : leadingConditionGate(text, source, xValue, cond -> ownPowerAtLeast(cond, source));
+    }
+
+    /** {@code cond} as a question about {@code source}'s own power, or {@code null} when it asks another. */
+    private static Predicate<GameContext> ownPowerAtLeast(DamageInsteadCondition cond, CardData source) {
+        return cond instanceof DamageInsteadCondition.NamedPowerAtLeast np && np.name().equalsIgnoreCase(source.name())
+                ? ctx -> {
+                    ForwardTarget slot = ctx.fieldSlotOf(source);
+                    return slot != null && ctx.effectiveTargetPower(slot) >= np.min();
+                }
+                : null;
     }
 
     /** "if you have at least N points of damage more than your opponent, [effect]" — 7-010L Jecht. */
@@ -792,16 +789,127 @@ final class ActionResolverGate {
 
     /**
      * What a "If the cost to play &lt;Self&gt; was paid with CP of exactly &lt;n&gt; different
-     * Elements, …" ability puts on the Stack: the effect behind the condition, or {@code null} when
-     * it is not met and the ability does not trigger (rule 11.8.13). {@code text} itself when it
-     * opens with no such condition. How a card was paid for does not change afterwards, so the
-     * second look the rule takes at resolution would find the same.
+     * Elements, …" ability puts on the Stack: the effect behind the condition, so that a "you may"
+     * there (9-021R Varis) is read as one. {@code text} itself when it opens with no such condition.
+     * The condition was checked as the ability triggered ({@link #castPaymentConditionHolds}). How a
+     * card was paid for does not change afterwards, so the second look rule 11.8.13 takes at
+     * resolution would find the same.
      */
-    static String pastExactElementsGate(String text, CardData source, GameContext ctx) {
+    static String pastExactElementsGate(String text, CardData source) {
         Matcher m = CAST_PAYMENT_EXACT_ELEMENTS_GATE.matcher(text.trim());
-        if (!m.matches() || !m.group("card").trim().equalsIgnoreCase(source.name())) return text;
-        return ctx.castPaymentDistinctElementsFor(source) == Integer.parseInt(m.group("count"))
-                ? m.group("effect").trim() : null;
+        return m.matches() && isNameOf(m.group("card"), source) ? m.group("effect").trim() : text;
+    }
+
+    /**
+     * Whether the condition {@code t}, the text of an ability of {@code source}'s, opens on, asking
+     * how {@code source} was paid for, holds, or {@code null} when it asks nothing of the kind: the
+     * Elements of the CP — one among them (13-030C Yuke), only one (7-046R Vata), exactly 3 (9-021R
+     * Varis), not 3 or more (9-099R Livia) — or the Backups that produced it (7-092C Thancred). The
+     * look a conditional auto-ability takes as it triggers ({@link #triggerConditionHolds}); the
+     * parsers of the same patterns take the second as it resolves.
+     *
+     * <p>9-123L Chaos (MOBIUS) is one ability with three such conditions, each in front of its own
+     * effect. It triggers when any of them holds.
+     */
+    private static Boolean castPaymentConditionHolds(String t, CardData source, GameContext ctx) {
+        if (source == null) return null;
+        if (CAST_PAYMENT_ELEMENT_CP_GATE.matcher(t).matches()) {
+            boolean any = false;
+            Matcher clause = CAST_PAYMENT_ELEMENT_CP_GATE_CLAUSE.matcher(t);
+            while (clause.find()) {
+                if (!isNameOf(clause.group("name"), source)) return null;
+                any |= ctx.wasElementCpPaid(cap(clause.group("element")));
+            }
+            return any;
+        }
+        Matcher only = CAST_PAYMENT_ONLY_ELEMENT_CP_GATE.matcher(t);
+        if (only.matches()) return isNameOf(only.group("card"), source)
+                ? ctx.castPaymentWasOnlyElement(source, cap(only.group("element"))) : null;
+        Matcher exactly = CAST_PAYMENT_EXACT_ELEMENTS_GATE.matcher(t);
+        if (exactly.matches()) return isNameOf(exactly.group("card"), source)
+                ? ctx.castPaymentDistinctElementsFor(source) == Integer.parseInt(exactly.group("count")) : null;
+        Matcher fewer = CAST_PAYMENT_ELEMENTS_NOT_INCLUDED_GATE.matcher(t);
+        if (fewer.matches()) return isNameOf(fewer.group("card"), source)
+                ? ctx.castPaymentDistinctElementsFor(source) < Integer.parseInt(fewer.group("count")) : null;
+        Matcher backups = CAST_CP_PRODUCED_BY_BACKUPS_GATE.matcher(t);
+        if (backups.matches()) return isNameOf(backups.group("card"), source)
+                ? ctx.castCpOnlyFromBackups(source, backups.group("category")) : null;
+        return null;
+    }
+
+    /**
+     * Whether the condition {@code t}, the text of an ability of {@code source}'s, opens on, counting
+     * the Counters on {@code source}, holds, or {@code null} when it counts none: 3 or more Barrier
+     * Counters (20-036H Number 24), a Reraise Counter while {@code source} is removed from the game
+     * (16-067L Aerith), a Warp Counter (21-007L Shadow), and a Brainwashing Counter as {@code source}
+     * left the field (13-073H Kain). 14-117L Omega's holds with no Weapon Counter or with one, for one
+     * effect or the other. The look a conditional auto-ability takes as it triggers
+     * ({@link #triggerConditionHolds}); the parsers of the same patterns take the second as it resolves.
+     */
+    private static Boolean counterConditionHolds(String t, CardData source, GameContext ctx) {
+        if (source == null) return null;
+        // Must precede the counted gate, which matches it too: Warp Counters are kept apart from the rest.
+        Matcher warp = WARP_COUNTER_COUNT_GATE.matcher(t);
+        if (warp.matches())
+            return ctx.warpCountersOnNamed(warp.group("card").trim()) >= Integer.parseInt(warp.group("count"));
+        Matcher counted = COUNTERS_ON_SELF_GATE.matcher(t);
+        if (counted.matches()) return isNameOf(counted.group("name"), source)
+                ? ctx.getCounters(source, counted.group("counter").trim()) >= Integer.parseInt(counted.group("count")) : null;
+        Matcher one = COUNTER_PRESENT_ON_SELF_GATE.matcher(t);
+        if (one.matches()) return isNameOf(one.group("name"), source)
+                ? ctx.lastKnownCounters(source, one.group("counter").trim()) > 0 : null;
+        Matcher either = COUNTER_ABSENT_ELSE_PRESENT_GATE.matcher(t);
+        if (!either.matches() || !isNameOf(either.group("name"), source)) return null;
+        int held = ctx.getCounters(source, either.group("counter").trim());
+        return held <= 0 || held >= Integer.parseInt(either.group("count"));
+    }
+
+    /**
+     * Whether the condition {@code t}, the text of an ability of {@code source}'s, opens on, asking how
+     * {@code source} itself stands, holds, or {@code null} when it asks nothing of the kind: dull
+     * (15-046C Dancer), N power or more (13-119L Sophie), N damage or more received (20-002H Auron) and
+     * not yet a Forward (7-070R Zaghnal; {@link ActionResolverState#becomesForwardConditionHolds}). The
+     * look a conditional auto-ability takes as it triggers ({@link #triggerConditionHolds}); the parsers
+     * of the same patterns take the second as it resolves.
+     */
+    private static Boolean ownStateConditionHolds(String t, CardData source, GameContext ctx) {
+        if (source == null) return null;
+        Matcher state = IF_SELF_IS_STATE_GATE.matcher(t);
+        if (state.matches() && CardFilters.meetsCardNameFilter(source, state.group("name").trim()))
+            return ctx.isInState(source, state.group("state").toLowerCase(Locale.ROOT));
+        Matcher hurt = IF_SELF_FWD_RECEIVED_DAMAGE_DRAW.matcher(t);
+        if (hurt.matches() && isNameOf(hurt.group("cardname"), source))
+            return ActionResolverDamage.ownDamageReceived(source, ctx) >= Integer.parseInt(hurt.group("damage"));
+        Boolean becomesForward = ActionResolverState.becomesForwardConditionHolds(t, source, ctx);
+        if (becomesForward != null) return becomesForward;
+        Matcher leading = LEADING_CONDITION_GATE.matcher(t);
+        Predicate<GameContext> power = !leading.matches() ? null
+                : ownPowerAtLeast(bindConditionToSource(parseDamageInsteadCondition(leading.group("cond").trim()), source), source);
+        return power == null ? null : power.test(ctx);
+    }
+
+    /**
+     * Whether the condition {@code t}, the text of an ability of {@code source}'s, opens on, asking how
+     * the players stand, holds, or {@code null} when it asks nothing of the kind: a 《C》 held (20-104R
+     * Ramza) or none (15-048L Kain), a lead in points of damage (7-010L Jecht), and a player with no
+     * Forwards (8-102R Death Machine). The look a conditional auto-ability takes as it triggers ({@link
+     * #triggerConditionHolds}); the parsers of the same patterns take the second as it resolves.
+     */
+    private static Boolean playersConditionHolds(String t, CardData source, GameContext ctx) {
+        Matcher crystal = CRYSTAL_HELD_GATE.matcher(t);
+        if (crystal.matches()) return ActionResolverState.crystalHeldAsAsked(crystal, ctx);
+        Matcher noForwards = IF_EITHER_PLAYER_NO_FORWARDS_PUT_SOURCE_TO_BZ.matcher(t);
+        if (noForwards.matches()) return source != null && isNameOf(noForwards.group("name"), source)
+                ? ActionResolverPlay.aPlayerControlsNoForwards(ctx) : null;
+        Matcher leading = LEADING_CONDITION_GATE.matcher(t);
+        return leading.matches() && parseDamageInsteadCondition(leading.group("cond").trim())
+                        instanceof DamageInsteadCondition.DamageLeadAtLeast lead
+                ? insteadConditionMet(ctx, lead) : null;
+    }
+
+    /** Whether {@code printed}, a name in the text of an ability of {@code source}'s, is its own. */
+    private static boolean isNameOf(String printed, CardData source) {
+        return printed.trim().equalsIgnoreCase(source.name());
     }
 
     /**
@@ -992,43 +1100,70 @@ final class ActionResolverGate {
     static Consumer<GameContext> tryParseOpponentControlsCardGate(String text, CardData source, int xValue) {
         Matcher m = OPP_CONTROL_CARD_GATE.matcher(text.trim());
         if (!m.matches()) return null;
-        String cond    = m.group("cond").toLowerCase();
-        String typeRaw = m.group("type");
-        String normType = Character.toUpperCase(typeRaw.charAt(0))
-                + typeRaw.substring(1).toLowerCase().replaceAll("s$", "");
         Consumer<GameContext> inner = parse(m.group("effect").trim(), source, xValue);
         if (inner == null) return null;
         return ctx -> {
-            if (ctx.opponentControlsCard(normType, cond)) {
+            if (opponentControlsOneInState(m, ctx)) {
                 inner.accept(ctx);
             } else {
-                ctx.logEntry("Effect: opponent has no " + cond + " " + normType + " — skipped");
+                ctx.logEntry("Effect: opponent has no " + m.group("cond").toLowerCase() + " " + gatedType(m) + " — skipped");
             }
         };
     }
     static Consumer<GameContext> tryParseIfOppControlsNOrMoreCondTypeGate(String text, CardData source, int xValue) {
         Matcher m = IF_OPP_CONTROLS_N_OR_MORE_COND_TYPE_GATE.matcher(text.trim());
         if (!m.matches()) return null;
-        // "any dull Forwards" (8-035H Squall) is one or more.
-        int    threshold = m.group("count") != null ? Integer.parseInt(m.group("count")) : 1;
-        String cond      = m.group("cond").toLowerCase();
-        String typeRaw   = m.group("type");
-        String normType  = Character.toUpperCase(typeRaw.charAt(0))
-                + typeRaw.substring(1).toLowerCase().replaceAll("s$", "");
-        boolean inclFwds = normType.equals("Forward")   || normType.equals("Character");
-        boolean inclBkps = normType.equals("Backup")    || normType.equals("Character");
-        boolean inclMons = normType.equals("Monster")   || normType.equals("Character");
         Consumer<GameContext> inner = parse(m.group("effect").trim(), source, xValue);
         if (inner == null) return null;
         return ctx -> {
-            int cnt = ctx.countOppFieldCardsWithCondition(inclFwds, inclBkps, inclMons, cond);
-            if (cnt >= threshold) {
+            int cnt = opponentsInState(m, ctx);
+            if (cnt >= opponentsInStateAsked(m)) {
                 inner.accept(ctx);
             } else {
-                ctx.logEntry("Effect: " + threshold + "+ " + cond + " " + normType + "(s) required, opponent has " + cnt + " — skipped");
+                ctx.logEntry("Effect: " + opponentsInStateAsked(m) + "+ " + m.group("cond").toLowerCase() + " " + gatedType(m)
+                        + "(s) required, opponent has " + cnt + " — skipped");
             }
         };
     }
+
+    /**
+     * Whether the condition {@code t} opens on, asking for dull or damaged cards on the opponent's
+     * field, holds right now, or {@code null} when it asks nothing of the kind: "a damaged Forward"
+     * (10-092C Sakura), "any dull Forwards" (8-035H Squall), "4 or more dull Characters" (24-021H
+     * Kurasame). The look a conditional auto-ability takes as it triggers ({@link #triggerConditionHolds});
+     * the two parsers above take the second as it resolves.
+     */
+    private static Boolean opponentStateConditionHolds(String t, GameContext ctx) {
+        Matcher one = OPP_CONTROL_CARD_GATE.matcher(t);
+        if (one.matches()) return opponentControlsOneInState(one, ctx);
+        Matcher several = IF_OPP_CONTROLS_N_OR_MORE_COND_TYPE_GATE.matcher(t);
+        return several.matches() ? opponentsInState(several, ctx) >= opponentsInStateAsked(several) : null;
+    }
+
+    /** Whether the opponent controls a card such as {@code m}, a match of {@link ActionResolverPatterns#OPP_CONTROL_CARD_GATE}, names. */
+    private static boolean opponentControlsOneInState(Matcher m, GameContext ctx) {
+        return ctx.opponentControlsCard(gatedType(m), m.group("cond").toLowerCase());
+    }
+
+    /** How many cards such as {@code m}, a match of {@link ActionResolverPatterns#IF_OPP_CONTROLS_N_OR_MORE_COND_TYPE_GATE}, names the opponent controls. */
+    private static int opponentsInState(Matcher m, GameContext ctx) {
+        String  type       = gatedType(m);
+        boolean characters = type.equals("Character");
+        return ctx.countOppFieldCardsWithCondition(characters || type.equals("Forward"), characters || type.equals("Backup"),
+                characters || type.equals("Monster"), m.group("cond").toLowerCase());
+    }
+
+    /** How many of them {@code m} asks for; "any dull Forwards" (8-035H Squall) is one or more. */
+    private static int opponentsInStateAsked(Matcher m) {
+        return m.group("count") != null ? Integer.parseInt(m.group("count")) : 1;
+    }
+
+    /** The card type {@code m} names, as "Forward", "Backup", "Monster" or "Character". */
+    private static String gatedType(Matcher m) {
+        String type = m.group("type");
+        return Character.toUpperCase(type.charAt(0)) + type.substring(1).toLowerCase().replaceAll("s$", "");
+    }
+
     /**
      * Whether the condition a conditional auto-ability opens on ("(trigger), if (condition),
      * (effect)") holds right now — rule 11.8.13: it is checked as the ability triggers, and if it
@@ -1036,14 +1171,19 @@ final class ActionResolverGate {
      * Characters his discard "does not go onto the stack". The effect's own gate checks it again at
      * resolution, which is the rule's second check.
      *
-     * <p>Read for the gate shapes that can be decided off the board alone — "if you control N or
+     * <p>Read for the gate shapes that can be decided as the ability triggers — "if you control N or
      * less …", "if you control [condition] [other than X]", "if [you have | your opponent has] received N
      * points of damage or [less | more]" (16-020L Luso, 25-005H Ace, 29-013H Bahamut's delayed
-     * ping), the size of a hand ({@link ActionResolverHand#handConditionHolds}) and what has happened
-     * this turn ({@link #thisTurnConditionHolds}) — and {@code null} for anything else, which
-     * triggers as it always has and is decided when it resolves.
+     * ping), the size of a hand ({@link ActionResolverHand#handConditionHolds}), what has happened
+     * this turn ({@link #thisTurnConditionHolds}), the cards in the Break Zone or removed from the
+     * game ({@link #zoneCountConditionHolds}), the different Elements among the cards you control
+     * ({@link ActionResolverState#diffElementsConditionHolds}), the opponent's dull or damaged cards
+     * ({@link #opponentStateConditionHolds}), how {@code source}, the card with the ability, was paid
+     * for ({@link #castPaymentConditionHolds}), the Counters on it ({@link #counterConditionHolds}), how it
+     * stands itself ({@link #ownStateConditionHolds}) and how the players stand ({@link #playersConditionHolds})
+     * — and {@code null} for anything else, which triggers as it always has and is decided when it resolves.
      */
-    static Boolean triggerConditionHolds(String effectText, GameContext ctx) {
+    static Boolean triggerConditionHolds(String effectText, CardData source, GameContext ctx) {
         String t = effectText.trim();
         Matcher damageAtMost = IF_DAMAGE_AT_MOST_INNER.matcher(t);
         if (damageAtMost.matches())
@@ -1055,6 +1195,22 @@ final class ActionResolverGate {
         if (hand != null) return hand;
         Boolean thisTurn = thisTurnConditionHolds(t, ctx);
         if (thisTurn != null) return thisTurn;
+        Boolean zoneCount = zoneCountConditionHolds(t, ctx);
+        if (zoneCount != null) return zoneCount;
+        Boolean elements = ActionResolverState.diffElementsConditionHolds(t, ctx);
+        if (elements != null) return elements;
+        Boolean opponentState = opponentStateConditionHolds(t, ctx);
+        if (opponentState != null) return opponentState;
+        Boolean payment = castPaymentConditionHolds(t, source, ctx);
+        if (payment != null) return payment;
+        Boolean counters = counterConditionHolds(t, source, ctx);
+        if (counters != null) return counters;
+        // Must precede the control gate, which would read 7-050R Condor's "5 or more Backups and if
+        // Condor is not a Forward" as one thing to control.
+        Boolean ownState = ownStateConditionHolds(t, source, ctx);
+        if (ownState != null) return ownState;
+        Boolean players = playersConditionHolds(t, source, ctx);
+        if (players != null) return players;
         Matcher atMost = IF_CONTROL_AT_MOST.matcher(t);
         if (atMost.matches()) {
             Predicate<GameContext> holds = atMostHolds(atMost);
@@ -1102,6 +1258,30 @@ final class ActionResolverGate {
         return leading.matches() && parseDamageInsteadCondition(leading.group("cond").trim())
                         instanceof DamageInsteadCondition.YouPaidCrystalsAtLeast paid
                 ? insteadConditionMet(ctx, paid) : null;
+    }
+
+    /**
+     * Whether the condition {@code t} opens on, counting cards that have left play, holds right now, or
+     * {@code null} when it counts none this reads: "if you have N or more [filter] in your Break Zone"
+     * (20-100R Fusoya), "if there are N or more cards removed from the game", either player's (17-091L
+     * Exdeath), and the ability user's own removed cards (20-107H Urianger, 28-022L Kadaj).
+     */
+    private static Boolean zoneCountConditionHolds(String t, GameContext ctx) {
+        Matcher breakZone = BREAK_ZONE_COUNT_GATE.matcher(t);
+        if (breakZone.matches()) {
+            ToIntFunction<GameContext> counter = breakZoneCounterFor(breakZone.group("filter").trim());
+            return counter == null ? null
+                    : counter.applyAsInt(ctx) >= Integer.parseInt(breakZone.group("count"));
+        }
+        Matcher removed = IF_RFP_COUNT_INNER.matcher(t);
+        if (removed.matches()) return ctx.countRemovedFromGame() >= Integer.parseInt(removed.group("count"));
+        Matcher ownRemoved = IF_SELF_RFG_COUNT_INNER.matcher(t);
+        if (ownRemoved.matches()) {
+            // "any …" is a threshold of 1.
+            int min = ownRemoved.group("count") != null ? Integer.parseInt(ownRemoved.group("count")) : 1;
+            return ctx.countSelfRfgCards(null, selfRfgJobFilter(ownRemoved.group("job"))) >= min;
+        }
+        return null;
     }
 
     /** The damage the player an {@code IF_DAMAGE_AT_*_INNER} match names in {@code who} has received. */

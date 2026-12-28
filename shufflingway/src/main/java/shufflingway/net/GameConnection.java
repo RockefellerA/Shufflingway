@@ -491,6 +491,7 @@ public class GameConnection {
      */
     private void linkFailed(int no, String why) {
         boolean interrupt;
+        Thread redial = null;
         synchronized (this) {
             if (no != linkNo || closedHere || lostReason != null || reported.get()) return;
             interrupt = rejoin != null && goodbyeReason == null && started;
@@ -502,10 +503,9 @@ public class GameConnection {
                 live = false;
                 interruptedTold = true;
                 int gap = linkNo;
-                Thread t = new Thread(() -> rejoinLoop(gap, why), "GameConnection-rejoin");
-                t.setDaemon(true);
-                rejoiner = t;
-                t.start();
+                redial = new Thread(() -> rejoinLoop(gap, why), "GameConnection-rejoin");
+                redial.setDaemon(true);
+                rejoiner = redial;
             }
         }
         if (!interrupt) {
@@ -515,7 +515,13 @@ public class GameConnection {
             giveUp(goodbye != null ? goodbye : why);
             return;
         }
-        for (ConnectionListener l : listeners) l.onInterrupted(true, why);
+        // The dialing waits for this: a redial answered at once, by a refusal or a new link, would
+        // otherwise report the end or the resumption ahead of the drop itself.
+        try {
+            for (ConnectionListener l : listeners) l.onInterrupted(true, why);
+        } finally {
+            redial.start();
+        }
     }
 
     /** Dials again until a new link is up, the far side refuses, or the window runs out. */

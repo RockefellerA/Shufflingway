@@ -111,6 +111,8 @@ final class ActionResolverRestriction {
                         return;
                     }
                 }
+                ForwardTarget acting = ctx.fieldSlotOf(source);
+                if (acting != null) ctx.shieldCannotBeBrokenByNonDmg(acting);
             };
         }
         // The longer duration first. It cannot be reached by falling through the two below —
@@ -211,7 +213,7 @@ final class ActionResolverRestriction {
                 CardData c = ctx.targetCard(t);
                 if (c == null) continue;
                 boolean named = names.isEmpty()
-                        ? (!forwardsOnly || t.zone() == ForwardTarget.CardZone.FORWARD) && c.cost() == cost
+                        ? (!forwardsOnly || t.zone() == ForwardTarget.CardZone.FORWARD || ctx.isForwardNow(c)) && c.cost() == cost
                         : names.stream().anyMatch(n -> CardFilters.meetsCardNameFilter(c, n));
                 if (named) ctx.shieldCannotBeChosen(t, bs, ba);
             }

@@ -65,8 +65,6 @@ import shufflingway.dialog.NameSelectionDialogs;
 import shufflingway.net.ChoiceKind;
 
 import static shufflingway.CardFilters.formatCostFilterLabel;
-import static shufflingway.CardFilters.isBlockingTargetFilter;
-import static shufflingway.CardFilters.isEnteredThisTurnCondition;
 import static shufflingway.CardFilters.isLimitBreakCondition;
 import static shufflingway.CardFilters.isMonsterAlsoForwardCondition;
 import static shufflingway.CardFilters.isTraitCondition;
@@ -76,9 +74,7 @@ import static shufflingway.CardFilters.meetsCostConstraint;
 import static shufflingway.CardFilters.meetsElementExclusion;
 import static shufflingway.CardFilters.meetsElementFilter;
 import static shufflingway.CardFilters.meetsPowerConstraint;
-import static shufflingway.CardFilters.meetsTargetCondition;
 import static shufflingway.CardFilters.isFormingPartyCondition;
-import static shufflingway.CardFilters.parseTraitFromCondition;
 import shufflingway.graphics.CardAnimation;
 import static shufflingway.graphics.CardAnimation.CARD_H;
 import static shufflingway.graphics.CardAnimation.CARD_W;
@@ -577,10 +573,8 @@ final class GameContextImpl implements GameContext {
 	 * {@link GameContext#countP1PutFromFieldToBzThisTurn} and its P2 twin; see that javadoc for what
 	 * the underlying set does and does not promise.
 	 *
-	 * <p>The type test reads the printed type rather than what the card was doing on the field: a
-	 * Backup that a grant had made a Forward when it left counts as a Backup here. The gates that
-	 * read this ask about "a Forward"/"a Character" as printed, and the card is already in the
-	 * Break Zone by the time they run, where any such grant is long gone.
+	 * <p>A Monster or Backup that was acting as a Forward when it left was a Forward put from the field,
+	 * so it counts as one ({@link MainWindow#forwardsOnLeaving}) as well as by its printed type.
 	 */
 	private int countPutFromFieldToBzThisTurn(boolean sideIsP1, String type, String category) {
 		int count = 0;
@@ -588,7 +582,7 @@ final class GameContextImpl implements GameContext {
 			if (c == null) continue;
 			boolean typeOk = type == null
 					? (c.isForward() || c.isBackup() || c.isMonster())
-					: "Forward".equalsIgnoreCase(type) ? c.isForward()
+					: "Forward".equalsIgnoreCase(type) ? c.isForward() || mw.forwardsOnLeaving.contains(c)
 					: "Backup".equalsIgnoreCase(type)  ? c.isBackup()
 					: "Monster".equalsIgnoreCase(type) ? c.countsAsMonster()
 					: false;
@@ -651,6 +645,57 @@ final class GameContextImpl implements GameContext {
 
 			@Override public boolean lacksChoice(TwoSetChoice choice) {
 				return !MainWindow.canFillBoth(choice, this::eligibleTargets);
+			}
+
+			@Override public List<ForwardTarget> neededByLaterPicks(List<ForwardTarget> taken, TargetSpec pick,
+					List<TargetSpec> later, boolean isSelect) {
+				List<ForwardTarget> open = new ArrayList<>();
+				List<Set<ForwardTarget>> required = new ArrayList<>(), all = new ArrayList<>();
+				// The CPU fills an "up to" pick from the side it means to act on, and from no other.
+				Predicate<ForwardTarget> aimedAt = t -> isSelect || (t.isP1() == isP1) == mw.aiPrefersOwnTargets;
+				selectionIsSelectNotChoose = isSelect;
+				try {
+					open.addAll(eligibleTargets(pick));
+					open.removeAll(taken);
+					for (TargetSpec spec : later) {
+						Set<ForwardTarget> from = new HashSet<>(eligibleTargets(spec));
+						from.removeIf(t -> taken.contains(t) || spec.upTo() && !aimedAt.test(t));
+						for (int i = 0; i < Math.min(spec.maxCount(), from.size()); i++) {
+							if (!spec.upTo()) required.add(from);
+							all.add(from);
+						}
+					}
+				} finally {
+					selectionIsSelectNotChoose = false;
+				}
+				List<ForwardTarget> needed = new ArrayList<>(neededToFill(required, open));
+				if (!isP1 && mw.isP2Cpu()) {
+					open.removeIf(t -> needed.contains(t) || !aimedAt.test(t));
+					needed.addAll(neededToFill(all, open));
+				}
+				return needed;
+			}
+
+			/** Those of {@code open} without which fewer of {@code toFill} get a card than without another of them. */
+			private static List<ForwardTarget> neededToFill(List<Set<ForwardTarget>> toFill, List<ForwardTarget> open) {
+				Map<ForwardTarget, Integer> filledWithout = new HashMap<>();
+				for (ForwardTarget t : open) filledWithout.put(t, mostFilled(toFill, 0, new HashSet<>(Set.of(t))));
+				int most = filledWithout.values().stream().mapToInt(Integer::intValue).max().orElse(0);
+				return open.stream().filter(t -> filledWithout.get(t) < most).toList();
+			}
+
+			/** How many of {@code toFill}, from the {@code at}th on, can each get a card of their own that is not in {@code used}. */
+			private static int mostFilled(List<Set<ForwardTarget>> toFill, int at, Set<ForwardTarget> used) {
+				int left = toFill.size() - at;
+				if (left == 0) return 0;
+				int best = 0;
+				for (ForwardTarget t : toFill.get(at)) {
+					if (!used.add(t)) continue;
+					best = Math.max(best, 1 + mostFilled(toFill, at + 1, used));
+					used.remove(t);
+					if (best == left) return best;
+				}
+				return Math.max(best, mostFilled(toFill, at + 1, used));
 			}
 
 			/** What {@code spec} could choose now, in the zone it names. */
@@ -788,9 +833,7 @@ final class GameContextImpl implements GameContext {
 			@Override public int       p1ForwardCurrentDamage(int idx) { return mw.p1ForwardDamage.get(idx); }
 			@Override public CardState p1ForwardState(int idx)          { return mw.p1ForwardStates.get(idx); }
 			@Override public void damageP1Forward(int idx, int amount) {
-				int scaled = abilityScaled(amount);
-				if (idx < mw.p1ForwardCards.size()) scaled = applyOutgoingFieldAbilityMult(scaled, mw.p1ForwardCards.get(idx));
-				mw.applyDamageToForward(true, idx, scaled, true, false);
+				dealDamageTo(new ForwardTarget(true, idx, ForwardTarget.CardZone.FORWARD), amount, false);
 			}
 
 			@Override public int p2ForwardCount()                    { return mw.p2ForwardCards.size(); }
@@ -798,9 +841,7 @@ final class GameContextImpl implements GameContext {
 			@Override public int       p2ForwardCurrentDamage(int idx) { return mw.p2ForwardDamage.get(idx); }
 			@Override public CardState p2ForwardState(int idx)          { return mw.p2ForwardStates.get(idx); }
 			@Override public void damageP2Forward(int idx, int amount) {
-				int scaled = abilityScaled(amount);
-				if (idx < mw.p2ForwardCards.size()) scaled = applyOutgoingFieldAbilityMult(scaled, mw.p2ForwardCards.get(idx));
-				mw.applyDamageToForward(false, idx, scaled, true, false);
+				dealDamageTo(new ForwardTarget(false, idx, ForwardTarget.CardZone.FORWARD), amount, false);
 			}
 
 			// Straight delegation to the readers every other gameplay caller already uses, so a
@@ -813,14 +854,26 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void damageP1ForwardUnreduced(int idx, int amount) {
-				int scaled = abilityScaled(amount);
-				if (idx < mw.p1ForwardCards.size()) scaled = applyOutgoingFieldAbilityMult(scaled, mw.p1ForwardCards.get(idx));
-				mw.applyDamageToForward(true, idx, scaled, true, true);
+				dealDamageTo(new ForwardTarget(true, idx, ForwardTarget.CardZone.FORWARD), amount, true);
 			}
 			@Override public void damageP2ForwardUnreduced(int idx, int amount) {
-				int scaled = abilityScaled(amount);
-				if (idx < mw.p2ForwardCards.size()) scaled = applyOutgoingFieldAbilityMult(scaled, mw.p2ForwardCards.get(idx));
-				mw.applyDamageToForward(false, idx, scaled, true, true);
+				dealDamageTo(new ForwardTarget(false, idx, ForwardTarget.CardZone.FORWARD), amount, true);
+			}
+
+			/**
+			 * Deals {@code amount} to the card at {@code t}. A Forward, or a card acting as one, first has it
+			 * raised by whatever makes the source deal more to a Forward.
+			 *
+			 * @param unreduced whether the damage "cannot be reduced"
+			 */
+			private void dealDamageTo(ForwardTarget t, int amount, boolean unreduced) {
+				CardData to = mw.fieldCardDataOrNull(t);
+				if (to != null && mw.isFieldForward(to, t.isP1())) amount = applyOutgoingFieldAbilityMult(abilityScaled(amount), to);
+				switch (t.zone()) {
+					case BACKUP  -> mw.applyDamageToBackup(t.isP1(), t.idx(), amount, unreduced);
+					case MONSTER -> mw.applyDamageToMonster(t.isP1(), t.idx(), amount, unreduced);
+					default      -> mw.applyDamageToForward(t.isP1(), t.idx(), amount, true, unreduced);
+				}
 			}
 
 			private int abilityScaled(int amount) {
@@ -972,20 +1025,28 @@ final class GameContextImpl implements GameContext {
 				return best;
 			}
 
-			@Override public int warpCountersOnNamed(String cardName) {
+			/**
+			 * The entry in this side's Warp zone an ability of {@code source}'s calls {@code cardName}: its
+			 * own when that is its name, since a card naming itself means that copy (21-007L Shadow beside a
+			 * second Shadow), otherwise the first of that name. {@code null} when there is none.
+			 */
+			private GameState.WarpEntry warpEntryNamed(String cardName, CardData source) {
+				boolean itself = source != null && source.name().equalsIgnoreCase(cardName);
 				for (GameState.WarpEntry e : isP1 ? mw.gameState.getP1WarpZone() : mw.gameState.getP2WarpZone())
-					if (e.card.name().equalsIgnoreCase(cardName)) return e.counters;
-				return 0;
+					if (itself ? e.card == source : e.card.name().equalsIgnoreCase(cardName)) return e;
+				return null;
+			}
+
+			@Override public int warpCountersOnNamed(String cardName) {
+				GameState.WarpEntry entry = warpEntryNamed(cardName, mw.currentAbilitySource);
+				return entry == null ? 0 : entry.counters;
 			}
 
 			@Override public void removeWarpCountersFromNamed(String cardName, int count) {
 				String p = isP1 ? "" : "[P2] ";
+				CardData source = mw.currentAbilitySource;
 				for (int removed = 0; removed < count; removed++) {
-					List<GameState.WarpEntry> zone = isP1
-							? mw.gameState.getP1WarpZone() : mw.gameState.getP2WarpZone();
-					GameState.WarpEntry entry = null;
-					for (GameState.WarpEntry e : zone)
-						if (e.card.name().equalsIgnoreCase(cardName)) { entry = e; break; }
+					GameState.WarpEntry entry = warpEntryNamed(cardName, source);
 					if (entry == null) {
 						// Either the card was never in the zone or the previous pass took its last
 						// counter and resolved it onto the field. Both mean there is nothing left
@@ -1053,12 +1114,7 @@ final class GameContextImpl implements GameContext {
 			@Override public int revealedForwardPower()          { return mw.currentRevealedForwardPower; }
 			@Override public int abilityPaymentElementCount()    { return mw.currentAbilityPaymentElements; }
 			@Override public int extraCostDiscardedCardCost()    { return mw.currentExtraCostDiscardedCardCost; }
-			@Override public void damageTargetUnreduced(ForwardTarget t, int amount) {
-				if (t.zone() == ForwardTarget.CardZone.BACKUP) { mw.applyDamageToBackup(t.isP1(), t.idx(), amount); return; }
-				if (t.zone() == ForwardTarget.CardZone.MONSTER) { mw.applyDamageToMonster(t.isP1(), t.idx(), amount); return; }
-				if (t.isP1()) damageP1ForwardUnreduced(t.idx(), amount);
-				else          damageP2ForwardUnreduced(t.idx(), amount);
-			}
+			@Override public void damageTargetUnreduced(ForwardTarget t, int amount) { dealDamageTo(t, amount, true); }
 
 			@Override public List<ActingForward> actingForwards(boolean p1Side) {
 				List<ActingForward> out = new ArrayList<>();
@@ -1087,13 +1143,9 @@ final class GameContextImpl implements GameContext {
 				return out;
 			}
 
-			/**
-			 * Whether {@code card}, a Monster or Backup acting as a Forward, is blocking. Only P1's
-			 * declared blocker is recorded for these rows; the Forward row's blockers are read by
-			 * index instead.
-			 */
+			/** Whether {@code card}, a Monster or Backup acting as a Forward, is blocking. */
 			private boolean actingForwardBlocking(boolean p1Side, CardData card) {
-				return p1Side && card == mw.p1DeclaredBlocker;
+				return card == (p1Side ? mw.p1DeclaredBlocker : mw.p2DeclaredBlocker);
 			}
 
 
@@ -1294,35 +1346,20 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void negateAllDamage(ForwardTarget t) {
-				if (t.zone() != ForwardTarget.CardZone.FORWARD) return;
-				if (t.isP1()) {
-					int idx = t.idx();
-					if (idx < 0 || idx >= mw.p1ForwardCards.size() || mw.p1ForwardDamage.get(idx) == 0) return;
-					logEntry(p1Forward(idx).name() + " — all damage negated");
-					mw.p1ForwardDamage.set(idx, 0);
-					mw.refreshP1ForwardSlot(idx);
-					mw.animateDamageNegated(true, idx);
-				} else {
-					int idx = t.idx();
-					if (idx < 0 || idx >= mw.p2ForwardCards.size() || mw.p2ForwardDamage.get(idx) == 0) return;
-					logEntry("[P2] " + mw.p2ForwardCards.get(idx).name() + " — all damage negated");
-					mw.p2ForwardDamage.set(idx, 0);
-					mw.refreshP2ForwardSlot(idx);
-					mw.animateDamageNegated(false, idx);
+				CardData card = mw.fieldCardDataOrNull(t);
+				if (card == null || mw.fieldCombatDamage(t.isP1(), t.zone(), t.idx()) == 0) return;
+				logEntry((t.isP1() ? "" : "[P2] ") + card.name() + " — all damage negated");
+				switch (t.zone()) {
+					case FORWARD    -> (t.isP1() ? mw.p1ForwardDamage : mw.p2ForwardDamage).set(t.idx(), 0);
+					case MONSTER    -> (t.isP1() ? mw.p1MonsterDamage : mw.p2MonsterDamage).set(t.idx(), 0);
+					case BACKUP     -> (t.isP1() ? mw.p1BackupForwardDamage : mw.p2BackupForwardDamage).remove(card);
+					case BREAK_ZONE -> { }
 				}
+				refreshSlot(t);
+				mw.animateDamageNegated(t);
 			}
 
-			@Override public void negateAllDamageOwnForwards() {
-				List<CardData> fwds = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
-				List<Integer>  dmg  = isP1 ? mw.p1ForwardDamage : mw.p2ForwardDamage;
-				for (int i = 0; i < fwds.size(); i++) {
-					if (dmg.get(i) == 0) continue;
-					logEntry((isP1 ? "" : "[P2] ") + fwds.get(i).name() + " — all damage negated");
-					dmg.set(i, 0);
-					if (isP1) mw.refreshP1ForwardSlot(i); else mw.refreshP2ForwardSlot(i);
-					mw.animateDamageNegated(isP1, i);
-				}
-			}
+			@Override public void negateAllDamageOwnForwards() { forwardsOf(isP1).forEach(this::negateAllDamage); }
 
 
 	// =========================================================================================
@@ -1353,22 +1390,22 @@ final class GameContextImpl implements GameContext {
 			 * Delusory Knight, 5-087R Doga). Returns the card, or {@code null} when there is none.
 			 */
 			private CardData grantTraitThisTurn(ForwardTarget t, CardData.Trait trait) {
+				return grantTraitsThisTurn(t, EnumSet.of(trait));
+			}
+
+			/** {@link #grantTraitThisTurn} for several at once. */
+			private CardData grantTraitsThisTurn(ForwardTarget t, EnumSet<CardData.Trait> traits) {
 				CardData c = mw.autoAbilityTriggers.fieldCardData(t);
-				if (c == null) return null;
+				if (c == null || t.zone() == ForwardTarget.CardZone.BREAK_ZONE) return null;
+				boolean p1 = t.isP1();
 				switch (t.zone()) {
-					case FORWARD -> (t.isP1() ? mw.p1ForwardTempTraits : mw.p2ForwardTempTraits).get(t.idx()).add(trait);
-					case BACKUP  -> {
-						(t.isP1() ? mw.p1BackupTempTraits : mw.p2BackupTempTraits)
-								.computeIfAbsent(c, k -> EnumSet.noneOf(CardData.Trait.class)).add(trait);
-						if (t.isP1()) mw.refreshP1BackupSlot(t.idx()); else mw.refreshP2BackupSlot(t.idx());
-					}
-					case MONSTER -> {
-						(t.isP1() ? mw.p1MonsterTempTraits : mw.p2MonsterTempTraits)
-								.computeIfAbsent(c, k -> EnumSet.noneOf(CardData.Trait.class)).add(trait);
-						if (t.isP1()) mw.refreshP1MonsterSlot(t.idx()); else mw.refreshP2MonsterSlot(t.idx());
-					}
-					case BREAK_ZONE -> { return null; }
+					case FORWARD -> (p1 ? mw.p1ForwardTempTraits : mw.p2ForwardTempTraits).get(t.idx()).addAll(traits);
+					case BACKUP  -> (p1 ? mw.p1BackupTempTraits : mw.p2BackupTempTraits)
+							.computeIfAbsent(c, k -> EnumSet.noneOf(CardData.Trait.class)).addAll(traits);
+					default      -> (p1 ? mw.p1MonsterTempTraits : mw.p2MonsterTempTraits)
+							.computeIfAbsent(c, k -> EnumSet.noneOf(CardData.Trait.class)).addAll(traits);
 				}
+				refreshSlot(t);
 				return c;
 			}
 
@@ -1401,8 +1438,7 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void markTargetEffectOnFieldToBzThisTurn(ForwardTarget t, DelayedBzEffect armed) {
-				if (t.zone() != ForwardTarget.CardZone.FORWARD) return;
-				CardData c = mw.autoAbilityTriggers.fieldCardData(t);
+				CardData c = mw.fieldCardDataOrNull(t);
 				if (c == null) return;
 				// isP1, not t.isP1(): the trigger belongs to whoever resolved the ability, while the
 				// marked Forward is usually the opponent's.
@@ -1416,8 +1452,8 @@ final class GameContextImpl implements GameContext {
 
 			@Override public void markTargetLeavesFieldTriggerThisTurn(ForwardTarget t, CardData source,
 					AutoAbility trigger) {
-				if (t.zone() != ForwardTarget.CardZone.FORWARD || source == null) return;
-				CardData marked = mw.autoAbilityTriggers.fieldCardData(t);
+				if (source == null) return;
+				CardData marked = mw.fieldCardDataOrNull(t);
 				if (marked == null) return;
 				mw.delayedLeavesFieldTriggers
 						.computeIfAbsent(marked, k -> new ArrayList<>())
@@ -1439,6 +1475,13 @@ final class GameContextImpl implements GameContext {
 						return;
 					}
 				}
+				ForwardTarget acting = ownActingSlot(source);
+				if (acting != null) dullTarget(acting);
+			}
+
+			/** Where {@code card} stands on this player's side as a Monster or Backup acting as a Forward; {@code null} when it does not. */
+			private ForwardTarget ownActingSlot(CardData card) {
+				return card != null && mw.actsAsForward(card, isP1) ? mw.findFieldSlot(card, isP1) : null;
 			}
 
 			@Override public boolean dullActiveSource(CardData source) {
@@ -1451,7 +1494,10 @@ final class GameContextImpl implements GameContext {
 					dullTarget(new ForwardTarget(isP1, i, ForwardTarget.CardZone.FORWARD));
 					return states.get(i) == CardState.DULL;
 				}
-				return false;
+				ForwardTarget acting = ownActingSlot(source);
+				if (acting == null || mw.fieldSlotStateAt(acting) != CardState.ACTIVE) return false;
+				dullTarget(acting);
+				return mw.fieldSlotStateAt(acting) == CardState.DULL;
 			}
 
 			@Override public void shieldSourceForward(CardData source) {
@@ -1466,12 +1512,13 @@ final class GameContextImpl implements GameContext {
 						return;
 					}
 				}
+				ForwardTarget acting = ownActingSlot(source);
+				if (acting != null) shieldCannotBeBroken(acting);
 			}
 
 			@Override public void shieldSourceForwardUntilOpponentTurnEnd(CardData source) {
 				if (isMovedOwnCard(source)) return;
-				List<CardData> fwds = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
-				for (CardData c : fwds) {
+				for (CardData c : mw.controlledForwards(isP1)) {
 					if (c != source) continue;
 					// Keyed by the instance on the field rather than by row, so the shield follows
 					// the card across a row reshuffle the way every other outlasting grant does.
@@ -1483,13 +1530,7 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void shieldAllOwnForwards() {
-				List<CardData> fwds = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
-				List<EnumSet<CardData.Trait>> tempList =
-						isP1 ? mw.p1ForwardTempTraits : mw.p2ForwardTempTraits;
-				for (int i = 0; i < fwds.size(); i++) {
-					tempList.get(i).add(CardData.Trait.CANNOT_BE_BROKEN);
-					logEntry((isP1 ? "" : "[P2] ") + fwds.get(i).name() + " cannot be broken until end of turn");
-				}
+				for (ForwardTarget t : forwardsOf(isP1)) shieldCannotBeBroken(t);
 			}
 
 			@Override public void shieldBreaktouchBattle(ForwardTarget t) {
@@ -1532,20 +1573,16 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void shieldAllOwnForwardsCannotBeChosen(boolean bySummons, boolean byAbilities) {
-				List<CardData> fwds = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
-				for (CardData c : fwds) {
-					if (bySummons)   mw.cannotBeChosenBySummons.add(c);
-					if (byAbilities) mw.cannotBeChosenByAbilities.add(c);
-				}
+				for (ForwardTarget t : forwardsOf(isP1)) shieldCannotBeChosen(t, bySummons, byAbilities);
 				logEntry("Effect: all own Forwards cannot be chosen by opponent's" +
 						(bySummons && byAbilities ? " Summons or abilities" : bySummons ? " Summons" : " abilities"));
 			}
 
 			@Override public void shieldAllOwnForwardsCannotBeChosenByAnyone(boolean bySummons, boolean byAbilities) {
-				for (CardData c : isP1 ? mw.p1ForwardCards : mw.p2ForwardCards) {
+				fieldCardsOfType(isP1, true, false, false).forEach(c -> {
 					if (bySummons)   mw.cannotBeChosenBySummonsAnyone.add(c);
 					if (byAbilities) mw.cannotBeChosenByAbilitiesAnyone.add(c);
-				}
+				});
 				logEntry("Effect: all own Forwards cannot be chosen by" +
 						(bySummons && byAbilities ? " Summons or abilities" : bySummons ? " Summons" : " abilities"));
 			}
@@ -1592,16 +1629,16 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void boostUntilYourNextTurn(ForwardTarget t, int amount) {
-				if (t == null || t.zone() != ForwardTarget.CardZone.FORWARD) return;
+				if (t == null || amount <= 0) return;
 				CardData card = mw.autoAbilityTriggers.fieldCardData(t);
-				if (card == null || amount <= 0) return;
+				if (card == null || !mw.isFieldForward(card, t.isP1())) return;
 				if (mw.oppForwardPowerBoostSuppressedFor(t.isP1()) || mw.oppForwardSelfBoostSuppressedFor(t.isP1())) {
 					logEntry(card.name() + " — power boost suppressed (opponent's field ability)");
 					return;
 				}
 				mw.powerBoostUntilNextTurn.merge(card, amount, Integer::sum);
 				logEntry(card.name() + " gains +" + amount + " power until the end of the opponent's turn");
-				if (t.isP1()) mw.refreshP1ForwardSlot(t.idx()); else mw.refreshP2ForwardSlot(t.idx());
+				refreshSlot(t);
 			}
 
 			@Override public void shieldNamedCardCannotBeChosen(String name, boolean bySummons, boolean byAbilities) {
@@ -1628,8 +1665,7 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void shieldNamedCardCannotBeChosenByElement(String cardName, String element) {
-				List<CardData> fwds = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
-				for (CardData c : fwds) {
+				for (CardData c : mw.controlledForwards(isP1)) {
 					if (CardFilters.meetsCardNameFilter(c, cardName)) {
 						mw.cannotBeChosenByElement.put(c, element);
 						return;
@@ -1639,8 +1675,7 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void nullifyNamedCardDamageByElement(String cardName, String element) {
-				List<CardData> fwds = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
-				for (CardData c : fwds) {
+				for (CardData c : mw.controlledForwards(isP1)) {
 					if (CardFilters.meetsCardNameFilter(c, cardName)) {
 						mw.nullifyElementDamageMap.put(c, element);
 						return;
@@ -1650,8 +1685,7 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void nullifyNamedCardDamageByElementAbilityOnly(String cardName, String element) {
-				List<CardData> fwds = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
-				for (CardData c : fwds) {
+				for (CardData c : mw.controlledForwards(isP1)) {
 					if (CardFilters.meetsCardNameFilter(c, cardName)) {
 						mw.nullifyElementDamageAbilityOnlyMap.put(c, element);
 						return;
@@ -1765,7 +1799,7 @@ final class GameContextImpl implements GameContext {
 				for (String e : Elements.ALL) {
 					if (excluded.stream().anyMatch(e::equalsIgnoreCase)) continue;
 					int n = 0;
-					for (CardData c : mw.playerForwardCards(isP1))
+					for (CardData c : mw.controlledForwards(isP1))
 						if (c != source && mw.effectiveContainsElement(c, e)) n++;
 					if (n > most) { best = e; most = n; }
 				}
@@ -1791,9 +1825,9 @@ final class GameContextImpl implements GameContext {
 				for (String e : Elements.ALL) {
 					if (excluded.stream().anyMatch(e::equalsIgnoreCase)) continue;
 					int net = 0;
-					for (CardData c : mw.playerForwardCards(!isP1)) if (mw.effectiveContainsElement(c, e)) net++;
+					for (CardData c : mw.controlledForwards(!isP1)) if (mw.effectiveContainsElement(c, e)) net++;
 					if (sparingOwn)
-						for (CardData c : mw.playerForwardCards(isP1)) if (mw.effectiveContainsElement(c, e)) net--;
+						for (CardData c : mw.controlledForwards(isP1)) if (mw.effectiveContainsElement(c, e)) net--;
 					if (net > bestNet) { best = e; bestNet = net; }
 				}
 				return best;
@@ -1868,13 +1902,9 @@ final class GameContextImpl implements GameContext {
 
 			@Override public void shieldJobForwardsCannotBeChosen(String job, String excludeName,
 					boolean bySummons, boolean byAbilities) {
-				List<CardData> fwds = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
-				for (CardData c : fwds) {
-					if (!mw.meetsJobFilterEffective(c, job)) continue;
-					if (excludeName != null && CardFilters.meetsCardNameFilter(c, excludeName)) continue;
-					if (bySummons)   mw.cannotBeChosenBySummons.add(c);
-					if (byAbilities) mw.cannotBeChosenByAbilities.add(c);
-				}
+				for (ForwardTarget t : massSlots(true, false, false, true, c -> mw.meetsJobFilterEffective(c, job)
+						&& (excludeName == null || !CardFilters.meetsCardNameFilter(c, excludeName))))
+					shieldCannotBeChosen(t, bySummons, byAbilities);
 			}
 
 
@@ -1883,8 +1913,10 @@ final class GameContextImpl implements GameContext {
 	// =========================================================================================
 			@Override public void gainControlOfForward(ForwardTarget t, String condition, boolean activate) {
 				// Only a Forward the other player controls can be taken.
-				if (t == null || t.isP1() == isP1 || t.zone() != ForwardTarget.CardZone.FORWARD) return;
-				mw.stealForwardControl(isP1, t.idx(), condition, activate);
+				if (t == null || t.isP1() == isP1) return;
+				CardData card = mw.fieldCardDataOrNull(t);
+				if (card == null || !mw.isFieldForward(card, t.isP1())) return;
+				mw.stealForwardControl(isP1, card, condition, activate);
 			}
 
 			@Override public void giveSourceControlToOpponent(CardData source) {
@@ -2064,25 +2096,14 @@ final class GameContextImpl implements GameContext {
 					// — a Summon's through the Summon set, a Character's through the ability one —
 					// and Wol's sentence names both. Read off the resolution's own exBurst flag, so
 					// an ordinary cast of either passes through untouched.
-					if (mw.forwardsCannotBeChosenByExBurstThisTurn && exBurst) {
-						sumTmp.addAll(mw.p1ForwardCards);
-						sumTmp.addAll(mw.p2ForwardCards);
-						ablTmp.addAll(mw.p1ForwardCards);
-						ablTmp.addAll(mw.p2ForwardCards);
-					}
-					// 21-048L Princess Sarah's one-Forward form of the same shield, and 21-061H
-					// Ursula's one-side form.
+					// 21-061H Ursula's covers one side, and 21-048L Princess Sarah's one Forward.
 					if (exBurst) {
-						sumTmp.addAll(mw.cannotBeChosenByExBurstThisTurn);
-						ablTmp.addAll(mw.cannotBeChosenByExBurstThisTurn);
-						if (mw.p1Turn.forwardsCannotBeChosenByExBurstThisTurn) {
-							sumTmp.addAll(mw.p1ForwardCards);
-							ablTmp.addAll(mw.p1ForwardCards);
-						}
-						if (mw.p2Turn.forwardsCannotBeChosenByExBurstThisTurn) {
-							sumTmp.addAll(mw.p2ForwardCards);
-							ablTmp.addAll(mw.p2ForwardCards);
-						}
+						Set<CardData> shielded = MainWindow.cardIdentitySet(mw.cannotBeChosenByExBurstThisTurn);
+						for (boolean side : new boolean[] { true, false })
+							if (mw.forwardsCannotBeChosenByExBurstThisTurn || mw.turn(side).forwardsCannotBeChosenByExBurstThisTurn)
+								fieldCardsOfType(side, true, false, false).forEach(shielded::add);
+						sumTmp.addAll(shielded);
+						ablTmp.addAll(shielded);
 					}
 					summonImmuneAnyone   = sumTmp;
 					abilityImmuneAnyone  = ablTmp;
@@ -2110,40 +2131,34 @@ final class GameContextImpl implements GameContext {
 							if (!inclForwards && !card.alsoCountsAsMonster()) continue;
 							if (immuneOwn.contains(card)) continue;
 							if (element != null && !mw.effectiveContainsElement(card, element)) continue;
-							if (!meetsElementExclusion(card, excludeElement)) continue;
+							if (!mw.meetsElementExclusionNow(card, excludeElement)) continue;
 							if (!meetsCostConstraint(card.cost(), costVal, costCmp)) continue;
 							if (!meetsPowerConstraint(filterPower(true, ForwardTarget.CardZone.FORWARD, i, card), powerVal, powerCmp)) continue;
-							if (!mw.meetsJobOrCardNameFilter(card, jobFilter, cardNameFilter, mw.p1ForwardCards)) continue;
+							if (!mw.meetsJobOrCardNameFilter(card, jobFilter, cardNameFilter)) continue;
 							if (!meetsCategoryFilter(card, categoryFilter)) continue;
 							if (mw.excludedByOtherThanClause(card, excludeName)) continue;
 							if (withoutMulticard && card.multicard()) continue;
 							if (isLimitBreakCondition(condition) && !card.isLb()) continue;
 							if (isFormingPartyCondition(condition) && !mw.isFormingParty(true, i)) continue;
-							if (isTraitCondition(condition) && !mw.effectiveP1HasTrait(i, parseTraitFromCondition(condition))) continue;
-							if (isBlockingTargetFilter(condition)
-									? mw.meetsBlockingTargetFilter(true, i, condition)
-									: isEnteredThisTurnCondition(condition)
-									? mw.p1ForwardPlayedOnTurn.get(i) == mw.gameState.getTurnNumber()
-									: meetsTargetCondition(mw.p1ForwardStates.get(i), mw.p1ForwardDamage.get(i),
-											mw.isForwardAttacking(true, i), mw.isForwardBlocking(true, i), condition))
+							if (mw.slotIsInState(new ForwardTarget(true, i, ForwardTarget.CardZone.FORWARD), condition))
 								eligible.add(new ForwardTarget(true, i, ForwardTarget.CardZone.FORWARD));
 						}
 						if (inclBackups || inclForwards) for (int i = 0; i < mw.p1BackupCards.length; i++) {
-							if (isBlockingTargetFilter(condition)) continue;
-							if (isFormingPartyCondition(condition)) continue;
+							if (isFormingPartyCondition(condition) && !mw.isFormingParty(mw.p1BackupCards[i], true)) continue;
 							if (mw.p1BackupCards[i] == null) continue;
 							if (!inclBackups && !mw.isP1BackupTemporarilyForward(i)) continue;
 							if (isMonsterAlsoForwardCondition(condition)) continue;
 							if (immuneOwn.contains(mw.p1BackupCards[i])) continue;
 							if (element != null && !mw.effectiveContainsElement(mw.p1BackupCards[i], element)) continue;
+							if (!mw.meetsElementExclusionNow(mw.p1BackupCards[i], excludeElement)) continue;
 							if (!meetsCostConstraint(mw.p1BackupCards[i].cost(), costVal, costCmp)) continue;
 							if (!meetsPowerConstraint(filterPower(true, ForwardTarget.CardZone.BACKUP, i, mw.p1BackupCards[i]), powerVal, powerCmp)) continue;
-							if (!mw.meetsJobOrCardNameFilter(mw.p1BackupCards[i], jobFilter, cardNameFilter, mw.p1ForwardCards)) continue;
+							if (!mw.meetsJobOrCardNameFilter(mw.p1BackupCards[i], jobFilter, cardNameFilter)) continue;
 							if (!meetsCategoryFilter(mw.p1BackupCards[i], categoryFilter)) continue;
 							if (mw.excludedByOtherThanClause(mw.p1BackupCards[i], excludeName)) continue;
 							if (withoutMulticard && mw.p1BackupCards[i].multicard()) continue;
 							if (isLimitBreakCondition(condition) && !mw.p1BackupCards[i].isLb()) continue;
-							if (meetsTargetCondition(mw.p1BackupStates[i], 0, false, false, condition))
+							if (mw.slotIsInState(new ForwardTarget(true, i, ForwardTarget.CardZone.BACKUP), condition))
 								eligible.add(new ForwardTarget(true, i, ForwardTarget.CardZone.BACKUP));
 						}
 						if (inclMonsters || inclForwards) for (int i = 0; i < mw.p1MonsterCards.size(); i++) {
@@ -2153,18 +2168,16 @@ final class GameContextImpl implements GameContext {
 							CardData card = mw.p1MonsterCards.get(i);
 							if (immuneOwn.contains(card)) continue;
 							if (element != null && !mw.effectiveContainsElement(card, element)) continue;
-							if (!meetsElementExclusion(card, excludeElement)) continue;
+							if (!mw.meetsElementExclusionNow(card, excludeElement)) continue;
 							if (!meetsCostConstraint(card.cost(), costVal, costCmp)) continue;
 							if (!meetsPowerConstraint(filterPower(true, ForwardTarget.CardZone.MONSTER, i, card), powerVal, powerCmp)) continue;
-							if (!mw.meetsJobOrCardNameFilter(card, jobFilter, cardNameFilter, mw.p1ForwardCards)) continue;
+							if (!mw.meetsJobOrCardNameFilter(card, jobFilter, cardNameFilter)) continue;
 							if (!meetsCategoryFilter(card, categoryFilter)) continue;
 							if (mw.excludedByOtherThanClause(card, excludeName)) continue;
 							if (withoutMulticard && card.multicard()) continue;
 							if (isLimitBreakCondition(condition) && !card.isLb()) continue;
-							if (isFormingPartyCondition(condition)) continue;
-							if (isEnteredThisTurnCondition(condition)
-									? mw.p1MonsterPlayedOnTurn.get(i) == mw.gameState.getTurnNumber()
-									: meetsTargetCondition(mw.p1MonsterStates.get(i), 0, false, false, condition))
+							if (isFormingPartyCondition(condition) && !mw.isFormingParty(card, true)) continue;
+							if (mw.slotIsInState(new ForwardTarget(true, i, ForwardTarget.CardZone.MONSTER), condition))
 								eligible.add(new ForwardTarget(true, i, ForwardTarget.CardZone.MONSTER));
 						}
 					} else {
@@ -2173,40 +2186,34 @@ final class GameContextImpl implements GameContext {
 							if (!inclForwards && !card.alsoCountsAsMonster()) continue;
 							if (immuneOwn.contains(card)) continue;
 							if (element != null && !mw.effectiveContainsElement(card, element)) continue;
-							if (!meetsElementExclusion(card, excludeElement)) continue;
+							if (!mw.meetsElementExclusionNow(card, excludeElement)) continue;
 							if (!meetsCostConstraint(card.cost(), costVal, costCmp)) continue;
 							if (!meetsPowerConstraint(filterPower(false, ForwardTarget.CardZone.FORWARD, i, card), powerVal, powerCmp)) continue;
-							if (!mw.meetsJobOrCardNameFilter(card, jobFilter, cardNameFilter, mw.p2ForwardCards)) continue;
+							if (!mw.meetsJobOrCardNameFilter(card, jobFilter, cardNameFilter)) continue;
 							if (!meetsCategoryFilter(card, categoryFilter)) continue;
 							if (mw.excludedByOtherThanClause(card, excludeName)) continue;
 							if (withoutMulticard && card.multicard()) continue;
 							if (isLimitBreakCondition(condition) && !card.isLb()) continue;
 							if (isFormingPartyCondition(condition) && !mw.isFormingParty(false, i)) continue;
-							if (isTraitCondition(condition) && !mw.effectiveP2HasTrait(i, parseTraitFromCondition(condition))) continue;
-							if (isBlockingTargetFilter(condition)
-									? mw.meetsBlockingTargetFilter(false, i, condition)
-									: isEnteredThisTurnCondition(condition)
-									? mw.p2ForwardPlayedOnTurn.get(i) == mw.gameState.getTurnNumber()
-									: meetsTargetCondition(mw.p2ForwardStates.get(i), mw.p2ForwardDamage.get(i),
-											mw.isForwardAttacking(false, i), mw.isForwardBlocking(false, i), condition))
+							if (mw.slotIsInState(new ForwardTarget(false, i, ForwardTarget.CardZone.FORWARD), condition))
 								eligible.add(new ForwardTarget(false, i, ForwardTarget.CardZone.FORWARD));
 						}
 						if (inclBackups || inclForwards) for (int i = 0; i < mw.p2BackupCards.length; i++) {
-							if (isBlockingTargetFilter(condition)) continue;
-							if (isFormingPartyCondition(condition)) continue;
+							if (isFormingPartyCondition(condition) && !mw.isFormingParty(mw.p2BackupCards[i], false)) continue;
 							if (mw.p2BackupCards[i] == null) continue;
 							if (!inclBackups && !mw.isP2BackupTemporarilyForward(i)) continue;
 							if (isMonsterAlsoForwardCondition(condition)) continue;
 							if (immuneOwn.contains(mw.p2BackupCards[i])) continue;
 							if (element != null && !mw.effectiveContainsElement(mw.p2BackupCards[i], element)) continue;
+							if (!mw.meetsElementExclusionNow(mw.p2BackupCards[i], excludeElement)) continue;
 							if (!meetsCostConstraint(mw.p2BackupCards[i].cost(), costVal, costCmp)) continue;
 							if (!meetsPowerConstraint(filterPower(false, ForwardTarget.CardZone.BACKUP, i, mw.p2BackupCards[i]), powerVal, powerCmp)) continue;
-							if (!mw.meetsJobOrCardNameFilter(mw.p2BackupCards[i], jobFilter, cardNameFilter, mw.p2ForwardCards)) continue;
+							if (!mw.meetsJobOrCardNameFilter(mw.p2BackupCards[i], jobFilter, cardNameFilter)) continue;
 							if (!meetsCategoryFilter(mw.p2BackupCards[i], categoryFilter)) continue;
 							if (mw.excludedByOtherThanClause(mw.p2BackupCards[i], excludeName)) continue;
 							if (withoutMulticard && mw.p2BackupCards[i].multicard()) continue;
 							if (isLimitBreakCondition(condition) && !mw.p2BackupCards[i].isLb()) continue;
-							if (meetsTargetCondition(mw.p2BackupStates[i], 0, false, false, condition))
+							if (mw.slotIsInState(new ForwardTarget(false, i, ForwardTarget.CardZone.BACKUP), condition))
 								eligible.add(new ForwardTarget(false, i, ForwardTarget.CardZone.BACKUP));
 						}
 						if (inclMonsters || inclForwards) for (int i = 0; i < mw.p2MonsterCards.size(); i++) {
@@ -2216,18 +2223,16 @@ final class GameContextImpl implements GameContext {
 							CardData card = mw.p2MonsterCards.get(i);
 							if (immuneOwn.contains(card)) continue;
 							if (element != null && !mw.effectiveContainsElement(card, element)) continue;
-							if (!meetsElementExclusion(card, excludeElement)) continue;
+							if (!mw.meetsElementExclusionNow(card, excludeElement)) continue;
 							if (!meetsCostConstraint(card.cost(), costVal, costCmp)) continue;
 							if (!meetsPowerConstraint(filterPower(false, ForwardTarget.CardZone.MONSTER, i, card), powerVal, powerCmp)) continue;
-							if (!mw.meetsJobOrCardNameFilter(card, jobFilter, cardNameFilter, mw.p2ForwardCards)) continue;
+							if (!mw.meetsJobOrCardNameFilter(card, jobFilter, cardNameFilter)) continue;
 							if (!meetsCategoryFilter(card, categoryFilter)) continue;
 							if (mw.excludedByOtherThanClause(card, excludeName)) continue;
 							if (withoutMulticard && card.multicard()) continue;
 							if (isLimitBreakCondition(condition) && !card.isLb()) continue;
-							if (isFormingPartyCondition(condition)) continue;
-							if (isEnteredThisTurnCondition(condition)
-									? mw.p2MonsterPlayedOnTurn.get(i) == mw.gameState.getTurnNumber()
-									: meetsTargetCondition(mw.p2MonsterStates.get(i), 0, false, false, condition))
+							if (isFormingPartyCondition(condition) && !mw.isFormingParty(card, false)) continue;
+							if (mw.slotIsInState(new ForwardTarget(false, i, ForwardTarget.CardZone.MONSTER), condition))
 								eligible.add(new ForwardTarget(false, i, ForwardTarget.CardZone.MONSTER));
 						}
 					}
@@ -2239,40 +2244,34 @@ final class GameContextImpl implements GameContext {
 							if (!inclForwards && !card.alsoCountsAsMonster()) continue;
 							if (immuneOpp.contains(card)) continue;
 							if (element != null && !mw.effectiveContainsElement(card, element)) continue;
-							if (!meetsElementExclusion(card, excludeElement)) continue;
+							if (!mw.meetsElementExclusionNow(card, excludeElement)) continue;
 							if (!meetsCostConstraint(card.cost(), costVal, costCmp)) continue;
 							if (!meetsPowerConstraint(filterPower(false, ForwardTarget.CardZone.FORWARD, i, card), powerVal, powerCmp)) continue;
-							if (!mw.meetsJobOrCardNameFilter(card, jobFilter, cardNameFilter, mw.p2ForwardCards)) continue;
+							if (!mw.meetsJobOrCardNameFilter(card, jobFilter, cardNameFilter)) continue;
 							if (!meetsCategoryFilter(card, categoryFilter)) continue;
 							if (mw.excludedByOtherThanClause(card, excludeName)) continue;
 							if (withoutMulticard && card.multicard()) continue;
 							if (isLimitBreakCondition(condition) && !card.isLb()) continue;
 							if (isFormingPartyCondition(condition) && !mw.isFormingParty(false, i)) continue;
-							if (isTraitCondition(condition) && !mw.effectiveP2HasTrait(i, parseTraitFromCondition(condition))) continue;
-							if (isBlockingTargetFilter(condition)
-									? mw.meetsBlockingTargetFilter(false, i, condition)
-									: isEnteredThisTurnCondition(condition)
-									? mw.p2ForwardPlayedOnTurn.get(i) == mw.gameState.getTurnNumber()
-									: meetsTargetCondition(mw.p2ForwardStates.get(i), mw.p2ForwardDamage.get(i),
-											mw.isForwardAttacking(false, i), mw.isForwardBlocking(false, i), condition))
+							if (mw.slotIsInState(new ForwardTarget(false, i, ForwardTarget.CardZone.FORWARD), condition))
 								eligible.add(new ForwardTarget(false, i, ForwardTarget.CardZone.FORWARD));
 						}
 						if (inclBackups || inclForwards) for (int i = 0; i < mw.p2BackupCards.length; i++) {
-							if (isBlockingTargetFilter(condition)) continue;
-							if (isFormingPartyCondition(condition)) continue;
+							if (isFormingPartyCondition(condition) && !mw.isFormingParty(mw.p2BackupCards[i], false)) continue;
 							if (mw.p2BackupCards[i] == null) continue;
 							if (!inclBackups && !mw.isP2BackupTemporarilyForward(i)) continue;
 							if (isMonsterAlsoForwardCondition(condition)) continue;
 							if (immuneOpp.contains(mw.p2BackupCards[i])) continue;
 							if (element != null && !mw.effectiveContainsElement(mw.p2BackupCards[i], element)) continue;
+							if (!mw.meetsElementExclusionNow(mw.p2BackupCards[i], excludeElement)) continue;
 							if (!meetsCostConstraint(mw.p2BackupCards[i].cost(), costVal, costCmp)) continue;
 							if (!meetsPowerConstraint(filterPower(false, ForwardTarget.CardZone.BACKUP, i, mw.p2BackupCards[i]), powerVal, powerCmp)) continue;
-							if (!mw.meetsJobOrCardNameFilter(mw.p2BackupCards[i], jobFilter, cardNameFilter, mw.p2ForwardCards)) continue;
+							if (!mw.meetsJobOrCardNameFilter(mw.p2BackupCards[i], jobFilter, cardNameFilter)) continue;
 							if (!meetsCategoryFilter(mw.p2BackupCards[i], categoryFilter)) continue;
 							if (mw.excludedByOtherThanClause(mw.p2BackupCards[i], excludeName)) continue;
 							if (withoutMulticard && mw.p2BackupCards[i].multicard()) continue;
 							if (isLimitBreakCondition(condition) && !mw.p2BackupCards[i].isLb()) continue;
-							if (meetsTargetCondition(mw.p2BackupStates[i], 0, false, false, condition))
+							if (mw.slotIsInState(new ForwardTarget(false, i, ForwardTarget.CardZone.BACKUP), condition))
 								eligible.add(new ForwardTarget(false, i, ForwardTarget.CardZone.BACKUP));
 						}
 						if (inclMonsters || inclForwards) for (int i = 0; i < mw.p2MonsterCards.size(); i++) {
@@ -2282,18 +2281,16 @@ final class GameContextImpl implements GameContext {
 							CardData card = mw.p2MonsterCards.get(i);
 							if (immuneOpp.contains(card)) continue;
 							if (element != null && !mw.effectiveContainsElement(card, element)) continue;
-							if (!meetsElementExclusion(card, excludeElement)) continue;
+							if (!mw.meetsElementExclusionNow(card, excludeElement)) continue;
 							if (!meetsCostConstraint(card.cost(), costVal, costCmp)) continue;
 							if (!meetsPowerConstraint(filterPower(false, ForwardTarget.CardZone.MONSTER, i, card), powerVal, powerCmp)) continue;
-							if (!mw.meetsJobOrCardNameFilter(card, jobFilter, cardNameFilter, mw.p2ForwardCards)) continue;
+							if (!mw.meetsJobOrCardNameFilter(card, jobFilter, cardNameFilter)) continue;
 							if (!meetsCategoryFilter(card, categoryFilter)) continue;
 							if (mw.excludedByOtherThanClause(card, excludeName)) continue;
 							if (withoutMulticard && card.multicard()) continue;
 							if (isLimitBreakCondition(condition) && !card.isLb()) continue;
-							if (isFormingPartyCondition(condition)) continue;
-							if (isEnteredThisTurnCondition(condition)
-									? mw.p2MonsterPlayedOnTurn.get(i) == mw.gameState.getTurnNumber()
-									: meetsTargetCondition(mw.p2MonsterStates.get(i), 0, false, false, condition))
+							if (isFormingPartyCondition(condition) && !mw.isFormingParty(card, false)) continue;
+							if (mw.slotIsInState(new ForwardTarget(false, i, ForwardTarget.CardZone.MONSTER), condition))
 								eligible.add(new ForwardTarget(false, i, ForwardTarget.CardZone.MONSTER));
 						}
 					} else {
@@ -2303,40 +2300,34 @@ final class GameContextImpl implements GameContext {
 							if (!inclForwards && !card.alsoCountsAsMonster()) continue;
 							if (immuneOpp.contains(card)) continue;
 							if (element != null && !mw.effectiveContainsElement(card, element)) continue;
-							if (!meetsElementExclusion(card, excludeElement)) continue;
+							if (!mw.meetsElementExclusionNow(card, excludeElement)) continue;
 							if (!meetsCostConstraint(card.cost(), costVal, costCmp)) continue;
 							if (!meetsPowerConstraint(filterPower(true, ForwardTarget.CardZone.FORWARD, i, card), powerVal, powerCmp)) continue;
-							if (!mw.meetsJobOrCardNameFilter(card, jobFilter, cardNameFilter, mw.p1ForwardCards)) continue;
+							if (!mw.meetsJobOrCardNameFilter(card, jobFilter, cardNameFilter)) continue;
 							if (!meetsCategoryFilter(card, categoryFilter)) continue;
 							if (mw.excludedByOtherThanClause(card, excludeName)) continue;
 							if (withoutMulticard && card.multicard()) continue;
 							if (isLimitBreakCondition(condition) && !card.isLb()) continue;
 							if (isFormingPartyCondition(condition) && !mw.isFormingParty(true, i)) continue;
-							if (isTraitCondition(condition) && !mw.effectiveP1HasTrait(i, parseTraitFromCondition(condition))) continue;
-							if (isBlockingTargetFilter(condition)
-									? mw.meetsBlockingTargetFilter(true, i, condition)
-									: isEnteredThisTurnCondition(condition)
-									? mw.p1ForwardPlayedOnTurn.get(i) == mw.gameState.getTurnNumber()
-									: meetsTargetCondition(mw.p1ForwardStates.get(i), mw.p1ForwardDamage.get(i),
-											mw.isForwardAttacking(true, i), mw.isForwardBlocking(true, i), condition))
+							if (mw.slotIsInState(new ForwardTarget(true, i, ForwardTarget.CardZone.FORWARD), condition))
 								eligible.add(new ForwardTarget(true, i, ForwardTarget.CardZone.FORWARD));
 						}
 						if (inclBackups || inclForwards) for (int i = 0; i < mw.p1BackupCards.length; i++) {
-							if (isBlockingTargetFilter(condition)) continue;
-							if (isFormingPartyCondition(condition)) continue;
+							if (isFormingPartyCondition(condition) && !mw.isFormingParty(mw.p1BackupCards[i], true)) continue;
 							if (mw.p1BackupCards[i] == null) continue;
 							if (!inclBackups && !mw.isP1BackupTemporarilyForward(i)) continue;
 							if (isMonsterAlsoForwardCondition(condition)) continue;
 							if (immuneOpp.contains(mw.p1BackupCards[i])) continue;
 							if (element != null && !mw.effectiveContainsElement(mw.p1BackupCards[i], element)) continue;
+							if (!mw.meetsElementExclusionNow(mw.p1BackupCards[i], excludeElement)) continue;
 							if (!meetsCostConstraint(mw.p1BackupCards[i].cost(), costVal, costCmp)) continue;
 							if (!meetsPowerConstraint(filterPower(true, ForwardTarget.CardZone.BACKUP, i, mw.p1BackupCards[i]), powerVal, powerCmp)) continue;
-							if (!mw.meetsJobOrCardNameFilter(mw.p1BackupCards[i], jobFilter, cardNameFilter, mw.p1ForwardCards)) continue;
+							if (!mw.meetsJobOrCardNameFilter(mw.p1BackupCards[i], jobFilter, cardNameFilter)) continue;
 							if (!meetsCategoryFilter(mw.p1BackupCards[i], categoryFilter)) continue;
 							if (mw.excludedByOtherThanClause(mw.p1BackupCards[i], excludeName)) continue;
 							if (withoutMulticard && mw.p1BackupCards[i].multicard()) continue;
 							if (isLimitBreakCondition(condition) && !mw.p1BackupCards[i].isLb()) continue;
-							if (meetsTargetCondition(mw.p1BackupStates[i], 0, false, false, condition))
+							if (mw.slotIsInState(new ForwardTarget(true, i, ForwardTarget.CardZone.BACKUP), condition))
 								eligible.add(new ForwardTarget(true, i, ForwardTarget.CardZone.BACKUP));
 						}
 						if (inclMonsters || inclForwards) for (int i = 0; i < mw.p1MonsterCards.size(); i++) {
@@ -2346,18 +2337,16 @@ final class GameContextImpl implements GameContext {
 							CardData card = mw.p1MonsterCards.get(i);
 							if (immuneOpp.contains(card)) continue;
 							if (element != null && !mw.effectiveContainsElement(card, element)) continue;
-							if (!meetsElementExclusion(card, excludeElement)) continue;
+							if (!mw.meetsElementExclusionNow(card, excludeElement)) continue;
 							if (!meetsCostConstraint(card.cost(), costVal, costCmp)) continue;
 							if (!meetsPowerConstraint(filterPower(true, ForwardTarget.CardZone.MONSTER, i, card), powerVal, powerCmp)) continue;
-							if (!mw.meetsJobOrCardNameFilter(card, jobFilter, cardNameFilter, null)) continue;
+							if (!mw.meetsJobOrCardNameFilter(card, jobFilter, cardNameFilter)) continue;
 							if (!meetsCategoryFilter(card, categoryFilter)) continue;
 							if (mw.excludedByOtherThanClause(card, excludeName)) continue;
 							if (withoutMulticard && card.multicard()) continue;
 							if (isLimitBreakCondition(condition) && !card.isLb()) continue;
-							if (isFormingPartyCondition(condition)) continue;
-							if (isEnteredThisTurnCondition(condition)
-									? mw.p1MonsterPlayedOnTurn.get(i) == mw.gameState.getTurnNumber()
-									: meetsTargetCondition(mw.p1MonsterStates.get(i), 0, false, false, condition))
+							if (isFormingPartyCondition(condition) && !mw.isFormingParty(card, true)) continue;
+							if (mw.slotIsInState(new ForwardTarget(true, i, ForwardTarget.CardZone.MONSTER), condition))
 								eligible.add(new ForwardTarget(true, i, ForwardTarget.CardZone.MONSTER));
 						}
 					}
@@ -2794,6 +2783,8 @@ final class GameContextImpl implements GameContext {
 				// card in the wanted state still makes both its picks.
 				boolean orderByState = !orderByPower && !orderByCost && aiTargetStateHint != null
 						&& pool.stream().allMatch(t -> t.isP1() != isP1);
+				// A dull or a freeze it has to make on a card of its own falls on the cheapest, as a break does.
+				boolean sparesOwn = !upTo && aiTargetStateHint != null && pool.stream().allMatch(t -> t.isP1() == isP1);
 				List<ForwardTarget> copy = new ArrayList<>(pool);
 				java.util.Collections.shuffle(copy);
 				// Biggest of the breakable first — same cost, strictly more removed — so a
@@ -2815,7 +2806,9 @@ final class GameContextImpl implements GameContext {
 							.thenComparing(Comparator.comparingInt(
 									(ForwardTarget t) -> t.zone() == ForwardTarget.CardZone.FORWARD
 											? fieldPowerAt(t) : 0).reversed()));
-				} else if (pool.stream().allMatch(t -> t.isP1() != isP1))
+				} else if (sparesOwn)
+					copy.sort(Comparator.comparingInt((ForwardTarget t) -> cardAtTarget(t).cost()));
+				else if (pool.stream().allMatch(t -> t.isP1() != isP1))
 					// With no order of its own (a return to hand, a lost ability …), the opponent's dearest, then strongest.
 					copy.sort(aiTargetOrder != null ? Comparator.comparingInt((ForwardTarget t) -> aiTargetOrder.applyAsInt(this, t)).reversed()
 							: Comparator.comparingInt((ForwardTarget t) -> cardAtTarget(t).cost())
@@ -2853,11 +2846,8 @@ final class GameContextImpl implements GameContext {
 				return List.of(best);
 			}
 
-			/** The slots of the Forwards on {@code side}'s Forward row. */
-			private List<ForwardTarget> forwardSlots(boolean side) {
-				return IntStream.range(0, mw.playerForwardCards(side).size())
-						.mapToObj(i -> new ForwardTarget(side, i, ForwardTarget.CardZone.FORWARD)).toList();
-			}
+			/** The slots of the Forwards {@code side} controls, the Monsters and Backups acting as Forwards included. */
+			private List<ForwardTarget> forwardSlots(boolean side) { return mw.slotsOfType(side, true, false, false); }
 
 			/** What this side's entries waiting on the Stack have chosen for an effect that wants its pick in {@code state}. */
 			private Set<ForwardTarget> aiTargetsSpokenFor(CardState state) {
@@ -3057,9 +3047,9 @@ final class GameContextImpl implements GameContext {
 						.filter(Objects::nonNull)
 						.toList();
 				List<CardData> oppForwardsChosen = selected.stream()
-						.filter(t -> t.zone() == ForwardTarget.CardZone.FORWARD && t.isP1() != isP1)
+						.filter(t -> t.isP1() != isP1)
 						.map(this::cardAtTarget)
-						.filter(Objects::nonNull)
+						.filter(c -> c != null && mw.isFieldForward(c, !isP1))
 						.toList();
 
 				// What each slot held before the triggers ran, so the selection can be re-anchored
@@ -3250,6 +3240,8 @@ final class GameContextImpl implements GameContext {
 						case CANNOT_BE_BLOCKED     -> t.isP1() ? mw.p1CannotBeBlocked : mw.p2CannotBeBlocked;
 						case CANNOT_ATTACK_LASTING -> t.isP1() ? mw.p1CannotAttackPersistent : mw.p2CannotAttackPersistent;
 						case CANNOT_BLOCK_LASTING  -> t.isP1() ? mw.p1CannotBlockPersistent : mw.p2CannotBlockPersistent;
+						case MUST_ATTACK           -> t.isP1() ? mw.p1MustAttack : mw.p2MustAttack;
+						case MUST_BLOCK            -> t.isP1() ? mw.p1MustBlock : mw.p2MustBlock;
 					}).add(card);
 			}
 			@Override public void limitActingForwardBlockedByCost(ForwardTarget t, int costVal, boolean isMore) {
@@ -3286,7 +3278,7 @@ final class GameContextImpl implements GameContext {
 						+ " or " + (isMore ? "more" : "less") + "\" until end of turn");
 			}
 			@Override public void grantOwnForwardsCannotBeBlockedByCost(int costVal, boolean isMore) {
-				List<CardData> fwds = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
+				List<CardData> fwds = fieldCardsOfType(isP1, true, false, false).toList();
 				Map<CardData, int[]> store = isP1 ? mw.p1CannotBeBlockedByCost : mw.p2CannotBeBlockedByCost;
 				if (fwds.isEmpty()) {
 					logEntry((isP1 ? "P1" : "[P2]") + " controls no Forwards — nothing to grant");
@@ -3319,6 +3311,8 @@ final class GameContextImpl implements GameContext {
 					if (mw.p1ForwardCards.get(i) == Priming.acting(source)) { setP1ForwardCannotBlock(i); applied = true; }
 				for (int i = 0; i < mw.p2ForwardCards.size() && !applied; i++)
 					if (mw.p2ForwardCards.get(i) == Priming.acting(source)) { setP2ForwardCannotBlock(i); applied = true; }
+				ForwardTarget acting = ownActingSlot(source);
+				if (acting != null) { limitActingForward(acting, CombatLimit.CANNOT_BLOCK); applied = true; }
 				if (applied)
 					logEntry(source.name() + " gains \"" + source.name() + " cannot block.\" until end of turn");
 			}
@@ -3387,10 +3381,10 @@ final class GameContextImpl implements GameContext {
 			@Override public void boostTargetWhileWardenOnField(ForwardTarget target, CardData warden,
 					int amount, EnumSet<CardData.Trait> traits,
 					boolean shieldFromSummons, boolean shieldFromAbilities) {
-				if (target.zone() != ForwardTarget.CardZone.FORWARD || warden == null) return;
+				if (warden == null) return;
 				CardData card = mw.autoAbilityTriggers.fieldCardData(target);
-				if (card == null) return;
 				boolean tgtP1 = target.isP1();
+				if (card == null || !mw.isFieldForward(card, tgtP1)) return;
 				if (amount > 0 && (mw.oppForwardPowerBoostSuppressedFor(tgtP1)
 						|| mw.oppForwardSelfBoostSuppressedFor(tgtP1))) {
 					logEntry((tgtP1 ? "" : "[P2] ") + card.name()
@@ -3422,7 +3416,7 @@ final class GameContextImpl implements GameContext {
 									: shieldFromSummons ? "Summons" : "abilities"));
 				logEntry((tgtP1 ? "" : "[P2] ") + card.name() + " gains " + String.join(" and ", parts)
 						+ " for as long as " + warden.name() + " is on the field");
-				if (tgtP1) mw.refreshP1ForwardSlot(target.idx()); else mw.refreshP2ForwardSlot(target.idx());
+				refreshSlot(target);
 			}
 			@Override public void boostSourceWhileWardenOnField(CardData source, ForwardTarget warden,
 					int amount, EnumSet<CardData.Trait> traits) {
@@ -3438,27 +3432,20 @@ final class GameContextImpl implements GameContext {
 							wardenCard, amount, traits, false, false);
 					return;
 				}
+				ForwardTarget acting = ownActingSlot(source);
+				if (acting != null) boostTargetWhileWardenOnField(acting, wardenCard, amount, traits, false, false);
 			}
 			@Override public void boostTargetPermanently(ForwardTarget target, int amount,
 					EnumSet<CardData.Trait> traits) {
-				// A Monster's traits are read in every row it acts from (7-006R Varuna's Brave). Its power
-				// is not: nothing reads permanentPowerBoost there, so a boost recorded would never show.
-				if (target.zone() == ForwardTarget.CardZone.MONSTER && !traits.isEmpty()) {
-					List<CardData> mons = target.isP1() ? mw.p1MonsterCards : mw.p2MonsterCards;
-					if (target.idx() < 0 || target.idx() >= mons.size()) return;
-					CardData mon = mons.get(target.idx());
-					mw.permanentTraits.computeIfAbsent(mon, k -> EnumSet.noneOf(CardData.Trait.class)).addAll(traits);
-					logEntry((target.isP1() ? "" : "[P2] ") + mon.name() + " gains "
-							+ ActionResolver.traitNamesOnly(traits) + " (does not end at end of turn)");
-					mw.refreshFieldSlotFor(mon, target.isP1());
-					return;
-				}
-				if (target.zone() != ForwardTarget.CardZone.FORWARD) return;
 				boolean tgtP1 = target.isP1();
-				List<CardData> fwds = tgtP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
-				int idx = target.idx();
-				if (idx < 0 || idx >= fwds.size()) return;
-				CardData card = fwds.get(idx);
+				CardData card = mw.fieldCardDataOrNull(target);
+				if (card == null) return;
+				// Power goes to a Forward, a Monster or Backup acting as one included. A Monster takes a
+				// trait whether or not it is one now (7-006R Varuna's Brave).
+				if (!mw.isFieldForward(card, tgtP1)) {
+					if (target.zone() != ForwardTarget.CardZone.MONSTER || traits.isEmpty()) return;
+					amount = 0;
+				}
 				// Only the increase is stopped (rule 2.3); a trait granted beside it still lands.
 				if (amount > 0 && (mw.oppForwardPowerBoostSuppressedFor(tgtP1)
 						|| mw.oppForwardSelfBoostSuppressedFor(tgtP1))) {
@@ -3478,7 +3465,7 @@ final class GameContextImpl implements GameContext {
 						+ (amount > 0 && !traits.isEmpty() ? " and " : "")
 						+ (traits.isEmpty() ? "" : ActionResolver.traitNamesOnly(traits))
 						+ " (does not end at end of turn)");
-				if (tgtP1) mw.refreshP1ForwardSlot(idx); else mw.refreshP2ForwardSlot(idx);
+				refreshSlot(target);
 			}
 			@Override public void setOppForwardsCannotBlockInferiorPowerThisTurn() {
 				if (isP1()) mw.p2Turn.forwardCannotBlockInferiorPower = true;
@@ -3497,23 +3484,26 @@ final class GameContextImpl implements GameContext {
 				logEntry("Effect: Opponent Forwards cannot have their power increased this turn");
 			}
 			@Override public void oppForwardsLoseAllAbilitiesUntilEndOfTurn() {
-				List<CardData> oppFwds = isP1() ? mw.p2ForwardCards : mw.p1ForwardCards;
-				for (CardData fwd : oppFwds) {
-					if (mw.lostAbilitiesCards.add(fwd)) {
-						mw.endOfTurnEffects.add(ctx -> mw.lostAbilitiesCards.remove(fwd));
-					}
-				}
+				fieldCardsOfType(!isP1, true, false, false).toList().forEach(this::silenceUntilEndOfTurn);
 				logEntry("Effect: All opponent Forwards lose all abilities until end of turn");
 			}
+
+			/**
+			 * {@code card} loses all its abilities until the end of the turn, and with them the keywords it has
+			 * been given this turn. False when it had lost them already.
+			 */
+			private boolean silenceUntilEndOfTurn(CardData card) {
+				for (var given : List.of(mw.p1MonsterTempTraits, mw.p2MonsterTempTraits,
+						mw.p1BackupTempTraits, mw.p2BackupTempTraits)) given.remove(card);
+				if (!mw.lostAbilitiesCards.add(card)) return false;
+				mw.endOfTurnEffects.add(ctx -> mw.lostAbilitiesCards.remove(card));
+				return true;
+			}
+
 			@Override public void opponentCharactersLoseAllAbilitiesUntilEndOfTurn(
 					boolean inclForwards, boolean inclBackups, boolean inclMonsters,
 					Set<String> excludedElements) {
-				List<CardData> swept = new ArrayList<>();
-				if (inclForwards) swept.addAll(isP1 ? mw.p2ForwardCards : mw.p1ForwardCards);
-				if (inclMonsters) swept.addAll(isP1 ? mw.p2MonsterCards : mw.p1MonsterCards);
-				if (inclBackups)
-					for (CardData c : (isP1 ? mw.p2BackupCards : mw.p1BackupCards))
-						if (c != null) swept.add(c);
+				List<CardData> swept = fieldCardsOfType(!isP1, inclForwards, inclBackups, inclMonsters).toList();
 				int silenced = 0;
 				for (CardData c : swept) {
 					if (sparedByElement(c, excludedElements)) {
@@ -3521,8 +3511,7 @@ final class GameContextImpl implements GameContext {
 						continue;
 					}
 					silenced++;
-					if (!mw.lostAbilitiesCards.add(c)) continue;
-					mw.endOfTurnEffects.add(ctx -> mw.lostAbilitiesCards.remove(c));
+					if (!silenceUntilEndOfTurn(c)) continue;
 					logEntry(c.name() + " loses all its abilities until end of turn");
 				}
 				if (silenced == 0) logEntry("No opposing Characters to silence");
@@ -3539,12 +3528,9 @@ final class GameContextImpl implements GameContext {
 				return mw.meetsCategoryFilter(card, categoryFilter);
 			}
 			@Override public void targetLoseAllAbilitiesUntilEndOfTurn(ForwardTarget t) {
-				List<CardData> fwds = t.isP1() ? mw.p1ForwardCards : mw.p2ForwardCards;
-				if (t.idx() < 0 || t.idx() >= fwds.size()) return;
-				CardData card = fwds.get(t.idx());
-				if (mw.lostAbilitiesCards.add(card)) {
-					mw.endOfTurnEffects.add(ctx -> mw.lostAbilitiesCards.remove(card));
-				}
+				CardData card = mw.fieldCardDataOrNull(t);
+				if (card == null) return;
+				silenceUntilEndOfTurn(card);
 				logEntry("Effect: " + card.name() + " loses all abilities until end of turn");
 			}
 			@Override public void targetLoseAllAbilitiesPermanently(ForwardTarget t) {
@@ -3557,12 +3543,7 @@ final class GameContextImpl implements GameContext {
 			}
 			@Override public void opponentCharactersLoseJobsUntilEndOfTurn(boolean inclForwards,
 					boolean inclBackups, boolean inclMonsters) {
-				List<CardData> stripped = new ArrayList<>();
-				if (inclForwards) stripped.addAll(isP1 ? mw.p2ForwardCards : mw.p1ForwardCards);
-				if (inclMonsters) stripped.addAll(isP1 ? mw.p2MonsterCards : mw.p1MonsterCards);
-				if (inclBackups)
-					for (CardData c : (isP1 ? mw.p2BackupCards : mw.p1BackupCards))
-						if (c != null) stripped.add(c);
+				List<CardData> stripped = fieldCardsOfType(!isP1, inclForwards, inclBackups, inclMonsters).toList();
 				for (CardData c : stripped) {
 					if (!mw.jobsLostCards.add(c)) continue;
 					mw.endOfTurnEffects.add(ctx -> mw.jobsLostCards.remove(c));
@@ -3573,8 +3554,7 @@ final class GameContextImpl implements GameContext {
 
 			@Override public void selfLoseAllAbilitiesUntilEndOfTurn(CardData source) {
 				if (source == null) return;
-				if (mw.lostAbilitiesCards.add(source))
-					mw.endOfTurnEffects.add(ctx -> mw.lostAbilitiesCards.remove(source));
+				silenceUntilEndOfTurn(source);
 				logEntry("Effect: " + source.name() + " loses all abilities until end of turn");
 			}
 
@@ -3777,12 +3757,10 @@ final class GameContextImpl implements GameContext {
 				} else {
 					for (boolean side : new boolean[] { true, false }) {
 						if (side == isP1 && use == NumberUse.COST_OF_OPPONENT_FORWARDS) continue;
-						List<CardData> fwds = side ? mw.p1ForwardCards : mw.p2ForwardCards;
-						for (int i = 0; i < fwds.size(); i++) {
-							int cost = fwds.get(i).cost();
+						for (ForwardTarget t : forwardSlots(side)) {
+							int cost = cardAtTarget(t).cost();
 							if (cost < min || cost > max) continue;
-							long worth = 1_000_000L
-									+ (side ? mw.effectiveP1ForwardPower(i) : mw.effectiveP2ForwardPower(i));
+							long worth = 1_000_000L + mw.fieldForwardPower(side, t.zone(), t.idx());
 							score[cost - min] += side == isP1 ? -worth : worth;
 						}
 					}
@@ -3806,7 +3784,7 @@ final class GameContextImpl implements GameContext {
 			/** The cost most Forwards on {@code seatIsP1}'s side share, within range; {@code min} if none. */
 			private int mostCommonForwardCost(boolean seatIsP1, int min, int max) {
 				Map<Integer, Integer> freq = new HashMap<>();
-				for (CardData c : seatIsP1 ? mw.p1ForwardCards : mw.p2ForwardCards)
+				for (CardData c : mw.controlledForwards(seatIsP1))
 					if (c.cost() >= min && c.cost() <= max) freq.merge(c.cost(), 1, Integer::sum);
 				return freq.entrySet().stream()
 						.max(Map.Entry.comparingByValue())
@@ -3876,9 +3854,8 @@ final class GameContextImpl implements GameContext {
 			@Override public void returnP2ForwardToDeckBottom(int idx)   { mw.returnP2ForwardToDeck(idx, true);  }
 			@Override public void returnP1ForwardToDeckTop(int idx)      { mw.returnP1ForwardToDeck(idx, false); }
 			@Override public void returnP2ForwardToDeckTop(int idx)      { mw.returnP2ForwardToDeck(idx, false); }
-			@Override public void putBackupTargetOnDeck(ForwardTarget t, boolean toBottom) {
-				mw.returnBackupToDeck(t.isP1(), t.idx(), toBottom);
-			}
+			@Override public void putSupportTargetOnDeck(ForwardTarget t, boolean toBottom) { mw.returnSupportToDeck(t, toBottom); }
+			@Override public void putSupportTargetUnderDeckTop(ForwardTarget t, int position) { mw.returnSupportUnderDeckTop(t, position); }
 			@Override public void returnP1ForwardUnderDeckTop(int idx, int position) { mw.returnP1ForwardUnderDeckTop(idx, position); }
 			@Override public void returnP2ForwardUnderDeckTop(int idx, int position) { mw.returnP2ForwardUnderDeckTop(idx, position); }
 
@@ -4056,11 +4033,6 @@ final class GameContextImpl implements GameContext {
 			}
 
 			/**
-			 * True when {@code card} (a backup or monster controlled by {@code targetIsP1}) is protected
-			 * from being returned to hand by the acting opponent — via its own named field ability or a
-			 * controller-wide "Characters you control cannot be returned…" field card. Logs when protected.
-			 */
-			/**
 			 * True when {@code card}, controlled by {@code targetIsP1}, may not leave the field
 			 * because this context's effect belongs to the other player. Logs when it applies, so
 			 * every exit point reports the block the same way.
@@ -4072,9 +4044,16 @@ final class GameContextImpl implements GameContext {
 				return true;
 			}
 
+			/**
+			 * True when {@code card} (a backup or monster controlled by {@code targetIsP1}) is protected
+			 * from being returned to hand by the acting opponent — via its own named field ability, an
+			 * effect's grant to the Forwards it is one of (23-039R Asura), or a controller-wide
+			 * "Characters you control cannot be returned…" field card. Logs when protected.
+			 */
 			private boolean characterReturnToHandProtected(CardData card, boolean targetIsP1) {
 				if (leaveFieldProtected(card, targetIsP1)) return true;
 				if (ActionResolver.hasCannotBeReturnedToHandByOppFieldAbility(card, mw.damageReceivedBy(targetIsP1))
+						|| mw.effectiveCardHasTrait(card, targetIsP1, CardData.Trait.CANNOT_BE_RETURNED_TO_HAND_BY_OPP)
 						|| mw.charactersProtectedFromOppReturnToHand(targetIsP1)) {
 					logEntry((targetIsP1 ? "" : "[P2] ") + card.name()
 							+ " cannot be returned to its owner's hand by opponent's effects");
@@ -4093,25 +4072,13 @@ final class GameContextImpl implements GameContext {
 			@Override public boolean isP2ForwardBlocking(int idx)  { return mw.isForwardBlocking(false, idx); }
 
 			@Override public void breakBlockingForward() {
-				if (isP1) {
-					// P1's card was blocked — the blocking Forward is on P2's side
-					if (mw.p2BlockingIdx >= 0 && mw.p2BlockingIdx < mw.p2ForwardCards.size())
-						breakP2Forward(mw.p2BlockingIdx);
-				} else {
-					// P2's card was blocked — the blocking Forward is on P1's side
-					if (mw.p1BlockingIdx >= 0 && mw.p1BlockingIdx < mw.p1ForwardCards.size())
-						breakP1Forward(mw.p1BlockingIdx);
-				}
+				ForwardTarget blocker = mw.blockerSlot(!isP1);
+				if (blocker != null) breakTarget(blocker);
 			}
 
 			@Override public void breakForwardBlockingAttacker(String attackerName) {
-				int idx = combatBlockerIdxForAttacker(attackerName, isP1);
-				if (idx < 0) return;
-				if (isP1) {
-					if (idx < mw.p2ForwardCards.size()) breakP2Forward(idx);
-				} else {
-					if (idx < mw.p1ForwardCards.size()) breakP1Forward(idx);
-				}
+				ForwardTarget blocker = combatBlockerOf(attackerName);
+				if (blocker != null) breakTarget(blocker);
 			}
 
 			@Override public void breakP1Forward(int idx) {
@@ -4185,7 +4152,7 @@ final class GameContextImpl implements GameContext {
 				if (!meetsElementExclusion(card, excludeElement)) return false;
 				if (!meetsCostConstraint(card.cost(), costVal, costCmp)) return false;
 				if (!meetsPowerConstraint(card.power(), powerVal, powerCmp)) return false;
-				if (!mw.meetsJobOrCardNameFilter(card, jobFilter, cardNameFilter, null)) return false;
+				if (!mw.meetsJobOrCardNameFilter(card, jobFilter, cardNameFilter)) return false;
 				if (!meetsCategoryFilter(card, categoryFilter)) return false;
 				if (mw.excludedByOtherThanClause(card, excludeName)) return false;
 				return !(withoutMulticard && card.multicard());
@@ -4663,7 +4630,7 @@ final class GameContextImpl implements GameContext {
 				if (mw.cancelStackEntry(chosen))
 					logEntry("Effect: " + chosen.source().name() + "'s auto-ability effect will be cancelled");
 
-				if (!chosen.source().isForward()) {
+				if (!chosen.source().isForward() && !mw.sourceIsActingForward(chosen.source())) {
 					logEntry(chosen.source().name() + " is not a Forward — no damage");
 					return;
 				}
@@ -4671,7 +4638,7 @@ final class GameContextImpl implements GameContext {
 				// the same printing is a different card and takes nothing.
 				CardData src = chosen.source();
 				ForwardTarget slot = fieldSlotOf(src);
-				if (slot == null || slot.zone() != ForwardTarget.CardZone.FORWARD) {
+				if (slot == null) {
 					logEntry(src.name() + " is no longer on the field — no damage");
 					return;
 				}
@@ -5244,8 +5211,7 @@ final class GameContextImpl implements GameContext {
 			 * half-applied division would put the two boards further apart than an abandoned one.
 			 */
 			@Override public void divideOpponentForwardsIntoGroups(int groupCount) {
-				List<CardData> oppForwards =
-						new ArrayList<>(isP1 ? mw.p2ForwardCards : mw.p1ForwardCards);
+				List<CardData> oppForwards = mw.controlledForwards(!isP1);
 				if (oppForwards.isEmpty()) {
 					logEntry("Divide into groups — opponent controls no Forwards");
 					return;
@@ -6120,7 +6086,7 @@ final class GameContextImpl implements GameContext {
 				if (!costOk) return false;
 				// Job+name: OR when both are set; AND otherwise. This rule started here and now
 				// lives in the shared helper, which the two board selections use as well.
-				if (!mw.meetsJobOrCardNameFilter(card, jobFilter, cardNameFilter, null)) return false;
+				if (!mw.meetsJobOrCardNameFilter(card, jobFilter, cardNameFilter)) return false;
 				if (!meetsCategoryFilter(card, categoryFilter)) return false;
 				if (!meetsElementFilter(card, elementFilter)) return false;
 				if (!meetsElementExclusion(card, excludeElement)) return false;
@@ -6347,7 +6313,7 @@ final class GameContextImpl implements GameContext {
 						if (c.isBackup()   && !inclBackups)  continue;
 						if (c.isMonster()  && !inclMonsters) continue;
 						if (c.isSummon()) continue;
-						if (!mw.meetsJobOrCardNameFilter(c, jobFilter, cardNameFilter, null)) continue;
+						if (!mw.meetsJobOrCardNameFilter(c, jobFilter, cardNameFilter)) continue;
 						if (!meetsCategoryFilter(c, categoryFilter)) continue;
 						if (!meetsElementFilter(c, elementFilter)) continue;
 						if (!mw.effectMayPlay(c, isP1, true)) continue;
@@ -6386,16 +6352,7 @@ final class GameContextImpl implements GameContext {
 					List<ForwardTarget> eligible = new ArrayList<>();
 					for (boolean side : new boolean[]{ true, false }) {
 						if (side ? !includeP1 : !includeP2) continue;
-						if (inclForwards)
-							for (int i = 0; i < mw.playerForwardCards(side).size(); i++)
-								eligible.add(new ForwardTarget(side, i, ForwardTarget.CardZone.FORWARD));
-						if (inclBackups)
-							for (int i = 0; i < mw.playerBackupCards(side).length; i++)
-								if (mw.playerBackupCards(side)[i] != null)
-									eligible.add(new ForwardTarget(side, i, ForwardTarget.CardZone.BACKUP));
-						if (inclMonsters)
-							for (int i = 0; i < mw.playerMonsterCards(side).size(); i++)
-								eligible.add(new ForwardTarget(side, i, ForwardTarget.CardZone.MONSTER));
+						eligible.addAll(mw.slotsOfType(side, inclForwards, inclBackups, inclMonsters));
 					}
 					eligible.removeIf(t -> cardAtTarget(t) == null
 							|| MainWindow.identityIndexOf(tried, cardAtTarget(t)) >= 0);
@@ -6677,15 +6634,8 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void damageTarget(ForwardTarget t, int amount) {
-				if (nextDealers.isEmpty()) dealDamageTo(t, amount);
-				else mw.damageResolver.dealAs(nextDealers.poll(), () -> dealDamageTo(t, amount));
-			}
-
-			private void dealDamageTo(ForwardTarget t, int amount) {
-				if (t.zone() == ForwardTarget.CardZone.BACKUP) { mw.applyDamageToBackup(t.isP1(), t.idx(), amount); return; }
-				if (t.zone() == ForwardTarget.CardZone.MONSTER) { mw.applyDamageToMonster(t.isP1(), t.idx(), amount); return; }
-				if (t.isP1()) damageP1Forward(t.idx(), amount);
-				else          damageP2Forward(t.idx(), amount);
+				if (nextDealers.isEmpty()) dealDamageTo(t, amount, false);
+				else mw.damageResolver.dealAs(nextDealers.poll(), () -> dealDamageTo(t, amount, false));
 			}
 
 			@Override public void gainCrystal(int count) {
@@ -6736,10 +6686,9 @@ final class GameContextImpl implements GameContext {
 				// The ability user's side first: the name is its own card's (Prishe 28-069L), and in
 				// a mirror match the opponent controls a Forward of that name too.
 				for (boolean side : new boolean[] { isP1, !isP1 }) {
-					List<CardData> row = side ? mw.p1ForwardCards : mw.p2ForwardCards;
-					for (int i = 0; i < row.size(); i++) {
-						if (CardFilters.meetsCardNameFilter(row.get(i), cardName)) {
-							if (side) damageP1Forward(i, amount); else damageP2Forward(i, amount);
+					for (ForwardTarget t : forwardSlots(side)) {
+						if (CardFilters.meetsCardNameFilter(cardAtTarget(t), cardName)) {
+							damageTarget(t, amount);
 							return;
 						}
 					}
@@ -6819,8 +6768,8 @@ final class GameContextImpl implements GameContext {
 						() -> mw.aiPickForwardToSurvive(amount));
 
 				mw.asOneDeparture(() -> {
-					if (p1Pick != null) damageP1Forward(p1Pick.idx(), amount);
-					if (p2Pick != null) damageP2Forward(p2Pick.idx(), amount);
+					if (p1Pick != null) damageTarget(p1Pick, amount);
+					if (p2Pick != null) damageTarget(p2Pick, amount);
 				});
 			}
 
@@ -6850,14 +6799,9 @@ final class GameContextImpl implements GameContext {
 			 * threshold is exactly the one that is not eligible.
 			 */
 			private ForwardTarget aiPickForwardForBreakOfCost(int costVal, String costCmp) {
-				if (costVal < 0) return mw.aiPickForwardForBreak();
-				int bestIdx = -1, bestCost = Integer.MAX_VALUE;
-				for (int i = 0; i < mw.p2ForwardCards.size(); i++) {
-					int cost = mw.p2ForwardCards.get(i).cost();
-					if (!CardFilters.meetsCostConstraint(cost, costVal, costCmp)) continue;
-					if (cost < bestCost) { bestCost = cost; bestIdx = i; }
-				}
-				return bestIdx < 0 ? null : new ForwardTarget(false, bestIdx, ForwardTarget.CardZone.FORWARD);
+				return ownForwards(false).stream()
+						.filter(t -> costVal < 0 || CardFilters.meetsCostConstraint(mw.fieldCardDataOrNull(t).cost(), costVal, costCmp))
+						.min(Comparator.comparingInt(t -> mw.fieldCardDataOrNull(t).cost())).orElse(null);
 			}
 
 			@Override public void selectControlledForwardAndBreak() {
@@ -6926,11 +6870,9 @@ final class GameContextImpl implements GameContext {
 			                                            Supplier<ForwardTarget> cpuPick,
 			                                            int costVal, String costCmp) {
 				List<ForwardTarget> eligible = new ArrayList<>(ownForwards(seatIsP1));
-				if (costVal >= 0) {
-					List<CardData> fwds = seatIsP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
+				if (costVal >= 0)
 					eligible.removeIf(t -> !CardFilters.meetsCostConstraint(
-							fwds.get(t.idx()).cost(), costVal, costCmp));
-				}
+							mw.fieldCardDataOrNull(t).cost(), costVal, costCmp));
 				if (eligible.isEmpty()) {
 					logEntry((seatIsP1 ? "P1" : "[P2]") + " has no eligible Forwards — skipping selection");
 					return null;
@@ -6941,13 +6883,9 @@ final class GameContextImpl implements GameContext {
 				return pick;
 			}
 
-			/** Every Forward on one seat's side of the board, as targets. */
+			/** Every Forward on one seat's side of the board, a Monster or Backup acting as one included. */
 			private List<ForwardTarget> ownForwards(boolean seatIsP1) {
-				List<CardData> forwards = seatIsP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
-				List<ForwardTarget> out = new ArrayList<>(forwards.size());
-				for (int i = 0; i < forwards.size(); i++)
-					out.add(new ForwardTarget(seatIsP1, i, ForwardTarget.CardZone.FORWARD));
-				return out;
+				return mw.slotsOfType(seatIsP1, true, false, false);
 			}
 
 			/** Names the card a seat picked from its own field, whoever was sitting there. */
@@ -6959,20 +6897,7 @@ final class GameContextImpl implements GameContext {
 			/** One seat's Characters in the named zones, as targets. */
 			private List<ForwardTarget> ownCharacters(boolean seatIsP1, boolean inclForwards,
 					boolean inclBackups, boolean inclMonsters) {
-				List<ForwardTarget> out = new ArrayList<>();
-				if (inclForwards) out.addAll(ownForwards(seatIsP1));
-				if (inclBackups) {
-					CardData[] backups = seatIsP1 ? mw.p1BackupCards : mw.p2BackupCards;
-					for (int i = 0; i < backups.length; i++)
-						if (backups[i] != null)
-							out.add(new ForwardTarget(seatIsP1, i, ForwardTarget.CardZone.BACKUP));
-				}
-				if (inclMonsters) {
-					List<CardData> monsters = seatIsP1 ? mw.p1MonsterCards : mw.p2MonsterCards;
-					for (int i = 0; i < monsters.size(); i++)
-						out.add(new ForwardTarget(seatIsP1, i, ForwardTarget.CardZone.MONSTER));
-				}
-				return out;
+				return mw.slotsOfType(seatIsP1, inclForwards, inclBackups, inclMonsters);
 			}
 
 			@Override public boolean opponentMayBreakOwnCharacter(boolean inclForwards, boolean inclBackups,
@@ -7112,8 +7037,7 @@ final class GameContextImpl implements GameContext {
 				// was filtered to. Anything else in the list is not theirs to weigh.
 				List<ForwardTarget> offered = new ArrayList<>();
 				for (ForwardTarget t : chosen)
-					if (t != null && t.isP1() == oppIsP1
-							&& t.zone() == ForwardTarget.CardZone.FORWARD) offered.add(t);
+					if (t != null && t.isP1() == oppIsP1 && isForwardNow(mw.fieldCardDataOrNull(t))) offered.add(t);
 				if (offered.isEmpty()) return;
 
 				// Bounced is kept and can be replayed; broken is gone. So the cheapest is what
@@ -7141,7 +7065,7 @@ final class GameContextImpl implements GameContext {
 				CardData brokenCard = mw.fieldCardDataOrNull(broken);
 				List<CardData> returning = new ArrayList<>();
 				for (ForwardTarget t : offered) {
-					if (t.idx() == broken.idx()) continue;
+					if (t.equals(broken)) continue;
 					CardData c = mw.fieldCardDataOrNull(t);
 					if (c != null) returning.add(c);
 				}
@@ -7150,11 +7074,9 @@ final class GameContextImpl implements GameContext {
 					logEntry("Opponent puts " + brokenCard.name() + " into the Break Zone");
 				breakTarget(broken);
 
-				List<CardData> row = oppIsP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
 				for (CardData c : returning) {
-					int idx = MainWindow.identityIndexOf(row, c);
-					if (idx < 0) continue;   // already gone — a break trigger reached it first
-					if (oppIsP1) returnP1ForwardToHand(idx); else returnP2ForwardToHand(idx);
+					ForwardTarget at = mw.findFieldSlot(c, oppIsP1);
+					if (at != null) ActionResolver.returnTargetsToOwnersHand(this, List.of(at));   // else a break trigger reached it first
 				}
 			}
 
@@ -7601,22 +7523,8 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void eachPlayerSelectUpToNAndBreak(int count, boolean inclForwards, boolean inclMonsters) {
-				// Build P1 eligible list
-				List<ForwardTarget> p1Eligible = new ArrayList<>();
-				if (inclForwards)
-					for (int i = 0; i < mw.p1ForwardCards.size(); i++)
-						p1Eligible.add(new ForwardTarget(true, i, ForwardTarget.CardZone.FORWARD));
-				if (inclMonsters)
-					for (int i = 0; i < mw.p1MonsterCards.size(); i++)
-						p1Eligible.add(new ForwardTarget(true, i, ForwardTarget.CardZone.MONSTER));
-
-				List<ForwardTarget> p2Eligible = new ArrayList<>();
-				if (inclForwards)
-					for (int i = 0; i < mw.p2ForwardCards.size(); i++)
-						p2Eligible.add(new ForwardTarget(false, i, ForwardTarget.CardZone.FORWARD));
-				if (inclMonsters)
-					for (int i = 0; i < mw.p2MonsterCards.size(); i++)
-						p2Eligible.add(new ForwardTarget(false, i, ForwardTarget.CardZone.MONSTER));
+				List<ForwardTarget> p1Eligible = ownCharacters(true,  inclForwards, false, inclMonsters);
+				List<ForwardTarget> p2Eligible = ownCharacters(false, inclForwards, false, inclMonsters);
 
 				String title = "Select up to " + count + " Forwards/Monsters to put in Break Zone";
 				String wait  = "Waiting for your opponent to select what they put into the Break Zone...";
@@ -7626,17 +7534,27 @@ final class GameContextImpl implements GameContext {
 				// With no more than the count there is nothing to choose, so the seat is not asked.
 				List<ForwardTarget> p1Picks = p1Eligible.size() <= count ? p1Eligible
 						: mw.selectOwnFieldTargets(true, p1Eligible, count, false,
-								title, wait, () -> mw.aiPickForwardsOrMonstersForBreak(true, count, inclForwards, inclMonsters));
+								title, wait, () -> mw.aiCheapestOwnTargets(p1Eligible, count, null));
 				List<ForwardTarget> p2Picks = p2Eligible.size() <= count ? p2Eligible
 						: mw.selectOwnFieldTargets(false, p2Eligible, count, false,
-								title, wait, () -> mw.aiPickForwardsOrMonstersForBreak(false, count, inclForwards, inclMonsters));
+								title, wait, () -> mw.aiCheapestOwnTargets(p2Eligible, count, null));
 				for (ForwardTarget t : p2Picks) logSelectedOwnCard(false, t);
 
-				// Break in descending index order to avoid shifting
-				p1Picks.stream().sorted(java.util.Comparator.comparingInt(ForwardTarget::idx).reversed())
-						.forEach(this::forceTargetToBreakZone);
-				p2Picks.stream().sorted(java.util.Comparator.comparingInt(ForwardTarget::idx).reversed())
-						.forEach(this::forceTargetToBreakZone);
+				List<CardData> p1Going = p1Picks.stream().map(mw::fieldCardDataOrNull).toList();
+				List<CardData> p2Going = p2Picks.stream().map(mw::fieldCardDataOrNull).toList();
+				putIntoBreakZone(true,  p1Going);
+				putIntoBreakZone(false, p2Going);
+			}
+
+			/**
+			 * Puts each of {@code going}, cards on {@code ofP1}'s field, into the Break Zone, last first.
+			 * They are held by card: one leaving moves the slots of others still waiting.
+			 */
+			private void putIntoBreakZone(boolean ofP1, List<CardData> going) {
+				for (CardData c : going.reversed()) {
+					ForwardTarget now = mw.findFieldSlot(c, ofP1);
+					if (now != null) forceTargetToBreakZone(now);
+				}
 			}
 
 
@@ -7702,16 +7620,10 @@ final class GameContextImpl implements GameContext {
 			}
 
 			private void putForwardsOtherThan(boolean seatIsP1, List<ForwardTarget> kept) {
-				// Descending row index, so removing one Forward cannot shift the index of another
-				// still waiting. The kept picks name indices in the row as it stands, which is why
-				// nothing may have been broken before this runs.
-				Set<Integer> keptIdx = new HashSet<>();
-				for (ForwardTarget t : kept) keptIdx.add(t.idx());
-				List<CardData> row = seatIsP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
-				for (int i = row.size() - 1; i >= 0; i--) {
-					if (keptIdx.contains(i)) continue;
-					forceTargetToBreakZone(new ForwardTarget(seatIsP1, i, ForwardTarget.CardZone.FORWARD));
-				}
+				// The kept picks name slots as the board stands, which is why nothing may have been
+				// broken before this runs.
+				putIntoBreakZone(seatIsP1, ownForwards(seatIsP1).stream().filter(t -> !kept.contains(t))
+						.map(mw::fieldCardDataOrNull).toList());
 			}
 
 			@Override public void eachPlayerSelectUpToNActiveAndDullFreeze(int count,
@@ -7758,27 +7670,8 @@ final class GameContextImpl implements GameContext {
 			/** Every active Character {@code isP1Side} controls, in the rows the caller asked for. */
 			private List<ForwardTarget> activeCharacters(boolean isP1Side, boolean inclForwards,
 					boolean inclBackups, boolean inclMonsters) {
-				List<ForwardTarget> out = new ArrayList<>();
-				if (inclForwards) {
-					List<CardState> states = isP1Side ? mw.p1ForwardStates : mw.p2ForwardStates;
-					for (int i = 0; i < states.size(); i++)
-						if (states.get(i) == CardState.ACTIVE)
-							out.add(new ForwardTarget(isP1Side, i, ForwardTarget.CardZone.FORWARD));
-				}
-				if (inclBackups) {
-					CardData[] cards  = isP1Side ? mw.p1BackupCards  : mw.p2BackupCards;
-					CardState[] states = isP1Side ? mw.p1BackupStates : mw.p2BackupStates;
-					for (int i = 0; i < cards.length; i++)
-						if (cards[i] != null && states[i] == CardState.ACTIVE)
-							out.add(new ForwardTarget(isP1Side, i, ForwardTarget.CardZone.BACKUP));
-				}
-				if (inclMonsters) {
-					List<CardState> states = isP1Side ? mw.p1MonsterStates : mw.p2MonsterStates;
-					for (int i = 0; i < states.size(); i++)
-						if (states.get(i) == CardState.ACTIVE)
-							out.add(new ForwardTarget(isP1Side, i, ForwardTarget.CardZone.MONSTER));
-				}
-				return out;
+				return mw.slotsOfType(isP1Side, inclForwards, inclBackups, inclMonsters).stream()
+						.filter(t -> mw.fieldSlotStateAt(t) == CardState.ACTIVE).toList();
 			}
 
 
@@ -8476,15 +8369,17 @@ final class GameContextImpl implements GameContext {
 
 			@Override public ForwardTarget playTargetOntoFieldDull(ForwardTarget t) {
 				ForwardTarget landed = playFromBreakZone(t, false, false);
-				if (landed == null || landed.zone() != ForwardTarget.CardZone.FORWARD) return landed;
+				// A Backup enters dull as it is.
+				if (landed == null || landed.zone() == ForwardTarget.CardZone.BACKUP) return landed;
 				// It enters dull rather than becoming dull, so the state is set, not dulled.
 				logEntry("  (enters dull)");
+				boolean monster = landed.zone() == ForwardTarget.CardZone.MONSTER;
 				if (landed.isP1()) {
-					mw.p1ForwardStates.set(landed.idx(), CardState.DULL);
-					mw.refreshP1ForwardSlot(landed.idx());
+					(monster ? mw.p1MonsterStates : mw.p1ForwardStates).set(landed.idx(), CardState.DULL);
+					if (monster) mw.refreshP1MonsterSlot(landed.idx()); else mw.refreshP1ForwardSlot(landed.idx());
 				} else {
-					mw.p2ForwardStates.set(landed.idx(), CardState.DULL);
-					mw.refreshP2ForwardSlot(landed.idx());
+					(monster ? mw.p2MonsterStates : mw.p2ForwardStates).set(landed.idx(), CardState.DULL);
+					if (monster) mw.refreshP2MonsterSlot(landed.idx()); else mw.refreshP2ForwardSlot(landed.idx());
 				}
 				return landed;
 			}
@@ -8827,24 +8722,25 @@ final class GameContextImpl implements GameContext {
 
 			@Override public void removeTraitsUntilEotFromTarget(ForwardTarget t,
 					EnumSet<CardData.Trait> traits) {
-				if (t.zone() != ForwardTarget.CardZone.FORWARD) return;
-				List<EnumSet<CardData.Trait>> removedList =
-						t.isP1() ? mw.p1ForwardRemovedTraits : mw.p2ForwardRemovedTraits;
-				if (t.idx() >= removedList.size()) return;
-				removedList.get(t.idx()).addAll(traits);
 				CardData c = mw.autoAbilityTriggers.fieldCardData(t);
+				if (t.zone() == ForwardTarget.CardZone.FORWARD) {
+					List<EnumSet<CardData.Trait>> removedList =
+							t.isP1() ? mw.p1ForwardRemovedTraits : mw.p2ForwardRemovedTraits;
+					if (t.idx() >= removedList.size()) return;
+					removedList.get(t.idx()).addAll(traits);
+				} else {
+					if (!mw.actsAsForward(c, t.isP1())) return;
+					removeActingForwardTraits(c, traits);
+				}
 				if (c != null) logEntry((t.isP1() ? "" : "[P2] ") + c.name() + " loses "
 						+ traits.stream().map(tr -> tr.name().toLowerCase().replace('_', ' '))
 						        .collect(Collectors.joining(", "))
 						+ " until end of turn");
-				if (t.isP1()) mw.refreshP1ForwardSlot(t.idx());
-				else           mw.refreshP2ForwardSlot(t.idx());
+				refreshSlot(t);
 			}
 
 			@Override public boolean effectiveTargetHasTrait(ForwardTarget t, CardData.Trait trait) {
-				if (t.zone() != ForwardTarget.CardZone.FORWARD) return false;
-				return t.isP1() ? mw.effectiveP1HasTrait(t.idx(), trait)
-				                : mw.effectiveP2HasTrait(t.idx(), trait);
+				return mw.slotHasTrait(t, trait);
 			}
 
 
@@ -8885,6 +8781,8 @@ final class GameContextImpl implements GameContext {
 						return;
 					}
 				}
+				ForwardTarget at = ownActingSlot(source);
+				if (at != null) boostTarget(at, amount, traits);
 			}
 
 			@Override public void boostSourceForwardPermanently(CardData source, int amount,
@@ -8911,6 +8809,8 @@ final class GameContextImpl implements GameContext {
 					if (isP1) mw.refreshP1ForwardSlot(i); else mw.refreshP2ForwardSlot(i);
 					return;
 				}
+				ForwardTarget at = ownActingSlot(source);
+				if (at != null) boostTargetPermanently(at, amount, traits);
 			}
 
 			@Override public void doubleSourceForwardPower(CardData source,
@@ -8933,6 +8833,8 @@ final class GameContextImpl implements GameContext {
 						return;
 					}
 				}
+				ForwardTarget at = ownActingSlot(source);
+				if (at != null) boostTarget(at, mw.fieldForwardPower(isP1, at.zone(), at.idx()), traits);
 			}
 
 			@Override public void setSourceForwardBasePower(CardData source, int power,
@@ -8953,6 +8855,10 @@ final class GameContextImpl implements GameContext {
 					mw.enforceForwardBreakRuleProcess();
 					return;
 				}
+				ForwardTarget at = ownActingSlot(source);
+				if (at == null) return;
+				if (!traits.isEmpty()) boostTarget(at, 0, traits);
+				setTargetBasePower(at, power);
 			}
 
 			@Override public void setSourceForwardBasePowerPermanently(CardData source, int power,
@@ -8975,6 +8881,11 @@ final class GameContextImpl implements GameContext {
 					mw.enforceForwardBreakRuleProcess();
 					return;
 				}
+				if (ownActingSlot(source) == null) return;
+				mw.basePowerOverrides.put(source, power);
+				boostTargetPermanently(ownActingSlot(source), 0, traits);
+				mw.refreshFieldSlotFor(source, isP1);
+				mw.enforceForwardBreakRuleProcess();
 			}
 
 			@Override public void grantSelfFieldAbilityPermanently(CardData source, String abilityText) {
@@ -9050,15 +8961,12 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void setTargetBasePower(ForwardTarget t, int power) {
-				if (t.zone() != ForwardTarget.CardZone.FORWARD) return;
-				List<CardData> fwds = t.isP1() ? mw.p1ForwardCards : mw.p2ForwardCards;
-				int idx = t.idx();
-				if (idx < 0 || idx >= fwds.size()) return;
-				CardData card = fwds.get(idx);
+				CardData card = mw.fieldCardDataOrNull(t);
+				if (card == null || !mw.isFieldForward(card, t.isP1())) return;
 				applyBasePowerOverride(card, power);
 				logEntry((t.isP1() ? "" : "[P2] ") + card.name()
 						+ " — base power becomes " + power + " until end of turn");
-				if (t.isP1()) mw.refreshP1ForwardSlot(idx); else mw.refreshP2ForwardSlot(idx);
+				refreshSlot(t);
 				mw.enforceForwardBreakRuleProcess();
 			}
 
@@ -9131,35 +9039,20 @@ final class GameContextImpl implements GameContext {
 
 			@Override public void placeCountersOnAllForwards(String counterName, int count,
 					boolean opponentOnly, boolean selfOnly) {
-				boolean touchP1 = isP1 ? !opponentOnly : !selfOnly;
-				boolean touchP2 = isP1 ? !selfOnly     : !opponentOnly;
-				int touched = 0;
-				if (touchP1) {
-					for (int i = 0; i < mw.p1ForwardCards.size(); i++) {
-						mw.gameState.placeCounters(mw.p1ForwardCards.get(i), counterName, count, isP1);
-						mw.refreshP1ForwardSlot(i);
-						touched++;
-					}
+				List<ForwardTarget> slots = massSlots(true, false, opponentOnly, selfOnly, c -> true);
+				for (ForwardTarget t : slots) {
+					mw.gameState.placeCounters(mw.fieldCardDataOrNull(t), counterName, count, isP1);
+					refreshSlot(t);
 				}
-				if (touchP2) {
-					for (int i = 0; i < mw.p2ForwardCards.size(); i++) {
-						mw.gameState.placeCounters(mw.p2ForwardCards.get(i), counterName, count, isP1);
-						mw.refreshP2ForwardSlot(i);
-						touched++;
-					}
-				}
-				logEntry("Placed " + count + " " + counterName + " Counter(s) on " + touched + " Forward(s)");
+				logEntry("Placed " + count + " " + counterName + " Counter(s) on " + slots.size() + " Forward(s)");
 				mw.enforceForwardBreakRuleProcess();
 			}
 
 			@Override public void grantEotActionAbility(ForwardTarget target, String abilityText) {
-				if (target.zone() != ForwardTarget.CardZone.FORWARD) return;
 				List<ActionAbility> parsed = CardData.parseActionAbilities(abilityText);
 				if (parsed.isEmpty()) return;
-				List<CardData> fwds = target.isP1() ? mw.p1ForwardCards : mw.p2ForwardCards;
-				if (target.idx() < 0 || target.idx() >= fwds.size()) return;
-				CardData fwd = fwds.get(target.idx());
-				if (fwd == null) return;
+				CardData fwd = mw.fieldCardDataOrNull(target);
+				if (fwd == null || !mw.isFieldForward(fwd, target.isP1())) return;
 				// Keyed by card identity (not index) so it survives Forward-list compaction; the
 				// end-of-turn reset (clearBackupForwardState) wipes the whole temp-grant map.
 				Map<CardData, List<ActionAbility>> map = target.isP1()
@@ -9469,7 +9362,7 @@ final class GameContextImpl implements GameContext {
 			@Override public void reduceTarget(ForwardTarget t, int amount,
 					EnumSet<CardData.Trait> traits) {
 				if (t.zone() != ForwardTarget.CardZone.FORWARD) {
-					reduceActingForward(t, amount);
+					reduceActingForward(t, amount, traits);
 					return;
 				}
 				// "The power of this Forward cannot be decreased by your opponent's Summons or
@@ -9508,27 +9401,64 @@ final class GameContextImpl implements GameContext {
 			}
 
 			/**
-			 * {@link #reduceTarget} for a Monster or Backup acting as a Forward, whose power this turn
-			 * is kept by card rather than by Forward slot. One that is not acting as a Forward has no
-			 * power to lose. There is no store for a trait taken from one, so only power is.
+			 * {@link #reduceTarget} for a Monster or Backup acting as a Forward, whose power and keywords this
+			 * turn are kept by card rather than by Forward slot. One that is not acting as a Forward has none
+			 * to lose.
 			 */
-			private void reduceActingForward(ForwardTarget t, int amount) {
-				CardData c = mw.autoAbilityTriggers.fieldCardData(t);
-				if (c == null || amount <= 0 || !mw.actsAsForward(c, t.isP1())) return;
-				String tag = t.isP1() ? "" : "[P2] ";
-				if (t.isP1() != isP1 && mw.oppCannotLowerPowerOf(c, t.isP1(), true)) {
-					logEntry(tag + c.name() + " — power cannot be decreased by opponent's effects");
+			private void reduceActingForward(ForwardTarget t, int amount, EnumSet<CardData.Trait> traits) {
+				CardData c = mw.fieldCardDataOrNull(t);
+				if (c == null || !mw.actsAsForward(c, t.isP1())) return;
+				if (!traits.isEmpty()) {
+					removeActingForwardTraits(c, traits);
+					logEntry((t.isP1() ? "" : "[P2] ") + c.name() + " loses " + traits + " until end of turn");
+					refreshSlot(t);
+				}
+				if (amount <= 0) return;
+				changeForwardPower(t, -amount);
+				mw.enforceForwardBreakRuleProcess();
+			}
+
+			/** Takes {@code traits} until the end of the turn from {@code c}, a Monster or Backup acting as a Forward. */
+			private void removeActingForwardTraits(CardData c, EnumSet<CardData.Trait> traits) {
+				mw.actingForwardRemovedTraits.computeIfAbsent(c, k -> EnumSet.noneOf(CardData.Trait.class)).addAll(traits);
+				mw.endOfTurnEffects.add(ctx -> mw.actingForwardRemovedTraits.remove(c));
+			}
+
+			/**
+			 * Raises or lowers, until the end of the turn, the power of the Forward in slot {@code t}, a Monster or
+			 * Backup acting as one included. A loss is refused by a card whose power the opponent cannot lower.
+			 * The rule process a loss can call for is the caller's to run.
+			 */
+			private void changeForwardPower(ForwardTarget t, int amount) {
+				boolean p1 = t.isP1();
+				CardData c = mw.fieldCardDataOrNull(t);
+				String name = (p1 ? "" : "[P2] ") + c.name();
+				boolean onRow = t.zone() == ForwardTarget.CardZone.FORWARD;
+				if (amount < 0 && p1 != isP1 && (onRow
+						? mw.effectiveHasTrait(p1, t.idx(), CardData.Trait.POWER_CANNOT_BE_DECREASED_BY_OPP)
+						: mw.oppCannotLowerPowerOf(c, p1, true))) {
+					logEntry(name + " — power cannot be decreased by opponent's effects");
 					return;
 				}
-				if (t.zone() == ForwardTarget.CardZone.MONSTER) {
-					(t.isP1() ? mw.p1MonsterPowerBoost : mw.p2MonsterPowerBoost).merge(c, -amount, Integer::sum);
-					if (t.isP1()) mw.refreshP1MonsterSlot(t.idx()); else mw.refreshP2MonsterSlot(t.idx());
-				} else if (t.zone() == ForwardTarget.CardZone.BACKUP) {
-					(t.isP1() ? mw.p1BackupForwardBoost : mw.p2BackupForwardBoost).merge(c, -amount, Integer::sum);
-					if (t.isP1()) mw.refreshP1BackupSlot(t.idx()); else mw.refreshP2BackupSlot(t.idx());
+				switch (t.zone()) {
+					case FORWARD -> {
+						List<Integer> boosts = p1 ? mw.p1ForwardPowerBoost : mw.p2ForwardPowerBoost;
+						boosts.set(t.idx(), boosts.get(t.idx()) + amount);
+					}
+					case MONSTER -> (p1 ? mw.p1MonsterPowerBoost : mw.p2MonsterPowerBoost).merge(c, amount, Integer::sum);
+					default      -> (p1 ? mw.p1BackupForwardBoost : mw.p2BackupForwardBoost).merge(c, amount, Integer::sum);
 				}
-				logEntry(tag + c.name() + " loses " + amount + " power until end of turn");
-				mw.enforceForwardBreakRuleProcess();
+				logEntry(name + (amount < 0 ? " loses " + -amount : " gains +" + amount) + " power until end of turn");
+				refreshSlot(t);
+			}
+
+			private void refreshSlot(ForwardTarget t) {
+				switch (t.zone()) {
+					case FORWARD    -> { if (t.isP1()) mw.refreshP1ForwardSlot(t.idx()); else mw.refreshP2ForwardSlot(t.idx()); }
+					case BACKUP     -> { if (t.isP1()) mw.refreshP1BackupSlot(t.idx());  else mw.refreshP2BackupSlot(t.idx()); }
+					case MONSTER    -> { if (t.isP1()) mw.refreshP1MonsterSlot(t.idx()); else mw.refreshP2MonsterSlot(t.idx()); }
+					case BREAK_ZONE -> { }
+				}
 			}
 
 			@Override public void reduceSourceForward(CardData source, int amount,
@@ -9541,6 +9471,8 @@ final class GameContextImpl implements GameContext {
 						return;
 					}
 				}
+				ForwardTarget at = ownActingSlot(source);
+				if (at != null) reduceTarget(at, amount, traits);
 			}
 
 			@Override public int dullForwardCostPower() { return mw.lastDullForwardCostPower; }
@@ -9627,8 +9559,8 @@ final class GameContextImpl implements GameContext {
 					if (hit == null) continue;
 					int damage = hit.damage() > 0 ? hit.damage() + mw.aiSummonDamageBoost : 0;
 					if (hit.spec() == null) {
-						for (int f = 0; f < mw.playerForwardCards(!isP1).size(); f++) {
-							ForwardTarget on = mw.damageResolver.takerOf(new ForwardTarget(!isP1, f, ForwardTarget.CardZone.FORWARD));
+						for (ForwardTarget f : forwardSlots(!isP1)) {
+							ForwardTarget on = mw.damageResolver.takerOf(f);
 							if (on.isP1() != isP1) harm.merge(on, damage, Integer::sum);
 						}
 						continue;
@@ -9678,7 +9610,7 @@ final class GameContextImpl implements GameContext {
 					AiMenuHit hit = aiMenuHitOf(actions.get(i), source);
 					hits.add(hit);
 					if (hit != null && mw.autoAbilityTriggers.aiCouldTakePaidOption(actions.get(i), source, isP1)
-							&& (hit.spec() == null ? !mw.playerForwardCards(!isP1).isEmpty() : !aiMenuReach(hit).isEmpty()))
+							&& (hit.spec() == null ? !forwardSlots(!isP1).isEmpty() : !aiMenuReach(hit).isEmpty()))
 						live.add(i);
 				}
 				boolean removes = live.stream().anyMatch(i -> worthOf(hits, List.of(i))[0] > 0);
@@ -9743,7 +9675,8 @@ final class GameContextImpl implements GameContext {
 
 			/** What {@code effect}, choosing by {@code spec}, would do to the first of the opponent's cards it reaches; {@code null} where that cannot be told. */
 			private DamageForecast.Hit aiForecast(String effect, TargetSpec spec, CardData source) {
-				ForwardTarget foe = eligibleCharacters(spec).stream().filter(t -> t.isP1() != isP1 && t.zone() == ForwardTarget.CardZone.FORWARD).findFirst().orElse(null);
+				ForwardTarget foe = eligibleCharacters(spec).stream()
+						.filter(t -> t.isP1() != isP1 && mw.isFieldForward(mw.fieldCardDataOrNull(t), t.isP1())).findFirst().orElse(null);
 				Consumer<GameContext> parsed = foe == null ? null : ActionResolver.parse(effect, source);
 				return parsed == null ? null : DamageForecast.on(foe, parsed, this, null);
 			}
@@ -9787,8 +9720,8 @@ final class GameContextImpl implements GameContext {
 						-1, null, -1, null, false, true, false, null, null, null, null, false, null, false, null, false, false)).size();
 				int least = 0, dearest = -1;
 				for (int n = 1; n <= able; n++)
-					for (int i = 0; i < mw.playerForwardCards(!isP1).size(); i++) {
-						ForwardTarget t = mw.damageResolver.takerOf(new ForwardTarget(!isP1, i, ForwardTarget.CardZone.FORWARD));
+					for (ForwardTarget foe : forwardSlots(!isP1)) {
+						ForwardTarget t = mw.damageResolver.takerOf(foe);
 						if (t.isP1() == isP1 || cannotBreak(t) || wouldBreakUnderDamage(t, 0)
 								|| !wouldBreakUnderDamage(t, n * damageEach) || cardAtTarget(t).cost() <= dearest) continue;
 						dearest = cardAtTarget(t).cost();
@@ -9986,28 +9919,13 @@ final class GameContextImpl implements GameContext {
 			/** What {@link CPUActionPicker} asks about the board, for the menu {@code options} of {@code source}'s. */
 			private CPUActionPicker.Board aiMenuBoard(CardData source, List<String> options) {
 				boolean oppIsP1 = !isP1;
-				List<CardData>  oppForwardCards  = oppIsP1 ? mw.p1ForwardCards  : mw.p2ForwardCards;
-				List<CardState> oppForwardStates = oppIsP1 ? mw.p1ForwardStates : mw.p2ForwardStates;
-				List<Integer>   oppForwardDamage = oppIsP1 ? mw.p1ForwardDamage : mw.p2ForwardDamage;
-				List<CardState> oppMonsterStates = oppIsP1 ? mw.p1MonsterStates : mw.p2MonsterStates;
-				CardData[]  oppBackupCards  = oppIsP1 ? mw.p1BackupCards  : mw.p2BackupCards;
-				CardState[] oppBackupStates = oppIsP1 ? mw.p1BackupStates : mw.p2BackupStates;
-				int activeForwards = 0, dullForwards = 0, activeOthers = 0, dullOthers = 0, backups = 0;
 				List<CPUActionPicker.OpposingForward> oppForwards = new ArrayList<>();
-				for (int i = 0; i < oppForwardCards.size(); i++) {
-					boolean dull = oppForwardStates.get(i) == CardState.DULL;
-					if (dull) dullForwards++; else activeForwards++;
-					oppForwards.add(new CPUActionPicker.OpposingForward(
-							oppForwardCards.get(i).cost(), dull, oppForwardDamage.get(i) > 0));
-				}
-				for (CardState s : oppMonsterStates) {
-					if (s == CardState.DULL) dullOthers++; else activeOthers++;
-				}
-				for (int i = 0; i < oppBackupCards.length; i++) {
-					if (oppBackupCards[i] == null) continue;
-					backups++;
-					if (oppBackupStates[i] == CardState.DULL) dullOthers++; else activeOthers++;
-				}
+				for (ForwardTarget t : forwardSlots(oppIsP1))
+					oppForwards.add(new CPUActionPicker.OpposingForward(cardAtTarget(t).cost(), isDull(t),
+							mw.fieldCombatDamage(oppIsP1, t.zone(), t.idx()) > 0));
+				List<ForwardTarget> oppCharacters = mw.slotsOfType(oppIsP1, true, true, true);
+				int dullCharacters = (int) oppCharacters.stream().filter(this::isDull).count();
+				int backups = mw.slotsOfType(oppIsP1, false, true, false).size();
 				List<CardData> ownHand = isP1 ? mw.gameState.getP1Hand() : mw.gameState.getP2Hand();
 				return new CPUActionPicker.Board(
 						(oppIsP1 ? mw.gameState.getP1BreakZone() : mw.gameState.getP2BreakZone()).isEmpty()
@@ -10015,7 +9933,7 @@ final class GameContextImpl implements GameContext {
 								// A card back in hand is worth more than one or two gone from over there (19-110H The Emperor).
 								|| (oppIsP1 ? mw.gameState.getP1BreakZone() : mw.gameState.getP2BreakZone()).size() < 3
 										&& options.stream().anyMatch(o -> TAKES_ONE_BACK.matcher(o).find() && aiHasTargetFor(o, source)),
-						oppForwards, activeForwards + activeOthers, dullForwards + dullOthers,
+						oppForwards, oppCharacters.size() - dullCharacters, dullCharacters,
 						backups, (oppIsP1 ? mw.gameState.getP1Hand() : mw.gameState.getP2Hand()).size(),
 						ownHand.stream().anyMatch(CardData::isSummon),
 						option -> {
@@ -10080,18 +9998,7 @@ final class GameContextImpl implements GameContext {
 			/** The slots of the AI's own cards {@code kind} names — "Forward", "Backup" or "Character". */
 			private List<ForwardTarget> ownSlots(String kind) {
 				boolean all = kind.equalsIgnoreCase("Character");
-				List<ForwardTarget> out = new ArrayList<>();
-				if (all || kind.equalsIgnoreCase("Forward"))
-					for (int i = 0; i < mw.playerForwardCards(isP1).size(); i++)
-						out.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.FORWARD));
-				CardData[] backups = mw.playerBackupCards(isP1);
-				if (all || kind.equalsIgnoreCase("Backup"))
-					for (int i = 0; i < backups.length; i++)
-						if (backups[i] != null) out.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.BACKUP));
-				if (all)
-					for (int i = 0; i < (isP1 ? mw.p1MonsterCards : mw.p2MonsterCards).size(); i++)
-						out.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.MONSTER));
-				return out;
+				return mw.slotsOfType(isP1, all || kind.equalsIgnoreCase("Forward"), all || kind.equalsIgnoreCase("Backup"), all);
 			}
 
 			/** Whether one of the AI's Forwards would break an opposing one it trades damage with, and one worth no less than it loses. */
@@ -10185,42 +10092,29 @@ final class GameContextImpl implements GameContext {
 	// =========================================================================================
 	// Board queries: power extremes and combat partners
 	// =========================================================================================
-			@Override public int highestP1ForwardPower() {
-				int max = 0;
-				for (int i = 0; i < mw.p1ForwardCards.size(); i++)
-					max = Math.max(max, mw.effectiveP1ForwardPower(i));
-				return max;
+			@Override public List<ForwardTarget> forwardsOf(boolean ofP1) {
+				return mw.slotsOfType(ofP1, true, false, false);
 			}
 
-			@Override public int highestP2ForwardPower() {
-				int max = 0;
-				for (int i = 0; i < mw.p2ForwardCards.size(); i++)
-					max = Math.max(max, mw.effectiveP2ForwardPower(i));
-				return max;
+			/** The power each of {@code ofP1}'s Forwards has now, those acting as Forwards included. */
+			private IntStream forwardPowers(boolean ofP1) {
+				return forwardsOf(ofP1).stream().mapToInt(t -> mw.fieldForwardPower(ofP1, t.zone(), t.idx()));
 			}
 
-			@Override public int lowestP1ForwardPower() {
-				int min = Integer.MAX_VALUE;
-				for (int i = 0; i < mw.p1ForwardCards.size(); i++)
-					min = Math.min(min, mw.effectiveP1ForwardPower(i));
-				return min == Integer.MAX_VALUE ? 0 : min;
-			}
+			@Override public int highestP1ForwardPower() { return Math.max(0, forwardPowers(true).max().orElse(0)); }
 
-			@Override public int lowestP2ForwardPower() {
-				int min = Integer.MAX_VALUE;
-				for (int i = 0; i < mw.p2ForwardCards.size(); i++)
-					min = Math.min(min, mw.effectiveP2ForwardPower(i));
-				return min == Integer.MAX_VALUE ? 0 : min;
-			}
+			@Override public int highestP2ForwardPower() { return Math.max(0, forwardPowers(false).max().orElse(0)); }
+
+			@Override public int lowestP1ForwardPower() { return forwardPowers(true).min().orElse(0); }
+
+			@Override public int lowestP2ForwardPower() { return forwardPowers(false).min().orElse(0); }
 
 			@Override public int allForwardsLosePowerCountingZeroed(int amount) {
 				massFieldPowerChange(-amount, true, false, false, false,
-						null, -1, null, null, null, EnumSet.noneOf(CardData.Trait.class));
-				int n = 0;
-				for (int i = 0; i < mw.p1ForwardCards.size(); i++) if (mw.effectiveP1ForwardPower(i) <= 0) n++;
-				for (int i = 0; i < mw.p2ForwardCards.size(); i++) if (mw.effectiveP2ForwardPower(i) <= 0) n++;
+						c -> true, EnumSet.noneOf(CardData.Trait.class));
+				int zeroed = (int) IntStream.concat(forwardPowers(true), forwardPowers(false)).filter(p -> p <= 0).count();
 				mw.enforceForwardBreakRuleProcess();
-				return n;
+				return zeroed;
 			}
 
 			@Override public int fieldForwardPowerByName(String cardName) {
@@ -10230,6 +10124,8 @@ final class GameContextImpl implements GameContext {
 					for (int i = 0; i < fwds.size(); i++)
 						if (CardFilters.meetsCardNameFilter(fwds.get(i), cardName))
 							return side ? mw.effectiveP1ForwardPower(i) : mw.effectiveP2ForwardPower(i);
+					for (ActingForward af : actingForwards(side))
+						if (CardFilters.meetsCardNameFilter(af.card(), cardName)) return af.power();
 					List<CardData> mons = side ? mw.p1MonsterCards : mw.p2MonsterCards;
 					for (int i = 0; i < mons.size(); i++)
 						if (CardFilters.meetsCardNameFilter(mons.get(i), cardName))
@@ -10260,17 +10156,26 @@ final class GameContextImpl implements GameContext {
 				return -1;
 			}
 
-			@Override public int combatBlockerIdxForAttacker(String attackerName, boolean attackerIsP1) {
-				if (mw.blockedAttackers(!attackerIsP1).stream().noneMatch(a -> CardFilters.meetsCardNameFilter(a, attackerName))) return -1;
-				return attackerIsP1 ? mw.p2BlockingIdx : mw.p1BlockingIdx;
+			@Override public ForwardTarget combatBlockerOf(String attackerName) {
+				return mw.blockedAttackers(!isP1).stream().anyMatch(a -> CardFilters.meetsCardNameFilter(a, attackerName))
+						? mw.blockerSlot(!isP1) : null;
+			}
+
+			@Override public boolean isInState(CardData card, String state) {
+				ForwardTarget at = fieldSlotOf(card);
+				return at != null && mw.slotIsInState(at, state);
+			}
+
+			@Override public boolean isForwardNow(CardData card) {
+				ForwardTarget at = fieldSlotOf(card);
+				return at != null && mw.isFieldForward(card, at.isP1());
 			}
 
 			@Override public List<ForwardTarget> combatBattlePartnersOf(CardData card) {
 				for (boolean attackerIsP1 : new boolean[] { true, false }) {
 					List<CardData> attackers = mw.blockedAttackers(!attackerIsP1);
 					if (attackers.isEmpty()) continue;
-					ForwardTarget blocker = new ForwardTarget(!attackerIsP1,
-							attackerIsP1 ? mw.p2BlockingIdx : mw.p1BlockingIdx, ForwardTarget.CardZone.FORWARD);
+					ForwardTarget blocker = mw.blockerSlot(!attackerIsP1);
 					if (blocker.equals(mw.currentFieldTargetOf(card, !attackerIsP1, blocker.idx())))
 						return mw.partyCodesNow(attackerIsP1, attackers).stream()
 								.map(code -> mw.partyMember(attackerIsP1, code)).toList();
@@ -10302,6 +10207,8 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public int effectiveTargetPower(ForwardTarget t) {
+				CardData card = t.zone() == ForwardTarget.CardZone.FORWARD ? null : mw.fieldCardDataOrNull(t);
+				if (card != null && mw.actsAsForward(card, t.isP1())) return mw.fieldForwardPower(t.isP1(), t.zone(), t.idx());
 				if (t.zone() == ForwardTarget.CardZone.BACKUP) return 0;
 				if (t.zone() == ForwardTarget.CardZone.FORWARD)
 					return t.isP1()
@@ -11291,9 +11198,8 @@ final class GameContextImpl implements GameContext {
 					if (isP1) mw.refreshP1ForwardSlot(i); else mw.refreshP2ForwardSlot(i);
 					return;
 				}
-				List<CardData> mons = isP1 ? mw.p1MonsterCards : mw.p2MonsterCards;
-				for (CardData m : mons)
-					if (CardFilters.meetsCardNameFilter(m, cardName)) { mw.grantExtraAttack(m); return; }
+				for (CardData m : fieldCardsOfType(isP1, false, true, true).toList())
+					if (CardFilters.meetsCardNameFilter(m, cardName)) { blocked.remove(m); mw.grantExtraAttack(m); return; }
 				logEntry("[Warning] grantAttackOnceMore: \"" + cardName + "\" not found on "
 						+ (isP1 ? "P1" : "P2") + "'s field");
 			}
@@ -11395,7 +11301,7 @@ final class GameContextImpl implements GameContext {
 			@Override public void removeFromBattle(String cardName) {
 				// The user's own card first: the other player may have one of the same name in play.
 				for (boolean side : new boolean[] { isP1, !isP1 })
-					for (CardData c : mw.playerForwardCards(side))
+					for (CardData c : mw.controlledForwards(side))
 						if (c.name().equalsIgnoreCase(cardName)) {
 							mw.escapedFromBattle.add(c);
 							return;
@@ -11459,10 +11365,7 @@ final class GameContextImpl implements GameContext {
 
 			/** How many of the opponent's Forwards {@code damage} each would break, whoever takes it for them. */
 			int opposingForwardsBrokenBy(int damage) {
-				int n = 0;
-				for (int i = 0; i < mw.playerForwardCards(!isP1).size(); i++)
-					if (mw.damageResolver.breaksTaker(new ForwardTarget(!isP1, i, ForwardTarget.CardZone.FORWARD), damage)) n++;
-				return n;
+				return (int) forwardSlots(!isP1).stream().filter(t -> mw.damageResolver.breaksTaker(t, damage)).count();
 			}
 
 			@Override public int mayDiscardAnyNumberFromHand(int aiCap) {
@@ -11690,8 +11593,8 @@ final class GameContextImpl implements GameContext {
 				// A Forward the damage already on it dooms is going to the Break Zone whatever is paid:
 				// mid-resolution it is still on the field, which is when a replay is offered.
 				List<ForwardTarget> theirs = reach.stream()
-						.filter(t -> t.isP1() != isP1 && (t.zone() == ForwardTarget.CardZone.FORWARD
-								|| t.zone() == ForwardTarget.CardZone.MONSTER))
+						.filter(t -> t.isP1() != isP1 && (t.zone() == ForwardTarget.CardZone.MONSTER
+								|| mw.isFieldForward(mw.fieldCardDataOrNull(t), t.isP1())))
 						.filter(t -> !mw.damageResolver.breaksTaker(t, 0))
 						.toList();
 				if (theirs.isEmpty()) return "no opposing Forward for its damage to reach";
@@ -11867,23 +11770,9 @@ final class GameContextImpl implements GameContext {
 			@Override public void mayDullActiveCardToReplayAbility(String cardName, java.util.function.Consumer<GameContext> replayAction) {
 				OptionalDamage advice = takeOptionalDamageAdvice();
 				// Find an active card of that name on the ability user's side
-				List<CardData>  fwds      = mw.playerForwardCards(isP1);
-				List<CardState> fwdStates = isP1 ? mw.p1ForwardStates : mw.p2ForwardStates;
-				int fwdIdx = -1;
-				for (int i = 0; i < fwds.size(); i++) {
-					if (CardFilters.meetsCardNameFilter(fwds.get(i), cardName)
-							&& fwdStates.get(i) == CardState.ACTIVE) { fwdIdx = i; break; }
-				}
-				CardData[]  bkps      = mw.playerBackupCards(isP1);
-				CardState[] bkpStates = mw.playerBackupStates(isP1);
-				int bkpIdx = -1;
-				if (fwdIdx < 0) {
-					for (int i = 0; i < bkps.length; i++) {
-						if (bkps[i] != null && CardFilters.meetsCardNameFilter(bkps[i], cardName)
-								&& bkpStates[i] == CardState.ACTIVE) { bkpIdx = i; break; }
-					}
-				}
-				if (fwdIdx < 0 && bkpIdx < 0) {
+				ForwardTarget active = ownFieldSlots().stream().filter(t -> mw.fieldSlotStateAt(t) == CardState.ACTIVE
+						&& CardFilters.meetsCardNameFilter(cardAtTarget(t), cardName)).findFirst().orElse(null);
+				if (active == null) {
 					logEntry("Replay: no active " + cardName + " on field — offer skipped");
 					return;
 				}
@@ -11893,12 +11782,7 @@ final class GameContextImpl implements GameContext {
 							logEntry("[P2 AI] Passes on ability replay (dull " + cardName + ")");
 							return false;
 						}, advice, () -> true)) { logEntry("Replay: declined to dull " + cardName); return; }
-				if (fwdIdx >= 0) {
-					if (isP1) dullP1Forward(fwdIdx); else dullP2Forward(fwdIdx);
-				} else {
-					bkpStates[bkpIdx] = CardState.DULL;
-					if (isP1) mw.refreshP1BackupSlot(bkpIdx); else mw.refreshP2BackupSlot(bkpIdx);
-				}
+				dullTarget(active);
 				logEntry("Replay: dulled " + cardName + " — using ability again");
 				replayAction.accept(this);
 			}
@@ -12009,23 +11893,7 @@ final class GameContextImpl implements GameContext {
 
 			@Override public int putAnyNumberOfOwnCharactersToBz(boolean inclForwards,
 					boolean inclBackups, boolean inclMonsters, String what) {
-				List<ForwardTarget> eligible = new ArrayList<>();
-				if (inclForwards) {
-					List<CardData> fwds = mw.playerForwardCards(isP1);
-					for (int i = 0; i < fwds.size(); i++)
-						eligible.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.FORWARD));
-				}
-				if (inclBackups) {
-					CardData[] bkps = mw.playerBackupCards(isP1);
-					for (int i = 0; i < bkps.length; i++)
-						if (bkps[i] != null)
-							eligible.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.BACKUP));
-				}
-				if (inclMonsters) {
-					List<CardData> mons = mw.playerMonsterCards(isP1);
-					for (int i = 0; i < mons.size(); i++)
-						eligible.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.MONSTER));
-				}
+				List<ForwardTarget> eligible = mw.slotsOfType(isP1, inclForwards, inclBackups, inclMonsters);
 				if (eligible.isEmpty()) {
 					logEntry("[Effect] No " + what + " to put into the Break Zone");
 					return 0;
@@ -12048,7 +11916,7 @@ final class GameContextImpl implements GameContext {
 							// that bought the effect to pay for the effect is never what the AI wants.
 							if (src != null) byCost.removeIf(t -> cardAtTarget(t) == src);
 							List<ForwardTarget> mine = cheapestOf(byCost, byCost.size());
-							int[] theirs = mw.playerForwardCards(!isP1).stream().mapToInt(CardData::cost).sorted().toArray();
+							int[] theirs = mw.controlledForwards(!isP1).stream().mapToInt(CardData::cost).sorted().toArray();
 							int cards = mw.playerHand(!isP1).size(), n = 0;
 							while (n < mine.size() && n < theirs.length
 									&& cardAtTarget(mine.get(n)).cost() <= theirs[n] + (n < cards ? CPUOptional.CARD_IN_CP : 0)) n++;
@@ -12198,8 +12066,7 @@ final class GameContextImpl implements GameContext {
 					boolean wontStick = theirs.stream().anyMatch(t -> {
 						CardData c = mw.autoAbilityTriggers.fieldCardData(t);
 						if (c == null) return false;
-						if (t.zone() == ForwardTarget.CardZone.FORWARD
-								&& mw.effectiveHasTrait(t.isP1(), t.idx(), CardData.Trait.CANNOT_BE_BROKEN)) return true;
+						if (mw.slotHasTrait(t, CardData.Trait.CANNOT_BE_BROKEN)) return true;
 						return mw.effectiveAutoAbilities(c).stream()
 								.anyMatch(fa -> fa.trigger().toLowerCase(Locale.ROOT).contains("break zone"));
 					});
@@ -12809,114 +12676,92 @@ final class GameContextImpl implements GameContext {
 					String element, int costVal, String costCmp, String category, String excludeName,
 					EnumSet<CardData.Trait> traitFilter) {
 				massFieldPowerChange(amount, inclForwards, inclMonsters, opponentOnly, selfOnly,
-						element, costVal, costCmp, category, excludeName, traitFilter);
+						c -> meetsMassFilter(c, element, costVal, costCmp, category, excludeName), traitFilter);
 				// A loss can leave a Forward at 0 power, or below the damage it already carries;
 				// the rule process puts those into the Break Zone, as a single-target loss does.
 				if (amount < 0) mw.enforceForwardBreakRuleProcess();
 			}
 
-			/** {@link #applyMassFieldPowerBoost} without the rule process that follows a loss. */
+			/** The Element, cost, Category and "other than" filters the mass grants share; one not stated asks nothing. */
+			private boolean meetsMassFilter(CardData c, String element, int costVal, String costCmp,
+					String category, String excludeName) {
+				return (element == null || mw.effectiveContainsElement(c, element))
+						&& meetsCostConstraint(c.cost(), costVal, costCmp)
+						&& meetsCategoryFilter(c, category)
+						&& (excludeName == null || !CardFilters.meetsCardNameFilter(c, excludeName));
+			}
+
+			/**
+			 * The slots an "all the Forwards" (and Monsters) grant reaches: those of the sides it names whose card
+			 * {@code eligible} accepts, a Monster or Backup acting as a Forward among the Forwards.
+			 */
+			private List<ForwardTarget> massSlots(boolean inclForwards, boolean inclMonsters,
+					boolean opponentOnly, boolean selfOnly, Predicate<CardData> eligible) {
+				List<ForwardTarget> slots = new ArrayList<>();
+				for (boolean side : new boolean[] { true, false }) {
+					if (side == isP1 ? opponentOnly : selfOnly) continue;
+					for (ForwardTarget t : mw.slotsOfType(side, inclForwards, false, inclMonsters))
+						if (eligible.test(mw.fieldCardDataOrNull(t))) slots.add(t);
+				}
+				return slots;
+			}
+
+			/**
+			 * The sweep behind every mass power change, {@code eligible} and {@code traitFilter} being all
+			 * that differs between callers. The rule process a loss calls for is the caller's to run.
+			 */
 			private void massFieldPowerChange(int amount, boolean inclForwards, boolean inclMonsters,
 					boolean opponentOnly, boolean selfOnly,
-					String element, int costVal, String costCmp, String category, String excludeName,
-					EnumSet<CardData.Trait> traitFilter) {
-				boolean touchP1 = isP1 ? !opponentOnly : !selfOnly;
-				boolean touchP2 = isP1 ? !selfOnly     : !opponentOnly;
-				boolean p1BoostSuppressed = inclForwards && amount > 0 && (mw.oppForwardPowerBoostSuppressedFor(true) || (isP1 && mw.oppForwardSelfBoostSuppressedFor(true)));
-				boolean p2BoostSuppressed = inclForwards && amount > 0 && (mw.oppForwardPowerBoostSuppressedFor(false) || (!isP1 && mw.oppForwardSelfBoostSuppressedFor(false)));
-				if (touchP1) {
-					if (inclForwards) {
-						for (int i = 0; i < mw.p1ForwardCards.size(); i++) {
-							CardData c = p1Forward(i);
-							if (element != null && !mw.effectiveContainsElement(c, element)) continue;
-							if (!meetsCostConstraint(c.cost(), costVal, costCmp)) continue;
-							if (!meetsCategoryFilter(c, category)) continue;
-							if (excludeName != null && CardFilters.meetsCardNameFilter(c, excludeName)) continue;
-							if (!forwardHasAnyTrait(true, i, traitFilter)) continue;
-							if (p1BoostSuppressed) { logEntry(c.name() + " — power boost suppressed"); continue; }
-							if (amount < 0 && !isP1
-									&& mw.effectiveP1HasTrait(i, CardData.Trait.POWER_CANNOT_BE_DECREASED_BY_OPP)) {
-								logEntry(c.name() + " — power cannot be decreased by opponent's effects");
-								continue;
-							}
-							mw.p1ForwardPowerBoost.set(i, mw.p1ForwardPowerBoost.get(i) + amount);
-							logEntry(c.name() + " gains +" + amount + " power until end of turn");
-							mw.refreshP1ForwardSlot(i);
-						}
+					Predicate<CardData> eligible, EnumSet<CardData.Trait> traitFilter) {
+				for (ForwardTarget t : massSlots(inclForwards, inclMonsters, opponentOnly, selfOnly, eligible)) {
+					boolean side = t.isP1();
+					CardData c = mw.fieldCardDataOrNull(t);
+					String name = (side ? "" : "[P2] ") + c.name();
+					if (t.zone() != ForwardTarget.CardZone.FORWARD && !mw.actsAsForward(c, side)) {
+						logEntry(name + " gains +" + amount + " power until end of turn");
+						continue;
 					}
-					if (inclMonsters) {
-						for (int i = 0; i < mw.p1MonsterCards.size(); i++) {
-							CardData c = mw.p1MonsterCards.get(i);
-							if (element != null && !mw.effectiveContainsElement(c, element)) continue;
-							if (!meetsCostConstraint(c.cost(), costVal, costCmp)) continue;
-							if (!meetsCategoryFilter(c, category)) continue;
-							if (excludeName != null && CardFilters.meetsCardNameFilter(c, excludeName)) continue;
-							logEntry(c.name() + " gains +" + amount + " power until end of turn");
-						}
-					}
+					if (hasAnyTrait(t, traitFilter)) changeForwardPowerIfAllowed(t, amount);
 				}
-				if (touchP2) {
-					if (inclForwards) {
-						for (int i = 0; i < mw.p2ForwardCards.size(); i++) {
-							CardData c = mw.p2ForwardCards.get(i);
-							if (element != null && !mw.effectiveContainsElement(c, element)) continue;
-							if (!meetsCostConstraint(c.cost(), costVal, costCmp)) continue;
-							if (!meetsCategoryFilter(c, category)) continue;
-							if (excludeName != null && CardFilters.meetsCardNameFilter(c, excludeName)) continue;
-							if (!forwardHasAnyTrait(false, i, traitFilter)) continue;
-							if (p2BoostSuppressed) { logEntry("[P2] " + c.name() + " — power boost suppressed"); continue; }
-							if (amount < 0 && isP1
-									&& mw.effectiveP2HasTrait(i, CardData.Trait.POWER_CANNOT_BE_DECREASED_BY_OPP)) {
-								logEntry("[P2] " + c.name() + " — power cannot be decreased by opponent's effects");
-								continue;
-							}
-							mw.p2ForwardPowerBoost.set(i, mw.p2ForwardPowerBoost.get(i) + amount);
-							logEntry("[P2] " + c.name() + " gains +" + amount + " power until end of turn");
-							mw.refreshP2ForwardSlot(i);
-						}
-					}
-					if (inclMonsters) {
-						for (int i = 0; i < mw.p2MonsterCards.size(); i++) {
-							CardData c = mw.p2MonsterCards.get(i);
-							if (element != null && !mw.effectiveContainsElement(c, element)) continue;
-							if (!meetsCostConstraint(c.cost(), costVal, costCmp)) continue;
-							if (!meetsCategoryFilter(c, category)) continue;
-							if (excludeName != null && CardFilters.meetsCardNameFilter(c, excludeName)) continue;
-							logEntry("[P2] " + c.name() + " gains +" + amount + " power until end of turn");
-						}
-					}
+			}
+
+			/** {@link #changeForwardPower}, unless a field ability of the opponent's stops the raise (25-086R Abzu). */
+			private void changeForwardPowerIfAllowed(ForwardTarget t, int amount) {
+				boolean side = t.isP1();
+				if (amount > 0 && (mw.oppForwardPowerBoostSuppressedFor(side)
+						|| side == isP1 && mw.oppForwardSelfBoostSuppressedFor(side)))
+					logEntry((side ? "" : "[P2] ") + mw.fieldCardDataOrNull(t).name() + " — power boost suppressed");
+				else changeForwardPower(t, amount);
+			}
+
+			/**
+			 * Gives {@code traits} until the end of the turn to every Forward {@code eligible} accepts on the
+			 * sides named, a Monster or Backup acting as one included.
+			 */
+			private void massFieldKeywordGrant(EnumSet<CardData.Trait> traits, boolean inclForwards,
+					boolean opponentOnly, boolean selfOnly, Predicate<CardData> eligible) {
+				if (!inclForwards) return;
+				for (ForwardTarget t : massSlots(true, false, opponentOnly, selfOnly, eligible)) {
+					CardData c = grantTraitsThisTurn(t, traits);
+					logEntry((t.isP1() ? "" : "[P2] ") + c.name() + " gains " + traits + " until end of turn");
 				}
+			}
+
+			/** Whether the Forward in slot {@code t} has one of {@code traitFilter}'s keywords; an empty filter asks for none. */
+			private boolean hasAnyTrait(ForwardTarget t, EnumSet<CardData.Trait> traitFilter) {
+				if (t.zone() == ForwardTarget.CardZone.FORWARD) return forwardHasAnyTrait(t.isP1(), t.idx(), traitFilter);
+				return traitFilter.isEmpty() || traitFilter.stream().anyMatch(trait -> mw.slotHasTrait(t, trait));
 			}
 
 			@Override public void applyCurrentPartyForwardsPowerBoost(int amount) {
-				List<CardData> party = mw.turn(isP1).currentPartyAttackers;
-				List<CardData> fwds  = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
-				// The booster is always the party controller, so self-boost suppression applies too.
-				boolean suppressed = amount > 0
-						&& (mw.oppForwardPowerBoostSuppressedFor(isP1) || mw.oppForwardSelfBoostSuppressedFor(isP1));
-				for (CardData member : party) {
-					int i = fwds.indexOf(member);
-					if (i < 0) continue; // party member has since left the field
-					if (suppressed) { logEntry((isP1 ? "" : "[P2] ") + member.name() + " — power boost suppressed"); continue; }
-					if (isP1) {
-						mw.p1ForwardPowerBoost.set(i, mw.p1ForwardPowerBoost.get(i) + amount);
-						logEntry(member.name() + " gains +" + amount + " power until end of turn");
-						mw.refreshP1ForwardSlot(i);
-					} else {
-						mw.p2ForwardPowerBoost.set(i, mw.p2ForwardPowerBoost.get(i) + amount);
-						logEntry("[P2] " + member.name() + " gains +" + amount + " power until end of turn");
-						mw.refreshP2ForwardSlot(i);
-					}
-				}
+				for (ForwardTarget t : currentPartyForwardTargets()) changeForwardPowerIfAllowed(t, amount);
+				if (amount < 0) mw.enforceForwardBreakRuleProcess();
 			}
 
 			@Override public List<ForwardTarget> currentPartyForwardTargets() {
-				List<CardData> fwds = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
 				List<ForwardTarget> out = new ArrayList<>();
-				for (CardData member : mw.turn(isP1).currentPartyAttackers) {
-					int i = fwds.indexOf(member);
-					if (i >= 0) out.add(new ForwardTarget(isP1, i, ForwardTarget.CardZone.FORWARD));
-				}
+				for (CardData member : mw.turn(isP1).currentPartyAttackers)
+					if (mw.isFieldForward(member, isP1)) out.add(mw.findFieldSlot(member, isP1));
 				return out;
 			}
 
@@ -12924,13 +12769,7 @@ final class GameContextImpl implements GameContext {
 				return mw.lastCastSummonCost;
 			}
 
-			@Override public int currentPartyAttackerCount() {
-				List<CardData> party = mw.turn(isP1).currentPartyAttackers;
-				List<CardData> fwds  = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
-				int count = 0;
-				for (CardData member : party) if (MainWindow.identityIndexOf(fwds, member) >= 0) count++;
-				return count;
-			}
+			@Override public int currentPartyAttackerCount() { return currentPartyForwardTargets().size(); }
 
 			@Override public void allForwardsSameElementAsNamedGainPowerUntilEOT(
 					String cardName, int amount, boolean opponentOnly, boolean selfOnly) {
@@ -12948,35 +12787,14 @@ final class GameContextImpl implements GameContext {
 					return;
 				}
 				final CardData src = named;
-				java.util.function.Predicate<CardData> sharesElement = c -> {
+				Predicate<CardData> sharesElement = c -> {
 					for (String e : List.of("fire","ice","wind","earth","lightning","water","light","dark"))
 						if (mw.effectiveContainsElement(c, e) && mw.effectiveContainsElement(src, e)) return true;
 					return false;
 				};
-				boolean touchP1 = isP1 ? !opponentOnly : !selfOnly;
-				boolean touchP2 = isP1 ? !selfOnly     : !opponentOnly;
-				if (touchP1) {
-					boolean suppressed = amount > 0 && (mw.oppForwardPowerBoostSuppressedFor(true) || (isP1 && mw.oppForwardSelfBoostSuppressedFor(true)));
-					for (int i = 0; i < mw.p1ForwardCards.size(); i++) {
-						CardData c = p1Forward(i);
-						if (!sharesElement.test(c)) continue;
-						if (suppressed) { logEntry(c.name() + " — power boost suppressed"); continue; }
-						mw.p1ForwardPowerBoost.set(i, mw.p1ForwardPowerBoost.get(i) + amount);
-						logEntry(c.name() + " gains +" + amount + " power until end of turn");
-						mw.refreshP1ForwardSlot(i);
-					}
-				}
-				if (touchP2) {
-					boolean suppressed = amount > 0 && (mw.oppForwardPowerBoostSuppressedFor(false) || (!isP1 && mw.oppForwardSelfBoostSuppressedFor(false)));
-					for (int i = 0; i < mw.p2ForwardCards.size(); i++) {
-						CardData c = p2Forward(i);
-						if (!sharesElement.test(c)) continue;
-						if (suppressed) { logEntry("[P2] " + c.name() + " — power boost suppressed"); continue; }
-						mw.p2ForwardPowerBoost.set(i, mw.p2ForwardPowerBoost.get(i) + amount);
-						logEntry("[P2] " + c.name() + " gains +" + amount + " power until end of turn");
-						mw.refreshP2ForwardSlot(i);
-					}
-				}
+				massFieldPowerChange(amount, true, false, opponentOnly, selfOnly, sharesElement,
+						EnumSet.noneOf(CardData.Trait.class));
+				if (amount < 0) mw.enforceForwardBreakRuleProcess();
 			}
 
 			/**
@@ -13003,16 +12821,10 @@ final class GameContextImpl implements GameContext {
 				boolean touchP1 = isP1 ? !opponentOnly : !selfOnly;
 				boolean touchP2 = isP1 ? !selfOnly     : !opponentOnly;
 				int highest = -1;
-				if (touchP1) {
-					if (inclForwards) for (CardData c : mw.p1ForwardCards) if (c != null) highest = Math.max(highest, c.cost());
-					if (inclBackups)  for (CardData c : mw.p1BackupCards)  if (c != null) highest = Math.max(highest, c.cost());
-					if (inclMonsters) for (CardData c : mw.p1MonsterCards) if (c != null) highest = Math.max(highest, c.cost());
-				}
-				if (touchP2) {
-					if (inclForwards) for (CardData c : mw.p2ForwardCards) if (c != null) highest = Math.max(highest, c.cost());
-					if (inclBackups)  for (CardData c : mw.p2BackupCards)  if (c != null) highest = Math.max(highest, c.cost());
-					if (inclMonsters) for (CardData c : mw.p2MonsterCards) if (c != null) highest = Math.max(highest, c.cost());
-				}
+				for (boolean side : new boolean[] { true, false })
+					if (side ? touchP1 : touchP2)
+						highest = Math.max(highest, fieldCardsOfType(side, inclForwards, inclBackups, inclMonsters)
+								.mapToInt(CardData::cost).max().orElse(-1));
 				return highest;
 			}
 
@@ -13033,90 +12845,25 @@ final class GameContextImpl implements GameContext {
 			@Override public void applyMassFieldElementOrCategoryPowerBoost(int amount,
 					boolean inclForwards, boolean inclMonsters, boolean opponentOnly,
 					boolean selfOnly, String element, String category, String excludeName) {
-				massFieldPowerBoostWhere(amount, inclForwards, inclMonsters, opponentOnly, selfOnly,
+				massFieldPowerChange(amount, inclForwards, inclMonsters, opponentOnly, selfOnly,
 						c -> matchesElementOrCategory(c, element, category)
-								&& !mw.excludedByOtherThanClause(c, excludeName));
+								&& !mw.excludedByOtherThanClause(c, excludeName),
+						EnumSet.noneOf(CardData.Trait.class));
 			}
 
 			@Override public void applyMassFieldJobCardNamePowerBoost(int amount, boolean inclForwards, boolean inclMonsters,
 					boolean opponentOnly, boolean selfOnly, String jobFilter, String cardNameFilter,
 					String excludeName) {
-				// One predicate for all four loops below rather than four copies of the guard, so
-				// the exclusion cannot end up applied to three of them.
-				massFieldPowerBoostWhere(amount, inclForwards, inclMonsters, opponentOnly, selfOnly,
+				massFieldPowerChange(amount, inclForwards, inclMonsters, opponentOnly, selfOnly,
 						c -> matchesJobOrCardName(c, jobFilter, cardNameFilter)
-								&& !mw.excludedByOtherThanClause(c, excludeName));
-			}
-
-			/**
-			 * The sweep behind every union-filtered mass power boost: the four row walks, the
-			 * two suppression checks and the logging, with {@code eligible} the only thing that
-			 * differs between callers.
-			 *
-			 * <p>Shared rather than copied because the filters are what vary and the rest is what
-			 * must not: a second copy is where an exclusion gets applied to three rows out of four.
-			 */
-			private void massFieldPowerBoostWhere(int amount, boolean inclForwards, boolean inclMonsters,
-					boolean opponentOnly, boolean selfOnly, Predicate<CardData> eligible) {
-				boolean touchP1 = isP1 ? !opponentOnly : !selfOnly;
-				boolean touchP2 = isP1 ? !selfOnly     : !opponentOnly;
-				boolean p1JobBoostSuppressed = inclForwards && amount > 0 && (mw.oppForwardPowerBoostSuppressedFor(true) || (isP1 && mw.oppForwardSelfBoostSuppressedFor(true)));
-				boolean p2JobBoostSuppressed = inclForwards && amount > 0 && (mw.oppForwardPowerBoostSuppressedFor(false) || (!isP1 && mw.oppForwardSelfBoostSuppressedFor(false)));
-				if (touchP1) {
-					if (inclForwards) {
-						for (int i = 0; i < mw.p1ForwardCards.size(); i++) {
-							CardData c = p1Forward(i);
-							if (!eligible.test(c)) continue;
-							if (p1JobBoostSuppressed) { logEntry(c.name() + " — power boost suppressed"); continue; }
-							mw.p1ForwardPowerBoost.set(i, mw.p1ForwardPowerBoost.get(i) + amount);
-							logEntry(c.name() + " gains +" + amount + " power until end of turn");
-							mw.refreshP1ForwardSlot(i);
-						}
-					}
-					if (inclMonsters) {
-						for (int i = 0; i < mw.p1MonsterCards.size(); i++) {
-							CardData c = mw.p1MonsterCards.get(i);
-							if (!eligible.test(c)) continue;
-							logEntry(c.name() + " gains +" + amount + " power until end of turn");
-						}
-					}
-				}
-				if (touchP2) {
-					if (inclForwards) {
-						for (int i = 0; i < mw.p2ForwardCards.size(); i++) {
-							CardData c = mw.p2ForwardCards.get(i);
-							if (!eligible.test(c)) continue;
-							if (p2JobBoostSuppressed) { logEntry("[P2] " + c.name() + " — power boost suppressed"); continue; }
-							mw.p2ForwardPowerBoost.set(i, mw.p2ForwardPowerBoost.get(i) + amount);
-							logEntry("[P2] " + c.name() + " gains +" + amount + " power until end of turn");
-							mw.refreshP2ForwardSlot(i);
-						}
-					}
-					if (inclMonsters) {
-						for (int i = 0; i < mw.p2MonsterCards.size(); i++) {
-							CardData c = mw.p2MonsterCards.get(i);
-							if (!eligible.test(c)) continue;
-							logEntry("[P2] " + c.name() + " gains +" + amount + " power until end of turn");
-						}
-					}
-				}
+								&& !mw.excludedByOtherThanClause(c, excludeName),
+						EnumSet.noneOf(CardData.Trait.class));
 			}
 
 			@Override public void applyOppFwdsCostScaledPowerDebuff(int powerPerCp) {
-				List<CardData> oppFwds  = isP1 ? mw.p2ForwardCards       : mw.p1ForwardCards;
-				List<Integer>  oppBoost = isP1 ? mw.p2ForwardPowerBoost   : mw.p1ForwardPowerBoost;
-				String prefix = isP1 ? "[P2] " : "";
-
-				// First pass: apply per-cost debuff to every opponent Forward
-				for (int i = 0; i < oppFwds.size(); i++) {
-					CardData c = oppFwds.get(i);
-					int reduction = c.cost() * powerPerCp;
-					oppBoost.set(i, oppBoost.get(i) - reduction);
-					logEntry(prefix + c.name() + " loses " + reduction + " power until end of turn");
-					if (isP1) mw.refreshP2ForwardSlot(i); else mw.refreshP1ForwardSlot(i);
-				}
-
-				// Second pass: the rule process takes any that dropped to 0, or below the damage already on them.
+				for (ForwardTarget t : forwardsOf(!isP1))
+					changeForwardPower(t, -powerPerCp * mw.fieldCardDataOrNull(t).cost());
+				// The rule process takes any that dropped to 0, or below the damage already on them.
 				mw.enforceForwardBreakRuleProcess();
 			}
 
@@ -13124,123 +12871,45 @@ final class GameContextImpl implements GameContext {
 					boolean inclForwards, boolean inclMonsters,
 					boolean opponentOnly, boolean selfOnly,
 					String element, int costVal, String costCmp, String category) {
-				boolean touchP1 = isP1 ? !opponentOnly : !selfOnly;
-				boolean touchP2 = isP1 ? !selfOnly     : !opponentOnly;
-				if (touchP1 && inclForwards) {
-					for (int i = 0; i < mw.p1ForwardCards.size(); i++) {
-						CardData c = p1Forward(i);
-						if (element != null && !mw.effectiveContainsElement(c, element)) continue;
-						if (!meetsCostConstraint(c.cost(), costVal, costCmp)) continue;
-						if (!meetsCategoryFilter(c, category)) continue;
-						mw.p1ForwardTempTraits.get(i).addAll(traits);
-						logEntry(c.name() + " gains " + traits + " until end of turn");
-						mw.refreshP1ForwardSlot(i);
-					}
-				}
-				if (touchP2 && inclForwards) {
-					for (int i = 0; i < mw.p2ForwardCards.size(); i++) {
-						CardData c = mw.p2ForwardCards.get(i);
-						if (element != null && !mw.effectiveContainsElement(c, element)) continue;
-						if (!meetsCostConstraint(c.cost(), costVal, costCmp)) continue;
-						if (!meetsCategoryFilter(c, category)) continue;
-						mw.p2ForwardTempTraits.get(i).addAll(traits);
-						logEntry("[P2] " + c.name() + " gains " + traits + " until end of turn");
-						mw.refreshP2ForwardSlot(i);
-					}
-				}
+				massFieldKeywordGrant(traits, inclForwards, opponentOnly, selfOnly,
+						c -> meetsMassFilter(c, element, costVal, costCmp, category, null));
 			}
 
 			@Override public void applyMassFieldJobCardNameKeywordGrant(EnumSet<CardData.Trait> traits,
 					boolean inclForwards, boolean inclMonsters,
 					boolean opponentOnly, boolean selfOnly,
 					String jobFilter, String cardNameFilter) {
-				boolean touchP1 = isP1 ? !opponentOnly : !selfOnly;
-				boolean touchP2 = isP1 ? !selfOnly     : !opponentOnly;
-				if (touchP1 && inclForwards) {
-					for (int i = 0; i < mw.p1ForwardCards.size(); i++) {
-						CardData c = p1Forward(i);
-						if (!matchesJobOrCardName(c, jobFilter, cardNameFilter)) continue;
-						mw.p1ForwardTempTraits.get(i).addAll(traits);
-						logEntry(c.name() + " gains " + traits + " until end of turn");
-						mw.refreshP1ForwardSlot(i);
-					}
-				}
-				if (touchP2 && inclForwards) {
-					for (int i = 0; i < mw.p2ForwardCards.size(); i++) {
-						CardData c = mw.p2ForwardCards.get(i);
-						if (!matchesJobOrCardName(c, jobFilter, cardNameFilter)) continue;
-						mw.p2ForwardTempTraits.get(i).addAll(traits);
-						logEntry("[P2] " + c.name() + " gains " + traits + " until end of turn");
-						mw.refreshP2ForwardSlot(i);
-					}
-				}
-			}
-
-			@Override public void applyMassFieldJobCardNameMaxAttacks(int maxAttacks,
-					boolean opponentOnly, boolean selfOnly,
-					String jobFilter, String cardNameFilter) {
-				boolean touchP1 = isP1 ? !opponentOnly : !selfOnly;
-				boolean touchP2 = isP1 ? !selfOnly     : !opponentOnly;
-				// Routed through the single-card grant rather than writing the map directly, so the
-				// end-of-turn revocation it registers is the one that already works.
-				if (touchP1)
-					for (int i = 0; i < mw.p1ForwardCards.size(); i++) {
-						CardData c = p1Forward(i);
-						if (matchesJobOrCardName(c, jobFilter, cardNameFilter))
-							grantMaxAttacksUntilEndOfTurn(c, maxAttacks);
-					}
-				if (touchP2)
-					for (int i = 0; i < mw.p2ForwardCards.size(); i++) {
-						CardData c = mw.p2ForwardCards.get(i);
-						if (matchesJobOrCardName(c, jobFilter, cardNameFilter))
-							grantMaxAttacksUntilEndOfTurn(c, maxAttacks);
-					}
-			}
-
-			@Override public void applyMassFieldMaxAttacks(int maxAttacks, boolean opponentOnly,
-					boolean selfOnly, String element, int costVal, String costCmp, String category,
-					String excludeName) {
-				boolean touchP1 = isP1 ? !opponentOnly : !selfOnly;
-				boolean touchP2 = isP1 ? !selfOnly     : !opponentOnly;
-				// Collected first, then granted, as the job/name sibling does per side: the grant goes
-				// through the single-card form for its end-of-turn revocation.
-				List<CardData> grantees = new ArrayList<>();
-				if (touchP1) for (int i = 0; i < mw.p1ForwardCards.size(); i++) grantees.add(p1Forward(i));
-				if (touchP2) grantees.addAll(mw.p2ForwardCards);
-				for (CardData c : grantees) {
-					if (c == null) continue;
-					if (element != null && !mw.effectiveContainsElement(c, element)) continue;
-					if (!meetsCostConstraint(c.cost(), costVal, costCmp)) continue;
-					if (!meetsCategoryFilter(c, category)) continue;
-					if (excludeName != null && CardFilters.meetsCardNameFilter(c, excludeName)) continue;
-					grantMaxAttacksUntilEndOfTurn(c, maxAttacks);
-				}
+				massFieldKeywordGrant(traits, inclForwards, opponentOnly, selfOnly,
+						c -> matchesJobOrCardName(c, jobFilter, cardNameFilter));
 			}
 
 			@Override public void applyMassFieldJobKeywordGrant(EnumSet<CardData.Trait> traits,
 					boolean inclForwards, boolean inclMonsters,
 					boolean opponentOnly, boolean selfOnly,
 					String jobFilter) {
-				boolean touchP1 = isP1 ? !opponentOnly : !selfOnly;
-				boolean touchP2 = isP1 ? !selfOnly     : !opponentOnly;
-				if (touchP1 && inclForwards) {
-					for (int i = 0; i < mw.p1ForwardCards.size(); i++) {
-						CardData c = p1Forward(i);
-						if (!mw.meetsJobFilterEffective(c, jobFilter)) continue;
-						mw.p1ForwardTempTraits.get(i).addAll(traits);
-						logEntry(c.name() + " gains " + traits + " until end of turn");
-						mw.refreshP1ForwardSlot(i);
-					}
-				}
-				if (touchP2 && inclForwards) {
-					for (int i = 0; i < mw.p2ForwardCards.size(); i++) {
-						CardData c = mw.p2ForwardCards.get(i);
-						if (!mw.meetsJobFilterEffective(c, jobFilter)) continue;
-						mw.p2ForwardTempTraits.get(i).addAll(traits);
-						logEntry("[P2] " + c.name() + " gains " + traits + " until end of turn");
-						mw.refreshP2ForwardSlot(i);
-					}
-				}
+				massFieldKeywordGrant(traits, inclForwards, opponentOnly, selfOnly,
+						c -> mw.meetsJobFilterEffective(c, jobFilter));
+			}
+
+			@Override public void applyMassFieldJobCardNameMaxAttacks(int maxAttacks,
+					boolean opponentOnly, boolean selfOnly,
+					String jobFilter, String cardNameFilter) {
+				massFieldMaxAttacks(maxAttacks, opponentOnly, selfOnly,
+						c -> matchesJobOrCardName(c, jobFilter, cardNameFilter));
+			}
+
+			@Override public void applyMassFieldMaxAttacks(int maxAttacks, boolean opponentOnly,
+					boolean selfOnly, String element, int costVal, String costCmp, String category,
+					String excludeName) {
+				massFieldMaxAttacks(maxAttacks, opponentOnly, selfOnly,
+						c -> meetsMassFilter(c, element, costVal, costCmp, category, excludeName));
+			}
+
+			/** Lets every Forward {@code eligible} accepts attack {@code maxAttacks} times this turn, through the single-card grant for its end-of-turn revocation. */
+			private void massFieldMaxAttacks(int maxAttacks, boolean opponentOnly, boolean selfOnly,
+					Predicate<CardData> eligible) {
+				for (ForwardTarget t : massSlots(true, false, opponentOnly, selfOnly, eligible))
+					grantMaxAttacksUntilEndOfTurn(mw.fieldCardDataOrNull(t), maxAttacks);
 			}
 
 
@@ -13937,7 +13606,7 @@ final class GameContextImpl implements GameContext {
 					if (mw.p1ForwardCards.get(i) == entered) return new ForwardTarget(true, i, ForwardTarget.CardZone.FORWARD);
 				for (int i = 0; i < mw.p2ForwardCards.size(); i++)
 					if (mw.p2ForwardCards.get(i) == entered) return new ForwardTarget(false, i, ForwardTarget.CardZone.FORWARD);
-				return null;
+				return isForwardNow(entered) ? fieldSlotOf(entered) : null;
 			}
 
 			@Override public CardData triggeringEnteredCard() { return mw.triggeringEnteredCard; }
@@ -13976,6 +13645,7 @@ final class GameContextImpl implements GameContext {
 				if (idx >= 0) return Math.max(0, mw.effectiveP1ForwardPower(idx));
 				idx = mw.p2ForwardCards.indexOf(entered);
 				if (idx >= 0) return Math.max(0, mw.effectiveP2ForwardPower(idx));
+				if (isForwardNow(entered)) return Math.max(0, powerOf(entered));
 				return 0;   // already gone from the field — nothing left to deal its power
 			}
 			@Override public int p1DamageCount() { return mw.gameState.getP1DamageZone().size(); }
@@ -13989,16 +13659,44 @@ final class GameContextImpl implements GameContext {
 				return (isP1 ? mw.gameState.getP1Hand() : mw.gameState.getP2Hand()).size();
 			}
 
+			/**
+			 * The cards {@code ofP1}'s field holds of the types asked for, each once
+			 * ({@link MainWindow#slotsOfType}): a Monster or Backup acting as a Forward is a Forward here.
+			 */
+			private Stream<CardData> fieldCardsOfType(boolean ofP1, boolean forwards, boolean backups, boolean monsters) {
+				return mw.slotsOfType(ofP1, forwards, backups, monsters).stream().map(mw::fieldCardDataOrNull);
+			}
+
+			/** {@link #fieldCardsOfType} for a printed type name, singular or plural; "Character" is all three. */
+			private Stream<CardData> ownFieldCardsOfType(String type) {
+				String t = type.toLowerCase().replaceAll("s$", "");
+				boolean any = t.equals("character");
+				return fieldCardsOfType(isP1, any || t.equals("forward"), any || t.equals("backup"), any || t.equals("monster"));
+			}
+
+			/**
+			 * Job and card name are ANDed here, unlike in the selections — deliberately, and not
+			 * an oversight to "fix" later. A caller wanting the union of the two asks three times
+			 * and subtracts: job, name, then both, the last of which is this method's conjunctive
+			 * answer (see the "for each Job X or Card Name Y" scaling sources in
+			 * {@code ActionResolverChoose}). Making this OR would make that overlap term the union
+			 * itself, and the inclusion-exclusion would undercount every time.
+			 */
+			private int countFieldCards(boolean ofP1, boolean inclForwards, boolean inclBackups, boolean inclMonsters,
+					String jobFilter, String cardNameFilter, String categoryFilter, String elementFilter, int costFilter) {
+				return (int) fieldCardsOfType(ofP1, inclForwards, inclBackups, inclMonsters)
+						.filter(c -> mw.meetsJobFilterEffective(c, jobFilter))
+						.filter(c -> meetsCardNameFilter(c, cardNameFilter))
+						.filter(c -> meetsCategoryFilter(c, categoryFilter))
+						.filter(c -> elementFilter == null || mw.effectiveContainsElement(c, elementFilter))
+						.filter(c -> costFilter == -1 || c.cost() == costFilter)
+						.count();
+			}
+
 			@Override public int countSelfFieldCardsExcluding(boolean inclForwards,
 					boolean inclBackups, boolean inclMonsters, CardData excluded) {
-				int count = 0;
-				if (inclForwards || inclMonsters) for (CardData c : isP1 ? mw.p1ForwardCards : mw.p2ForwardCards)
-					if (c != excluded && (inclForwards || c.alsoCountsAsMonster())) count++;
-				if (inclBackups) for (CardData c : isP1 ? mw.p1BackupCards : mw.p2BackupCards)
-					if (c != null && c != excluded) count++;
-				if (inclMonsters) for (CardData c : isP1 ? mw.p1MonsterCards : mw.p2MonsterCards)
-					if (c != excluded) count++;
-				return count;
+				return (int) fieldCardsOfType(isP1, inclForwards, inclBackups, inclMonsters)
+						.filter(c -> c != excluded).count();
 			}
 
 			@Override public int countP1FieldCards(boolean inclForwards, boolean inclBackups,
@@ -14016,44 +13714,10 @@ final class GameContextImpl implements GameContext {
 				return countP1FieldCards(inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, elementFilter, -1);
 			}
 
-			/**
-			 * Job and card name are ANDed here, unlike in the selections — deliberately, and not
-			 * an oversight to "fix" later. A caller wanting the union of the two asks three times
-			 * and subtracts: job, name, then both, the last of which is this method's conjunctive
-			 * answer (see the "for each Job X or Card Name Y" scaling sources in
-			 * {@code ActionResolverChoose}). Making this OR would make that overlap term the union
-			 * itself, and the inclusion-exclusion would undercount every time.
-			 */
 			@Override public int countP1FieldCards(boolean inclForwards, boolean inclBackups,
 					boolean inclMonsters, String jobFilter, String cardNameFilter, String categoryFilter, String elementFilter, int costFilter) {
-				int count = 0;
-				if (inclForwards || inclMonsters) for (CardData c : mw.p1ForwardCards) {
-					if (!inclForwards && !c.alsoCountsAsMonster()) continue;
-					if (!mw.meetsJobFilterEffective(c, jobFilter)) continue;
-					if (!meetsCardNameFilter(c, cardNameFilter)) continue;
-					if (!meetsCategoryFilter(c, categoryFilter)) continue;
-					if (elementFilter != null && !mw.effectiveContainsElement(c, elementFilter)) continue;
-					if (costFilter != -1 && c.cost() != costFilter) continue;
-					count++;
-				}
-				if (inclBackups) for (CardData c : mw.p1BackupCards) {
-					if (c == null) continue;
-					if (!mw.meetsJobFilterEffective(c, jobFilter)) continue;
-					if (!meetsCardNameFilter(c, cardNameFilter)) continue;
-					if (!meetsCategoryFilter(c, categoryFilter)) continue;
-					if (elementFilter != null && !mw.effectiveContainsElement(c, elementFilter)) continue;
-					if (costFilter != -1 && c.cost() != costFilter) continue;
-					count++;
-				}
-				if (inclMonsters) for (CardData c : mw.p1MonsterCards) {
-					if (!mw.meetsJobFilterEffective(c, jobFilter)) continue;
-					if (!meetsCardNameFilter(c, cardNameFilter)) continue;
-					if (!meetsCategoryFilter(c, categoryFilter)) continue;
-					if (elementFilter != null && !mw.effectiveContainsElement(c, elementFilter)) continue;
-					if (costFilter != -1 && c.cost() != costFilter) continue;
-					count++;
-				}
-				return count;
+				return countFieldCards(true, inclForwards, inclBackups, inclMonsters,
+						jobFilter, cardNameFilter, categoryFilter, elementFilter, costFilter);
 			}
 
 			@Override public int countP1BreakZoneCards(String cardNameFilter, String jobFilter) {
@@ -14151,37 +13815,10 @@ final class GameContextImpl implements GameContext {
 				return countP2FieldCards(inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, elementFilter, -1);
 			}
 
-			/** Conjunctive for the reason {@link #countP1FieldCards} is — the overlap term. */
 			@Override public int countP2FieldCards(boolean inclForwards, boolean inclBackups,
 					boolean inclMonsters, String jobFilter, String cardNameFilter, String categoryFilter, String elementFilter, int costFilter) {
-				int count = 0;
-				if (inclForwards || inclMonsters) for (CardData c : mw.p2ForwardCards) {
-					if (!inclForwards && !c.alsoCountsAsMonster()) continue;
-					if (!mw.meetsJobFilterEffective(c, jobFilter)) continue;
-					if (!meetsCardNameFilter(c, cardNameFilter)) continue;
-					if (!meetsCategoryFilter(c, categoryFilter)) continue;
-					if (elementFilter != null && !mw.effectiveContainsElement(c, elementFilter)) continue;
-					if (costFilter != -1 && c.cost() != costFilter) continue;
-					count++;
-				}
-				if (inclBackups) for (CardData c : mw.p2BackupCards) {
-					if (c == null) continue;
-					if (!mw.meetsJobFilterEffective(c, jobFilter)) continue;
-					if (!meetsCardNameFilter(c, cardNameFilter)) continue;
-					if (!meetsCategoryFilter(c, categoryFilter)) continue;
-					if (elementFilter != null && !mw.effectiveContainsElement(c, elementFilter)) continue;
-					if (costFilter != -1 && c.cost() != costFilter) continue;
-					count++;
-				}
-				if (inclMonsters) for (CardData c : mw.p2MonsterCards) {
-					if (!mw.meetsJobFilterEffective(c, jobFilter)) continue;
-					if (!meetsCardNameFilter(c, cardNameFilter)) continue;
-					if (!meetsCategoryFilter(c, categoryFilter)) continue;
-					if (elementFilter != null && !mw.effectiveContainsElement(c, elementFilter)) continue;
-					if (costFilter != -1 && c.cost() != costFilter) continue;
-					count++;
-				}
-				return count;
+				return countFieldCards(false, inclForwards, inclBackups, inclMonsters,
+						jobFilter, cardNameFilter, categoryFilter, elementFilter, costFilter);
 			}
 
 
@@ -14200,68 +13837,15 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public boolean opponentControlsCard(String cardType, String cardCondition) {
-				boolean oppIsP1 = !isP1;
-				String norm = cardType == null ? null : cardType.toLowerCase().replaceAll("s$", "");
-				if (norm == null || norm.equals("forward") || norm.equals("character")) {
-					List<CardData>  fwds   = oppIsP1 ? mw.p1ForwardCards  : mw.p2ForwardCards;
-					List<Integer>   dmg    = oppIsP1 ? mw.p1ForwardDamage  : mw.p2ForwardDamage;
-					List<CardState> states = oppIsP1 ? mw.p1ForwardStates  : mw.p2ForwardStates;
-					for (int i = 0; i < fwds.size(); i++) {
-						int d = i < dmg.size()    ? dmg.get(i)    : 0;
-						CardState s = i < states.size() ? states.get(i) : CardState.ACTIVE;
-						if (CardFilters.meetsTargetCondition(s, d, mw.isForwardAttacking(oppIsP1, i),
-								mw.isForwardBlocking(oppIsP1, i), cardCondition)) return true;
-					}
-				}
-				if (norm == null || norm.equals("monster") || norm.equals("character")) {
-					List<CardData>  mons   = oppIsP1 ? mw.p1MonsterCards  : mw.p2MonsterCards;
-					List<CardState> states = oppIsP1 ? mw.p1MonsterStates : mw.p2MonsterStates;
-					for (int i = 0; i < mons.size(); i++) {
-						CardState s = i < states.size() ? states.get(i) : CardState.ACTIVE;
-						if (CardFilters.meetsTargetCondition(s, 0, false, false, cardCondition)) return true;
-					}
-				}
-				if (norm == null || norm.equals("backup") || norm.equals("character")) {
-					CardData[] bkps = oppIsP1 ? mw.p1BackupCards : mw.p2BackupCards;
-					for (CardData c : bkps) {
-						if (c != null && CardFilters.meetsTargetCondition(CardState.ACTIVE, 0, false, false, cardCondition)) return true;
-					}
-				}
-				return false;
+				String norm = cardType == null ? "character" : cardType.toLowerCase().replaceAll("s$", "");
+				boolean any = norm.equals("character");
+				return countOppFieldCardsWithCondition(any || norm.equals("forward"), any || norm.equals("backup"),
+						any || norm.equals("monster"), cardCondition) > 0;
 			}
 
 			@Override public int countOppFieldCardsWithCondition(boolean inclForwards, boolean inclBackups, boolean inclMonsters, String condition) {
-				boolean oppIsP1 = !isP1;
-				int count = 0;
-				if (inclForwards) {
-					List<CardData>  fwds   = oppIsP1 ? mw.p1ForwardCards  : mw.p2ForwardCards;
-					List<Integer>   dmg    = oppIsP1 ? mw.p1ForwardDamage  : mw.p2ForwardDamage;
-					List<CardState> states = oppIsP1 ? mw.p1ForwardStates  : mw.p2ForwardStates;
-					for (int i = 0; i < fwds.size(); i++) {
-						int d = i < dmg.size()    ? dmg.get(i)    : 0;
-						CardState s = i < states.size() ? states.get(i) : CardState.ACTIVE;
-						if (CardFilters.meetsTargetCondition(s, d, mw.isForwardAttacking(oppIsP1, i),
-								mw.isForwardBlocking(oppIsP1, i), condition)) count++;
-					}
-				}
-				if (inclMonsters) {
-					List<CardData>  mons   = oppIsP1 ? mw.p1MonsterCards  : mw.p2MonsterCards;
-					List<CardState> states = oppIsP1 ? mw.p1MonsterStates : mw.p2MonsterStates;
-					for (int i = 0; i < mons.size(); i++) {
-						CardState s = i < states.size() ? states.get(i) : CardState.ACTIVE;
-						if (CardFilters.meetsTargetCondition(s, 0, false, false, condition)) count++;
-					}
-				}
-				if (inclBackups) {
-					CardData[]  bkps   = oppIsP1 ? mw.p1BackupCards  : mw.p2BackupCards;
-					CardState[] states = oppIsP1 ? mw.p1BackupStates : mw.p2BackupStates;
-					for (int i = 0; i < bkps.length; i++) {
-						if (bkps[i] == null) continue;
-						CardState s = states[i] != null ? states[i] : CardState.ACTIVE;
-						if (CardFilters.meetsTargetCondition(s, 0, false, false, condition)) count++;
-					}
-				}
-				return count;
+				return (int) mw.slotsOfType(!isP1, inclForwards, inclBackups, inclMonsters).stream()
+						.filter(t -> mw.slotIsInState(t, condition)).count();
 			}
 
 			@Override public boolean selfReceivedDamageThisTurn() {
@@ -14313,27 +13897,11 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public int ownFieldCount(String cardType) {
-				String t = cardType.toLowerCase().replaceAll("s$", "");
-				List<CardData> fwds = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
-				CardData[]     bkps = isP1 ? mw.p1BackupCards  : mw.p2BackupCards;
-				List<CardData> mons = isP1 ? mw.p1MonsterCards : mw.p2MonsterCards;
-				int count = 0;
-				if (t.equals("forward")   || t.equals("character")) count += fwds.size();
-				if (t.equals("monster")   || t.equals("character")) count += mons.size();
-				if (t.equals("backup")    || t.equals("character")) { for (CardData c : bkps) if (c != null) count++; }
-				return count;
+				return (int) ownFieldCardsOfType(cardType).count();
 			}
 
 			@Override public int ownFieldCountByCategory(String category, String type) {
-				String t = type.toLowerCase().replaceAll("s$", "");
-				List<CardData> all = new ArrayList<>();
-				List<CardData> fwds = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
-				CardData[]     bkps = isP1 ? mw.p1BackupCards  : mw.p2BackupCards;
-				List<CardData> mons = isP1 ? mw.p1MonsterCards : mw.p2MonsterCards;
-				if (t.equals("forward")   || t.equals("character")) all.addAll(fwds);
-				if (t.equals("monster")   || t.equals("character")) all.addAll(mons);
-				if (t.equals("backup")    || t.equals("character")) { for (CardData c : bkps) if (c != null) all.add(c); }
-				return (int) all.stream().filter(c -> meetsCategoryFilter(c, category)).count();
+				return (int) ownFieldCardsOfType(type).filter(c -> meetsCategoryFilter(c, category)).count();
 			}
 
 			@Override public boolean selfHasSummonInBreakZone() {
@@ -14355,33 +13923,20 @@ final class GameContextImpl implements GameContext {
 			@Override public boolean selfSummonCastThisTurn() { return mw.turn(isP1).summonCastThisTurn; }
 
 			@Override public int selfForwardCount() {
-				return isP1 ? mw.p1ForwardCards.size() : mw.p2ForwardCards.size();
+				return mw.slotsOfType(isP1, true, false, false).size();
 			}
 
 			@Override public int opponentForwardCount() {
-				return isP1 ? mw.p2ForwardCards.size() : mw.p1ForwardCards.size();
+				return mw.slotsOfType(!isP1, true, false, false).size();
 			}
 
 			@Override public int selfFieldCount(String element, boolean inclForwards, boolean inclBackups, boolean inclMonsters) {
-				List<CardData> fwds = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
-				CardData[]     bkps = isP1 ? mw.p1BackupCards  : mw.p2BackupCards;
-				List<CardData> mons = isP1 ? mw.p1MonsterCards : mw.p2MonsterCards;
-				int count = 0;
-				if (inclForwards) for (CardData c : fwds) if (element == null || mw.effectiveContainsElement(c, element)) count++;
-				if (inclBackups)  for (CardData c : bkps) if (c != null && (element == null || mw.effectiveContainsElement(c, element))) count++;
-				if (inclMonsters) for (CardData c : mons) if (element == null || mw.effectiveContainsElement(c, element)) count++;
-				return count;
+				return (int) fieldCardsOfType(isP1, inclForwards, inclBackups, inclMonsters)
+						.filter(c -> element == null || mw.effectiveContainsElement(c, element)).count();
 			}
 
 			@Override public int selfDistinctElementCount(boolean inclForwards, boolean inclBackups, boolean inclMonsters) {
-				List<CardData> fwds = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
-				CardData[]     bkps = isP1 ? mw.p1BackupCards  : mw.p2BackupCards;
-				List<CardData> mons = isP1 ? mw.p1MonsterCards : mw.p2MonsterCards;
-				java.util.Set<String> elems = new java.util.HashSet<>();
-				if (inclForwards) for (CardData c : fwds) for (String e : c.element().split("/")) elems.add(e);
-				if (inclBackups)  for (CardData c : bkps) { if (c != null) for (String e : c.element().split("/")) elems.add(e); }
-				if (inclMonsters) for (CardData c : mons) for (String e : c.element().split("/")) elems.add(e);
-				return elems.size();
+				return mw.distinctElementsOnField(isP1, inclForwards, inclBackups, inclMonsters);
 			}
 
 			@Override public int p1BreakZoneDistinctElementCount() {
@@ -14412,27 +13967,7 @@ final class GameContextImpl implements GameContext {
 			@Override public void makeMonsterTemporaryForward(CardData source, int power) {
 				// By identity: two copies of a Multi-card Monster (4-018R Bomb) are two cards,
 				// and the one promoted is the one whose ability it was.
-				if (isP1) {
-					int idx = MainWindow.identityIndexOf(mw.p1MonsterCards, source);
-					if (idx < 0) { mw.makeP1BackupTemporaryForward(source, power); return; }
-					mw.p1MonsterTempForwardPower.put(source, power);
-					mw.endOfTurnEffects.add(ctx -> {
-						mw.p1MonsterTempForwardPower.remove(source);
-						int stillIdx = MainWindow.identityIndexOf(mw.p1MonsterCards, source);
-						if (stillIdx >= 0) mw.refreshP1MonsterSlot(stillIdx);
-					});
-					mw.refreshP1MonsterSlot(idx);
-				} else {
-					int idx = MainWindow.identityIndexOf(mw.p2MonsterCards, source);
-					if (idx < 0) { mw.makeP2BackupTemporaryForward(source, power); return; }
-					mw.p2MonsterTempForwardPower.put(source, power);
-					mw.endOfTurnEffects.add(ctx -> {
-						mw.p2MonsterTempForwardPower.remove(source);
-						int stillIdx = MainWindow.identityIndexOf(mw.p2MonsterCards, source);
-						if (stillIdx >= 0) mw.refreshP2MonsterSlot(stillIdx);
-					});
-					mw.refreshP2MonsterSlot(idx);
-				}
+				mw.makeTemporaryForward(source, isP1, power);
 			}
 
 			@Override public void makeMonsterTemporaryForwardWithTraits(CardData source, int power,
@@ -14444,38 +13979,12 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void makeTargetTemporaryForward(ForwardTarget t, int power) {
-				if (t.zone() == ForwardTarget.CardZone.BACKUP) {
-					// The end-of-turn sweep empties the Backup map wholesale, so nothing is registered here.
-					CardData backup = (t.isP1() ? mw.p1BackupCards : mw.p2BackupCards)[t.idx()];
-					if (backup == null) return;
-					(t.isP1() ? mw.p1BackupTempForwardPower : mw.p2BackupTempForwardPower).put(backup, power);
-					logEntry((t.isP1() ? "" : "[P2] ") + backup.name() + " also becomes a Forward with "
-							+ power + " power until end of turn");
-					if (t.isP1()) mw.refreshP1BackupSlot(t.idx()); else mw.refreshP2BackupSlot(t.idx());
-					return;
-				}
-				if (t.zone() != ForwardTarget.CardZone.MONSTER) return;
-				if (t.isP1()) {
-					CardData card = mw.p1MonsterCards.get(t.idx());
-					mw.p1MonsterTempForwardPower.put(card, power);
-					logEntry(card.name() + " also becomes a Forward with " + power + " power until end of turn");
-					mw.endOfTurnEffects.add(ctx -> {
-						mw.p1MonsterTempForwardPower.remove(card);
-						int stillIdx = MainWindow.identityIndexOf(mw.p1MonsterCards, card);
-						if (stillIdx >= 0) mw.refreshP1MonsterSlot(stillIdx);
-					});
-					mw.refreshP1MonsterSlot(t.idx());
-				} else {
-					CardData card = mw.p2MonsterCards.get(t.idx());
-					mw.p2MonsterTempForwardPower.put(card, power);
-					logEntry("[P2] " + card.name() + " also becomes a Forward with " + power + " power until end of turn");
-					mw.endOfTurnEffects.add(ctx -> {
-						mw.p2MonsterTempForwardPower.remove(card);
-						int stillIdx = MainWindow.identityIndexOf(mw.p2MonsterCards, card);
-						if (stillIdx >= 0) mw.refreshP2MonsterSlot(stillIdx);
-					});
-					mw.refreshP2MonsterSlot(t.idx());
-				}
+				if (t.zone() != ForwardTarget.CardZone.BACKUP && t.zone() != ForwardTarget.CardZone.MONSTER) return;
+				CardData card = mw.fieldCardDataOrNull(t);
+				if (card == null) return;
+				logEntry((t.isP1() ? "" : "[P2] ") + card.name() + " also becomes a Forward with "
+						+ power + " power until end of turn");
+				mw.makeTemporaryForward(card, t.isP1(), power);
 			}
 
 			@Override public void makeTargetForwardPermanently(ForwardTarget t, int power) {
@@ -14499,6 +14008,7 @@ final class GameContextImpl implements GameContext {
 					}
 					default -> { return; }   // already a Forward, or not on the field
 				}
+				mw.basePowerOverrides.remove(card);
 				logEntry((t.isP1() ? "" : "[P2] ") + card.name()
 						+ " also becomes a Forward with " + power + " power");
 			}
@@ -14549,24 +14059,8 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void makeAllMonstersTemporaryForwards(int power) {
-				List<CardData> monsters = isP1 ? mw.p1MonsterCards : mw.p2MonsterCards;
-				Map<CardData, Integer> tempMap = isP1 ? mw.p1MonsterTempForwardPower : mw.p2MonsterTempForwardPower;
-				for (int i = 0; i < monsters.size(); i++) {
-					CardData card = monsters.get(i);
-					tempMap.put(card, power);
-					logEntry((isP1 ? "" : "[P2] ") + card.name() + " also becomes a Forward with " + power + " power until end of turn");
-					final int idx = i;
-					mw.endOfTurnEffects.add(ctx -> {
-						tempMap.remove(card);
-						int stillIdx = monsters.indexOf(card);
-						if (stillIdx >= 0) {
-							if (isP1) mw.refreshP1MonsterSlot(stillIdx);
-							else      mw.refreshP2MonsterSlot(stillIdx);
-						}
-					});
-					if (isP1) mw.refreshP1MonsterSlot(idx);
-					else      mw.refreshP2MonsterSlot(idx);
-				}
+				for (int i = 0; i < (isP1 ? mw.p1MonsterCards : mw.p2MonsterCards).size(); i++)
+					makeTargetTemporaryForward(new ForwardTarget(isP1, i, ForwardTarget.CardZone.MONSTER), power);
 			}
 
 			@Override public void grantTempBzActionAbility(CardData source, String bzCardName, String effectText) {
@@ -14582,8 +14076,8 @@ final class GameContextImpl implements GameContext {
 
 			@Override public void grantAutoAbilityToOwnForwardsUntilEndOfTurn(Predicate<CardData> filter,
 					String abilityText) {
-				for (CardData card : List.copyOf(isP1 ? mw.p1ForwardCards : mw.p2ForwardCards))
-					if (card != null && filter.test(card)) grantSelfAutoAbilityUntilEndOfTurn(card, abilityText);
+				for (CardData card : fieldCardsOfType(isP1, true, false, false).filter(filter).toList())
+					grantSelfAutoAbilityUntilEndOfTurn(card, abilityText);
 			}
 			@Override public void grantSelfAutoAbilityUntilEndOfYourNextTurn(CardData source, String abilityText) {
 				if (isMovedOwnCard(source)) return;
@@ -14808,16 +14302,8 @@ final class GameContextImpl implements GameContext {
 			@Override public void breakSourceAtEndOfTurn(CardData source) {
 				if (isMovedOwnCard(source)) return;
 				addEndOfTurnEffect(whileStill(source, "broken at the end of the turn", ctx -> {
-					List<CardData> fwds = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
-					for (int fi = 0; fi < fwds.size(); fi++) {
-						if (fwds.get(fi) == source) {
-							ctx.breakTarget(new ForwardTarget(isP1, fi, ForwardTarget.CardZone.FORWARD));
-							return;
-						}
-					}
-					List<CardData> mons = isP1 ? mw.p1MonsterCards : mw.p2MonsterCards;
-					int mi = mons.indexOf(source);
-					if (mi >= 0) ctx.breakTarget(new ForwardTarget(isP1, mi, ForwardTarget.CardZone.MONSTER));
+					ForwardTarget now = mw.findFieldSlot(source, isP1);
+					if (now != null) ctx.breakTarget(now);
 				}));
 			}
 
@@ -14863,18 +14349,12 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void grantJobUntilEndOfTurn(ForwardTarget t, String job) {
-				if (t.zone() != ForwardTarget.CardZone.FORWARD) return;
-				if (t.isP1()) {
-					int idx = t.idx();
-					if (idx < 0 || idx >= mw.p1ForwardCards.size()) return;
-					mw.p1ForwardTempJobs.set(idx, job);
-					logEntry(p1Forward(idx).name() + " gains the Job [" + job + "] until end of turn");
-				} else {
-					int idx = t.idx();
-					if (idx < 0 || idx >= mw.p2ForwardCards.size()) return;
-					mw.p2ForwardTempJobs.set(idx, job);
-					logEntry("[P2] " + mw.p2ForwardCards.get(idx).name() + " gains the Job [" + job + "] until end of turn");
-				}
+				CardData c = mw.fieldCardDataOrNull(t);
+				if (c == null) return;
+				if (t.zone() == ForwardTarget.CardZone.FORWARD)
+					(t.isP1() ? mw.p1ForwardTempJobs : mw.p2ForwardTempJobs).set(t.idx(), job);
+				else mw.otherRowTempJobs.put(c, job);
+				logEntry((t.isP1() ? "" : "[P2] ") + c.name() + " gains the Job [" + job + "] until end of turn");
 			}
 
 			@Override public String[] selectElementAndJob(String prompt, Set<String> excluded) {
@@ -14905,7 +14385,7 @@ final class GameContextImpl implements GameContext {
 				CardData asking = mw.currentAbilitySource;
 				if (asking == null) return null;
 				Map<String, Integer> jobs = new LinkedHashMap<>();
-				for (CardData c : mw.playerForwardCards(isP1)) {
+				for (CardData c : mw.controlledForwards(isP1)) {
 					if (c == asking || c.jobs().stream().anyMatch(asking::hasJob)) continue;
 					for (String j : c.jobs()) jobs.merge(j, 1, Integer::sum);
 				}
@@ -15286,6 +14766,12 @@ final class GameContextImpl implements GameContext {
 						return;
 					}
 				}
+				ForwardTarget support = mw.findFieldSlot(source, isP1);
+				if (support != null) {
+					logEntry("Effect: " + source.name() + " → bottom of its owner's deck");
+					mw.returnSupportToDeck(support, true);
+					return;
+				}
 				markEffectFizzled();
 				logEntry("Effect: " + source.name() + " not found on field — fizzle");
 			}
@@ -15306,6 +14792,12 @@ final class GameContextImpl implements GameContext {
 						else      mw.returnP2ForwardToDeck(i, false);
 						return;
 					}
+				}
+				ForwardTarget support = mw.findFieldSlot(source, isP1);
+				if (support != null) {
+					logEntry("Effect: " + source.name() + " → top of its owner's deck");
+					mw.returnSupportToDeck(support, false);
+					return;
 				}
 				// The Break Zone the card actually landed in belongs to its owner, which control
 				// transfer can make someone other than this context's player — so both are checked.
@@ -15586,22 +15078,13 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void grantAllControlledForwardsJobUntilEOT(String job) {
-				List<CardData> fwds     = isP1 ? mw.p1ForwardCards    : mw.p2ForwardCards;
-				List<String>   tempJobs = isP1 ? mw.p1ForwardTempJobs : mw.p2ForwardTempJobs;
-				String prefix = isP1 ? "" : "[P2] ";
-				for (int i = 0; i < fwds.size(); i++) {
-					if (i < tempJobs.size()) {
-						tempJobs.set(i, job);
-						logEntry(prefix + fwds.get(i).name() + " gains the Job [" + job + "] until end of turn");
-					}
-				}
+				for (ForwardTarget t : forwardsOf(isP1)) grantJobUntilEndOfTurn(t, job);
 			}
 
 			@Override public void grantAllControlledForwardsElementUntilEOT(String element) {
-				List<CardData> fwds   = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
 				String prefix = isP1 ? "" : "[P2] ";
 				// "Gain" adds the Element: a Fire Forward that gains Ice is Fire and Ice, not Ice alone.
-				for (CardData c : new ArrayList<>(fwds)) {
+				for (CardData c : fieldCardsOfType(isP1, true, false, false).toList()) {
 					Set<String> gained = mw.tempGainedElements.computeIfAbsent(c, k -> new LinkedHashSet<>());
 					if (!gained.add(element)) continue;
 					mw.endOfTurnEffects.add(x -> {
@@ -15648,21 +15131,17 @@ final class GameContextImpl implements GameContext {
 
 			@Override public void changeSourceCardElementUntilEOT(CardData source, String element) {
 				if (isMovedOwnCard(source)) return;
-				for (boolean p1s : new boolean[]{true, false}) {
-					List<CardData> fwds = p1s ? mw.p1ForwardCards : mw.p2ForwardCards;
-					for (int i = 0; i < fwds.size(); i++) {
-						if (fwds.get(i) != Priming.acting(source)) continue;
-						final String prevElem = mw.elementOverrideMap.get(source);
-						mw.elementOverrideMap.put(source, element);
-						mw.endOfTurnEffects.add(x -> {
-							if (prevElem != null) mw.elementOverrideMap.put(source, prevElem);
-							else                  mw.elementOverrideMap.remove(source);
-						});
-						logEntry(source.name() + " → becomes " + element + " element until end of turn");
-						return;
-					}
+				if (mw.fieldSideOf(Priming.acting(source)) == null) {
+					logEntry("[changeSourceCardElementUntilEOT] " + source.name() + " is not on the field");
+					return;
 				}
-				logEntry("[changeSourceCardElementUntilEOT] " + source.name() + " not found in forward slots");
+				final String prevElem = mw.elementOverrideMap.get(source);
+				mw.elementOverrideMap.put(source, element);
+				mw.endOfTurnEffects.add(x -> {
+					if (prevElem != null) mw.elementOverrideMap.put(source, prevElem);
+					else                  mw.elementOverrideMap.remove(source);
+				});
+				logEntry(source.name() + " → becomes " + element + " element until end of turn");
 			}
 
 			@Override public void grantForwardsPartyAnyElementThisTurn() {

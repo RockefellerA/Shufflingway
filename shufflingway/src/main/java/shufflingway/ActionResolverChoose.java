@@ -3,6 +3,7 @@ package shufflingway;
 import static shufflingway.ActionResolverPatterns.*;
 
 import static shufflingway.ActionResolver.*;
+import static shufflingway.ActionResolverDamage.damageOn;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -736,6 +737,53 @@ final class ActionResolverChoose {
         ctx.setAiFight(new GameContext.Fight(null, struckBack, boost));
     }
 
+    /**
+     * One pick of an effect that makes several, {@code taken} being what the picks before it took and
+     * {@code later} the ones still to come. A card counts toward one pick and not two, whatever types it
+     * has: a Monster that is also a Forward is 30-116H Yiazmat's Forward or its Monster. So the cards of
+     * {@code taken} are barred, and so is a card that a later pick cannot do without
+     * ({@link GameContext#neededByLaterPicks}).
+     */
+    private static List<ForwardTarget> selectApart(GameContext ctx, List<ForwardTarget> taken, TargetSpec pick,
+            TargetSpec... later) {
+        return keepingApart(ctx, taken, pick, false, later, () -> selectTargets(ctx, pick.maxCount(), pick.upTo(),
+                pick.opponentOnly(), pick.selfOnly(), pick.condition(), pick.element(), pick.zone(),
+                pick.opponentZone(), pick.bothZones(), pick.costVal(), pick.costCmp(), pick.powerVal(),
+                pick.powerCmp(), pick.inclForwards(), pick.inclBackups(), pick.inclMonsters(), pick.jobFilter(),
+                pick.cardNameFilter(), pick.categoryFilter(), pick.excludeName(), pick.inclSummons(),
+                pick.excludeElement(), pick.withoutMulticard()));
+    }
+
+    /** Runs {@code select}, which makes {@code pick}, with the cards barred that {@link #selectApart} bars. */
+    private static List<ForwardTarget> keepingApart(GameContext ctx, List<ForwardTarget> taken, TargetSpec pick,
+            boolean isSelect, TargetSpec[] later, Supplier<List<ForwardTarget>> select) {
+        List<ForwardTarget> barred = new ArrayList<>(taken);
+        if (later.length > 0) barred.addAll(ctx.neededByLaterPicks(taken, pick, List.of(later), isSelect));
+        if (barred.isEmpty()) return select.get();
+        ctx.setSelectionExclusions(barred);
+        try {
+            return select.get();
+        } finally {
+            ctx.clearSelectionExclusions();
+        }
+    }
+
+    /**
+     * The second choice of a "Choose 1 Forward and 1 Backup", or "… and 1 other Forward". The cards of
+     * {@code former} are barred by slot ({@link #selectApart}): "other" means a different card, not a
+     * different name. Going by name would let "up to 2 other Backups" (Melvien 18-115L) take the first
+     * group's second member, and bar a same-named copy that was never chosen. The name filter is for the
+     * printed "other than [CardName]", which really is about the name.
+     */
+    private static List<ForwardTarget> selectLatter(GameContext ctx, List<ForwardTarget> former, boolean other,
+            int count, boolean upTo, TargetDesc latter) {
+        return selectApart(ctx, former, latterSpec(latter, other, count, upTo));
+    }
+
+    private static TargetSpec latterSpec(TargetDesc latter, boolean other, int count, boolean upTo) {
+        return pickSpec(latter, count, upTo, null, null, other ? null : latter.excludeName());
+    }
+
     /** Has the AI choose the Forward the one it chose out of {@code striker} ({@link #picksAStriker}) then deals that damage to. */
     private static void picksItsFoe(GameContext ctx, CardData source, List<ForwardTarget> striker, boolean struckBack, int boost) {
         setAiGroupHints("Break it.", source, ctx);
@@ -809,11 +857,7 @@ final class ActionResolverChoose {
                         // nothing can be chosen; a Backup already chosen still enters after the Forward
                         // has gone (Kefka's FAQ).
                         int formerCost = 0;
-                        if (!ts1.isEmpty()) {
-                            ForwardTarget fwdTgt = ts1.get(0);
-                            formerCost = (fwdTgt.isP1()
-                                    ? ctx.p1Forward(fwdTgt.idx()) : ctx.p2Forward(fwdTgt.idx())).cost();
-                        }
+                        if (!ts1.isEmpty()) formerCost = fieldCardAt(ctx, ts1.get(0)).cost();
                         List<ForwardTarget> ts2 = selectTargets(ctx, count2, upTo2,
                                 false, true, null, null, "in your Break Zone", false, false,
                                 formerCost, "less", -1, null,
@@ -830,7 +874,6 @@ final class ActionResolverChoose {
         if (td1 == null || td2 == null) return null;
 
         boolean fExcludeFirst = excludeFirstChosen;
-        String  fDesc2Static  = td2.excludeName();
         String label = "Choose " + (upTo1 ? "up to " : "") + count1 + " " + desc1
                      + " and " + (upTo2 ? "up to " : "") + count2 + " " + desc2Raw;
 
@@ -853,16 +896,7 @@ final class ActionResolverChoose {
                         null, null, null, td1.excludeName(), false, null, false);
 
                 picksItsFoe(ctx, source, ts1, false, boost);
-                String excludeForTs2a = fExcludeFirst && !ts1.isEmpty()
-                        ? getTargetCardName(ctx, ts1.get(0)) : fDesc2Static;
-                String zone2 = td2.fromBreakZone()
-                        ? "in " + (td2.opponentBz() ? "your opponent's" : "your") + " Break Zone" : null;
-                List<ForwardTarget> ts2 = selectTargets(ctx, count2, upTo2,
-                        td2.opponentOnly(), td2.selfOnly(),
-                        td2.condition(), td2.element(), zone2, td2.opponentBz(), false,
-                        td2.costVal(), td2.costCmp(), -1, null,
-                        td2.fwd(), td2.bkp(), td2.mon(),
-                        null, null, null, excludeForTs2a, false, null, false);
+                List<ForwardTarget> ts2 = selectLatter(ctx, ts1, fExcludeFirst, count2, upTo2, td2);
 
                 ts1.forEach(t -> ctx.boostTarget(t, boost, noTraits));
                 if (!ts1.isEmpty() && !ts2.isEmpty()) {
@@ -894,16 +928,7 @@ final class ActionResolverChoose {
                         null, null, null, td1.excludeName(), false, null, false);
                 setAiGroupHints("Break it.", source, ctx);
 
-                String excludeForTs2r = fExcludeFirst && !ts1.isEmpty()
-                        ? getTargetCardName(ctx, ts1.get(0)) : fDesc2Static;
-                String zone2 = td2.fromBreakZone()
-                        ? "in " + (td2.opponentBz() ? "your opponent's" : "your") + " Break Zone" : null;
-                List<ForwardTarget> ts2 = selectTargets(ctx, count2, upTo2,
-                        td2.opponentOnly(), td2.selfOnly(),
-                        td2.condition(), td2.element(), zone2, td2.opponentBz(), false,
-                        td2.costVal(), td2.costCmp(), -1, null,
-                        td2.fwd(), td2.bkp(), td2.mon(),
-                        null, null, null, excludeForTs2r, false, null, false);
+                List<ForwardTarget> ts2 = selectLatter(ctx, ts1, fExcludeFirst, count2, upTo2, td2);
 
                 if (!ts1.isEmpty() && !ts2.isEmpty())
                     ctx.redirectNextIncomingDamage(ts1.get(0), ts2.get(0));
@@ -930,16 +955,7 @@ final class ActionResolverChoose {
                         td1.fwd(), td1.bkp(), td1.mon(),
                         null, null, null, td1.excludeName(), false, null, false);
 
-                String excl2fbtld = fExcludeFirst && !ts1.isEmpty()
-                        ? getTargetCardName(ctx, ts1.get(0)) : fDesc2Static;
-                String zone2 = td2.fromBreakZone()
-                        ? "in " + (td2.opponentBz() ? "your opponent's" : "your") + " Break Zone" : null;
-                List<ForwardTarget> ts2 = selectTargets(ctx, count2, upTo2,
-                        td2.opponentOnly(), td2.selfOnly(),
-                        td2.condition(), td2.element(), zone2, td2.opponentBz(), false,
-                        td2.costVal(), td2.costCmp(), -1, null,
-                        td2.fwd(), td2.bkp(), td2.mon(),
-                        null, null, null, excl2fbtld, false, null, false);
+                List<ForwardTarget> ts2 = selectLatter(ctx, ts1, fExcludeFirst, count2, upTo2, td2);
 
                 ts1.forEach(t -> ctx.boostTarget(t, boost, boostTraits));
                 ts2.forEach(t -> ctx.damageTarget(t, damage));
@@ -964,16 +980,7 @@ final class ActionResolverChoose {
                             td1.fwd(), td1.bkp(), td1.mon(),
                             null, null, null, td1.excludeName(), false, null, false);
 
-                    String excl2flt = fExcludeFirst && !ts1.isEmpty()
-                            ? getTargetCardName(ctx, ts1.get(0)) : fDesc2Static;
-                    String zone2 = td2.fromBreakZone()
-                            ? "in " + (td2.opponentBz() ? "your opponent's" : "your") + " Break Zone" : null;
-                    List<ForwardTarget> ts2 = selectTargets(ctx, count2, upTo2,
-                            td2.opponentOnly(), td2.selfOnly(),
-                            td2.condition(), td2.element(), zone2, td2.opponentBz(), false,
-                            td2.costVal(), td2.costCmp(), -1, null,
-                            td2.fwd(), td2.bkp(), td2.mon(),
-                            null, null, null, excl2flt, false, null, false);
+                    List<ForwardTarget> ts2 = selectLatter(ctx, ts1, fExcludeFirst, count2, upTo2, td2);
 
                     if (!ts1.isEmpty()) {
                         ForwardTarget former = ts1.get(0);
@@ -1007,16 +1014,7 @@ final class ActionResolverChoose {
                         td1.fwd(), td1.bkp(), td1.mon(),
                         null, null, null, td1.excludeName(), false, null, false);
 
-                String excl2bz = fExcludeFirst && !ts1.isEmpty()
-                        ? getTargetCardName(ctx, ts1.get(0)) : fDesc2Static;
-                String zone2 = td2.fromBreakZone()
-                        ? "in " + (td2.opponentBz() ? "your opponent's" : "your") + " Break Zone" : null;
-                List<ForwardTarget> ts2 = selectTargets(ctx, count2, upTo2,
-                        td2.opponentOnly(), td2.selfOnly(),
-                        td2.condition(), td2.element(), zone2, td2.opponentBz(), false,
-                        td2.costVal(), td2.costCmp(), -1, null,
-                        td2.fwd(), td2.bkp(), td2.mon(),
-                        null, null, null, excl2bz, false, null, false);
+                List<ForwardTarget> ts2 = selectLatter(ctx, ts1, fExcludeFirst, count2, upTo2, td2);
 
                 ts1.forEach(ctx::dullTarget);
                 int bzCount = ctx.countSelfBreakZoneCards(bzCardName, null);
@@ -1046,16 +1044,7 @@ final class ActionResolverChoose {
                         td1.fwd(), td1.bkp(), td1.mon(),
                         null, null, null, td1.excludeName(), false, null, false);
 
-                String excl2di = fExcludeFirst && !ts1.isEmpty()
-                        ? getTargetCardName(ctx, ts1.get(0)) : fDesc2Static;
-                String zone2 = td2.fromBreakZone()
-                        ? "in " + (td2.opponentBz() ? "your opponent's" : "your") + " Break Zone" : null;
-                List<ForwardTarget> ts2 = selectTargets(ctx, count2, upTo2,
-                        td2.opponentOnly(), td2.selfOnly(),
-                        td2.condition(), td2.element(), zone2, td2.opponentBz(), false,
-                        td2.costVal(), td2.costCmp(), -1, null,
-                        td2.fwd(), td2.bkp(), td2.mon(),
-                        null, null, null, excl2di, false, null, false);
+                List<ForwardTarget> ts2 = selectLatter(ctx, ts1, fExcludeFirst, count2, upTo2, td2);
 
                 ts1.forEach(t -> ctx.boostTarget(t, boost, dullImmunity));
                 if (ctx.selfDamageCount() >= dmgThresh && !ts2.isEmpty()) {
@@ -1069,25 +1058,11 @@ final class ActionResolverChoose {
         if (FORMER_BREAK_COND_WARP_LATTER_BREAK.matcher(effects).matches()) {
             return ctx -> {
                 ctx.logChooseHeader(label);
-                String zone1 = td1.fromBreakZone()
-                        ? "in " + (td1.opponentBz() ? "your opponent's" : "your") + " Break Zone" : null;
-                List<ForwardTarget> ts1 = selectTargets(ctx, count1, upTo1,
-                        td1.opponentOnly(), td1.selfOnly(),
-                        td1.condition(), td1.element(), zone1, td1.opponentBz(), false,
-                        td1.costVal(), td1.costCmp(), -1, null,
-                        td1.fwd(), td1.bkp(), td1.mon(),
-                        null, null, null, td1.excludeName(), false, null, false);
-
-                String excl2bw = fExcludeFirst && !ts1.isEmpty()
-                        ? getTargetCardName(ctx, ts1.get(0)) : fDesc2Static;
-                String zone2 = td2.fromBreakZone()
-                        ? "in " + (td2.opponentBz() ? "your opponent's" : "your") + " Break Zone" : null;
-                List<ForwardTarget> ts2 = selectTargets(ctx, count2, upTo2,
-                        td2.opponentOnly(), td2.selfOnly(),
-                        td2.condition(), td2.element(), zone2, td2.opponentBz(), false,
-                        td2.costVal(), td2.costCmp(), -1, null,
-                        td2.fwd(), td2.bkp(), td2.mon(),
-                        null, null, null, excl2bw, false, null, false);
+                // Without Warp the latter is not broken, and nothing is worth keeping for it.
+                TargetSpec latter = latterSpec(td2, fExcludeFirst, count2, upTo2);
+                List<ForwardTarget> ts1 = selectApart(ctx, List.of(), pickSpec(td1, count1, upTo1),
+                        ctx.sourceEnteredViaWarp() ? new TargetSpec[] { latter } : new TargetSpec[0]);
+                List<ForwardTarget> ts2 = selectApart(ctx, ts1, latter);
 
                 eachAtOnce(ctx, ts1, ctx::breakTarget);
                 if (ctx.sourceEnteredViaWarp()) {
@@ -1113,20 +1088,12 @@ final class ActionResolverChoose {
                         td1.fwd(), td1.bkp(), td1.mon(),
                         null, null, null, td1.excludeName(), false, null, false);
 
-                String excl2bd = fExcludeFirst && !ts1.isEmpty()
-                        ? getTargetCardName(ctx, ts1.get(0)) : fDesc2Static;
-                String zone2 = td2.fromBreakZone()
-                        ? "in " + (td2.opponentBz() ? "your opponent's" : "your") + " Break Zone" : null;
-                List<ForwardTarget> ts2 = selectTargets(ctx, count2, upTo2,
-                        td2.opponentOnly(), td2.selfOnly(),
-                        td2.condition(), td2.element(), zone2, td2.opponentBz(), false,
-                        td2.costVal(), td2.costCmp(), -1, null,
-                        td2.fwd(), td2.bkp(), td2.mon(),
-                        null, null, null, excl2bd, false, null, false);
+                List<ForwardTarget> ts2 = selectLatter(ctx, ts1, fExcludeFirst, count2, upTo2, td2);
 
+                Supplier<List<ForwardTarget>> latterNow = followedByCard(ctx, ts2);
                 ts1.forEach(t -> ctx.damageTarget(t, dmg1));
                 if (ctx.countSelfFieldCards(false, true, false, null, null) >= bkpThresh)
-                    ts2.forEach(t -> ctx.damageTarget(t, dmg2));
+                    latterNow.get().forEach(t -> ctx.damageTarget(t, dmg2));
             };
         }
 
@@ -1145,16 +1112,7 @@ final class ActionResolverChoose {
                         null, null, null, td1.excludeName(), false, null, false);
 
                 picksItsFoe(ctx, source, ts1, false, 0);
-                String excl2fp = fExcludeFirst && !ts1.isEmpty()
-                        ? getTargetCardName(ctx, ts1.get(0)) : fDesc2Static;
-                String zone2 = td2.fromBreakZone()
-                        ? "in " + (td2.opponentBz() ? "your opponent's" : "your") + " Break Zone" : null;
-                List<ForwardTarget> ts2 = selectTargets(ctx, count2, upTo2,
-                        td2.opponentOnly(), td2.selfOnly(),
-                        td2.condition(), td2.element(), zone2, td2.opponentBz(), false,
-                        td2.costVal(), td2.costCmp(), -1, null,
-                        td2.fwd(), td2.bkp(), td2.mon(),
-                        null, null, null, excl2fp, false, null, false);
+                List<ForwardTarget> ts2 = selectLatter(ctx, ts1, fExcludeFirst, count2, upTo2, td2);
 
                 if (!ts1.isEmpty() && !ts2.isEmpty()) {
                     int formerPower = ctx.effectiveTargetPower(ts1.get(0));
@@ -1197,16 +1155,7 @@ final class ActionResolverChoose {
                             null, null, null, td1.excludeName(), false, null, false);
                     if (ts1.isEmpty()) return;
 
-                    String excl2th = fExcludeFirst && !ts1.isEmpty()
-                            ? getTargetCardName(ctx, ts1.get(0)) : fDesc2Static;
-                    String zone2 = td2.fromBreakZone()
-                            ? "in " + (td2.opponentBz() ? "your opponent's" : "your") + " Break Zone" : null;
-                    List<ForwardTarget> ts2 = selectTargets(ctx, count2, upTo2,
-                            td2.opponentOnly(), td2.selfOnly(),
-                            td2.condition(), td2.element(), zone2, td2.opponentBz(), false,
-                            td2.costVal(), td2.costCmp(), -1, null,
-                            td2.fwd(), td2.bkp(), td2.mon(),
-                            null, null, null, excl2th, false, null, false);
+                    List<ForwardTarget> ts2 = selectLatter(ctx, ts1, fExcludeFirst, count2, upTo2, td2);
 
                     ForwardTarget former = ts1.get(0);
                     CardData added = chosenTargetCard(ctx, former);
@@ -1268,59 +1217,54 @@ final class ActionResolverChoose {
 
         return ctx -> {
             ctx.logChooseHeader(label);
-            String zone1 = td1.fromBreakZone()
-                    ? "in " + (td1.opponentBz() ? "your opponent's" : "your") + " Break Zone" : null;
             setAiGroupHints(formerEff, source, ctx);
-            List<ForwardTarget> ts1 = selectTargets(ctx, count1, upTo1,
-                    td1.opponentOnly(), td1.selfOnly(),
-                    td1.condition(), td1.element(), zone1, td1.opponentBz(), false,
-                    td1.costVal(), td1.costCmp(), -1, null,
-                    td1.fwd(), td1.bkp(), td1.mon(),
-                    null, null, null, td1.excludeName(), false, null, false);
+            List<ForwardTarget> ts1 = selectApart(ctx, List.of(), pickSpec(td1, count1, upTo1),
+                    latterSpec(td2, fExcludeFirst, count2, upTo2));
 
-            // "other" means a different card, not a different name, so the first group's picks are
-            // barred by slot identity. Name exclusion both under- and over-shoots once either group
-            // can hold more than one card: it would let "up to 2 other Backups" (Melvien 18-115L)
-            // take the first group's second member, and it bars a same-named copy that was never
-            // chosen. The name filter stays for the printed "other than [CardName]" wording, which
-            // really is about the name.
-            String excludeForTs2 = fExcludeFirst ? null : fDesc2Static;
-            boolean excludeByIdentity = fExcludeFirst && !ts1.isEmpty();
-            if (excludeByIdentity) ctx.setSelectionExclusions(ts1);
-
-            String zone2 = td2.fromBreakZone()
-                    ? "in " + (td2.opponentBz() ? "your opponent's" : "your") + " Break Zone" : null;
             setAiGroupHints(latterEff, source, ctx);
-            List<ForwardTarget> ts2;
-            try {
-                ts2 = selectTargets(ctx, count2, upTo2,
-                        td2.opponentOnly(), td2.selfOnly(),
-                        td2.condition(), td2.element(), zone2, td2.opponentBz(), false,
-                        td2.costVal(), td2.costCmp(), -1, null,
-                        td2.fwd(), td2.bkp(), td2.mon(),
-                        null, null, null, excludeForTs2, false, null, false);
-            } finally {
-                if (excludeByIdentity) ctx.clearSelectionExclusions();
-            }
+            List<ForwardTarget> ts2 = selectLatter(ctx, ts1, fExcludeFirst, count2, upTo2, td2);
 
-            // The latter is held by identity: breaking or removing the former shifts the slots
-            // behind it on the same side, leaving the latter's index pointing at the wrong card
-            // (25-030H Mateus, the Corrupt: "Break the former, dull and Freeze the latter.").
-            List<CardData> latterCards = new ArrayList<>();
-            for (ForwardTarget t : ts2)
-                latterCards.add(t.zone() == ForwardTarget.CardZone.BREAK_ZONE ? null : ctx.targetCard(t));
-
+            Supplier<List<ForwardTarget>> latterNow = followedByCard(ctx, ts2);
             fFormerAction.accept(ctx, ts1);
-
-            List<ForwardTarget> latterNow = new ArrayList<>();
-            for (int i = 0; i < ts2.size(); i++) {
-                CardData card = latterCards.get(i);
-                if (card == null) { latterNow.add(ts2.get(i)); continue; }
-                ForwardTarget at = ctx.fieldSlotOf(card);
-                if (at != null) latterNow.add(at);
-            }
-            fLatterAction.accept(ctx, latterNow);
+            fLatterAction.accept(ctx, latterNow.get());
         };
+    }
+
+    /**
+     * {@code picks}, to be read once something else has happened: each in the slot its card sits in by
+     * then, and none for a card that has left. Breaking or removing one card shifts the slots behind it
+     * in its row, leaving a slot chosen before pointing at the wrong card (25-030H Mateus, the Corrupt:
+     * "Break the former, dull and Freeze the latter."). A Break Zone card stays as it was picked.
+     */
+    private static Supplier<List<ForwardTarget>> followedByCard(GameContext ctx, List<ForwardTarget> picks) {
+        List<CardData> cards = new ArrayList<>();
+        for (ForwardTarget t : picks)
+            cards.add(t.zone() == ForwardTarget.CardZone.BREAK_ZONE ? null : ctx.targetCard(t));
+        return () -> {
+            List<ForwardTarget> now = new ArrayList<>();
+            for (int i = 0; i < picks.size(); i++) {
+                CardData card = cards.get(i);
+                ForwardTarget at = card == null ? picks.get(i) : ctx.fieldSlotOf(card);
+                if (at != null) now.add(at);
+            }
+            return now;
+        };
+    }
+
+    /** Makes {@code picks} in turn, no card taken by two ({@link #selectApart}), and returns all that they took. */
+    private static List<ForwardTarget> selectAllApart(GameContext ctx, TargetSpec... picks) {
+        List<ForwardTarget> taken = new ArrayList<>();
+        for (int i = 0; i < picks.length; i++)
+            taken.addAll(selectApart(ctx, List.copyOf(taken), picks[i], Arrays.copyOfRange(picks, i + 1, picks.length)));
+        return taken;
+    }
+
+    /** {@code count} of what a bare "Forward", "Backup", "Monster" or "Character" names. */
+    private static TargetSpec typeSpec(int count, boolean upTo, boolean opponentOnly, boolean selfOnly, String type) {
+        String t = type.toLowerCase(Locale.ROOT);
+        boolean any = t.contains("character");
+        return pickSpec(new TargetDesc(any || t.contains("forward"), any || t.contains("backup"), any || t.contains("monster"),
+                opponentOnly, selfOnly, null, null, -1, null, null, false, false), count, upTo);
     }
 
     // =========================================================================================
@@ -1386,18 +1330,13 @@ final class ActionResolverChoose {
         String control = m.group("control");
         boolean opponentOnly = control != null && !control.toLowerCase().contains("you control");
         boolean selfOnly     = control != null &&  control.toLowerCase().contains("you control");
-        String t1 = m.group("t1").toLowerCase(), t2 = m.group("t2").toLowerCase();
+        TargetSpec pick1 = typeSpec(1, false, opponentOnly, selfOnly, m.group("t1"));
+        TargetSpec pick2 = typeSpec(1, false, opponentOnly, selfOnly, m.group("t2"));
         String label = "Choose 1 " + m.group("t1") + " and 1 " + m.group("t2");
         return ctx -> {
             ctx.logChooseHeader(label);
-            List<ForwardTarget> ts1 = selectTargets(ctx, 1, false, opponentOnly, selfOnly,
-                    null, null, null, false, false, -1, null, -1, null,
-                    t1.equals("forward"), t1.equals("backup"), t1.equals("monster"),
-                    null, null, null, null, false, null, false);
-            List<ForwardTarget> ts2 = selectTargets(ctx, 1, false, opponentOnly, selfOnly,
-                    null, null, null, false, false, -1, null, -1, null,
-                    t2.equals("forward"), t2.equals("backup"), t2.equals("monster"),
-                    null, null, null, null, false, null, false);
+            List<ForwardTarget> ts1 = selectApart(ctx, List.of(), pick1, pick2);
+            List<ForwardTarget> ts2 = selectApart(ctx, ts1, pick2);
             act1.accept(ctx, ts1);
             act2.accept(ctx, ts2);
             if (rest != null) rest.accept(ctx);
@@ -1407,18 +1346,7 @@ final class ActionResolverChoose {
         Matcher m = CHOOSE_TWO_MIXED_TYPES_PATTERN.matcher(text);
         if (!m.find()) return null;
 
-        int count1 = Integer.parseInt(m.group("count1"));
-        String tgt1 = m.group("type1").toLowerCase();
-        boolean fwd1 = tgt1.contains("forward") || tgt1.contains("character");
-        boolean bak1 = tgt1.contains("backup")  || tgt1.contains("character");
-        boolean mon1 = tgt1.contains("monster") || tgt1.contains("character");
-
-        int count2 = Integer.parseInt(m.group("count2"));
-        String tgt2 = m.group("type2").toLowerCase();
-        boolean fwd2 = tgt2.contains("forward") || tgt2.contains("character");
-        boolean bak2 = tgt2.contains("backup")  || tgt2.contains("character");
-        boolean mon2 = tgt2.contains("monster") || tgt2.contains("character");
-
+        int count1 = Integer.parseInt(m.group("count1")), count2 = Integer.parseInt(m.group("count2"));
         String control = m.group("control");
         boolean opponentOnly = control != null && !control.toLowerCase().contains("you control");
         boolean selfOnly     = control != null &&  control.toLowerCase().contains("you control");
@@ -1430,15 +1358,8 @@ final class ActionResolverChoose {
         String label = "Choose " + count1 + " " + m.group("type1") + " and " + count2 + " " + m.group("type2");
         return ctx -> {
             ctx.logChooseHeader(label);
-            List<ForwardTarget> ts1 = selectTargets(ctx, count1, false, opponentOnly, selfOnly,
-                    null, null, null, false, false, -1, null, -1, null,
-                    fwd1, bak1, mon1, null, null, null, null, false, null, false);
-            List<ForwardTarget> ts2 = selectTargets(ctx, count2, false, opponentOnly, selfOnly,
-                    null, null, null, false, false, -1, null, -1, null,
-                    fwd2, bak2, mon2, null, null, null, null, false, null, false);
-            List<ForwardTarget> all = new ArrayList<>(ts1);
-            all.addAll(ts2);
-            action.accept(ctx, all);
+            action.accept(ctx, selectAllApart(ctx, typeSpec(count1, false, opponentOnly, selfOnly, m.group("type1")),
+                    typeSpec(count2, false, opponentOnly, selfOnly, m.group("type2"))));
         };
     }
     /**
@@ -1495,8 +1416,7 @@ final class ActionResolverChoose {
                      + " and " + (upTo2 ? "up to " : "") + count2 + " " + desc2;
         return ctx -> {
             ctx.logChooseHeader(label);
-            List<ForwardTarget> all = new ArrayList<>(selectByTargetDesc(ctx, td1, count1, upTo1));
-            all.addAll(selectByTargetDesc(ctx, td2, count2, upTo2));
+            List<ForwardTarget> all = selectAllApart(ctx, pickSpec(td1, count1, upTo1), pickSpec(td2, count2, upTo2));
             // Rule 11.11.2: an "up to" choice that took nothing cancels the whole effect, the
             // sentences after the action included — Yiazmat deals no damage having chosen neither.
             if (all.isEmpty()) {
@@ -1557,69 +1477,41 @@ final class ActionResolverChoose {
 
     /** One set of a {@link TwoSetChoice}: {@code count} of what {@code td} describes. */
     private static TargetSpec setSpec(TargetDesc td, String count, String job, String cardName) {
-        String zone = td.fromBreakZone() ? "in " + (td.opponentBz() ? "your opponent's" : "your") + " Break Zone" : null;
-        return new TargetSpec(Integer.parseInt(count), false, td.opponentOnly(), td.selfOnly(), td.condition(), td.element(),
-                td.costVal(), td.costCmp(), -1, null, td.fwd(), td.bkp(), td.mon(),
-                job, cardName, null, td.excludeName(), false, null, false, zone, td.opponentBz(), false);
+        return pickSpec(td, Integer.parseInt(count), false, job, cardName, td.excludeName());
     }
 
-    /** Runs one {@link TargetDesc} through {@link #selectTargets}, rebuilding its zone string. */
-    private static List<ForwardTarget> selectByTargetDesc(
-            GameContext ctx, TargetDesc td, int count, boolean upTo) {
-        String zone = td.fromBreakZone()
-                ? "in " + (td.opponentBz() ? "your opponent's" : "your") + " Break Zone" : null;
-        return selectTargets(ctx, count, upTo, td.opponentOnly(), td.selfOnly(),
-                td.condition(), td.element(), zone, td.opponentBz(), false,
-                td.costVal(), td.costCmp(), -1, null,
-                td.fwd(), td.bkp(), td.mon(),
-                null, null, null, td.excludeName(), false, null, false);
+    /** {@code count}, or {@code upTo} that many, of what {@code td} describes. */
+    private static TargetSpec pickSpec(TargetDesc td, int count, boolean upTo) {
+        return pickSpec(td, count, upTo, null, null, td.excludeName());
     }
+
+    private static TargetSpec pickSpec(TargetDesc td, int count, boolean upTo, String job, String cardName, String excludeName) {
+        String zone = td.fromBreakZone() ? "in " + (td.opponentBz() ? "your opponent's" : "your") + " Break Zone" : null;
+        return new TargetSpec(count, upTo, td.opponentOnly(), td.selfOnly(), td.condition(), td.element(),
+                td.costVal(), td.costCmp(), -1, null, td.fwd(), td.bkp(), td.mon(),
+                job, cardName, null, excludeName, false, null, false, zone, td.opponentBz(), false);
+    }
+
     static Consumer<GameContext> tryParseChooseThreeMixedTypes(String text, CardData source) {
         Matcher m = CHOOSE_THREE_MIXED_TYPES_PATTERN.matcher(text);
         if (!m.find()) return null;
 
-        int count1 = Integer.parseInt(m.group("count1"));
-        String tgt1 = m.group("type1").toLowerCase();
-        boolean fwd1 = tgt1.contains("forward") || tgt1.contains("character");
-        boolean bak1 = tgt1.contains("backup")  || tgt1.contains("character");
-        boolean mon1 = tgt1.contains("monster") || tgt1.contains("character");
-        boolean opp1 = m.group("opp1") != null;
-
-        int count2 = Integer.parseInt(m.group("count2"));
-        String tgt2 = m.group("type2").toLowerCase();
-        boolean fwd2 = tgt2.contains("forward") || tgt2.contains("character");
-        boolean bak2 = tgt2.contains("backup")  || tgt2.contains("character");
-        boolean mon2 = tgt2.contains("monster") || tgt2.contains("character");
-        boolean opp2 = m.group("opp2") != null;
-
-        int count3 = Integer.parseInt(m.group("count3"));
-        String tgt3 = m.group("type3").toLowerCase();
-        boolean fwd3 = tgt3.contains("forward") || tgt3.contains("character");
-        boolean bak3 = tgt3.contains("backup")  || tgt3.contains("character");
-        boolean mon3 = tgt3.contains("monster") || tgt3.contains("character");
-        boolean opp3 = m.group("opp3") != null;
+        TargetSpec[]  picks = new TargetSpec[3];
+        StringBuilder label = new StringBuilder("Choose ");
+        for (int i = 0; i < 3; i++) {
+            int     count = Integer.parseInt(m.group("count" + (i + 1)));
+            boolean opp   = m.group("opp" + (i + 1)) != null;
+            String  type  = m.group("type" + (i + 1));
+            picks[i] = typeSpec(count, true, opp, false, type);
+            label.append(i == 0 ? "" : i == 1 ? ", " : ", and ").append("up to ").append(count).append(' ')
+                    .append(type).append(opp ? " (opponent)" : "");
+        }
 
         String followup = m.group("followup").trim();
-        String label = "Choose up to " + count1 + " " + m.group("type1") + (opp1 ? " (opponent)" : "")
-                + ", up to " + count2 + " " + m.group("type2") + (opp2 ? " (opponent)" : "")
-                + ", and up to " + count3 + " " + m.group("type3") + (opp3 ? " (opponent)" : "");
-
         if (FOLLOWUP_REMOVE_FROM_GAME.matcher(followup).find()) {
             return ctx -> {
                 ctx.logChooseHeader(label + " — Remove From Game");
-                List<ForwardTarget> ts1 = selectTargets(ctx, count1, true, opp1, false,
-                        null, null, null, false, false, -1, null, -1, null,
-                        fwd1, bak1, mon1, null, null, null, null, false, null, false);
-                List<ForwardTarget> ts2 = selectTargets(ctx, count2, true, opp2, false,
-                        null, null, null, false, false, -1, null, -1, null,
-                        fwd2, bak2, mon2, null, null, null, null, false, null, false);
-                List<ForwardTarget> ts3 = selectTargets(ctx, count3, true, opp3, false,
-                        null, null, null, false, false, -1, null, -1, null,
-                        fwd3, bak3, mon3, null, null, null, null, false, null, false);
-                List<ForwardTarget> all = new ArrayList<>(ts1);
-                all.addAll(ts2);
-                all.addAll(ts3);
-                eachAtOnce(ctx, all, t -> ctx.removeTargetFromGame(t));
+                eachAtOnce(ctx, selectAllApart(ctx, picks), t -> ctx.removeTargetFromGame(t));
             };
         }
 
@@ -1627,20 +1519,8 @@ final class ActionResolverChoose {
         if (action == null) return null;
 
         return ctx -> {
-            ctx.logChooseHeader(label);
-            List<ForwardTarget> ts1 = selectTargets(ctx, count1, true, opp1, false,
-                    null, null, null, false, false, -1, null, -1, null,
-                    fwd1, bak1, mon1, null, null, null, null, false, null, false);
-            List<ForwardTarget> ts2 = selectTargets(ctx, count2, true, opp2, false,
-                    null, null, null, false, false, -1, null, -1, null,
-                    fwd2, bak2, mon2, null, null, null, null, false, null, false);
-            List<ForwardTarget> ts3 = selectTargets(ctx, count3, true, opp3, false,
-                    null, null, null, false, false, -1, null, -1, null,
-                    fwd3, bak3, mon3, null, null, null, null, false, null, false);
-            List<ForwardTarget> all = new ArrayList<>(ts1);
-            all.addAll(ts2);
-            all.addAll(ts3);
-            action.accept(ctx, all);
+            ctx.logChooseHeader(label.toString());
+            action.accept(ctx, selectAllApart(ctx, picks));
         };
     }
 
@@ -1887,12 +1767,6 @@ final class ActionResolverChoose {
         return Math.max(0, m.group("orequal") != null ? own : own - 1);
     }
 
-    /** The damage standing on the Forward at {@code t}, which it received this turn; 0 for a card in another row. */
-    private static int damageOn(GameContext ctx, ForwardTarget t) {
-        if (t.zone() != ForwardTarget.CardZone.FORWARD) return 0;
-        return t.isP1() ? ctx.p1ForwardCurrentDamage(t.idx()) : ctx.p2ForwardCurrentDamage(t.idx());
-    }
-
     /**
      * The order the AI takes the opponent's cards in for {@code effectText}
      * ({@link GameContext#setAiTargetOrder}), or {@code null} when it has none of its own.
@@ -1931,7 +1805,7 @@ final class ActionResolverChoose {
         if (placeM.find()) {
             String counter = placeM.group("name").trim();
             return (c, t) -> c.getCounters(c.targetCard(t), counter) * 1_000_000
-                    + (t.zone() == ForwardTarget.CardZone.FORWARD ? c.effectiveTargetPower(t) : 0);
+                    + (isForwardAt(c, t) ? c.effectiveTargetPower(t) : 0);
         }
         return null;
     }
@@ -1980,8 +1854,24 @@ final class ActionResolverChoose {
     }
 
     private static boolean isDullForward(GameContext ctx, ForwardTarget t) {
-        return t.zone() == ForwardTarget.CardZone.FORWARD
-                && (t.isP1() ? ctx.p1ForwardState(t.idx()) : ctx.p2ForwardState(t.idx())) == CardState.DULL;
+        if (t.zone() == ForwardTarget.CardZone.FORWARD)
+            return (t.isP1() ? ctx.p1ForwardState(t.idx()) : ctx.p2ForwardState(t.idx())) == CardState.DULL;
+        GameContext.ActingForward af = actingForwardAt(ctx, t);
+        return af != null && af.state() == CardState.DULL;
+    }
+
+    private static boolean isBlockingForward(GameContext ctx, ForwardTarget t) {
+        if (t.zone() == ForwardTarget.CardZone.FORWARD)
+            return t.isP1() ? ctx.isP1ForwardBlocking(t.idx()) : ctx.isP2ForwardBlocking(t.idx());
+        GameContext.ActingForward af = actingForwardAt(ctx, t);
+        return af != null && af.blocking();
+    }
+
+    private static boolean isAttackingForward(GameContext ctx, ForwardTarget t) {
+        if (t.zone() == ForwardTarget.CardZone.FORWARD)
+            return t.isP1() ? ctx.isP1ForwardAttacking(t.idx()) : ctx.isP2ForwardAttacking(t.idx());
+        GameContext.ActingForward af = actingForwardAt(ctx, t);
+        return af != null && af.attacking();
     }
 
     /**
@@ -2356,13 +2246,13 @@ final class ActionResolverChoose {
         Matcher f = OWN_PAY_FILTER.matcher(w);
         if (!f.matches()) return null;
         String type = f.group("type").toLowerCase(Locale.ROOT).replaceAll("s$", "");
-        Predicate<CardData> ofType = switch (type) {
-            case "forward" -> CardData::isForward;
+        // A Forward is asked for as the price is paid, of the board it is paid from.
+        boolean forward = type.equals("forward");
+        Predicate<CardData> base = switch (type) {
             case "backup"  -> CardData::isBackup;
             case "monster" -> CardData::isMonster;
             default        -> c -> true;
         };
-        Predicate<CardData> base = ofType;
         if (f.group("cost") != null) {
             int n = Integer.parseInt(f.group("cost"));
             boolean less = f.group("cmp").equalsIgnoreCase("less");
@@ -2372,14 +2262,16 @@ final class ActionResolverChoose {
             String other = f.group("other").trim();
             base = base.and(c -> !c.name().equalsIgnoreCase(other));
         }
-        final Predicate<CardData> fixed = base;
-        if (f.group("same") == null) return (ctx, chosen) -> fixed;
+        final Predicate<CardData> rest = base;
+        Function<GameContext, Predicate<CardData>> fixed = ctx ->
+                forward ? rest.and(c -> c.isForward() || ctx.isForwardNow(c)) : rest;
+        if (f.group("same") == null) return (ctx, chosen) -> fixed.apply(ctx);
         // "of the same cost" — as the Forward just chosen; nothing is eligible without one.
         return (ctx, chosen) -> {
             CardData first = chosen.isEmpty() ? null : ctx.targetCard(chosen.get(0));
             if (first == null) return c -> false;
             int cost = first.cost();
-            return fixed.and(c -> c.cost() == cost);
+            return fixed.apply(ctx).and(c -> c.cost() == cost);
         };
     }
 
@@ -2399,17 +2291,26 @@ final class ActionResolverChoose {
         if (!it.matches()) return null;
         String what = it.group("what").trim();
         if (what.equalsIgnoreCase("blocking"))
-            return (ctx, t) -> t.zone() == ForwardTarget.CardZone.FORWARD
-                    && (t.isP1() ? ctx.isP1ForwardBlocking(t.idx()) : ctx.isP2ForwardBlocking(t.idx()));
+            return ActionResolverChoose::isBlockingForward;
         if (what.equalsIgnoreCase("attacking"))
-            return (ctx, t) -> t.zone() == ForwardTarget.CardZone.FORWARD
-                    && (t.isP1() ? ctx.isP1ForwardAttacking(t.idx()) : ctx.isP2ForwardAttacking(t.idx()));
-        Predicate<CardData> filter = parseRevealCondition(what);
+            return ActionResolverChoose::isAttackingForward;
+        BiPredicate<GameContext, CardData> filter = fieldCardCondition(what);
         if (filter == null) return null;
         return (ctx, t) -> {
             CardData card = ctx.targetCard(t);
-            return card != null && filter.test(card);
+            return card != null && filter.test(ctx, card);
         };
+    }
+
+    /**
+     * {@link ActionResolver#parseRevealCondition} asked of a card on the field, where a Monster or Backup
+     * acting as a Forward is one ("If it is a Category VIII Forward", 6-004C Kiros).
+     */
+    private static BiPredicate<GameContext, CardData> fieldCardCondition(String cond) {
+        Predicate<CardData> printed = parseRevealCondition(cond);
+        if (printed == null) return null;
+        Predicate<CardData> acting = parseRevealCondition(cond.replaceAll("(?i)\\bForward\\b", "Character"));
+        return (ctx, card) -> (acting != null && !card.isForward() && ctx.isForwardNow(card) ? acting : printed).test(card);
     }
 
     /**
@@ -2652,7 +2553,7 @@ final class ActionResolverChoose {
     static Consumer<GameContext> secondaryChosenCardGatedGrantAlso(String secondaryText) {
         Matcher m = SECONDARY_CHOSEN_CARD_GATED_GRANT_ALSO.matcher(secondaryText.trim());
         if (!m.matches()) return null;
-        Predicate<CardData> gate = parseRevealCondition(m.group("cond").trim());
+        BiPredicate<GameContext, CardData> gate = fieldCardCondition(m.group("cond").trim());
         if (gate == null) return null;
         final String payload = m.group("payload").trim();
         BiConsumer<GameContext, List<ForwardTarget>> action = parseTargetAction("it gains " + payload, 0);
@@ -2691,7 +2592,7 @@ final class ActionResolverChoose {
             List<ForwardTarget> matching = new ArrayList<>();
             for (ForwardTarget t : chosen) {
                 CardData card = ctx.targetCard(t);
-                if (card != null && gate.test(card)) matching.add(t);
+                if (card != null && gate.test(ctx, card)) matching.add(t);
             }
             if (matching.isEmpty()) {
                 ctx.logEntry("Effect: the chosen card is not " + (condLabel.matches("(?i)an?\\s.*") ? "" : "a ") + condLabel
@@ -2727,13 +2628,13 @@ final class ActionResolverChoose {
             String secondaryText, CardData source, List<CardData> chosenCards) {
         if (source == null) return null;
         List<String>              condLabels = new ArrayList<>();
-        List<Predicate<CardData>> gates      = new ArrayList<>();
+        List<BiPredicate<GameContext, CardData>> gates = new ArrayList<>();
         List<Consumer<GameContext>> grants   = new ArrayList<>();
         for (String sentence : secondaryText.trim().split("(?<=\\.)\\s+(?=[A-Z])")) {
             Matcher m = SECONDARY_CHOSEN_CARD_GATED_SOURCE_GRANT.matcher(sentence.trim());
             if (!m.matches()) return null;
             if (!m.group("subject").trim().equalsIgnoreCase(source.name())) return null;
-            Predicate<CardData> gate = parseRevealCondition(m.group("cond").trim());
+            BiPredicate<GameContext, CardData> gate = fieldCardCondition(m.group("cond").trim());
             if (gate == null) return null;
             Consumer<GameContext> grant = parse(m.group("grant").trim(), source);
             if (grant == null) return null;
@@ -2748,7 +2649,8 @@ final class ActionResolverChoose {
                 return;
             }
             for (int i = 0; i < gates.size(); i++) {
-                boolean met = chosenCards.stream().anyMatch(gates.get(i));
+                BiPredicate<GameContext, CardData> gate = gates.get(i);
+                boolean met = chosenCards.stream().anyMatch(c -> gate.test(ctx, c));
                 ctx.logEntry("Effect: the chosen card is " + (met ? "" : "not ") + condLabels.get(i));
                 if (met) grants.get(i).accept(ctx);
             }
@@ -2982,20 +2884,6 @@ final class ActionResolverChoose {
         return grantedClauseNamesItsCarrier(mustAtk.group("subj"))
                 && grantedClauseNamesItsCarrier(
                         mustBlk.group("subj") != null ? mustBlk.group("subj") : mustBlk.group("subj2"));
-    }
-
-    /**
-     * Where {@code card} currently sits on {@code isP1}'s Forward row, or -1 when it is no longer
-     * there.
-     *
-     * <p>By identity, never by {@code equals}: {@link CardData} is a record, so two copies of one
-     * card compare equal and a sweep would keep finding the first of them.
-     */
-    private static int forwardIndexByIdentity(GameContext ctx, boolean isP1, CardData card) {
-        int n = isP1 ? ctx.p1ForwardCount() : ctx.p2ForwardCount();
-        for (int i = 0; i < n; i++)
-            if ((isP1 ? ctx.p1Forward(i) : ctx.p2Forward(i)) == card) return i;
-        return -1;
     }
 
     /**
@@ -4341,8 +4229,10 @@ final class ActionResolverChoose {
                                 jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
                         // Nothing chosen, nothing for the price to buy: it is not offered.
                         if (ts.isEmpty()) return;
+                        // The price may leave from the row the chosen card stands in.
+                        Supplier<List<ForwardTarget>> chosenNow = followedByCard(ctx, ts);
                         ctx.mayPayWithOwnFieldCardThenDoSo(price.apply(ctx, ts), toHand, label,
-                                () -> payoff.accept(ctx, ts));
+                                () -> payoff.accept(ctx, chosenNow.get()));
                     };
                 }
             }
@@ -4860,8 +4750,7 @@ final class ActionResolverChoose {
                         true, false, false,
                         null, null, null, null, false, null, false);
                 if (ts.isEmpty()) return;
-                dealDivided(ctx, ts, settledOrSettle(ctx, ts, division,
-                        t -> t.isP1() ? ctx.p1Forward(t.idx()) : ctx.p2Forward(t.idx())), fUnreduced);
+                dealDivided(ctx, ts, settledOrSettle(ctx, ts, division, t -> fieldCardAt(ctx, t)), fUnreduced);
             };
         }
 
@@ -5769,12 +5658,7 @@ final class ActionResolverChoose {
                 if (!ts.isEmpty()) {
                     ForwardTarget first = ts.get(0);
                     if      (firstsfx.contains("from the game"))  ctx.removeTargetFromGame(first);
-                    else if (firstsfx.contains("to its owner")) {
-                        if (first.zone() == ForwardTarget.CardZone.FORWARD) {
-                            if (first.isP1()) ctx.returnP1ForwardToHand(first.idx());
-                            else              ctx.returnP2ForwardToHand(first.idx());
-                        }
-                    }
+                    else if (firstsfx.contains("to its owner"))   returnTargetsToOwnersHand(ctx, List.of(first));
                     else if (firstDamage > 0)                          ctx.damageTarget(first, firstDamage);
                     else if (firstpfx.equalsIgnoreCase("dull"))        ctx.dullTarget(first);
                     else if (firstpfx.equalsIgnoreCase("break"))       ctx.breakTarget(first);
@@ -5789,12 +5673,7 @@ final class ActionResolverChoose {
                     else if (othereffect.equals("dull"))                                      ctx.dullTarget(other);
                     else if (othereffect.equals("freeze"))                                    ctx.freezeTarget(other);
                     else if (othereffect.contains("from the game"))                           ctx.removeTargetFromGame(other);
-                    else if (othereffect.contains("to its owner")) {
-                        if (other.zone() == ForwardTarget.CardZone.FORWARD) {
-                            if (other.isP1()) ctx.returnP1ForwardToHand(other.idx());
-                            else              ctx.returnP2ForwardToHand(other.idx());
-                        }
-                    }
+                    else if (othereffect.contains("to its owner"))                            returnTargetsToOwnersHand(ctx, List.of(other));
                 }
                 if (secondary != null) secondary.accept(ctx);
             };
@@ -5816,31 +5695,10 @@ final class ActionResolverChoose {
                         jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
                 if (ts.isEmpty()) { if (secondary != null) secondary.accept(ctx); return; }
 
-                // "The other Forwards" is settled before any damage is dealt, and held as cards
-                // rather than indices: the blow below can break the chosen Forward, which renumbers
-                // the row every later index would be read against.
-                boolean oppIsP1 = !ctx.isP1();
-                List<CardData> chosen = new ArrayList<>();
-                for (ForwardTarget t : ts)
-                    if (t.zone() == ForwardTarget.CardZone.FORWARD)
-                        chosen.add(t.isP1() ? ctx.p1Forward(t.idx()) : ctx.p2Forward(t.idx()));
-                List<CardData> others = new ArrayList<>();
-                int oppCount = oppIsP1 ? ctx.p1ForwardCount() : ctx.p2ForwardCount();
-                for (int i = 0; i < oppCount; i++) {
-                    CardData c = oppIsP1 ? ctx.p1Forward(i) : ctx.p2Forward(i);
-                    boolean isChosen = false;
-                    for (CardData ch : chosen) if (ch == c) { isChosen = true; break; }
-                    if (!isChosen) others.add(c);
-                }
-
+                // "The other Forwards" is settled before any damage is dealt.
+                List<CardData> others = otherOpponentForwards(ctx, ts);
                 eachAtOnce(ctx, ts, t -> ctx.damageTarget(t, damage));
-
-                for (CardData other : others) {
-                    int idx = forwardIndexByIdentity(ctx, oppIsP1, other);
-                    if (idx < 0) continue;   // broken by the blow above, or gone some other way
-                    if (oppIsP1) ctx.damageP1Forward(idx, splash);
-                    else         ctx.damageP2Forward(idx, splash);
-                }
+                toEachStillThere(ctx, others, t -> ctx.damageTarget(t, splash));
                 if (secondary != null) secondary.accept(ctx);
             };
         }
@@ -6490,7 +6348,7 @@ final class ActionResolverChoose {
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
                 for (ForwardTarget t : ts) {
                     ctx.activateTarget(t);
-                    if (t.zone() != ForwardTarget.CardZone.FORWARD) continue;
+                    if (t.zone() != ForwardTarget.CardZone.FORWARD) { ctx.limitActingForward(t, GameContext.CombatLimit.MUST_BLOCK); continue; }
                     if (t.isP1()) ctx.setP1ForwardMustBlock(t.idx());
                     else          ctx.setP2ForwardMustBlock(t.idx());
                 }
@@ -7698,8 +7556,7 @@ final class ActionResolverChoose {
                 // removal), then return them highest-index-first per side to avoid index shifting.
                 List<ForwardTarget> toReturn = new ArrayList<>();
                 for (ForwardTarget t : ts) {
-                    if (t.zone() != ForwardTarget.CardZone.FORWARD) continue;
-                    CardData card = t.isP1() ? ctx.p1Forward(t.idx()) : ctx.p2Forward(t.idx());
+                    CardData card = fieldCardAt(ctx, t);
                     if (card == null || card.cost() > handSize) {
                         if (card != null) ctx.logEntry("Cost " + card.cost() + " > hand size " + handSize + " — condition not met");
                         continue;
@@ -7739,9 +7596,7 @@ final class ActionResolverChoose {
                 List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
-                sortedByIdxDesc(ts, true)
-                        .filter(t -> t.zone() == ForwardTarget.CardZone.FORWARD)
-                        .forEach(t -> ctx.returnP1ForwardToHand(t.idx()));
+                returnTargetsToOwnersHand(ctx, ts);
                 if (secondary != null) secondary.accept(ctx);
             };
         }
@@ -7757,20 +7612,7 @@ final class ActionResolverChoose {
                 List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
-                for (ForwardTarget t : ts) {
-                    if (t.zone() != ForwardTarget.CardZone.FORWARD) continue;
-                    if (t.isP1()) {
-                        String cardName = ctx.p1Forward(t.idx()).name();
-                        boolean toTop = ctx.askTopOrBottom(cardName);
-                        if (toTop) ctx.returnP1ForwardToDeckTop(t.idx());
-                        else       ctx.returnP1ForwardToDeckBottom(t.idx());
-                    } else {
-                        String cardName = ctx.p2Forward(t.idx()).name();
-                        boolean toTop = ctx.askTopOrBottom(cardName);
-                        if (toTop) ctx.returnP2ForwardToDeckTop(t.idx());
-                        else       ctx.returnP2ForwardToDeckBottom(t.idx());
-                    }
-                }
+                putOnTopOrBottomOfOwnersDeck(ctx, ts);
                 if (secondary != null) secondary.accept(ctx);
             };
         }
@@ -7782,18 +7624,7 @@ final class ActionResolverChoose {
                 List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
-                // Highest index first, per side. A ForwardTarget is a slot, and the zone list closes
-                // up behind each removal — walking in selection order sent the second and third
-                // picks of Belgemine 24-052L's "up to 3 Forwards" to whichever cards had slid into
-                // their indices. Every other multi-target branch uses this helper for the reason.
-                sortedByIdxDesc(ts, true)
-                        .filter(t -> t.zone() == ForwardTarget.CardZone.FORWARD)
-                        .forEach(t -> ctx.returnP1ForwardToDeckBottom(t.idx()));
-                sortedByIdxDesc(ts, false)
-                        .filter(t -> t.zone() == ForwardTarget.CardZone.FORWARD)
-                        .forEach(t -> ctx.returnP2ForwardToDeckBottom(t.idx()));
-                for (ForwardTarget t : ts)
-                    if (t.zone() == ForwardTarget.CardZone.BACKUP) ctx.putBackupTargetOnDeck(t, true);
+                putOnOwnersDeck(ctx, ts, true);
                 // 30-087C Eiko, 24-009R Joshua: a card chosen in the Break Zone.
                 for (boolean side : new boolean[] { true, false })
                     sortedByIdxDesc(ts, side).filter(t -> t.zone() == ForwardTarget.CardZone.BREAK_ZONE)
@@ -7811,33 +7642,19 @@ final class ActionResolverChoose {
                 List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
-                // Find source card's current effective power on the field
-                int sourcePower = source.power();
-                outer:
-                for (int pi = 0; pi <= 1; pi++) {
-                    boolean p1 = pi == 0;
-                    int cnt = p1 ? ctx.p1ForwardCount() : ctx.p2ForwardCount();
-                    for (int i = 0; i < cnt; i++) {
-                        if ((p1 ? ctx.p1Forward(i) : ctx.p2Forward(i)) == source) {
-                            sourcePower = ctx.effectiveTargetPower(
-                                    new ForwardTarget(p1, i, ForwardTarget.CardZone.FORWARD));
-                            break outer;
-                        }
-                    }
-                }
-                final int sp = sourcePower;
+                final int sp = ctx.powerOf(source);
+                List<ForwardTarget> onTop = new ArrayList<>();
                 for (ForwardTarget t : ts) {
-                    if (t.zone() != ForwardTarget.CardZone.FORWARD) continue;
                     int targetPower = ctx.effectiveTargetPower(t);
                     boolean condMet = wantLessOrEqual ? targetPower <= sp : targetPower >= sp;
                     if (condMet) {
                         ctx.logEntry("  power " + targetPower + (wantLessOrEqual ? " ≤ " : " ≥ ") + sp + " — bounced to deck top");
-                        if (t.isP1()) ctx.returnP1ForwardToDeckTop(t.idx());
-                        else          ctx.returnP2ForwardToDeckTop(t.idx());
+                        onTop.add(t);
                     } else {
                         ctx.logEntry("  power " + targetPower + (wantLessOrEqual ? " > " : " < ") + sp + " — condition not met, no effect");
                     }
                 }
+                putOnOwnersDeck(ctx, onTop, false);
                 if (secondary != null) secondary.accept(ctx);
             };
         }
@@ -7924,12 +7741,7 @@ final class ActionResolverChoose {
                 List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
-                for (ForwardTarget t : ts) {
-                    if (t.zone() == ForwardTarget.CardZone.BACKUP) { ctx.putBackupTargetOnDeck(t, false); continue; }
-                    if (t.zone() != ForwardTarget.CardZone.FORWARD) continue;
-                    if (t.isP1()) ctx.returnP1ForwardToDeckTop(t.idx());
-                    else          ctx.returnP2ForwardToDeckTop(t.idx());
-                }
+                putOnOwnersDeck(ctx, ts, false);
                 if (secondary != null) secondary.accept(ctx);
             };
         }
@@ -7943,11 +7755,11 @@ final class ActionResolverChoose {
                 List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
-                for (ForwardTarget t : ts) {
-                    if (t.zone() != ForwardTarget.CardZone.FORWARD) continue;
-                    if (t.isP1()) ctx.returnP1ForwardUnderDeckTop(t.idx(), underPos);
-                    else          ctx.returnP2ForwardUnderDeckTop(t.idx(), underPos);
-                }
+                eachAtOnce(ctx, ts, t -> {
+                    if (t.zone() != ForwardTarget.CardZone.FORWARD) ctx.putSupportTargetUnderDeckTop(t, underPos);
+                    else if (t.isP1()) ctx.returnP1ForwardUnderDeckTop(t.idx(), underPos);
+                    else               ctx.returnP2ForwardUnderDeckTop(t.idx(), underPos);
+                });
                 if (secondary != null) secondary.accept(ctx);
             };
         }
@@ -8042,10 +7854,8 @@ final class ActionResolverChoose {
                     List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
                             opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                             costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
-                    for (ForwardTarget t : ts) {
-                        if (t.zone() != ForwardTarget.CardZone.FORWARD) continue;
-                        ctx.grantFieldAbilityUntilEndOfTurn(t, granted);
-                    }
+                    for (ForwardTarget t : ts)
+                        if (isForwardAt(ctx, t)) ctx.grantFieldAbilityUntilEndOfTurn(t, granted);
                     if (secondary != null) secondary.accept(ctx);
                 };
             }
@@ -8090,10 +7900,8 @@ final class ActionResolverChoose {
                 List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
-                for (ForwardTarget t : ts) {
-                    if (t.zone() != ForwardTarget.CardZone.FORWARD) continue;
-                    ctx.grantFieldAbilityUntilEndOfTurn(t, granted);
-                }
+                for (ForwardTarget t : ts)
+                    if (isForwardAt(ctx, t)) ctx.grantFieldAbilityUntilEndOfTurn(t, granted);
                 if (secondary != null) secondary.accept(ctx);
             };
         }
@@ -8146,10 +7954,8 @@ final class ActionResolverChoose {
                 List<ForwardTarget> ts = selectTargets(ctx, maxCount, upTo,
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
-                for (ForwardTarget t : ts) {
-                    if (t.zone() != ForwardTarget.CardZone.FORWARD) continue;
-                    ctx.grantFieldAbilityUntilEndOfTurn(t, granted);
-                }
+                for (ForwardTarget t : ts)
+                    if (isForwardAt(ctx, t)) ctx.grantFieldAbilityUntilEndOfTurn(t, granted);
                 if (secondary != null) secondary.accept(ctx);
             };
         }
@@ -8162,7 +7968,7 @@ final class ActionResolverChoose {
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
                 for (ForwardTarget t : ts) {
-                    if (t.zone() != ForwardTarget.CardZone.FORWARD) continue;
+                    if (t.zone() != ForwardTarget.CardZone.FORWARD) { ctx.limitActingForward(t, GameContext.CombatLimit.MUST_BLOCK); continue; }
                     if (t.isP1()) ctx.setP1ForwardMustBlock(t.idx());
                     else          ctx.setP2ForwardMustBlock(t.idx());
                 }
@@ -8261,10 +8067,11 @@ final class ActionResolverChoose {
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters,
                         jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
                 for (ForwardTarget t : ts) {
-                    if (t.zone() != ForwardTarget.CardZone.FORWARD) continue;
+                    if (!isForwardAt(ctx, t)) continue;
                     ctx.grantMustAttackOncePerTurnUntilEndOfTurn(t);
-                    if (t.isP1()) ctx.setP1ForwardMustBlock(t.idx());
-                    else          ctx.setP2ForwardMustBlock(t.idx());
+                    if (t.zone() != ForwardTarget.CardZone.FORWARD) ctx.limitActingForward(t, GameContext.CombatLimit.MUST_BLOCK);
+                    else if (t.isP1()) ctx.setP1ForwardMustBlock(t.idx());
+                    else               ctx.setP2ForwardMustBlock(t.idx());
                 }
                 if (secondary != null) secondary.accept(ctx);
             };
@@ -8278,7 +8085,7 @@ final class ActionResolverChoose {
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
                 for (ForwardTarget t : ts) {
-                    if (t.zone() != ForwardTarget.CardZone.FORWARD) continue;
+                    if (t.zone() != ForwardTarget.CardZone.FORWARD) { ctx.limitActingForward(t, GameContext.CombatLimit.MUST_ATTACK); continue; }
                     if (t.isP1()) ctx.setP1ForwardMustAttack(t.idx());
                     else          ctx.setP2ForwardMustAttack(t.idx());
                 }
@@ -8959,8 +8766,7 @@ final class ActionResolverChoose {
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
                 for (ForwardTarget t : ts) {
-                    CardData c = t.zone() != ForwardTarget.CardZone.FORWARD ? null
-                            : t.isP1() ? ctx.p1Forward(t.idx()) : ctx.p2Forward(t.idx());
+                    CardData c = fieldCardAt(ctx, t);
                     boolean named = c != null && CardFilters.meetsCardNameFilter(c, name);
                     ctx.shieldNextIncomingDamageReduction(t, named ? alt : base);
                 }
@@ -9345,8 +9151,7 @@ final class ActionResolverChoose {
         return ctx -> {
             ctx.logChooseHeader(choosePrefix + " — gains \"" + granted + "\" until end of turn");
             for (ForwardTarget t : select.apply(ctx)) {
-                if (t.zone() != ForwardTarget.CardZone.FORWARD) continue;
-                ctx.grantAutoAbilityUntilEndOfTurn(t, granted);
+                if (isForwardAt(ctx, t)) ctx.grantAutoAbilityUntilEndOfTurn(t, granted);
             }
             if (secondary != null) secondary.accept(ctx);
         };
@@ -9702,7 +9507,8 @@ final class ActionResolverChoose {
      *
      * <p>Two selections, resolved as one. Both are made before either is acted on, because the card
      * is a single selection and a Forward already in the Break Zone would change the board the
-     * Backup is picked from.
+     * Backup is picked from. A card counts toward one of the two, so "as many as possible" is of
+     * both together: a Backup that is also a Forward is not spent on the half another card fills.
      *
      * <p>Only the Break Zone followup is claimed, that being the only one printed. Any other
      * followup leaves the text unread rather than selecting and then doing nothing with the picks —
@@ -9731,22 +9537,22 @@ final class ActionResolverChoose {
         return ctx -> {
             ctx.logEntry("Effect: Opponent selects " + what1 + " and " + what2
                     + " (opponent) — Force to Break Zone");
+            TargetSpec s1 = typeSpec(c1, upTo1, true, false, t1), s2 = typeSpec(c2, upTo2, true, false, t2);
+            // The smaller half first: which one card to bar from it can be said, and which pair cannot.
+            boolean secondFirst = c2 < c1;
+            TargetSpec early = secondFirst ? s2 : s1, late = secondFirst ? s1 : s2;
             List<ForwardTarget> picks = new ArrayList<>(
-                    opponentSelectsOfType(ctx, c1, upTo1, t1, what1));
-            picks.addAll(opponentSelectsOfType(ctx, c2, upTo2, t2, what2));
+                    opponentSelects(ctx, List.of(), early, secondFirst ? what2 : what1, late));
+            picks.addAll(opponentSelects(ctx, List.copyOf(picks), late, secondFirst ? what1 : what2));
             eachAtOnce(ctx, picks, ctx::forceTargetToBreakZone);
         };
     }
 
-    /** One half of {@link #tryParseOpponentSelectsTwoTypes}'s selection, filtered to {@code type}. */
-    private static List<ForwardTarget> opponentSelectsOfType(GameContext ctx, int count,
-            boolean upTo, String type, String what) {
-        String lower = type.toLowerCase(Locale.ROOT);
-        boolean anyType = lower.startsWith("character");
-        return ctx.opponentSelectsOwnCharacters(count, upTo, null, null, null, -1, null,
-                anyType || lower.startsWith("forward"),
-                anyType || lower.startsWith("backup"),
-                anyType || lower.startsWith("monster"), what);
+    /** One half of {@link #tryParseOpponentSelectsTwoTypes}'s selection, kept apart from the other as {@link #selectApart} does. */
+    private static List<ForwardTarget> opponentSelects(GameContext ctx, List<ForwardTarget> taken, TargetSpec half,
+            String what, TargetSpec... later) {
+        return keepingApart(ctx, taken, half, true, later, () -> ctx.opponentSelectsOwnCharacters(half.maxCount(),
+                half.upTo(), null, null, null, -1, null, half.inclForwards(), half.inclBackups(), half.inclMonsters(), what));
     }
 
     /**
@@ -9923,13 +9729,7 @@ final class ActionResolverChoose {
                 List<ForwardTarget> ts = ctx.opponentSelectsOwnCharacters(count, upTo,
                         condition, element, excludeElem, costVal, costCmp,
                         inclForwards, inclBackups, inclMonsters, what);
-                boolean oppIsP1 = !ctx.isP1();
-                for (CardData other : otherOpponentForwards(ctx, ts)) {
-                    int idx = forwardIndexByIdentity(ctx, oppIsP1, other);
-                    if (idx < 0) continue;   // already broken by an earlier blow in this sweep
-                    if (oppIsP1) ctx.damageP1Forward(idx, splash);
-                    else         ctx.damageP2Forward(idx, splash);
-                }
+                toEachStillThere(ctx, otherOpponentForwards(ctx, ts), t -> ctx.damageTarget(t, splash));
             };
         }
 
@@ -9943,13 +9743,7 @@ final class ActionResolverChoose {
                 List<ForwardTarget> ts = ctx.opponentSelectsOwnCharacters(count, upTo,
                         condition, element, excludeElem, costVal, costCmp,
                         inclForwards, inclBackups, inclMonsters, what);
-                boolean oppIsP1 = !ctx.isP1();
-                for (CardData other : otherOpponentForwards(ctx, ts)) {
-                    int idx = forwardIndexByIdentity(ctx, oppIsP1, other);
-                    if (idx < 0) continue;
-                    ctx.dullAndFreezeTarget(
-                            new ForwardTarget(oppIsP1, idx, ForwardTarget.CardZone.FORWARD));
-                }
+                toEachStillThere(ctx, otherOpponentForwards(ctx, ts), ctx::dullAndFreezeTarget);
             };
         }
 
@@ -9965,29 +9759,26 @@ final class ActionResolverChoose {
     }
 
     /**
-     * The Forwards on the opponent's row that {@code spared} does not name — "all the other
-     * Forwards opponent controls", where the opponent's own selection says which one is left alone.
+     * The opponent's Forwards that {@code spared} does not name — "all the other Forwards opponent
+     * controls", a Monster or Backup acting as a Forward among them.
      *
-     * <p>Held as cards rather than indices, and settled before the effect touches anything: an
-     * effect that breaks one Forward renumbers every index behind it, so indices resolved up front
-     * would slide onto the wrong cards — or onto the spared one. Callers look each card's index up
-     * again as they reach it, and skip one that has since gone.
+     * <p>Held as cards rather than slots, and settled before the effect touches anything: an effect
+     * that breaks one Forward renumbers every slot behind it, so slots resolved up front would slide
+     * onto the wrong cards — or onto the spared one. {@link #toEachStillThere} finds each again.
      */
     private static List<CardData> otherOpponentForwards(GameContext ctx, List<ForwardTarget> spared) {
-        boolean oppIsP1 = !ctx.isP1();
-        List<CardData> kept = new ArrayList<>();
-        for (ForwardTarget t : spared)
-            if (t.zone() == ForwardTarget.CardZone.FORWARD)
-                kept.add(t.isP1() ? ctx.p1Forward(t.idx()) : ctx.p2Forward(t.idx()));
         List<CardData> others = new ArrayList<>();
-        int oppCount = oppIsP1 ? ctx.p1ForwardCount() : ctx.p2ForwardCount();
-        for (int i = 0; i < oppCount; i++) {
-            CardData c = oppIsP1 ? ctx.p1Forward(i) : ctx.p2Forward(i);
-            boolean isSpared = false;
-            for (CardData s : kept) if (s == c) { isSpared = true; break; }
-            if (!isSpared) others.add(c);
-        }
+        for (ForwardTarget t : ctx.forwardsOf(!ctx.isP1()))
+            if (!spared.contains(t)) others.add(ctx.targetCard(t));
         return others;
+    }
+
+    /** Does {@code act} to each of {@code cards} in the slot it is in by then, passing over one that has left the field. */
+    private static void toEachStillThere(GameContext ctx, List<CardData> cards, Consumer<ForwardTarget> act) {
+        for (CardData card : cards) {
+            ForwardTarget t = ctx.fieldSlotOf(card);
+            if (t != null) act.accept(t);
+        }
     }
 
     /** Returns one selected Character to its owner's hand, dispatching by the zone it sits in. */
@@ -10055,7 +9846,7 @@ final class ActionResolverChoose {
                     -1, null, -1, null, true, false, false, null, null, null, null, false, null, false);
             if (ts.isEmpty()) return;
             ForwardTarget t = ts.get(0);
-            CardData fwd = t.isP1() ? ctx.p1Forward(t.idx()) : ctx.p2Forward(t.idx());
+            CardData fwd = fieldCardAt(ctx, t);
             if (fwd != null) ctx.placeCounters(fwd, "Petrification", 1);
         };
     }
@@ -10077,7 +9868,7 @@ final class ActionResolverChoose {
                     true, false, false, null, null, null, null, false, null, false);
             if (ts.isEmpty()) return;
             ForwardTarget t = ts.get(0);
-            CardData chosen = t.isP1() ? ctx.p1Forward(t.idx()) : ctx.p2Forward(t.idx());
+            CardData chosen = fieldCardAt(ctx, t);
             if (chosen == null) return;
             List<ActionAbility> specials = specialsRepointed(chosen, source);
             if (specials.isEmpty()) {
