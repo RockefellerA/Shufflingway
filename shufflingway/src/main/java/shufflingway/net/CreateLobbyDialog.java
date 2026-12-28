@@ -21,11 +21,13 @@ import javax.swing.JPasswordField;
 import javax.swing.JTextField;
 import javax.swing.KeyStroke;
 import javax.swing.SwingConstants;
+import javax.swing.text.AbstractDocument;
 
 import shufflingway.AppSettings;
 import shufflingway.DeckFormat;
 import shufflingway.ThemeColors;
 import shufflingway.dialog.FormatPicker;
+import shufflingway.dialog.NameFieldFilter;
 
 /**
  * The Remote Multiplayer dialog's "Create Lobby" form: the lobby's name, an optional password,
@@ -52,6 +54,8 @@ final class CreateLobbyDialog extends JDialog {
 
         String username = AppSettings.getUsername();
         nameField = new JTextField(username.isEmpty() ? "" : username + "'s lobby", 16);
+        ((AbstractDocument) nameField.getDocument())
+                .setDocumentFilter(new NameFieldFilter(RemoteLobbyExchange.LOBBY_NAME_MAX_LENGTH));
         passwordField = new JPasswordField(16);
         passwordField.setToolTipText("Optional; leave blank for a lobby anyone can join");
         rules = new FormatPicker(DeckFormat.STANDARD, false);
@@ -125,13 +129,14 @@ final class CreateLobbyDialog extends JDialog {
         return request;
     }
 
-    /** Checks what the server would refuse anyway, and closes the form with the request if it passes. */
+    /**
+     * Checks what the server would refuse anyway, and closes the form with the request if it passes.
+     * The name needs no check but that there is one: its field takes nothing else the server refuses.
+     */
     private void submit() {
         String name = nameField.getText().trim();
         String password = new String(passwordField.getPassword());
         String problem = name.isEmpty() ? "Name your lobby."
-                : name.length() > RemoteLobbyExchange.LOBBY_NAME_MAX_LENGTH
-                        ? "Lobby names are at most " + RemoteLobbyExchange.LOBBY_NAME_MAX_LENGTH + " characters."
                 : password.length() > RemoteLobbyExchange.PASSWORD_MAX_LENGTH
                         ? "Passwords are at most " + RemoteLobbyExchange.PASSWORD_MAX_LENGTH + " characters."
                 : null;

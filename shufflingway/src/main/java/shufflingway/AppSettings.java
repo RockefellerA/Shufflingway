@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.util.Properties;
 
 import shufflingway.graphics.BoardTexture;
+import shufflingway.net.RemoteLobbyExchange;
 
 /**
  * Persists application settings to {@code settings.ini} in the same directory
@@ -241,11 +242,12 @@ public final class AppSettings {
     }
 
     /**
-     * Normalises a username from any source — the settings file or the wire — by trimming it and
-     * truncating to {@link #USERNAME_MAX_LENGTH}. Returns {@code ""} for a null or blank name.
+     * Normalises a username from any source — the settings file or the wire — by taking out what a
+     * name may not contain ({@link RemoteLobbyExchange#NAME_BANNED}), trimming it and truncating to
+     * {@link #USERNAME_MAX_LENGTH}. Returns {@code ""} for a null or blank name.
      */
     public static String clampUsername(String name) {
-        String v = name == null ? "" : name.trim();
+        String v = name == null ? "" : RemoteLobbyExchange.withoutBanned(name).trim();
         return v.length() > USERNAME_MAX_LENGTH ? v.substring(0, USERNAME_MAX_LENGTH) : v;
     }
 

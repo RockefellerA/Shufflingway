@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -47,6 +48,17 @@ public final class RemoteLobbyExchange {
 
 	public static final int LOBBY_NAME_MAX_LENGTH = 24;
 	public static final int PASSWORD_MAX_LENGTH   = 32;
+
+	/**
+	 * What a lobby name or username may not contain: the characters a Discord mention is written
+	 * with, since the Discord bot posts the lobbies on the server and who is in them.
+	 */
+	public static final Pattern NAME_BANNED = Pattern.compile("[@<>]");
+
+	/** {@code name} with every one of {@link #NAME_BANNED} taken out. */
+	public static String withoutBanned(String name) {
+		return NAME_BANNED.matcher(name).replaceAll("");
+	}
 
 	/**
 	 * Client → server: who this client is, so the server can list it and pair it with a match — and

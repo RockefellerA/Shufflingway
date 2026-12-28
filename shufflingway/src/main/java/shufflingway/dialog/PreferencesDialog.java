@@ -45,9 +45,6 @@ import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.text.AbstractDocument;
-import javax.swing.text.AttributeSet;
-import javax.swing.text.BadLocationException;
-import javax.swing.text.DocumentFilter;
 
 import shufflingway.AppSettings;
 import shufflingway.ElementColor;
@@ -371,7 +368,7 @@ public class PreferencesDialog extends JDialog {
 		JTextField usernameField = new JTextField(AppSettings.USERNAME_MAX_LENGTH);
 		usernameField.setText(AppSettings.getUsername());
 		((AbstractDocument) usernameField.getDocument())
-				.setDocumentFilter(new LengthLimitFilter(AppSettings.USERNAME_MAX_LENGTH));
+				.setDocumentFilter(new NameFieldFilter(AppSettings.USERNAME_MAX_LENGTH));
 		usernameField.getDocument().addDocumentListener(new DocumentListener() {
 			@Override public void insertUpdate(DocumentEvent e)  { persist(); }
 			@Override public void removeUpdate(DocumentEvent e)  { persist(); }
@@ -650,33 +647,6 @@ public class PreferencesDialog extends JDialog {
 		row.add(textureCombo);
 		row.setAlignmentX(Component.LEFT_ALIGNMENT);
 		return row;
-	}
-
-	/**
-	 * Caps a text field at {@code limit} characters. Rejects the overflowing part of an insert or
-	 * paste rather than the whole edit, so pasting a long name fills the field instead of being
-	 * silently dropped.
-	 */
-	private static final class LengthLimitFilter extends DocumentFilter {
-		private final int limit;
-
-		LengthLimitFilter(int limit) { this.limit = limit; }
-
-		@Override
-		public void insertString(FilterBypass fb, int offset, String text, AttributeSet attr)
-				throws BadLocationException {
-			replace(fb, offset, 0, text, attr);
-		}
-
-		@Override
-		public void replace(FilterBypass fb, int offset, int length, String text, AttributeSet attr)
-				throws BadLocationException {
-			String insert = text == null ? "" : text;
-			int room = limit - (fb.getDocument().getLength() - length);
-			if (room <= 0) return;
-			if (insert.length() > room) insert = insert.substring(0, room);
-			super.replace(fb, offset, length, insert, attr);
-		}
 	}
 
 	private static Color hexToColor(String hex) {
