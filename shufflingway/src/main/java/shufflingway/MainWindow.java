@@ -39,8 +39,6 @@ import java.awt.event.MouseEvent;
 import java.awt.geom.AffineTransform;
 import java.awt.geom.Area;
 import java.awt.image.BufferedImage;
-import java.io.File;
-import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -79,7 +77,6 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-import javax.imageio.ImageIO;
 import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
 import javax.swing.Icon;
@@ -154,6 +151,7 @@ import shufflingway.graphics.CardAnimation;
 import static shufflingway.graphics.CardAnimation.CARD_H;
 import static shufflingway.graphics.CardAnimation.CARD_W;
 import shufflingway.graphics.CardActionMenu;
+import shufflingway.graphics.CardBack;
 import shufflingway.graphics.CardBreakAnimator;
 import shufflingway.graphics.CardLimitBreakAnimator;
 import shufflingway.graphics.CardPile;
@@ -27751,22 +27749,7 @@ public class MainWindow {
 	}
 
 	Image loadCardbackImage() {
-		String customPath = AppSettings.getCustomCardbackPath();
-		if (!customPath.isEmpty()) {
-			File f = new File(customPath);
-			if (f.exists()) {
-				try {
-					BufferedImage img = ImageIO.read(f);
-					if (img != null) return img;
-					System.err.println("Failed to decode custom cardback (unsupported format?): " + customPath);
-				} catch (IOException e) {
-					System.err.println("Error loading custom cardback: " + customPath + " — " + e.getMessage());
-				}
-			} else {
-				System.err.println("Custom cardback file not found: " + customPath);
-			}
-		}
-		return new ImageIcon(getClass().getResource("/cardback/default.jpg")).getImage();
+		return CardBack.load();
 	}
 
 	LookAtDeckDialogs lookDialogs() {

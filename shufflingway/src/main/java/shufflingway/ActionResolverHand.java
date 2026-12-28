@@ -227,6 +227,33 @@ final class ActionResolverHand {
         };
     }
     /**
+     * Whether the condition on the size of a hand that {@code text} opens on holds now, or
+     * {@code null} when it opens on none: "if your opponent has no cards in his/her hand, …"
+     * (10-026C Bard), "N cards or less" (22-025C Cloud of Darkness), "N cards or more" (25-022C
+     * Edward), "if you have no cards in your hand, …" (30-018C Blue Mage), "if you have N or more
+     * cards in your hand, …" (10-080H Basch) and both hands empty (15-041L Lightning).
+     *
+     * <p>Read off the patterns the parsers above gate the resolution with, so the two looks a
+     * conditional auto-ability takes ({@link ActionResolverGate#triggerConditionHolds}) ask the
+     * same question. An "… instead" upgrade is no gate: what it upgrades happens either way.
+     */
+    static Boolean handConditionHolds(String text, GameContext ctx) {
+        String t = text.trim();
+        Matcher atMost = OPPONENT_HAND_CONDITION_PATTERN.matcher(t);
+        if (atMost.matches())
+            return atMost.group("instead") != null ? null
+                    : ctx.opponentHandSize() <= (atMost.group("n") == null ? 0 : Integer.parseInt(atMost.group("n")));
+        Matcher atLeast = OPPONENT_HAND_MIN_CONDITION_PATTERN.matcher(t);
+        if (atLeast.matches()) return ctx.opponentHandSize() >= Integer.parseInt(atLeast.group("n"));
+        if (IF_SELF_EMPTY_HAND_GATE.matcher(t).matches()) return ctx.yourHandSize() == 0;
+        if (IF_EACH_PLAYER_EMPTY_HAND_GATE.matcher(t).matches())
+            return ctx.yourHandSize() == 0 && ctx.opponentHandSize() == 0;
+        // The first threshold is the condition; Basch's second only adds to what it lets through.
+        Matcher ownAtLeast = IF_HAND_SIZE_SELF_BOOST.matcher(t);
+        if (ownAtLeast.matches()) return ctx.yourHandSize() >= Integer.parseInt(ownAtLeast.group("min1"));
+        return null;
+    }
+    /**
      * Parses "place [up to N | any number of] cards from your hand at the bottom of your deck in
      * any order. Then, draw the same number of cards [as were returned to your deck]." — 8-047C
      * Waltrill and 3-122C Artemicion. Returning nothing is a legal choice on both, in which case

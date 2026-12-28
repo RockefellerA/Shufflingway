@@ -77704,6 +77704,380 @@ public class CardBehaviorTest {
 	}
 
 	// =========================================================================================
+	// A condition on the size of a hand is asked as the ability triggers, and again as it resolves
+	// (rule 11.8.13). (Board behaviour.) One that fails as it triggers never goes on the Stack, so
+	// emptying a hand in response cannot turn it on.
+	//
+	// Every printing that opens on one: 10-026C Bard, 10-080H Basch, 15-041L Lightning, 17-029L
+	// Xezat, 19-033C Lean, 22-025C Cloud of Darkness, 23-023H Anima, 25-022C Edward, 8-034R Scale
+	// Toad, 30-018C Blue Mage; and 13-028L Physalis, whose select menu asks it as well.
+	// =========================================================================================
+
+	private static final String BARD_10_026C =
+			"When Bard enters the field, if your opponent has no cards in his/her hand, draw 1 card.";
+
+	/** A board with a P2 deck to draw from, {@code p1Hand} cards in P1's hand and {@code p2Hand} in P2's. */
+	private static MainWindow handGateBoard(int p1Hand, int p2Hand) {
+		MainWindow mw = new MainWindow();
+		for (int i = 0; i < 5; i++) {
+			CardData c = makeForward("Deck " + i, "Ice", 2, 5000);
+			mw.gameState.getIdentity().put(c, false);
+			mw.gameState.getP2MainDeck().addLast(c);
+		}
+		fillHand(mw, true, p1Hand);
+		fillHand(mw, false, p2Hand);
+		return mw;
+	}
+
+	/** How many entries P2's {@code name} puts on the Stack as they enter, each player holding what is given. */
+	private static int entersWithHands(String name, String text, int p1Hand, int p2Hand) {
+		MainWindow mw = handGateBoard(p1Hand, p2Hand);
+		placeP2Forward(mw, makeForwardWithText(name, "Ice", 3, 7000, text));
+		return mw.gameState.stackSize();
+	}
+
+	@Test
+	void anEntersAbilityGatedOnAHandDoesNotTriggerWhenTheConditionFails() {
+		assertEquals(1, entersWithHands("Bard", BARD_10_026C, 0, 3), "no cards");
+		assertEquals(0, entersWithHands("Bard", BARD_10_026C, 1, 3));
+
+		String cloud = "When Cloud of Darkness enters the field, if your opponent has 2 cards or less in their hand, "
+				+ "your opponent selects 1 Forward they control. Put it into the Break Zone.";
+		assertEquals(1, entersWithHands("Cloud of Darkness", cloud, 2, 0), "2 cards or less");
+		assertEquals(0, entersWithHands("Cloud of Darkness", cloud, 3, 0));
+
+		assertEquals(1, entersWithHands("Lean", LEAN_19_033C, 1, 0), "1 card or less");
+		assertEquals(0, entersWithHands("Lean", LEAN_19_033C, 2, 0));
+
+		String xezat = "When Xezat enters the field, if your opponent has 3 or more cards in their hand, your opponent "
+				+ "reveals their hand. Select 1 card in their hand other than a Backup. Your opponent discards this card.";
+		assertEquals(1, entersWithHands("Xezat", xezat, 3, 0), "3 or more cards");
+		assertEquals(0, entersWithHands("Xezat", xezat, 2, 0));
+
+		String blueMage = "When Blue Mage enters the field, if you have no cards in your hand, your opponent discards 1 card.";
+		assertEquals(1, entersWithHands("Blue Mage", blueMage, 4, 0), "the hand of the ability's own controller");
+		assertEquals(0, entersWithHands("Blue Mage", blueMage, 0, 1));
+
+		String anima = "When Anima, Eikon of Eikons enters the field, if both you and your opponent have no cards in hand, "
+				+ "dull and Freeze all the Characters opponent controls.";
+		assertEquals(1, entersWithHands("Anima, Eikon of Eikons", anima, 0, 0));
+		assertEquals(0, entersWithHands("Anima, Eikon of Eikons", anima, 1, 0), "both hands");
+		assertEquals(0, entersWithHands("Anima, Eikon of Eikons", anima, 0, 1), "both hands");
+	}
+
+	@Test
+	void edwardsSecondAbilityAloneWaitsOnTheHand() {
+		// The first makes its choice whatever the hand holds; only the second opens on a condition.
+		assertEquals(2, entersWithHands("Edward", EDWARD_25_022C, 3, 0), "3 cards or more");
+		assertEquals(1, entersWithHands("Edward", EDWARD_25_022C, 2, 0));
+	}
+
+	/** Entries on the Stack once {@code phase} has fired for P2's {@code name}. */
+	private static int phaseWithHands(String name, String text, int p1Hand, int p2Hand, Consumer<MainWindow> phase) {
+		MainWindow mw = handGateBoard(p1Hand, p2Hand);
+		placeP2Forward(mw, makeForwardWithText(name, "Ice", 3, 7000, text));
+		phase.accept(mw);
+		return mw.gameState.stackSize();
+	}
+
+	@Test
+	void aPhaseAbilityGatedOnAHandDoesNotTriggerWhenTheConditionFails() {
+		Consumer<MainWindow> endOfP2s = mw -> mw.autoAbilityTriggers.triggerAutoAbilitiesForEndOfYourTurn(false);
+		assertEquals(1, phaseWithHands("Lightning", LIGHTNING_TEXT, 0, 0, endOfP2s));
+		assertEquals(0, phaseWithHands("Lightning", LIGHTNING_TEXT, 1, 0, endOfP2s), "each player's hand");
+		assertEquals(0, phaseWithHands("Lightning", LIGHTNING_TEXT, 0, 1, endOfP2s), "each player's hand");
+
+		Consumer<MainWindow> endOfP1s = mw -> mw.autoAbilityTriggers.triggerAutoAbilitiesForEndOfOpponentTurn(false);
+		assertEquals(1, phaseWithHands("Scale Toad", SCALE_TOAD_8_034R, 2, 0, endOfP1s), "2 cards or more");
+		assertEquals(0, phaseWithHands("Scale Toad", SCALE_TOAD_8_034R, 1, 0, endOfP1s));
+
+		String basch = "At the beginning of the Attack Phase during each of your turns, if you have 2 or more cards in "
+				+ "your hand, Basch gains Brave until the end of the turn. If you have 4 or more cards in your hand, "
+				+ "Basch also gains +2000 power until the end of the turn.";
+		Consumer<MainWindow> attack = mw -> mw.autoAbilityTriggers.triggerAutoAbilitiesForBeginningOfAttackPhase(false);
+		assertEquals(0, phaseWithHands("Basch", basch, 5, 1, attack), "his controller's hand");
+		assertEquals(1, phaseWithHands("Basch", basch, 0, 2, attack), "the lower of his two conditions is enough");
+		assertEquals(1, phaseWithHands("Basch", basch, 0, 4, attack));
+	}
+
+	@Test
+	void aHandEmptiedInResponseTurnsNothingOnAndOneRefilledTurnsItOff() {
+		MainWindow late = handGateBoard(1, 0);
+		placeP2Forward(late, makeForwardWithText("Bard", "Ice", 3, 7000, BARD_10_026C));
+		late.gameState.getP1Hand().clear();
+		resolveStack(late);
+		assertEquals(0, late.gameState.getP2Hand().size(), "P1 held a card as Bard entered");
+
+		MainWindow refilled = handGateBoard(0, 0);
+		placeP2Forward(refilled, makeForwardWithText("Bard", "Ice", 3, 7000, BARD_10_026C));
+		assertEquals(1, refilled.gameState.stackSize());
+		fillHand(refilled, true, 1);
+		resolveStack(refilled);
+		assertEquals(0, refilled.gameState.getP2Hand().size(), "asked again as it resolves");
+
+		MainWindow empty = handGateBoard(0, 0);
+		placeP2Forward(empty, makeForwardWithText("Bard", "Ice", 3, 7000, BARD_10_026C));
+		resolveStack(empty);
+		assertEquals(1, empty.gameState.getP2Hand().size(), "met both times");
+	}
+
+	/** {@code card} in {@code isP1}'s hand behind {@code others} more, the other player holding 1. */
+	private static MainWindow lastInHand(CardData card, boolean isP1, int others) {
+		MainWindow mw = handGateBoard(isP1 ? others : 1, isP1 ? 1 : others);
+		mw.gameState.getIdentity().put(card, isP1);
+		(isP1 ? mw.gameState.getP1Hand() : mw.gameState.getP2Hand()).add(card);
+		return mw;
+	}
+
+	@Test
+	void theCardPlayedHasLeftItsHandBeforeTheHandIsCounted() {
+		CardData blueMage = makeForwardWithText("Blue Mage", "Fire", 2, 7000, "When Blue Mage enters the field, if you "
+				+ "have no cards in your hand, your opponent discards 1 card.");
+		String fails = "its condition is not met, so it does not trigger";
+
+		MainWindow played = lastInHand(blueMage, false, 0);
+		played.buildGameContext(false).playSourceFromHandOntoField(blueMage);
+		assertEquals(1, played.gameState.stackSize(), "put onto the field by an effect");
+
+		for (boolean isP1 : new boolean[] { true, false }) {
+			// Cast with the only other card in hand discarded for its 2 CP.
+			MainWindow cast = lastInHand(blueMage, isP1, 1);
+			cast.executePlay(isP1, blueMage, 1, List.of(0), List.of(), Map.of());
+			assertEquals(List.of(blueMage), isP1 ? cast.p1ForwardCards : cast.p2ForwardCards);
+			assertFalse(cast.gameLogText().contains(fails), "the last card, cast by " + (isP1 ? "P1" : "P2"));
+
+			MainWindow holding = lastInHand(blueMage, isP1, 2);
+			holding.executePlay(isP1, blueMage, 2, List.of(0), List.of(), Map.of());
+			assertTrue(holding.gameLogText().contains(fails), "one card is still held by " + (isP1 ? "P1" : "P2"));
+		}
+	}
+
+	// =========================================================================================
+	// "If you have cast N or more cards this turn" is asked as the ability triggers, and again as
+	// it resolves (rule 11.8.13). (Board behaviour.) A Summon cast in response raises the count too
+	// late to turn the ability on.
+	//
+	// Every printing that opens on it: 12-037L Ashe, 13-036R Eight, 14-052C Fran, 15-061H Lehko
+	// Habhoka ("3 or 4", and "5 or more"), 16-048H Zidane, 17-063R Luso (at 3 and at 7), 21-042H Vaan.
+	// =========================================================================================
+
+	private static final String FRAN_14_052C =
+			"When Fran enters the field, if you have cast 3 or more cards this turn, draw 1 card.";
+
+	/** P2's {@code name} arriving on a turn P2 has cast {@code cast} cards, their own cast among them. */
+	private static MainWindow arrivesHavingCast(String name, String text, int cast) {
+		MainWindow mw = handGateBoard(0, 0);
+		mw.turn(false).cardsCastThisTurn = cast;
+		mw.turn(true).cardsCastThisTurn  = 9;   // P1's casts are not P2's
+		placeP2Forward(mw, makeForwardWithText(name, "Wind", 3, 7000, text));
+		return mw;
+	}
+
+	@Test
+	void anEntersAbilityGatedOnCastsDoesNotTriggerShortOfThem() {
+		assertEquals(0, arrivesHavingCast("Fran", FRAN_14_052C, 2).gameState.stackSize());
+		assertEquals(1, arrivesHavingCast("Fran", FRAN_14_052C, 3).gameState.stackSize());
+		assertEquals(1, arrivesHavingCast("Fran", FRAN_14_052C, 6).gameState.stackSize(), "or more");
+
+		String eight = "When Eight enters the field, if you have cast 2 or more cards this turn, Eight gains Haste until "
+				+ "the end of the turn.";
+		assertEquals(0, arrivesHavingCast("Eight", eight, 1).gameState.stackSize());
+		assertEquals(1, arrivesHavingCast("Eight", eight, 2).gameState.stackSize());
+
+		String luso = "When Luso enters the field, if you have cast 3 or more cards this turn, draw 1 card.[[br]]When Luso "
+				+ "enters the field, if you have cast 7 or more cards this turn, deal 8000 damage to all the Forwards "
+				+ "opponent controls.";
+		assertEquals(0, arrivesHavingCast("Luso", luso, 2).gameState.stackSize());
+		assertEquals(1, arrivesHavingCast("Luso", luso, 6).gameState.stackSize(), "the first ability alone");
+		assertEquals(2, arrivesHavingCast("Luso", luso, 7).gameState.stackSize(), "each on its own count");
+	}
+
+	@Test
+	void aCastInResponseDoesNotTurnAnAbilityOn() {
+		MainWindow late = arrivesHavingCast("Fran", FRAN_14_052C, 2);
+		late.noteCardCast(makeSummon("Response", "Wind", 1, "Draw 1 card."), false);
+		resolveStack(late);
+		assertTrue(late.gameState.getP2Hand().isEmpty(), "two cast as she entered");
+
+		MainWindow met = arrivesHavingCast("Fran", FRAN_14_052C, 3);
+		resolveStack(met);
+		assertEquals(1, met.gameState.getP2Hand().size());
+	}
+
+	@Test
+	void theCardCastCountsItselfBeforeItsAbilityAsks() {
+		CardData fran = makeForwardWithText("Fran", "Fire", 2, 7000, FRAN_14_052C);
+		for (boolean isP1 : new boolean[] { true, false }) {
+			for (int before : new int[] { 1, 2 }) {
+				MainWindow mw = lastInHand(fran, isP1, 1);
+				mw.turn(isP1).cardsCastThisTurn = before;
+				mw.executePlay(isP1, fran, 1, List.of(0), List.of(), Map.of());
+				assertEquals(before + 1 < 3, mw.gameLogText().contains("its condition is not met, so it does not trigger"),
+						(isP1 ? "P1" : "P2") + " casts Fran after " + before);
+			}
+		}
+	}
+
+	/** The end of a turn P2 cast {@code cast} cards on, {@code name} on their field and nothing yet resolved. */
+	private static MainWindow turnEndsHavingCast(String name, String text, int cast) {
+		MainWindow mw = arrivesHavingCast(name, text, cast);
+		mw.autoAbilityTriggers.triggerAutoAbilitiesForEndOfYourTurn(false);
+		return mw;
+	}
+
+	@Test
+	void anEndOfTurnAbilityGatedOnCastsDoesNotTriggerOutsideThem() {
+		String ashe = "At the end of each of your turns, if you have cast 3 or more cards this turn, draw 1 card.";
+		assertEquals(0, turnEndsHavingCast("Ashe", ashe, 2).gameState.stackSize());
+		assertEquals(1, turnEndsHavingCast("Ashe", ashe, 3).gameState.stackSize());
+
+		// Lehko's two bands do not meet: at any count at most one of his abilities triggers.
+		int[] entries = { 0, 0, 0, 1, 1, 1, 1 };
+		for (int cast = 0; cast < entries.length; cast++)
+			assertEquals(entries[cast], turnEndsHavingCast("Lehko Habhoka", LEHKO_15_061H, cast).gameState.stackSize(),
+					cast + " cast");
+
+		// "3 or 4" that is 5 by the time it resolves is met once and not twice; "5 or more" never triggered.
+		MainWindow past = turnEndsHavingCast("Lehko Habhoka", LEHKO_15_061H, 4);
+		CardData lehko = past.p2ForwardCards.get(0);
+		past.noteCardCast(makeSummon("Response", "Wind", 1, "Draw 1 card."), false);
+		resolveStack(past);
+		assertEquals(List.of(lehko), past.p2ForwardCards, "he pays nothing and finds nothing");
+	}
+
+	// =========================================================================================
+	// A condition on what has happened this turn is asked as the ability triggers, and again as it
+	// resolves (rule 11.8.13). (Board behaviour.) A Forward broken once the turn has ended comes too
+	// late to turn an end-of-turn ability on.
+	//
+	// Every printing that opens on one: 12-105L Yuna (a party formed), 30-040C Chocobo and 16-042R
+	// Lasswell (an attack), 15-023R Werei (a discard you caused), 15-035H Setzer, 15-100R Ragelise and
+	// 24-024R Shiva (XVI) (put from the field into the Break Zone), 20-129H Spiritus (《C》 paid).
+	// =========================================================================================
+
+	private static final String YUNA_12_105L_ENTERS =
+			"When Yuna enters the field, if a Forward you controlled formed a party this turn, draw 2 cards.";
+	private static final String SETZER_15_035H_END_OF_TURN = "At the end of each player's turn, if a Forward you "
+			+ "controlled has been put from the field into the Break Zone this turn, gain 《C》.";
+
+	/** {@code turn}'s turn, once {@code happened} has, with P2's {@code name} then arriving. */
+	private static MainWindow arrivesAfter(String name, String text, GameState.Player turn, Consumer<MainWindow> happened) {
+		MainWindow mw = handGateBoard(0, 0);
+		mw.gameState.startFirstTurn(turn);
+		happened.accept(mw);
+		placeP2Forward(mw, makeForwardWithText(name, "Wind", 3, 7000, text));
+		return mw;
+	}
+
+	@Test
+	void anEntersAbilityGatedOnThisTurnDoesNotTriggerWithoutIt() {
+		GameState.Player p1 = GameState.Player.P1, p2 = GameState.Player.P2;
+		assertEquals(0, arrivesAfter("Yuna", YUNA_12_105L_ENTERS, p2, mw -> { }).gameState.stackSize());
+		assertEquals(0, arrivesAfter("Yuna", YUNA_12_105L_ENTERS, p1,
+				mw -> mw.turn(true).formedPartyThisTurn = true).gameState.stackSize(), "P1's party");
+		MainWindow party = arrivesAfter("Yuna", YUNA_12_105L_ENTERS, p2, mw -> mw.turn(false).formedPartyThisTurn = true);
+		assertEquals(1, party.gameState.stackSize());
+		resolveStack(party);
+		assertEquals(2, party.gameState.getP2Hand().size());
+
+		Consumer<MainWindow> named  = mw -> mw.recordAttackDeclared(makeForward("Chocobo", "Wind", 2, 5000));
+		Consumer<MainWindow> job    = mw -> mw.recordAttackDeclared(makeJobCard("Boko", "Wind", "Forward", "Chocobo"));
+		Consumer<MainWindow> either = mw -> mw.recordAttackDeclared(makeForward("Steiner", "Water", 3, 7000));
+		assertEquals(1, arrivesAfter("Chocobo", CHOCOBO_30_040C, p2, named).gameState.stackSize());
+		assertEquals(1, arrivesAfter("Chocobo", CHOCOBO_30_040C, p2, job).gameState.stackSize());
+		assertEquals(0, arrivesAfter("Chocobo", CHOCOBO_30_040C, p2, either).gameState.stackSize(), "no Chocobo attacked");
+		assertEquals(0, arrivesAfter("Chocobo", CHOCOBO_30_040C, p1, named).gameState.stackSize(), "P1's Chocobo");
+	}
+
+	/** Breaks {@code count} Forwards of {@code isP1}'s on {@code mw}. */
+	private static void breakForwardsOf(MainWindow mw, boolean isP1, int count) {
+		for (int i = 0; i < count; i++) {
+			CardData lost = makeForward("Lost " + i, "Fire", 2, 5000);
+			mw.gameState.getIdentity().put(lost, isP1);
+			if (isP1) { placeP1Forward(mw, lost); mw.breakP1Forward(mw.p1ForwardCards.indexOf(lost)); }
+			else      { placeP2Forward(mw, lost); mw.breakP2Forward(mw.p2ForwardCards.indexOf(lost)); }
+		}
+	}
+
+	/** The end of P2's turn, once {@code happened} has, with P2's {@code name} on the field and nothing yet resolved. */
+	private static MainWindow turnEndsAfter(String name, String text, Consumer<MainWindow> happened) {
+		MainWindow mw = arrivesAfter(name, text, GameState.Player.P2, m -> { });
+		happened.accept(mw);
+		assertEquals(0, mw.gameState.stackSize(), "nothing is on the Stack before the turn ends");
+		mw.autoAbilityTriggers.triggerAutoAbilitiesForEndOfYourTurn(false);
+		mw.autoAbilityTriggers.triggerAutoAbilitiesForEndOfEachPlayersTurn();
+		return mw;
+	}
+
+	private static int entriesAsTurnEndsAfter(String name, String text, Consumer<MainWindow> happened) {
+		return turnEndsAfter(name, text, happened).gameState.stackSize();
+	}
+
+	@Test
+	void anEndOfTurnAbilityGatedOnThisTurnDoesNotTriggerWithoutIt() {
+		Consumer<MainWindow> nothing = mw -> { };
+
+		assertEquals(0, entriesAsTurnEndsAfter("Setzer", SETZER_15_035H_END_OF_TURN, nothing));
+		assertEquals(0, entriesAsTurnEndsAfter("Setzer", SETZER_15_035H_END_OF_TURN, mw -> breakForwardsOf(mw, true, 1)),
+				"only the opponent's was lost");
+		assertEquals(1, entriesAsTurnEndsAfter("Setzer", SETZER_15_035H_END_OF_TURN, mw -> breakForwardsOf(mw, false, 1)));
+
+		String ragelise = "At the end of each of your turns, if a Forward has been put from the field into the Break Zone "
+				+ "this turn, gain 《C》.";
+		assertEquals(0, entriesAsTurnEndsAfter("Ragelise", ragelise, nothing));
+		assertEquals(1, entriesAsTurnEndsAfter("Ragelise", ragelise, mw -> breakForwardsOf(mw, true, 1)), "either player's");
+		assertEquals(1, entriesAsTurnEndsAfter("Ragelise", ragelise, mw -> breakForwardsOf(mw, false, 1)), "either player's");
+
+		String shiva = "At the end of each of your turns, " + SHIVA_XVI_END_OF_TURN;
+		assertEquals(0, entriesAsTurnEndsAfter("Shiva (XVI)", shiva, mw -> breakForwardsOf(mw, true, 1)), "1 is not 2");
+		assertEquals(0, entriesAsTurnEndsAfter("Shiva (XVI)", shiva, mw -> breakForwardsOf(mw, false, 2)), "her own");
+		assertEquals(1, entriesAsTurnEndsAfter("Shiva (XVI)", shiva, mw -> breakForwardsOf(mw, true, 2)));
+
+		assertEquals(0, entriesAsTurnEndsAfter("Werei", WEREI_15_023R, nothing));
+		assertEquals(0, entriesAsTurnEndsAfter("Werei", WEREI_15_023R,
+				mw -> mw.turn(true).causedOpponentDiscardThisTurn = true), "a discard P1 caused");
+		assertEquals(1, entriesAsTurnEndsAfter("Werei", WEREI_15_023R,
+				mw -> mw.turn(false).causedOpponentDiscardThisTurn = true));
+
+		String lasswell = "At the end of each of your turns, if a Job Knight you controlled attacked this turn, your opponent "
+				+ "discards 1 card from their hand.";
+		assertEquals(0, entriesAsTurnEndsAfter("Lasswell", lasswell,
+				mw -> mw.recordAttackDeclared(makeForward("Plain", "Fire", 3, 7000))));
+		assertEquals(1, entriesAsTurnEndsAfter("Lasswell", lasswell,
+				mw -> mw.recordAttackDeclared(makeJobCard("Rain", "Fire", "Forward", "Knight"))));
+
+		for (int paid = 0; paid <= 3; paid++) {
+			int spent = paid;
+			assertEquals(paid >= 2 ? 1 : 0, entriesAsTurnEndsAfter("Spiritus", SPIRITUS_20_129H_END_OF_TURN, mw -> {
+				mw.buildGameContext(false).gainCrystal(3);
+				for (int i = 0; i < spent; i++) mw.playerSpendCrystals(false, 1);
+			}), paid + " paid");
+		}
+	}
+
+	@Test
+	void setzerAsksOfHisOwnControllerAtTheEndOfTheOpponentsTurnToo() {
+		for (boolean p1Lost : new boolean[] { true, false }) {
+			MainWindow mw = arrivesAfter("Setzer", SETZER_15_035H_END_OF_TURN, GameState.Player.P1, m -> { });
+			breakForwardsOf(mw, p1Lost, 1);
+			mw.autoAbilityTriggers.triggerAutoAbilitiesForEndOfEachPlayersTurn();
+			assertEquals(p1Lost ? 0 : 1, mw.gameState.stackSize(), (p1Lost ? "P1" : "P2") + " lost a Forward");
+		}
+	}
+
+	@Test
+	void aForwardBrokenAfterTheTurnEndsDoesNotTurnSetzerOn() {
+		MainWindow late = turnEndsAfter("Setzer", SETZER_15_035H_END_OF_TURN, mw -> { });
+		breakForwardsOf(late, false, 1);
+		resolveStack(late);
+		assertEquals(0, late.playerCrystals(false), "nothing had been lost as the turn ended");
+
+		MainWindow met = turnEndsAfter("Setzer", SETZER_15_035H_END_OF_TURN, mw -> breakForwardsOf(mw, false, 1));
+		resolveStack(met);
+		assertEquals(1, met.playerCrystals(false));
+	}
+
+	// =========================================================================================
 	// What the CPU takes because it costs nothing, and the draw it turns down. (Board behaviour.)
 	//
 	// CPUOptional's rules: an offer that costs nothing is taken — "you may search for …" from

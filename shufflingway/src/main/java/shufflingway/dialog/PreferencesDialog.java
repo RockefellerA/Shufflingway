@@ -12,8 +12,10 @@ import java.awt.GradientPaint;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.GraphicsConfiguration;
+import java.awt.Image;
 import java.awt.Rectangle;
 import java.awt.RenderingHints;
+import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -55,7 +57,10 @@ import shufflingway.UiScale;
 import shufflingway.audio.Sound;
 import shufflingway.audio.SoundEffects;
 import shufflingway.graphics.BoardTexture;
+import shufflingway.graphics.CardAnimation;
+import shufflingway.graphics.CardBack;
 import shufflingway.graphics.Counter;
+import shufflingway.graphics.HiDpiCanvas;
 
 
 public class PreferencesDialog extends JDialog {
@@ -186,18 +191,25 @@ public class PreferencesDialog extends JDialog {
 		contentPanel.add(javax.swing.Box.createVerticalStrut(8));
 
 		// ── Card Back ────────────────────────────────────────────────────────
-		JPanel cardBackPanel = new JPanel();
-		cardBackPanel.setLayout(new BoxLayout(cardBackPanel, BoxLayout.Y_AXIS));
-		cardBackPanel.setBorder(BorderFactory.createTitledBorder(
-				BorderFactory.createEtchedBorder(), "Card Back",
-				TitledBorder.LEFT, TitledBorder.TOP));
+		JPanel cardBackPanel = new JPanel(new BorderLayout(4, 0));
+		cardBackPanel.setBorder(BorderFactory.createCompoundBorder(
+				BorderFactory.createTitledBorder(
+						BorderFactory.createEtchedBorder(), "Card Back",
+						TitledBorder.LEFT, TitledBorder.TOP),
+				new EmptyBorder(0, 8, 4, 0)));
+
+		JPanel cardBackRows = new JPanel();
+		cardBackRows.setLayout(new BoxLayout(cardBackRows, BoxLayout.Y_AXIS));
+		CardBackPreview cardBackPreview = new CardBackPreview(cardBackRows);
+		cardBackPanel.add(cardBackPreview, BorderLayout.WEST);
+		cardBackPanel.add(cardBackRows, BorderLayout.CENTER);
 
 		String existingPath = AppSettings.getCustomCardbackPath();
 		String currentName = existingPath.isEmpty() ? "Default" : new File(existingPath).getName();
 		JLabel currentLabel = new JLabel("Current: " + currentName);
 		currentLabel.setBorder(new EmptyBorder(2, 4, 4, 4));
 		currentLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
-		cardBackPanel.add(currentLabel);
+		cardBackRows.add(currentLabel);
 
 		JButton resetButton = new JButton("Reset to Default");
 		resetButton.setEnabled(!existingPath.isEmpty());
@@ -223,6 +235,7 @@ public class PreferencesDialog extends JDialog {
 				AppSettings.save();
 				currentLabel.setText("Current: " + dest.getName());
 				resetButton.setEnabled(true);
+				cardBackPreview.reload();
 			} catch (IOException ex) {
 				JOptionPane.showMessageDialog(cardBackPanel,
 						"Could not copy file: " + ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
@@ -242,19 +255,20 @@ public class PreferencesDialog extends JDialog {
 			AppSettings.save();
 			currentLabel.setText("Current: Default");
 			resetButton.setEnabled(false);
+			cardBackPreview.reload();
 		});
 
 		JPanel cardBackButtonRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
 		cardBackButtonRow.add(chooseButton);
 		cardBackButtonRow.add(resetButton);
 		cardBackButtonRow.setAlignmentX(Component.LEFT_ALIGNMENT);
-		cardBackPanel.add(cardBackButtonRow);
+		cardBackRows.add(cardBackButtonRow);
 
 		JLabel cardBackHint = new JLabel(
 				"<html><font color='gray' size='2'>Max 5 MB. Supported: JPG, PNG, GIF, BMP.</font></html>");
 		cardBackHint.setBorder(new EmptyBorder(2, 4, 4, 4));
 		cardBackHint.setAlignmentX(Component.LEFT_ALIGNMENT);
-		cardBackPanel.add(cardBackHint);
+		cardBackRows.add(cardBackHint);
 
 		cardBackPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
 		contentPanel.add(cardBackPanel);
@@ -346,8 +360,8 @@ public class PreferencesDialog extends JDialog {
 		});
 
 		JPanel counterRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
-		counterRow.add(colorButton);
 		counterRow.add(previewBackground);
+		counterRow.add(colorButton);
 		counterRow.setAlignmentX(Component.LEFT_ALIGNMENT);
 		counterSection.add(counterRow);
 
@@ -647,6 +661,42 @@ public class PreferencesDialog extends JDialog {
 		row.add(textureCombo);
 		row.setAlignmentX(Component.LEFT_ALIGNMENT);
 		return row;
+	}
+
+	/** The card back in use, drawn as a small card as tall as {@code rows}, the lines it sits beside. */
+	private static final class CardBackPreview extends JComponent {
+
+		private final JComponent rows;
+		private Image cardBack = CardBack.load();
+		/** {@link #cardBack} scaled to the size last painted, or {@code null} before that. */
+		private BufferedImage scaled;
+
+		CardBackPreview(JComponent rows) {
+			this.rows = rows;
+		}
+
+		/** Shows the card back now in the settings. */
+		void reload() {
+			cardBack = CardBack.load();
+			scaled = null;
+			repaint();
+		}
+
+		/** Asked of {@code rows} each time: a change of theme changes their height. */
+		@Override
+		public Dimension getPreferredSize() {
+			int h = rows.getPreferredSize().height;
+			return new Dimension(Math.round(h * (float) CardAnimation.CARD_W / CardAnimation.CARD_H), h);
+		}
+
+		@Override
+		protected void paintComponent(Graphics g) {
+			Dimension size = getPreferredSize();
+			if (scaled == null || HiDpiCanvas.logicalWidth(scaled) != size.width
+					|| HiDpiCanvas.logicalHeight(scaled) != size.height)
+				scaled = CardAnimation.toARGB(cardBack, size.width, size.height, CardAnimation.renderScale());
+			g.drawImage(HiDpiCanvas.display(scaled), 0, 0, null);
+		}
 	}
 
 	private static Color hexToColor(String hex) {

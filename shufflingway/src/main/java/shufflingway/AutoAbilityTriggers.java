@@ -6633,7 +6633,9 @@ final class AutoAbilityTriggers {
 	/**
 	 * {@link ActionResolverGate#triggerConditionHolds} for {@code fa} of {@code source}'s. The
 	 * condition is the source's own text, so the resolution fields name it for the length of the
-	 * question: "other than [its own name]" leaves out that card alone, not a second copy.
+	 * question: "other than [its own name]" leaves out that card alone, not a second copy. A
+	 * condition only {@link #FA_CONDITION_GATE_MAY} reads — 15-061H Lehko Habhoka's "3 or 4 cards",
+	 * 22-122L Tidus's "Forwards and/or Backups" — is asked of that shape's own reader.
 	 */
 	private Boolean triggerConditionHolds(AutoAbility fa, CardData source, boolean isP1) {
 		boolean  savedIsSummon = mw.currentResolutionIsSummon;
@@ -6641,7 +6643,10 @@ final class AutoAbilityTriggers {
 		mw.currentResolutionIsSummon = false;
 		mw.currentAbilitySource      = source;
 		try {
-			return ActionResolverGate.triggerConditionHolds(fa.effectText(), new GameContextImpl(mw, isP1, false));
+			Boolean holds = ActionResolverGate.triggerConditionHolds(fa.effectText(), new GameContextImpl(mw, isP1, false));
+			if (holds != null) return holds;
+			Matcher gate = FA_CONDITION_GATE_MAY.matcher(fa.effectText().trim());
+			return gate.find() ? conditionGateHolds(gate, conditionGateCount(gate, isP1)) : null;
 		} finally {
 			mw.currentResolutionIsSummon = savedIsSummon;
 			mw.currentAbilitySource      = savedSource;
@@ -7639,6 +7644,31 @@ final class AutoAbilityTriggers {
 	}
 
 	/**
+	 * How much {@code isP1} has of what {@code m}, a {@link #FA_CONDITION_GATE_MAY} match, counts:
+	 * cards cast this turn, or Characters on the field of the types it names.
+	 */
+	private int conditionGateCount(Matcher m, boolean isP1) {
+		if (m.group("castmin") != null) return mw.turn(isP1).cardsCastThisTurn;
+		String types = m.group("ctrltypes").toLowerCase(Locale.ROOT);
+		boolean any = types.contains("character");
+		int count = 0;
+		if (any || types.contains("forward"))
+			for (CardData c : isP1 ? mw.p1ForwardCards : mw.p2ForwardCards) if (c != null) count++;
+		if (any || types.contains("backup"))
+			for (CardData c : isP1 ? mw.p1BackupCards : mw.p2BackupCards) if (c != null) count++;
+		if (any || types.contains("monster"))
+			for (CardData c : isP1 ? mw.p1MonsterCards : mw.p2MonsterCards) if (c != null) count++;
+		return count;
+	}
+
+	/** Whether {@code count} ({@link #conditionGateCount}) is within the bounds {@code m} prints. */
+	private static boolean conditionGateHolds(Matcher m, int count) {
+		if (m.group("castmin") == null) return count >= Integer.parseInt(m.group("ctrlmin"));
+		return count >= Integer.parseInt(m.group("castmin"))
+				&& (m.group("castmax") == null || count <= Integer.parseInt(m.group("castmax")));
+	}
+
+	/**
 	 * 15-061H Lehko Habhoka and 22-122L Tidus. The gate is settled here; past it, the rest is an
 	 * optional cost this table already pays ("put Lehko Habhoka into the Break Zone. If you do so,
 	 * …", "pay 《Water》《Water》《Water》. When you do so, …"), so it is handed back to the table
@@ -7647,29 +7677,11 @@ final class AutoAbilityTriggers {
 	 */
 	private void executeConditionGateMayAutoAbility(AutoAbility fa, CardData source,
 			boolean isP1, boolean effectIsP1, Matcher m) {
-		boolean met;
-		String  why;
-		if (m.group("castmin") != null) {
-			int cast = mw.turn(isP1).cardsCastThisTurn;
-			int min  = Integer.parseInt(m.group("castmin"));
-			int max  = m.group("castmax") != null ? Integer.parseInt(m.group("castmax")) : Integer.MAX_VALUE;
-			met = cast >= min && cast <= max;
-			why = cast + " card(s) cast this turn";
-		} else {
-			String types = m.group("ctrltypes").toLowerCase(Locale.ROOT);
-			boolean any = types.contains("character");
-			int count = 0;
-			if (any || types.contains("forward"))
-				for (CardData c : isP1 ? mw.p1ForwardCards : mw.p2ForwardCards) if (c != null) count++;
-			if (any || types.contains("backup"))
-				for (CardData c : isP1 ? mw.p1BackupCards : mw.p2BackupCards) if (c != null) count++;
-			if (any || types.contains("monster"))
-				for (CardData c : isP1 ? mw.p1MonsterCards : mw.p2MonsterCards) if (c != null) count++;
-			met = count >= Integer.parseInt(m.group("ctrlmin"));
-			why = "controls " + count + " " + m.group("ctrltypes");
-		}
-		if (!met) {
-			mw.logEntry("[AutoAbility] " + source.name() + " — " + why + "; condition not met");
+		int count = conditionGateCount(m, isP1);
+		if (!conditionGateHolds(m, count)) {
+			mw.logEntry("[AutoAbility] " + source.name() + " — " + (m.group("castmin") != null
+					? count + " card(s) cast this turn" : "controls " + count + " " + m.group("ctrltypes"))
+					+ "; condition not met");
 			return;
 		}
 		AutoAbility rest = fa.withOptionalEffectText(m.group("rest").trim());

@@ -479,7 +479,7 @@ final class ActionResolverBreak {
         }
 
         /**
-         * Whether the gate is satisfied, logging why not when it is not.
+         * How many cards the gate counts right now.
          *
          * <p>The scope is what decides which Break Zone is counted, and the printed wording is
          * deliberate in all three directions: "you controlled" is the ability user's own losses,
@@ -487,11 +487,21 @@ final class ActionResolverBreak {
          * has been put from the field into the Break Zone this turn" — means either player's,
          * because the card names no controller.
          */
-        boolean met(GameContext ctx) {
+        private int count(GameContext ctx) {
             // No printing in this gate family narrows by Category, so the filter is left open.
-            int actual = scope == null ? ctx.countEitherPutFromFieldToBzThisTurn(type, null)
+            return scope == null ? ctx.countEitherPutFromFieldToBzThisTurn(type, null)
                     : "opponent".equalsIgnoreCase(scope) ? ctx.countOpponentPutFromFieldToBzThisTurn(type, null)
                     : ctx.countSelfPutFromFieldToBzThisTurn(type, null);
+        }
+
+        /** Whether the gate is satisfied. */
+        boolean holds(GameContext ctx) {
+            return count(ctx) >= threshold;
+        }
+
+        /** {@link #holds}, logging why not when it is not. */
+        boolean met(GameContext ctx) {
+            int actual = count(ctx);
             if (actual >= threshold) return true;
             ctx.logEntry("Condition not met: need " + threshold + "+ "
                     + (scope == null ? "" : scope.toLowerCase() + "-controlled ")
@@ -583,6 +593,16 @@ final class ActionResolverBreak {
         return ctx -> {
             if (gate.met(ctx)) innerEffect.accept(ctx);
         };
+    }
+
+    /**
+     * Whether the condition {@link #tryParseIfPutFromFieldToBzThisTurn} gates on holds right now, or
+     * {@code null} when {@code text} does not open on one. For the look a conditional auto-ability
+     * takes as it triggers ({@link ActionResolverGate#triggerConditionHolds}).
+     */
+    static Boolean putFromFieldToBzConditionHolds(String text, GameContext ctx) {
+        Matcher m = IF_PUT_FROM_FIELD_TO_BZ_THIS_TURN_INNER.matcher(text.trim());
+        return m.matches() ? PutToBzGate.of(m).holds(ctx) : null;
     }
 
     /**

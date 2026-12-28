@@ -887,6 +887,24 @@ class LimitBehaviorTest {
 	}
 
 	@Test
+	void tidusCountsHisEightAsHeEntersNotAsHeResolves() {
+		// Rule 11.8.13: short of 8 he does not trigger, so nothing arriving afterwards turns him on.
+		CardData tidus = makeTextCard("Tidus", "Water", "Forward", 5, 9000, null, TIDUS_22_122L);
+		assertEquals(1, tidusBoard(tidus, 5).gameState.stackSize(), "5 Backups + 3 Forwards");
+
+		MainWindow mw = tidusBoard(tidus, 4);        // 4 + 3 = 7
+		assertEquals(0, mw.gameState.stackSize());
+
+		MainWindow beside = new MainWindow();
+		CardData monster = makeTextCard("Flan", "Water", "Monster", 2, 0, null, "");
+		beside.gameState.getIdentity().put(monster, false);
+		beside.placeP2CardInMonsterZone(monster);
+		for (int i = 0; i < 6; i++) placeP2Forward(beside, makeForward("Ally" + i, "Water", 2, 5000));
+		placeP2Forward(beside, tidus);
+		assertEquals(0, beside.gameState.stackSize(), "7 Forwards and a Monster");
+	}
+
+	@Test
 	void tidusWhoCannotPayTheWaterTakesNoAction() {
 		CardData tidus = makeTextCard("Tidus", "Water", "Forward", 5, 9000, null, TIDUS_22_122L);
 		MainWindow mw = tidusBoard(tidus, 5);        // 8, but every Backup is already dull
