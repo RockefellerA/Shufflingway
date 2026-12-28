@@ -8,7 +8,7 @@ import java.util.regex.Pattern;
 /**
  * What a combat trick does to a Forward of its controller's, read off an effect's text: power until
  * the end of the turn, First Strike, a shield against the damage that would break it
- * (HANDOFF-cpu-opponents-turn decision 5). The CPU plays one on P1's turn to win a battle.
+ * (cpu-decisions.md OT 5). The CPU plays one on P1's turn to win a battle.
  *
  * <p>Read anchored end to end, and only from the wordings below, so a text this does not wholly
  * understand is no trick: a trick the CPU misreads could be paid for and do nothing.

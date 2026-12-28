@@ -5,7 +5,7 @@ import java.util.regex.Pattern;
 
 /**
  * What a removal does to one chosen opposing Forward, read off an effect's text: damage, a break, power
- * lost until the end of the turn, or the power it has until then (HANDOFF-cpu-opponents-turn decision 6). The CPU plays one on
+ * lost until the end of the turn, or the power it has until then (cpu-decisions.md OT 6). The CPU plays one on
  * P1's turn when it breaks a Forward outright.
  *
  * <p>Read anchored end to end, from the wordings below alone, as {@link CombatTrick} is: a removal

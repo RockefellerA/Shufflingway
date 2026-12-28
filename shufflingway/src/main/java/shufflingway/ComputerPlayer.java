@@ -3106,7 +3106,7 @@ class ComputerPlayer implements OpponentController {
 				.min(Comparator.comparingInt(this::costOf)).orElse(null);
 	}
 
-	// ── Combat tricks (HANDOFF-cpu-opponents-turn.md decision 5) ─────────
+	// ── Combat tricks (cpu-decisions.md OT 5) ────────────────────────────
 
 	/**
 	 * A P2 Forward a combat trick has readied to block {@code attacker}: the block
@@ -3826,7 +3826,7 @@ class ComputerPlayer implements OpponentController {
 		return card != null && card.cost() <= gate.applyAsInt(ctx);
 	}
 
-	// ── Removal (HANDOFF-cpu-opponents-turn.md decision 6) ───────────────
+	// ── Removal (cpu-decisions.md OT 6) ──────────────────────────────────
 
 	/**
 	 * A removal P2 could play now on one of P1's Forwards: what it is, what it does, how many cards it
@@ -4056,7 +4056,7 @@ class ComputerPlayer implements OpponentController {
 		};
 	}
 
-	// ── Combat tricks on its own attacks (HANDOFF-cpu-own-attack-tricks.md) ──
+	// ── Combat tricks on its own attacks (cpu-decisions.md OA) ───────────────
 
 	/** A battle between one Character of P2's, attacking or blocking, and one of P1's. */
 	private record Duel(ForwardTarget ours, CardData oursCard, ForwardTarget foe, CardData foeCard) {}
@@ -4132,8 +4132,8 @@ class ComputerPlayer implements OpponentController {
 	 * foe the battle would leave standing beside it ("to break …"), or one that has a Character lost either
 	 * way take the foe along ({@link #whyPlay}). A trick boosts P2's ({@link CombatTrick}) or weakens P1's —
 	 * damage or power loss that the battle's damage then finishes, or a removal that takes it first
-	 * ({@link Removal}). It may discard to pay, since it decides the battle (decision 5c of
-	 * HANDOFF-cpu-opponents-turn, on either turn).
+	 * ({@link Removal}). It may discard to pay, since it decides the battle (OT 5c of
+	 * cpu-decisions.md, on either turn).
 	 */
 	private boolean decide(Duel b) {
 		Fighter mine = fighterAt(b.ours(), b.foe()), theirs = fighterAt(b.foe(), b.ours());
@@ -4189,7 +4189,7 @@ class ComputerPlayer implements OpponentController {
 		return false;
 	}
 
-	// ── Follow-up damage (HANDOFF-cpu-you-may.md decision 16) ────────────
+	// ── Follow-up damage (cpu-decisions.md YM 16) ────────────────────────
 
 	/** The card a sacrifice is about to spend, whose own CP no follow-up may count on ({@link #p2CpBackups}). */
 	private CardData spentByTheOffer = null;
@@ -4244,7 +4244,7 @@ class ComputerPlayer implements OpponentController {
 		return false;
 	}
 
-	// ── Back Attack (HANDOFF-cpu-opponents-turn.md decision 4) ───────────
+	// ── Back Attack (cpu-decisions.md OT 4) ──────────────────────────────
 
 	/**
 	 * A card P2 keeps in hand for a play later — the Back Attack Character for P1's turn
@@ -7632,7 +7632,7 @@ class ComputerPlayer implements OpponentController {
 				&& "dull".equalsIgnoreCase(spec.condition());
 	}
 
-	// ── Stack responses (HANDOFF-cpu-opponents-turn.md decision 7) ───────
+	// ── Stack responses (cpu-decisions.md OT 7) ──────────────────────────
 
 	/** What a P1 entry would do to one of P2's Characters it has chosen. */
 	private enum Threat { BREAK, DAMAGE, REMOVE, POWER_LOSS }

@@ -450,6 +450,56 @@ class OfficialFaqBehaviorTest {
 				"its own share and no more: the leaving target's is not handed on");
 	}
 
+	@Test
+	void theSplitIsSpelledOutWithATargetThatHasGoneNamedWithoutAShare() {
+		MainWindow mw = new MainWindow();
+		seatForward(mw, true, makeForward("Samurai", "Water", 7, 15000));
+		seatForward(mw, true, makeForward("Viking", "Ice", 7, 15000));
+		p2Arrives(mw, vivi_28_016L());
+
+		StackEntry entry = mw.gameState.peekStack();
+		List<CardData> chosen = entry.preSelectedTargets().stream().map(t -> mw.p1ForwardCards.get(t.idx())).toList();
+		assertEquals(2, chosen.size(), "both Forwards chosen");
+		List<Integer> split = mw.stackDivisions.get(entry);
+		String first  = chosen.get(0).name() + " " + split.get(0);
+		String second = chosen.get(1).name() + " " + split.get(1);
+		assertEquals(first + " · " + second, mw.divisionText(entry));
+		assertTrue(mw.gameLogText().contains("[Stack] \"Vivi\" — damage divided: " + first + " · " + second),
+				mw.gameLogText());
+
+		bounce(mw, chosen.get(0));
+		assertEquals(chosen.get(0).name() + " no longer a target · " + second, mw.divisionText(entry),
+				"the share stays with the card it was given to, whichever slot that card is in now");
+	}
+
+	@Test
+	void aSummonsSplitIsSpelledOutAndLoggedToo() {
+		MainWindow mw = new MainWindow();
+		seatForward(mw, true, makeForward("Samurai", "Water", 7, 15000));
+		seatForward(mw, true, makeForward("Viking", "Ice", 7, 15000));
+		CardData summon = makeSummon("Bahamut", "Fire", 6,
+				"Choose up to 2 Forwards. Divide 10000 damage among them as you like. (Units must be 1000.)");
+		mw.gameState.getIdentity().put(summon, false);
+		mw.pushSummonOnStack(summon, false, 0, 0, false, null, false);
+
+		StackEntry entry = mw.gameState.peekStack();
+		String shares = mw.divisionText(entry);
+		assertNotNull(shares, "divided as it was cast");
+		assertEquals(10000, mw.stackDivisions.get(entry).stream().mapToInt(Integer::intValue).sum());
+		assertTrue(mw.gameLogText().contains("[Stack] \"Bahamut\" — damage divided: " + shares), mw.gameLogText());
+	}
+
+	@Test
+	void anEntryThatDividesNothingHasNoSplitToSpellOut() {
+		MainWindow mw = new MainWindow();
+		seatForward(mw, true, makeForward("Samurai", "Water", 7, 15000));
+		p2Arrives(mw, kamLanaut_28_023C());
+
+		assertEquals(1, mw.gameState.peekStack().preSelectedTargets().size(), "it chose");
+		assertNull(mw.divisionText(mw.gameState.peekStack()));
+		assertFalse(mw.gameLogText().contains("damage divided"), mw.gameLogText());
+	}
+
 	// =========================================================================================
 	// 28-023C Kam'lanaut: "If the chosen Forward becomes invalid during resolution, you do not gain
 	// a crystal."

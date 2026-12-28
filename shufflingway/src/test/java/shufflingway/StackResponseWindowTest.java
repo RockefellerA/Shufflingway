@@ -46,6 +46,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import shufflingway.graphics.ResolvingGlow;
+import shufflingway.graphics.WrappedTextLabel;
 import shufflingway.net.ActionType;
 import shufflingway.net.ChoiceKind;
 import shufflingway.net.ConnectionListener;
@@ -303,6 +304,48 @@ class StackResponseWindowTest {
 
         awaitTrue(() -> onEdtGet(() -> mw.gameState.stackSize() == 0), "OK on the bar passed");
         assertStackPassSent();
+    }
+
+    @Test
+    void theWindowShowsHowTheOpponentDividedTheDamage() throws Exception {
+        // The split is settled as the ability goes on the Stack, and the player it is aimed at is
+        // the one deciding whether to respond.
+        assumeDisplay();
+        CardData vivi = vanillaSummon("Vivi");
+        onEdt(() -> {
+            seat();
+            for (String name : List.of("Samurai", "Viking"))
+                TestCards.placeP1Forward(mw, TestCards.makeForward(name, "Water", 3, 6000));
+            mw.gameState.getIdentity().put(vivi, false);
+            StackEntry entry = new StackEntry(vivi, null, null, false, 0, false,
+                    List.of(TestCards.fwd(true, 0), TestCards.fwd(true, 1)), false, false, 0, 0);
+            mw.gameState.pushStack(entry);
+            mw.stackDivisions.put(entry, List.of(6000, 1000));
+            mw.frame.setVisible(true);
+            mw.showStackWindow();
+        });
+        Window window = SwingUtilities.getWindowAncestor(awaitButton("Respond"));
+        assertEquals(List.of("Divided: Samurai 6000 · Viking 1000"),
+                onEdtGet(() -> texts(((JWindow) window).getContentPane())));
+
+        // Viking goes in response, and the window comes back round to the entry.
+        onEdt(() -> {
+            mw.buildGameContext(true).returnP1ForwardToHand(1);
+            mw.showStackWindow();
+        });
+        Window again = SwingUtilities.getWindowAncestor(awaitButton("Respond"));
+        assertEquals(List.of("Divided: Samurai 6000 · Viking no longer a target"),
+                onEdtGet(() -> texts(((JWindow) again).getContentPane())));
+    }
+
+    /** The wrapped text in {@code root}, top to bottom. */
+    private static List<String> texts(Container root) {
+        List<String> out = new ArrayList<>();
+        for (Component c : root.getComponents()) {
+            if (c instanceof WrappedTextLabel l) out.add(l.text());
+            else if (c instanceof Container k) out.addAll(texts(k));
+        }
+        return out;
     }
 
     @Test

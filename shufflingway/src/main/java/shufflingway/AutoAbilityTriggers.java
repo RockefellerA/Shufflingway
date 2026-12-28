@@ -4495,7 +4495,7 @@ final class AutoAbilityTriggers {
 	 * wording alone: a lone break (18-116L Sephiroth) or return to hand (21-112C Ninja) of a chosen one, damage to a chosen one (8-100R
 	 * Jinnai, 28-041C Edge), damage to all of them (9-048C Seven), power taken from the second of two
 	 * chosen (18-123L Sonon). The arrival use a Back Attack
-	 * Character is kept in hand for (HANDOFF-cpu-opponents-turn decision 4); {@link #arrivalRemoves}
+	 * Character is kept in hand for (cpu-decisions.md OT 4); {@link #arrivalRemoves}
 	 * says whether it would land now.
 	 */
 	static boolean arrivalIsRemoval(CardData card) {

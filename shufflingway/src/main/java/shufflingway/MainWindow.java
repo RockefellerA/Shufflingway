@@ -2196,9 +2196,32 @@ public class MainWindow {
 		if (choices == null) return;
 		if (choices.declared() != null) declaredSelectActions.put(entry, choices.declared());
 		if (choices.division() != null && entry.preSelectedTargets() == choices.targets())
-			stackDivisions.put(entry, choices.division());
+			recordDivision(entry, choices.division());
 		if (choices.selections() != null && entry.preSelectedTargets() == choices.targets())
 			recordSelections(entry, choices.selections());
+	}
+
+	/** Keeps the {@code division} {@code entry} settled, and logs what each of its targets is to be dealt. */
+	private void recordDivision(StackEntry entry, List<Integer> division) {
+		stackDivisions.put(entry, division);
+		String shares = divisionText(entry);
+		if (shares != null) logEntry("[Stack] \"" + entry.source().name() + "\" — damage divided: " + shares);
+	}
+
+	/**
+	 * How {@code entry} divides its damage, for a player to read: "Samurai 6000 · Viking 1000", or
+	 * {@code null} when it divides none. A card that is no longer a target takes its share with it
+	 * ({@link #preloadSettledDivision}), so it is named without one.
+	 */
+	String divisionText(StackEntry entry) {
+		List<Integer>  settled = stackDivisions.get(entry);
+		List<CardData> cards   = gameState.stackTargetCards(entry);
+		if (settled == null || cards == null || cards.size() != settled.size() || cards.contains(null)) return null;
+		Set<Integer> live = followTargets(entry, false).stream().map(LiveTarget::chosenIndex).collect(Collectors.toSet());
+		List<String> shares = new ArrayList<>();
+		for (int i = 0; i < settled.size(); i++)
+			shares.add(cards.get(i).name() + (live.contains(i) ? " " + settled.get(i) : " no longer a target"));
+		return String.join(" · ", shares);
 	}
 
 	/** Keeps the {@code selections} {@code entry} made, and logs those that name no card on the board. */
@@ -15711,7 +15734,7 @@ public class MainWindow {
 				: new StackEntry(card, null, null, isP1, xValue, false, targets, false, false, 0, 0);
 		gameState.insertStack(depth, entry);
 		if (declared != null) declaredSelectActions.put(entry, declared);
-		if (division != null) stackDivisions.put(entry, division);
+		if (division != null) recordDivision(entry, division);
 		if (rehearsed != null && targets != null && rehearsed.selections() != null)
 			recordSelections(entry, rehearsed.selections());
 		choiceFallout = fallout;
@@ -15881,7 +15904,7 @@ public class MainWindow {
 		// them after a moment (startStackAutoPass), as OK does — so a remote opponent is told.
 		stackWindow = new StackWindow(frame, kind, entry.source().name(),
 				stackEffectText == null || stackEffectText.isBlank() ? null : capitalizeFirst(stackEffectText),
-				entry.source().imageUrl(), this::stackBoardCentre, new StackWindow.Actions() {
+				divisionText(entry), entry.source().imageUrl(), this::stackBoardCentre, new StackWindow.Actions() {
 					// OK passes. After Respond it still does: a player who looked for a response and
 					// found none passes the same way.
 					@Override public void pass() {
@@ -25028,8 +25051,8 @@ public class MainWindow {
 	int p2AutoPassMs = 1500;
 
 	/**
-	 * The card a play the AI is making on P1's turn is aimed at (ComputerPlayer, decisions 5 and 6 of
-	 * HANDOFF-cpu-opponents-turn): a combat trick's Forward of its own, a removal's Forward of P1's.
+	 * The card a play the AI is making on P1's turn is aimed at (ComputerPlayer, OT 5 and 6 of
+	 * cpu-decisions.md): a combat trick's Forward of its own, a removal's Forward of P1's.
 	 * The play's choice lands on it when it is eligible, rather than where the picker's general order
 	 * would put it. Taken by the first such choice that can take it; cleared when the AI passes the
 	 * window.

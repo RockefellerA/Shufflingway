@@ -58,6 +58,11 @@ public final class WrappedTextLabel extends JComponent {
 		setFont(font);
 	}
 
+	/** The whole text, unbroken. */
+	public String text() {
+		return text;
+	}
+
 	@Override
 	public Dimension getPreferredSize() {
 		if (isPreferredSizeSet()) return super.getPreferredSize();

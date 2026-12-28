@@ -92,10 +92,12 @@ final class StackWindow {
 	 *
 	 * @param kind       "Summon", "Auto" or "Action": the header, and the collapsed bar's label
 	 * @param effectText what the entry will do, as it will resolve; {@code null} or blank for none
+	 * @param division   what each target of an entry that divides damage is to be dealt; {@code null}
+	 *                   for an entry that divides none
 	 * @param boardCentre where on screen the window centres, at either size, asked each time it is
 	 *                    placed; {@code null} from it puts the window in the middle of the frame
 	 */
-	StackWindow(JFrame owner, String kind, String cardName, String effectText, String imageUrl,
+	StackWindow(JFrame owner, String kind, String cardName, String effectText, String division, String imageUrl,
 			Supplier<Point> boardCentre, Actions actions) {
 		this.owner = owner;
 		this.kind = kind;
@@ -109,7 +111,7 @@ final class StackWindow {
 		barRespond   = button("Respond");
 		openOk       = button("OK");
 		barOk        = button("OK");
-		openPane = buildOpenPane(cardName, effectText, imageUrl);
+		openPane = buildOpenPane(cardName, effectText, division, imageUrl);
 		barPane  = buildBarPane(cardName);
 		window.setContentPane(openPane);
 	}
@@ -160,7 +162,7 @@ final class StackWindow {
 
 	// ---- Building ------------------------------------------------------------
 
-	private JPanel buildOpenPane(String cardName, String effectText, String imageUrl) {
+	private JPanel buildOpenPane(String cardName, String effectText, String division, String imageUrl) {
 		JPanel panel = framed(new JPanel(new BorderLayout(6, 6)), 10, 14);
 
 		JLabel header = new JLabel(spaced(kind), SwingConstants.CENTER);
@@ -191,17 +193,8 @@ final class StackWindow {
 		textPanel.setLayout(new BoxLayout(textPanel, BoxLayout.Y_AXIS));
 		textPanel.setOpaque(false);
 		textPanel.add(nameLabel);
-		if (effectText != null && !effectText.isBlank()) {
-			// Not an HTML label: that lays each line out at 1x and draws it wider on a Retina screen,
-			// running a full centred line off the window's right edge. This one lays its lines out at
-			// the widths the screen draws them at.
-			WrappedTextLabel effectLabel = new WrappedTextLabel(effectText,
-					UiScale.macSize(9f, 12f), UiScale.scale(UiScale.macSize(300, 364)));
-			effectLabel.setForeground(EFFECT);
-			effectLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
-			effectLabel.setBorder(BorderFactory.createEmptyBorder(3, 0, 0, 0));
-			textPanel.add(effectLabel);
-		}
+		if (effectText != null && !effectText.isBlank()) textPanel.add(wrapped(effectText, EFFECT, 3, 0));
+		if (division != null) textPanel.add(wrapped("Divided: " + division, Color.WHITE, 6, 2));
 
 		JPanel imagePanel = new JPanel(new BorderLayout(3, 3));
 		imagePanel.setOpaque(false);
@@ -326,6 +319,20 @@ final class StackWindow {
 				BorderFactory.createLineBorder(EDGE, 2),
 				BorderFactory.createEmptyBorder(padV, padH, padV, padH)));
 		return panel;
+	}
+
+	/**
+	 * Centred text under the card's name, broken to the window's width. Not an HTML label: that lays
+	 * each line out at 1x and draws it wider on a Retina screen, running a full centred line off the
+	 * window's right edge. This one lays its lines out at the widths the screen draws them at.
+	 */
+	private static WrappedTextLabel wrapped(String text, Color colour, int padTop, int padBottom) {
+		WrappedTextLabel label = new WrappedTextLabel(text,
+				UiScale.macSize(9f, 12f), UiScale.scale(UiScale.macSize(300, 364)));
+		label.setForeground(colour);
+		label.setAlignmentX(Component.CENTER_ALIGNMENT);
+		label.setBorder(BorderFactory.createEmptyBorder(padTop, 0, padBottom, 0));
+		return label;
 	}
 
 	private static JButton button(String text) {

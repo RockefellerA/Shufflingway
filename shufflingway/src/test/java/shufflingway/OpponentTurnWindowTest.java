@@ -20,7 +20,7 @@ import scraper.DeckDatabase.DeckCardDetail;
 import shufflingway.graphics.CardAnimation;
 
 /**
- * The windows the CPU holds priority in while P1 acts (tools/HANDOFF-cpu-opponents-turn.md), driven
+ * The windows the CPU holds priority in while P1 acts (tools/claude/cpu-decisions.md, OT), driven
  * through the real turn flow: P1 passes, the CPU makes a play in the window, and the turn carries on.
  *
  * <p>The plays are scripted ({@link ScriptedCpu}) — which play is worth making is not these tests'
@@ -1128,7 +1128,7 @@ class OpponentTurnWindowTest {
 		assertTrue(mw.p2ForwardCards.contains(guard), "Thunder was cancelled");
 	}
 
-	// ---- Sacrifice for damage, counting a follow-up (HANDOFF-cpu-you-may decision 16) ---------
+	// ---- Sacrifice for damage, counting a follow-up (cpu-decisions.md YM 16) ------------------
 
 	private static final String JACK_28_010R = "When a Forward enters your opponent's field other than from their hand, "
 			+ "you may put Jack Garland into the Break Zone. When you do so, deal that Forward 9000 damage.";
@@ -1235,7 +1235,7 @@ class OpponentTurnWindowTest {
 		assertEquals(1, mw.gameState.getP2BreakZone().size(), "a Fire Backup paid for it");
 	}
 
-	// ---- Combat tricks on the CPU's own attacks (HANDOFF-cpu-own-attack-tricks.md) -----------
+	// ---- Combat tricks on the CPU's own attacks (cpu-decisions.md OA) ------------------------
 
 	/** P2's own Attack Phase, against the real CPU. */
 	private static MainWindow p2sAttackPhase() {
