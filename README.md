@@ -16,7 +16,6 @@ Shufflingway allows you to play against a CPU or a friend with the application f
 Current card coverage: **100%**
 
 # Installation Guide
-[Latest release](https://github.com/RockefellerA/Shufflingway/releases/latest)
 
 Download the installer for your platform:
 
