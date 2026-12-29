@@ -6,6 +6,7 @@ import static shufflingway.TestCards.*;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -889,5 +890,431 @@ class CpuAbilityTimingTest {
 			assertEquals(row.answered() ? row.damage() : row.damage() + 1, mw.gameState.getP2DamageZone().size(), row + "\n" + mw.gameLogText());
 			assertEquals(row.answered(), mw.gameLogText().contains("[P2] Answers"), row.toString());
 		}
+	}
+
+	// ---- A Forward that leaves the game as it is chosen ---------------------------------------
+
+	/** 12-024H, as the database prints it. */
+	private static CardData emetSelch() {
+		return forward("Emet-Selch", "Ice", 4, 9000, "When Emet-Selch is chosen by your opponent's Summons or abilities, remove Emet-Selch from the "
+				+ "game. If you do so, play Emet-Selch onto the field at the end of the turn.[[br]]   Damage 5 -- When Emet-Selch enters the field, "
+				+ "you may pay 《Ice》. When you do so, select 1 of the 2 following actions. \"Choose 1 dull Forward. Break it.\" \"Choose 1 Forward "
+				+ "of cost 2 or less in your Break Zone. Play it onto the field.\"");
+	}
+
+	/** A Forward with 24-001L Ifrit (XVI)'s special ability. */
+	private static CardData spitflare(int power) {
+		return forward("Ifrit (XVI)", "Fire", 7, power, "[[s]]Spitflare[[/]] 《S》: Choose 1 Forward. Deal it 10000 damage.");
+	}
+
+	/** {@code foes} on P1's field, which has {@code damage} points of damage, against P2's {@code mine} and what its 《S》 takes. */
+	private static MainWindow against(GameState.Player player, GameState.GamePhase phase, int damage, CardData mine, CardData... foes) {
+		MainWindow mw = at(player, phase);
+		for (CardData foe : foes) {
+			placeP1Forward(mw, foe);
+			mw.p1ForwardPlayedOnTurn.set(mw.p1ForwardCards.indexOf(foe), -1);
+		}
+		for (int i = 0; i < damage; i++) mw.gameState.getP1DamageZone().add(plain(1, 1000));
+		p2(mw, mine);
+		spare(mw, mine);
+		return mw;
+	}
+
+	/** Whether the CPU uses the ability of its Forward {@code c} in its own Main Phase, what it does resolving. */
+	private static boolean uses(MainWindow mw, CardData c) {
+		boolean used = new ComputerPlayer(mw).tryP2UseAbility(c, false, CardState.ACTIVE, 0, () -> {}, () -> {});
+		resolveStack(mw);
+		return used;
+	}
+
+	@Test
+	void aRemovalAsP1sTurnEndsIsNotSpentOnWhatLeavesAsItIsChosen() {
+		MainWindow mw = against(GameState.Player.P1, GameState.GamePhase.MAIN_2, 0, spitflare(10000), emetSelch());
+		assertFalse(plays(mw, PriorityWindow.MAIN_2_END), mw.gameLogText());
+		assertEquals(List.of("Emet-Selch"), names(mw.p1ForwardCards));
+		assertEquals(1, mw.gameState.getP2Hand().size());
+
+		mw = against(GameState.Player.P1, GameState.GamePhase.MAIN_2, 0, spitflare(10000), emetSelch(), plain("Cheaper", 3, 9000));
+		assertTrue(plays(mw, PriorityWindow.MAIN_2_END));
+		assertEquals(List.of("Emet-Selch"), names(mw.p1ForwardCards), "the other one is broken");
+	}
+
+	@Test
+	void whatLeavesAsItIsChosenIsBrokenOnceItHasLostItsAbilities() {
+		CardData emet = emetSelch();
+		MainWindow mw = against(GameState.Player.P1, GameState.GamePhase.MAIN_2, 0, spitflare(10000), emet);
+		mw.lostAbilitiesCards.add(emet);
+		assertTrue(plays(mw, PriorityWindow.MAIN_2_END));
+		assertTrue(mw.gameState.getP1BreakZone().contains(emet));
+	}
+
+	@Test
+	void anAttackerThatLeavesAsItIsChosenIsSentOffOnlyBeforeTheLastPointOfDamage() {
+		for (int damage : new int[] {3, 6}) {
+			CardData emet = emetSelch(), mine = spitflare(10000);
+			MainWindow mw = against(GameState.Player.P1, GameState.GamePhase.ATTACK, 0, mine, emet);
+			mw.p2ForwardStates.set(0, CardState.DULL);   // no blocker
+			p2Damage(mw, damage);
+			mw.attackSubStep = 1;
+			mw.p1DeclaredAttackers.add(emet);
+			assertEquals(damage == 6, plays(mw, PriorityWindow.ATTACK_DECLARED), damage + "\n" + mw.gameLogText());
+			assertEquals(damage != 6, mw.p1ForwardCards.contains(emet));
+			assertFalse(mw.gameState.getP1BreakZone().contains(emet));
+		}
+	}
+
+	@Test
+	void whatLeavesAsItIsChosenIsSentOffToAttackPastIt() {
+		// It comes back to break a dull Forward once P1 has 5 points of damage, the attack's own among them.
+		record Row(int power, GameState.GamePhase phase, int damage, boolean used) {}
+		for (Row row : List.of(new Row(8000, GameState.GamePhase.MAIN_1, 0, true), new Row(8000, GameState.GamePhase.MAIN_1, 3, true),
+				new Row(8000, GameState.GamePhase.MAIN_1, 4, false), new Row(8000, GameState.GamePhase.MAIN_1, 5, false),
+				new Row(8000, GameState.GamePhase.MAIN_1, 6, true), new Row(8000, GameState.GamePhase.MAIN_2, 0, false),
+				new Row(10000, GameState.GamePhase.MAIN_1, 0, false))) {
+			CardData mine = spitflare(row.power());
+			MainWindow mw = against(GameState.Player.P2, row.phase(), row.damage(), mine, emetSelch());
+			assertEquals(row.used(), uses(mw, mine), row + "\n" + mw.gameLogText());
+			assertEquals(row.used() ? List.of() : List.of("Emet-Selch"), names(mw.p1ForwardCards), row.toString());
+		}
+	}
+
+	@Test
+	void aSummonIsNotCastAtWhatLeavesAsItIsChosenUnlessAnAttackGetsPastIt() {
+		for (String text : List.of("Choose 1 Forward. Deal it 9000 damage.", "Choose 1 Forward. Break it.")) {
+			for (int power : new int[] {8000, 10000}) {
+				MainWindow mw = against(GameState.Player.P2, GameState.GamePhase.MAIN_1, 0, plain("Mine", 4, power), emetSelch());
+				mw.gameState.getP2Hand().clear();
+				CardData bolt = makeSummon("Bolt", "Fire", 1, text);
+				mw.gameState.getIdentity().put(bolt, false);
+				mw.gameState.getP2Hand().add(bolt);
+				aides(mw, "Fire", 1);
+				assertEquals(power == 8000, new ComputerPlayer(mw).summonHasSomethingToHit(bolt), power + " " + text);
+				foe(mw, "Other", 3, 7000);
+				assertTrue(new ComputerPlayer(mw).castFromHandIfAble(), text);
+				resolveStack(mw);
+				assertEquals(List.of("Emet-Selch"), names(mw.p1ForwardCards), "it goes at the other one");
+			}
+		}
+	}
+
+	@Test
+	void aBlockerThatLeavesAsItIsChosenIsSentOffToSaveTheAttackerItWouldBreak() {
+		for (int damage : new int[] {0, 5}) {
+			CardData mine = spitflare(8000), emet = emetSelch();
+			MainWindow mw = against(GameState.Player.P2, GameState.GamePhase.ATTACK, damage, mine, emet);
+			fight(mw, true);
+			assertEquals(damage == 0, mw.p2ForwardCards.contains(mine), "at 5 points it would come back and break it\n" + mw.gameLogText());
+			assertEquals(damage == 5, mw.p1ForwardCards.contains(emet));
+		}
+	}
+
+	@Test
+	void aChoiceItMayDeclineLeavesAloneWhatWouldComeBackToAct() {
+		// 24-110L Bahamut (XVI), as it enters here.
+		for (int damage : new int[] {0, 5}) {
+			MainWindow mw = against(GameState.Player.P2, GameState.GamePhase.MAIN_1, damage, plain("Mine", 4, 8000), emetSelch());
+			p2(mw, forward("Bahamut (XVI)", "Light", 4, 10000, "When Bahamut (XVI) enters the field, choose up to 2 Forwards. Deal them 9000 damage."));
+			resolveStack(mw);
+			assertEquals(damage == 0 ? List.of() : List.of("Emet-Selch"), names(mw.p1ForwardCards), mw.gameLogText());
+		}
+	}
+
+	@Test
+	void aSacrificeIsNotMadeToBreakWhatLeavesAsItIsChosen() {
+		// 28-058R Arciela breaks a Forward of cost 5 or more every time she is asked.
+		for (boolean emet : new boolean[] {true, false}) {
+			CardData theirs = emet ? emetSelch() : plain("Foe", 5, 9000);
+			MainWindow mw = against(GameState.Player.P2, GameState.GamePhase.MAIN_2, 0, plain("Mine", 4, 8000), theirs);
+			CardData arciela = forward("Arciela", "Earth", 3, 5000, "When Arciela enters the field, you may put Arciela into the Break Zone. "
+					+ "When you do so, choose 1 Forward opponent controls. Break it.");
+			p2(mw, arciela);
+			resolveStack(mw);
+			assertEquals(emet, mw.p2ForwardCards.contains(arciela), mw.gameLogText());
+			assertEquals(emet, mw.p1ForwardCards.contains(theirs));
+		}
+	}
+
+	// ---- A card that cancels what chooses it --------------------------------------------------
+
+	/** 17-092R, 5-099H, 20-114L and 10-098L, as the database prints what they cancel. */
+	private static CardData owe() {
+		return forward("Owe", "Lightning", 4, 8000, "During each turn, when Owe is chosen by your opponent's Summon or ability for the first time in "
+				+ "that turn, cancel its effect.[[br]]   When Owe enters the field, gain 《C》.");
+	}
+
+	private static CardData illua() {
+		return forward("Illua", "Lightning", 3, 6000, "Haste[[br]] During each turn, when Illua is chosen by your opponent's Summon or ability for the "
+				+ "first time in that turn, cancel its effect.");
+	}
+
+	private static CardData theFiend() {
+		return forward("The Fiend", "Water", 4, 8000, "During each turn, when your opponent casts a Summon for the first time in that turn, cancel its "
+				+ "effect.[[br]]   Damage 3 -- During each turn, when The Fiend is chosen by your opponent's ability for the first time in that turn, "
+				+ "cancel its effect.");
+	}
+
+	private static CardData feolthanos() {
+		return forward("Feolthanos", "Lightning", 7, 9000, "Summons and abilities of your opponent must choose Feolthanos if possible.[[br]]   When "
+				+ "Feolthanos is chosen by your opponent's Summon of cost 5 or less or an ability of their Character of cost 5 or less, cancel its effect.");
+	}
+
+	/** 11-099H Anima's free ability. */
+	private static CardData anima() {
+		return forward("Anima", "Lightning", 4, 8000, "《0》: Choose 1 Forward opponent controls. Deal it 2000 damage. You can only use this ability once per turn.");
+	}
+
+	/** {@link #spitflare} on a Forward of {@code cost}. */
+	private static CardData spitflareOfCost(int cost) {
+		return forward("Ifrit (XVI)", "Fire", cost, 7000, "[[s]]Spitflare[[/]] 《S》: Choose 1 Forward. Deal it 10000 damage.");
+	}
+
+	private static CardData summon(MainWindow mw, String name, String element, int cost, String text) {
+		CardData c = makeSummon(name, element, cost, text);
+		mw.gameState.getIdentity().put(c, false);
+		mw.gameState.getP2Hand().add(c);
+		return c;
+	}
+
+	/** Has one CPU play its Main Phase out, P1 passing on whatever goes on the Stack. */
+	private static void playsItsMainPhase(MainWindow mw) throws Exception {
+		for (int i = 0; i < 12; i++) mw.gameState.getP2MainDeck().addLast(plain("Deck " + i, 9, 1000));
+		ComputerPlayer cpu = new ComputerPlayer(mw);
+		cpu.pauseMs = 1;
+		mw.opponent = cpu;
+		boolean[] done = { false };
+		SwingUtilities.invokeAndWait(() -> cpu.doMainPhase(() -> done[0] = true));
+		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+		while (!done[0] && System.nanoTime() < deadline) {
+			SwingUtilities.invokeAndWait(() -> {
+				StackEntry top = mw.gameState.peekStack();
+				if (top != null && !top.isP1()) mw.passStackPriority();
+			});
+			Thread.sleep(2);
+		}
+		cpu.cancel();
+		assertTrue(done[0], "timed out; log:\n" + mw.gameLogText());
+	}
+
+	/** Asks one CPU in {@code window} until it passes, each play resolving, as {@link ComputerPlayer#holdPriority} does. */
+	private static void asksOneCpu(MainWindow mw, PriorityWindow window) {
+		ComputerPlayer cpu = new ComputerPlayer(mw);
+		for (int i = 0; i < 6 && cpu.playInWindow(window, null); i++) resolveStack(mw);
+	}
+
+	private static int cancelled(MainWindow mw) { return (int) mw.gameLogText().lines().filter(l -> l.endsWith("— effect cancelled")).count(); }
+
+	@Test
+	void aCardIsNotSpentOnWhatWouldCancelIt() {
+		record Row(CardData foe, int damage, int cost, boolean broken) {}
+		for (Row row : List.of(new Row(owe(), 0, 7, false), new Row(illua(), 0, 7, false), new Row(theFiend(), 3, 7, false), new Row(theFiend(), 2, 7, true),
+				new Row(feolthanos(), 0, 5, false), new Row(feolthanos(), 0, 6, true), new Row(plain(4, 8000), 0, 5, true)))
+			for (PriorityWindow window : new PriorityWindow[] {PriorityWindow.MAIN_2_END, PriorityWindow.ATTACK_DECLARED, null}) {
+				boolean attack = window == PriorityWindow.ATTACK_DECLARED;
+				CardData mine = spitflareOfCost(row.cost());
+				MainWindow mw = against(window == null ? GameState.Player.P2 : GameState.Player.P1, window == null ? GameState.GamePhase.MAIN_1
+						: attack ? GameState.GamePhase.ATTACK : GameState.GamePhase.MAIN_2, row.damage(), mine, row.foe());
+				spare(mw, mine);
+				if (attack) {
+					mw.p2ForwardStates.set(0, CardState.DULL);
+					mw.attackSubStep = 1;
+					mw.p1DeclaredAttackers.add(row.foe());
+				}
+				if (window == null) uses(mw, mine);
+				else asksOneCpu(mw, window);
+				String what = row + " " + window + "\n" + mw.gameLogText();
+				assertEquals(row.broken() ? 0 : 1, mw.p1ForwardCards.size(), what);
+				assertEquals(row.broken() ? 1 : 2, mw.gameState.getP2Hand().size(), what);
+				assertEquals(0, cancelled(mw), what);
+			}
+	}
+
+	@Test
+	void whatHasCancelledOnceThisTurnOrLostItsAbilitiesIsBroken() {
+		for (boolean lost : new boolean[] {true, false}) {
+			CardData owe = owe();
+			MainWindow mw = against(GameState.Player.P1, GameState.GamePhase.MAIN_2, 0, spitflare(10000), owe);
+			if (lost) mw.lostAbilitiesCards.add(owe);
+			else mw.usedOncePerTurnAbilities.computeIfAbsent(owe, c -> new HashSet<>()).add("cancel its effect.");
+			asksOneCpu(mw, PriorityWindow.MAIN_2_END);
+			assertTrue(mw.gameState.getP1BreakZone().contains(owe), mw.gameLogText());
+		}
+	}
+
+	@Test
+	void theOtherForwardIsChosenAndTheOneThatCancelsLeftOutOfAnUpTo() {
+		for (CardData foe : List.of(owe(), illua(), theFiend())) {
+			for (int i = 0; i < 6; i++) {   // the pick is random among equals
+				MainWindow mw = against(GameState.Player.P2, GameState.GamePhase.MAIN_1, 3, plain("Mine", 4, 8000), foe, plain("Other", 3, 7000));
+				p2(mw, forward("Bahamut (XVI)", "Light", 4, 10000, "When Bahamut (XVI) enters the field, choose up to 2 Forwards. Deal them 9000 damage."));
+				resolveStack(mw);
+				assertEquals(List.of(foe.name()), names(mw.p1ForwardCards), mw.gameLogText());
+			}
+			MainWindow mw = against(GameState.Player.P1, GameState.GamePhase.MAIN_2, 3, spitflare(10000), foe, plain("Other", 3, 7000));
+			asksOneCpu(mw, PriorityWindow.MAIN_2_END);
+			assertEquals(List.of(foe.name()), names(mw.p1ForwardCards), mw.gameLogText());
+		}
+	}
+
+	@Test
+	void aSummonThatMayChooseNoneIsCastForWhatElseItDoes() {
+		for (String more : List.of("", " Draw 1 card.")) {
+			MainWindow mw = against(GameState.Player.P2, GameState.GamePhase.MAIN_1, 0, plain("Mine", 4, 1000), owe());
+			for (int i = 0; i < 9; i++) mw.gameState.getP2MainDeck().addLast(plain(1, 1000));
+			mw.gameState.getP2Hand().clear();
+			CardData bolt = summon(mw, "Bolt", "Fire", 1, "Choose up to 2 Forwards. Deal them 9000 damage." + more);
+			aides(mw, "Fire", 1);
+			assertEquals(!more.isEmpty(), new ComputerPlayer(mw).castFromHandIfAble(), more);
+			resolveStack(mw);
+			assertEquals(more.isEmpty(), mw.gameState.getP2Hand().contains(bolt));
+			assertEquals(1, mw.gameState.getP2Hand().size(), "the card it draws, or the Summon kept");
+			assertEquals(0, cancelled(mw), mw.gameLogText());
+		}
+	}
+
+	@Test
+	void aCheapSummonIsNotCastWhereItMustChooseFeolthanos() {
+		record Row(String text, int cost, boolean cast) {}
+		for (Row row : List.of(new Row("Choose 1 Forward. Break it.", 5, false), new Row("Choose up to 2 Forwards. Deal them 9000 damage.", 5, false),
+				new Row("Choose 1 Forward. Break it.", 6, true))) {
+			MainWindow mw = against(GameState.Player.P2, GameState.GamePhase.MAIN_1, 0, plain("Mine", 4, 1000), feolthanos(), plain("Other", 4, 8000));
+			mw.gameState.getP2Hand().clear();
+			CardData bolt = summon(mw, "Bolt", "Fire", row.cost(), row.text());
+			aides(mw, "Fire", 5);
+			spare(mw, plain("Spare", 9, 1000));
+			assertEquals(row.cast(), new ComputerPlayer(mw).summonHasSomethingToHit(bolt), row.toString());
+		}
+	}
+
+	@Test
+	void anOfferThatCostsACardIsDeclinedWhereItsEffectWouldBeCancelled() {
+		for (CardData foe : List.of(owe(), illua(), theFiend(), feolthanos(), plain(4, 8000))) {
+			boolean taken = foe.name().equals("Plain");
+			MainWindow mw = against(GameState.Player.P2, GameState.GamePhase.MAIN_1, 3, plain("Mine", 4, 8000), foe);
+			p2(mw, forward("Cissnei", "Fire", 2, 5000, "When Cissnei enters the field, you may discard 1 card. When you do so, choose 1 Forward. Deal it 9000 damage."));
+			resolveStack(mw);
+			assertEquals(taken ? 0 : 1, mw.gameState.getP2Hand().size(), mw.gameLogText());
+			assertEquals(taken ? 0 : 1, mw.p1ForwardCards.size());
+		}
+	}
+
+	@Test
+	void aFreeAbilityIsCancelledFirstWhereARemovalFollows() throws Exception {
+		for (CardData foe : List.of(owe(), illua(), theFiend())) {
+			for (boolean animaFirst : new boolean[] {true, false}) {
+				CardData mine = spitflare(10000);
+				MainWindow mw = against(GameState.Player.P2, GameState.GamePhase.MAIN_2, 3, animaFirst ? anima() : mine, foe);
+				p2(mw, animaFirst ? mine : anima());
+				mw.gameState.getP2Hand().clear();
+				spare(mw, mine);
+				playsItsMainPhase(mw);
+				assertEquals(List.of(), names(mw.p1ForwardCards), mw.gameLogText());
+				assertEquals(1, cancelled(mw));
+
+				mw = against(GameState.Player.P1, GameState.GamePhase.MAIN_2, 3, animaFirst ? anima() : mine, foe);
+				p2(mw, animaFirst ? mine : anima());
+				mw.gameState.getP2Hand().clear();
+				spare(mw, mine);
+				asksOneCpu(mw, PriorityWindow.MAIN_2_END);
+				assertEquals(List.of(), names(mw.p1ForwardCards), mw.gameLogText());
+				assertEquals(1, cancelled(mw));
+			}
+		}
+	}
+
+	@Test
+	void aRemovalThatCostsOnlyCpOpensTheWayForAnother() throws Exception {
+		// Each dulls itself, so that a Forward with an attack to make is not used for it.
+		String shot = "《Dull》: Choose 1 Forward. Deal it 8000 damage.";
+		for (boolean active : new boolean[] {true, false}) {
+			MainWindow mw = against(GameState.Player.P2, active ? GameState.GamePhase.MAIN_1 : GameState.GamePhase.MAIN_2, 0, forward("One", "Fire", 3, 9000, shot), owe());
+			p2(mw, forward("Two", "Fire", 3, 9000, shot));
+			mw.gameState.getP2Hand().clear();
+			playsItsMainPhase(mw);
+			assertEquals(active ? 1 : 0, mw.p1ForwardCards.size(), mw.gameLogText());
+		}
+	}
+
+	@Test
+	void twoCardsAreSpentToBreakOneOnlyForLethal() throws Exception {
+		for (CardData foe : List.of(owe(), illua(), theFiend()))
+			for (int damage : new int[] {5, 6}) {
+				CardData mine = spitflare(5000);
+				MainWindow mw = against(GameState.Player.P2, GameState.GamePhase.MAIN_1, damage, mine, foe);
+				spare(mw, mine);
+				playsItsMainPhase(mw);
+				assertEquals(damage == 6 ? List.of() : List.of(foe.name()), names(mw.p1ForwardCards), mw.gameLogText());
+				assertEquals(damage == 6 ? 0 : 2, mw.gameState.getP2Hand().size(), mw.gameLogText());
+			}
+	}
+
+	@Test
+	void twoCardsAreNotSpentWhereTheAttackIsStillBlocked() throws Exception {
+		CardData mine = spitflare(5000);
+		MainWindow mw = against(GameState.Player.P2, GameState.GamePhase.MAIN_1, 6, mine, owe(), plain("Other", 9, 20000));
+		spare(mw, mine);
+		playsItsMainPhase(mw);
+		assertEquals(2, mw.p1ForwardCards.size(), mw.gameLogText());
+		assertEquals(2, mw.gameState.getP2Hand().size());
+	}
+
+	@Test
+	void twoCardsAreSpentOnAnAttackerThatWouldWinTheGame() {
+		for (int damage : new int[] {5, 6}) {
+			CardData mine = spitflare(10000), owe = owe();
+			MainWindow mw = against(GameState.Player.P1, GameState.GamePhase.ATTACK, 0, mine, owe);
+			spare(mw, mine);
+			mw.p2ForwardStates.set(0, CardState.DULL);   // no blocker
+			p2Damage(mw, damage);
+			mw.attackSubStep = 1;
+			mw.p1DeclaredAttackers.add(owe);
+			asksOneCpu(mw, PriorityWindow.ATTACK_DECLARED);
+			assertEquals(damage == 5, mw.p1ForwardCards.contains(owe), mw.gameLogText());
+			assertEquals(damage == 5 ? 2 : 0, mw.gameState.getP2Hand().size());
+		}
+	}
+
+	@Test
+	void theFirstSummonIsKeptFromTheFiend() throws Exception {
+		for (boolean fiend : new boolean[] {true, false}) {
+			for (String text : List.of("Draw 2 cards.", "Choose 1 Forward. Break it.", "Deal 10000 damage to all the Forwards opponent controls.")) {
+				MainWindow mw = against(GameState.Player.P2, GameState.GamePhase.MAIN_1, 0, plain("Mine", 4, 1000), fiend ? theFiend() : plain(4, 8000));
+				mw.gameState.getP2Hand().clear();
+				CardData bolt = summon(mw, "Bolt", "Fire", 2, text);
+				aides(mw, "Fire", 3);
+				playsItsMainPhase(mw);
+				assertEquals(fiend, mw.gameState.getP2Hand().contains(bolt), text + "\n" + mw.gameLogText());
+			}
+		}
+	}
+
+	@Test
+	void theCheapestSummonIsCancelledWhereABetterOneFollows() throws Exception {
+		String sweep = "Deal 10000 damage to all the Forwards opponent controls.";
+		record Row(String dear, int others, int damage, boolean cast) {}
+		for (Row row : List.of(new Row(sweep, 2, 0, true), new Row(sweep, 0, 0, false), new Row("Choose 1 Forward. Break it.", 0, 0, false),
+				new Row("Choose 1 Forward. Break it.", 0, 6, true))) {
+			MainWindow mw = against(GameState.Player.P2, GameState.GamePhase.MAIN_1, row.damage(), plain("Mine", 4, 1000), theFiend());
+			for (int i = 0; i < row.others(); i++) placeP1Forward(mw, plain("Other " + i, 4, 8000));
+			mw.gameState.getP2Hand().clear();
+			CardData dear = summon(mw, "Dear", "Fire", 3, row.dear()), cheap = summon(mw, "Cheap", "Fire", 1, "Choose 1 Forward. Deal it 4000 damage.");
+			aides(mw, "Fire", 4);
+			playsItsMainPhase(mw);
+			String what = row + "\n" + mw.gameLogText();
+			assertEquals(!row.cast(), mw.gameState.getP2Hand().contains(cheap), what);
+			assertEquals(!row.cast(), mw.gameState.getP2Hand().contains(dear), what);
+			assertEquals(row.cast() ? List.of() : List.of("The Fiend"), names(mw.p1ForwardCards), what);
+			assertEquals(row.cast() ? 1 : 0, cancelled(mw), what);
+		}
+	}
+
+	@Test
+	void theDearSummonIsKeptWhereBothCannotBePaidFor() throws Exception {
+		MainWindow mw = against(GameState.Player.P2, GameState.GamePhase.MAIN_1, 0, plain("Mine", 4, 1000), theFiend(), plain("Other", 4, 8000));
+		mw.gameState.getP2Hand().clear();
+		summon(mw, "Dear", "Fire", 3, "Deal 10000 damage to all the Forwards opponent controls.");
+		summon(mw, "Cheap", "Fire", 1, "Choose 1 Forward. Deal it 4000 damage.");
+		aides(mw, "Fire", 3);
+		playsItsMainPhase(mw);
+		assertEquals(2, mw.gameState.getP2Hand().size(), mw.gameLogText());
 	}
 }

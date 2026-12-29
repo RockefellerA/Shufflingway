@@ -238,6 +238,9 @@ class ComputerPlayer implements OpponentController {
 	void doMainPhase(Runnable onDone) {
 		if (mw.gameState.isP1GameOver()) return;
 
+		// Two plays that go together, the second to break what the first had cancel it: nothing comes between them.
+		if (followThrough() || openForLethal()) { step(() -> doMainPhase(onDone)); return; }
+
 		// Try LB plays first
 		// One implementation of the LB play, shared with the human's dialog and with a networked
 		// opponent's replay. This block used to be a third copy of it, keeping its own payment
@@ -620,7 +623,9 @@ class ComputerPlayer implements OpponentController {
 				if (hit == null && !Removal.deniesBlock(te.effectText())) continue;
 				for (ForwardTarget b : blockers) {
 					if (!choiceReaches(te.effectText(), te.source(), b, false)) continue;
-					if (holdReason(slot, card, mine, blockers, b, hit) == null)
+					boolean leaves = stepsOut(b);
+					if (leaves && actsOnReturn(b)) continue;
+					if (holdReason(slot, card, mine, blockers, b, leaves ? null : hit) == null)
 						return new AttackCall(null, mw.autoAbilityTriggers.fieldCardData(b));
 				}
 			}
@@ -641,7 +646,7 @@ class ComputerPlayer implements OpponentController {
 	 * <p>The blocker as it would fight: raised by its own "When … blocks" boost, and hit by the
 	 * attacker's "When … is blocked" damage to the blocking Forward — gone, if that breaks it. When
 	 * {@code aimed} is set, the attack trigger has reached that one before blocks: it cannot block
-	 * when {@code hit} is {@code null} (dulled, or "cannot block"), and otherwise blocks as {@code hit}
+	 * when {@code hit} is {@code null} (dulled, "cannot block", or out of the game), and otherwise blocks as {@code hit}
 	 * leaves it.
 	 */
 	private String holdReason(ForwardTarget slot, CardData card, Fighter mine, List<ForwardTarget> blockers,
@@ -1437,7 +1442,11 @@ class ComputerPlayer implements OpponentController {
 		if (!mw.summonCastingBanned(false)) {
 			boolean p1HasAutoAbilityOnStack = mw.gameState.getStack().stream()
 					.anyMatch(e -> e.isAutoAbility() && e.isP1());
-			for (int i = 0; i < hand.size(); i++) {
+			// Where P1 cancels the first of the turn, that one is cast for the sake of the next.
+			boolean wasted = summonsWasted();
+			int lead = wasted ? leadingSummon() : -1;
+			if (lead >= 0) summonCands.add(lead);
+			for (int i = 0; i < hand.size() && !wasted; i++) {
 				CardData c = hand.get(i);
 				if (!c.isSummon() || c == heldTrickCard) continue;
 				if (ActionResolver.cancelsAutoAbility(c.summonEffect()) && !p1HasAutoAbilityOnStack) continue;
@@ -1498,7 +1507,8 @@ class ComputerPlayer implements OpponentController {
 				}
 				if (!hasSummon) continue;
 			}
-			P2Plan paid = planAtItsBest(card, cardIdx, planUnbroken(card, cardIdx, false), null);
+			P2Plan plain = planUnbroken(card, cardIdx, false);
+			P2Plan paid = card.isSummon() && summonsWasted() ? plain : planAtItsBest(card, cardIdx, plain, null);
 			if (paid != null) return paid;
 			// P2 could not raise the CP. A card printing a put-into-Break-Zone alternate cost has a
 			// second route onto the field that costs no CP at all.
@@ -1753,7 +1763,7 @@ class ComputerPlayer implements OpponentController {
 	 * 26-087R Odin breaks a Forward whichever is taken, and one of P2's when neither reaches P1's.
 	 */
 	boolean summonHasSomethingToHit(CardData summon) {
-		if (onlyWithExtraCost(summon)) return false;
+		if (onlyWithExtraCost(summon) || summonsWasted()) return false;
 		CombatTrick trick = CombatTrick.of(summon.summonEffect());
 		if (trick != null && trick.turns()) return false;
 		List<String> options = ActionResolverChoose.singleOptionMenuOptions(summon.summonEffect(), summon);
@@ -1761,6 +1771,7 @@ class ComputerPlayer implements OpponentController {
 			GameContextImpl board = new GameContextImpl(mw, false, false);
 			return options.stream().anyMatch(o -> board.aiHasTargetFor(o, summon));
 		}
+		if (isLostOnWhatCancelsIt(summon)) return false;
 		ActionResolver.SummonTargetNeed need =
 				ActionResolver.summonTargetRequirement(summon.summonEffect());
 		if (need == null) return true;
@@ -1777,7 +1788,9 @@ class ComputerPlayer implements OpponentController {
 	 * Whether P1 has a card {@code summon}'s effect would do something to: one its choice may take
 	 * (26-027R Kujata's "1 dull Forward"), that is what the effect asks of it ("If it is dull or has
 	 * received damage, break it.", 27-031H Moomba), and whose damage is not dealt to a card of P2's
-	 * instead (22-037R Alexander). True for a choice this cannot read, or reads the first half of:
+	 * instead (22-037R Alexander). One that leaves the game as it is chosen counts only where that is worth a
+	 * card ({@link #worthSendingOff}), one that cancels the Summon ({@link #fizzles}) not at all, nor does any beside
+	 * one the choice has to take as well. True for a choice this cannot read, or reads the first half of:
 	 * "1 Forward you control and 1 Forward opponent controls" (26-072R Titan).
 	 */
 	private boolean reachesAP1Card(CardData summon) {
@@ -1785,8 +1798,10 @@ class ComputerPlayer implements OpponentController {
 		TargetSpec spec = ActionResolver.targetSpec(text, summon);
 		if (spec == null || spec.zone() != null || spec.selfOnly()) return true;
 		boolean damage = ActionResolver.chooseTargetDamageAmount(text) > 0;
-		return mw.eligibleChoiceTargets(spec, summon, false, false).stream()
-				.anyMatch(t -> t.isP1() && (!damage || takerOf(t).isP1()) && meetsPickCondition(text, summon, t, false));
+		List<ForwardTarget> choosable = mw.eligibleChoiceTargets(spec, summon, false, false);
+		return !hasToBeCancelled(spec, choosable, summon) && choosable.stream()
+				.anyMatch(t -> t.isP1() && !fizzles(t, summon) && (!damage || takerOf(t).isP1()) && meetsPickCondition(text, summon, t, false)
+						&& (!stepsOut(t) || worthSendingOff(t, p2AttackSlots(), true)));
 	}
 
 	/**
@@ -1826,7 +1841,7 @@ class ComputerPlayer implements OpponentController {
 			P2Plan plan  = entry.freeCast() ? plain : planAtItsBest(card, -1, plain, null);
 			if (plan == null) continue;
 			// Held rather than thrown at nothing: a target may turn up while it can still be cast.
-			if (card.isSummon() && plan.extra() == null && !summonHasSomethingToHit(card) || goneByTheTurnsEndForNothing(card)) continue;
+			if (card.isSummon() && (summonsWasted() || plan.extra() == null && !summonHasSomethingToHit(card)) || goneByTheTurnsEndForNothing(card)) continue;
 			execute(new BorrowedCast(card, entry, plan, null));
 			return true;
 		}
@@ -1916,10 +1931,11 @@ class ComputerPlayer implements OpponentController {
 	 */
 	private List<BorrowedCast> borrowedSummons() {
 		List<BorrowedCast> out = new ArrayList<>();
+		if (summonsWasted()) return out;
 		for (Map.Entry<CardData, PlayableEntry> borrowed : castableBorrowed()) {
 			CardData card = borrowed.getKey();
 			PlayableEntry entry = borrowed.getValue();
-			if (!card.isSummon() || !mw.castRestrictionMet(card, false)) continue;
+			if (!card.isSummon() || !mw.castRestrictionMet(card, false) || before.hand().contains(card)) continue;
 			for (WayToCast way : entry.freeCast() ? waysToCastFree(card) : waysToCast(card, -1)) {
 				P2Plan plan = way.extra() == null ? planBorrowed(card, entry) : planOffer(card, -1, way.extra());
 				if (plan != null) out.add(new BorrowedCast(card, entry, plan, way.text()));
@@ -2130,7 +2146,7 @@ class ComputerPlayer implements OpponentController {
 
 	/** Those of P1's Forwards that {@code source} may choose with "choose 1 Forward", the dearest first. */
 	private List<ForwardTarget> choosableByCost(CardData source) {
-		return p1Combatants().stream().filter(t -> choiceReaches("Choose 1 Forward. Break it.", source, t, false))
+		return p1Combatants().stream().filter(t -> !stepsOut(t) && choiceReaches("Choose 1 Forward. Break it.", source, t, false))
 				.sorted(Comparator.comparingInt(this::costOf).reversed()).toList();
 	}
 
@@ -2227,7 +2243,7 @@ class ComputerPlayer implements OpponentController {
 		if (does == null) return true;
 		if (READIES_ITS_FORWARDS.matcher(does).matches()) return mw.p2ForwardStates.contains(CardState.DULL);
 		if (AbilityTiming.RAISES_ITS_POWER.matcher(does).find() && !(attacksToCome() && (AbilityTiming.givesHaste(does) || !p2AttackSlots().isEmpty()))) return false;
-		if (does.endsWith(". Break it.") && p1Combatants().stream().filter(t -> choiceReaches(does, card, t, false)).allMatch(this::unbreakable)) return false;
+		if (does.endsWith(". Break it.") && p1Combatants().stream().filter(t -> choiceReaches(does, card, t, false)).allMatch(t -> unbreakable(t) || stepsOut(t))) return false;
 		return mw.autoAbilityTriggers.arrivalWorthACard(does, card, false);
 	}
 
@@ -3563,7 +3579,7 @@ class ComputerPlayer implements OpponentController {
 				CardData c = hand.get(i);
 				List<WayToCast> ways = List.of();
 				if (c.isSummon()) {
-					if (mw.summonCastingBanned(false) || mw.summonCastBlocked(c, false) || !mw.castRestrictionMet(c, false)) continue;
+					if (mw.summonCastingBanned(false) || summonsWasted() || mw.summonCastBlocked(c, false) || !mw.castRestrictionMet(c, false)) continue;
 					ways = waysToCast(c, i);
 				} else if (c.hasTrait(CardData.Trait.BACK_ATTACK) && castableOnOpponentsTurn(c)) {
 					ways = AutoAbilityTriggers.ownArrivalEffects(c).stream()
@@ -3805,12 +3821,14 @@ class ComputerPlayer implements OpponentController {
 	 * {@link #choiceReaches}, made for {@code chooserIsP1}'s side. A payoff gated on the chosen card's
 	 * cost — "If its cost is equal to or less than the number of Job Class Zero Cadet you control,
 	 * break it." (25-078H Seven) — reaches only a card the gate admits, counted on the chooser's board
-	 * as it stands: choosing one over it pays for the ability and does nothing.
+	 * as it stands: choosing one over it pays for the ability and does nothing. So does P2's choice of one that
+	 * cancels it ({@link #fizzles}).
 	 */
 	private boolean choiceReaches(String text, CardData source, ForwardTarget target, boolean special, boolean chooserIsP1) {
 		TargetSpec spec = ActionResolver.targetSpec(text, source);
-		if (spec == null || spec.zone() != null) return false;
-		if (!mw.eligibleChoiceTargets(spec, source, chooserIsP1, special).contains(target)) return false;
+		if (spec == null || spec.zone() != null || !chooserIsP1 && fizzles(target, source)) return false;
+		List<ForwardTarget> eligible = mw.eligibleChoiceTargets(spec, source, chooserIsP1, special);
+		if (!eligible.contains(target) || !chooserIsP1 && hasToBeCancelled(spec, eligible, source)) return false;
 		if (!meetsPickCondition(text, source, target, chooserIsP1)) return false;
 		ToIntFunction<GameContext> gate = ActionResolverChoose.chosenCostGate(text, source);
 		if (gate == null) return true;
@@ -3825,9 +3843,10 @@ class ComputerPlayer implements OpponentController {
 
 	/**
 	 * A removal P2 could play now on one of P1's Forwards: what it is, what it does, how many cards it
-	 * discards, its {@code price} as a {@link TrickPlay} has one, and the play.
+	 * discards, its {@code price} as a {@link TrickPlay} has one, what it uses {@code up}, whose Summon or ability it is
+	 * ({@code by}), and the play. One that does not {@code choose} acts on the Forward that blocks its card.
 	 */
-	private record RemovalPlay(String what, Removal removal, int discards, int cost, int price, Runnable play) {}
+	private record RemovalPlay(String what, Removal removal, boolean chooses, int discards, int cost, int price, UsedUp up, CardData by, Runnable play) {}
 
 	/**
 	 * Breaks one of P1's Forwards with a removal on P1's turn, and returns whether it did
@@ -3837,10 +3856,13 @@ class ComputerPlayer implements OpponentController {
 	 * Main Phase 2 ends, that may be the one that takes the damage of the one aimed at ({@link #removalTakes}).
 	 * A removal is a Summon from hand or borrowed ({@link #borrowedSummons}), or an action ability on
 	 * P2's field or used from its hand ({@link Removal}), cheapest first; it may discard to pay. (A Back
-	 * Attack Character whose arrival removes is {@link #playBackAttack}'s.)
+	 * Attack Character whose arrival removes is {@link #playBackAttack}'s.) An attacker that leaves the game as
+	 * it is chosen is not broken, and is chosen only to stay in the game ({@link #sendOffTheLastAttacker}). One that
+	 * cancels what chooses it first is broken with a second play, where the first costs nothing ({@link #opening}).
 	 */
 	private boolean playRemoval(PriorityWindow window) {
 		if (mw.gameState.getCurrentPlayer() != GameState.Player.P1) return false;
+		if (followThrough()) return true;
 		List<ForwardTarget> aims = new ArrayList<>();
 		if (window == PriorityWindow.ATTACK_DECLARED) {
 			ForwardTarget attacker = declaredP1Attacker();
@@ -3871,7 +3893,13 @@ class ComputerPlayer implements OpponentController {
 				taken = takes;
 			}
 		}
-		if (best == null) return false;
+		for (ForwardTarget t : aims) {
+			if (taken != null && costOf(t) <= taken.cost()) continue;
+			// Both of two cards only where the attack would lose P2 the game.
+			boolean last = window == PriorityWindow.ATTACK_DECLARED && losesToOneMore() && blockCandidates(t).isEmpty();
+			if (open(opening(t, last, (first, then) -> true))) return true;
+		}
+		if (best == null) return window == PriorityWindow.ATTACK_DECLARED && sendOffTheLastAttacker(aims.get(0));
 		mw.logEntry("[P2] Removal — " + best.what() + reasoning(" breaks " + taken.name()
 				+ (window == PriorityWindow.ATTACK_DECLARED ? " before it deals damage" : " before P2's turn")));
 		mw.aiAimedTarget = mw.autoAbilityTriggers.fieldCardData(aim);
@@ -3884,6 +3912,7 @@ class ComputerPlayer implements OpponentController {
 	 * whoever takes its damage ({@link #takerOf}); {@code null} when it breaks none.
 	 */
 	private ForwardTarget removalTakes(Removal r, ForwardTarget target) {
+		if (stepsOut(target)) return null;
 		ForwardTarget on = r.kind() == Removal.Kind.DAMAGE ? takerOf(target) : target;
 		return on.isP1() && removalBreaks(r, on, 0) ? on : null;
 	}
@@ -3896,7 +3925,7 @@ class ComputerPlayer implements OpponentController {
 	/** The {@link #removalPlays} worth their price for the card they take: the one at {@code target}, or whoever takes its damage. */
 	private List<RemovalPlay> availableRemoval(ForwardTarget target, Predicate<Removal> worth) {
 		List<RemovalPlay> out = removalPlays(target, worth);
-		out.removeIf(rp -> !worth(costOf(rp.removal().kind() == Removal.Kind.DAMAGE ? takerOf(target) : target), rp.price()));
+		out.removeIf(rp -> rp.chooses() && stepsOut(target) || !worth(costOf(rp.removal().kind() == Removal.Kind.DAMAGE ? takerOf(target) : target), rp.price()));
 		return out;
 	}
 
@@ -3908,18 +3937,18 @@ class ComputerPlayer implements OpponentController {
 	private List<RemovalPlay> removalPlays(ForwardTarget target, Predicate<Removal> worth) {
 		List<RemovalPlay> out = new ArrayList<>();
 		List<CardData> hand = mw.gameState.getP2Hand();
-		if (!mw.p2CastLimitReached() && !mw.summonCastingBanned(false)) {
+		if (!mw.p2CastLimitReached() && !mw.summonCastingBanned(false) && !summonsWasted()) {
 			for (int i = 0; i < hand.size(); i++) {
 				CardData c = hand.get(i);
-				if (!c.isSummon() || mw.summonCastBlocked(c, false) || !mw.castRestrictionMet(c, false)) continue;
+				if (!c.isSummon() || before.hand().contains(c) || mw.summonCastBlocked(c, false) || !mw.castRestrictionMet(c, false)) continue;
 				for (WayToCast way : waysToCast(c, i)) {
 					SummonRemoval r = summonRemoval(way.text(), worth, null);
 					if (r == null || !choiceReaches(way.text(), c, target, false)) continue;
 					int at = i;
 					P2Plan plan = keepingActive(r.boosts(), () -> planCast(c, at, way));
 					if (plan == null) continue;
-					out.add(new RemovalPlay(c.name() + (way.extra() == null ? "" : " with its extra cost"), r.removal(), plan.cardsSpent(),
-							c.cost(), stakeOf(plan), () -> executeP2HandPlay(plan)));
+					out.add(new RemovalPlay(c.name() + (way.extra() == null ? "" : " with its extra cost"), r.removal(), true, plan.cardsSpent(),
+							c.cost(), stakeOf(plan), usedUpBy(plan, c), c, () -> executeP2HandPlay(plan)));
 				}
 			}
 		}
@@ -3929,8 +3958,8 @@ class ComputerPlayer implements OpponentController {
 			BorrowedCast cast = r.boosts().isEmpty() ? b : keepingActive(r.boosts(), this::borrowedSummons).stream()
 					.filter(o -> o.card() == b.card() && o.text().equals(b.text())).findFirst().orElse(null);
 			if (cast == null) continue;
-			out.add(new RemovalPlay(cast.what(), r.removal(), cast.plan().cardsSpent(), cast.plan().reducedCost(), stakeOf(cast.plan()),
-					() -> execute(cast)));
+			out.add(new RemovalPlay(cast.what(), r.removal(), true, cast.plan().cardsSpent(), cast.plan().reducedCost(), stakeOf(cast.plan()),
+					usedUpBy(cast.plan(), cast.card()), cast.card(), () -> execute(cast)));
 		}
 		for (int i = 0; i < mw.p2ForwardCards.size(); i++)
 			addFieldRemoval(out, target, worth, new ForwardTarget(false, i, ForwardTarget.CardZone.FORWARD), mw.p2ForwardCards.get(i),
@@ -3945,7 +3974,8 @@ class ComputerPlayer implements OpponentController {
 		for (HandUse use : handUses()) {
 			Removal r = Removal.of(use.effect());
 			if (r == null || !worth.test(r) || !choiceReaches(use.effect(), use.card(), target, false)) continue;
-			out.add(new RemovalPlay(use.what(), r, cardsSpent(use), use.ability().cpCost().size(), priceOf(use), () -> activate(use)));
+			out.add(new RemovalPlay(use.what(), r, true, cardsSpent(use), use.ability().cpCost().size(), priceOf(use), UsedUp.UNTOLD, use.card(),
+					() -> activate(use)));
 		}
 		out.sort(Comparator.comparingInt(RemovalPlay::discards).thenComparingInt(RemovalPlay::cost).thenComparingInt(RemovalPlay::price));
 		return out;
@@ -3968,7 +3998,7 @@ class ComputerPlayer implements OpponentController {
 		if (r.kind() != Removal.Kind.DAMAGE) return null;
 		List<SummonBoost> with = new ArrayList<>();
 		for (SummonBoost boost : summonBoosts()) {
-			if (boost.card() == spent || !boost.ability().cpCost().isEmpty()) continue;
+			if (boost.card() == spent || before.unavailable(boost.card()) || !boost.ability().cpCost().isEmpty()) continue;
 			with.add(boost);
 			r = new Removal(Removal.Kind.DAMAGE, r.amount() + boost.amount());
 			if (worth.test(r)) return new SummonRemoval(r, List.copyOf(with));
@@ -3992,7 +4022,7 @@ class ComputerPlayer implements OpponentController {
 
 	private void addFieldRemoval(List<RemovalPlay> out, ForwardTarget target, Predicate<Removal> worth, ForwardTarget slot,
 			CardData card, boolean frozen, CardState state, int playedOn) {
-		if (card == null || mw.lostAbilitiesCards.contains(card)) return;
+		if (card == null || mw.lostAbilitiesCards.contains(card) || before.unavailable(card)) return;
 		for (ActionAbility ability : mw.autoAbilityTriggers.actingAbilities(card, false)) {
 			if (!mw.canActivateAbility(ability, frozen, state, playedOn, card, false)) continue;
 			// "Cecil and the chosen Forward lose power of any value less than Cecil's power." (27-109L)
@@ -4008,8 +4038,8 @@ class ComputerPlayer implements OpponentController {
 			if (cp == null) continue;
 			int stake = stakeOf(ability, card, cp);
 			if (stake < 0) continue;
-			out.add(new RemovalPlay(card.name() + "'s ability", r, cardsSpent(cp) + cardsGiven(ability), ability.cpCost().size(), stake,
-					() -> activate(ability, card, mw.abilityCostDull(slot), cp)));
+			out.add(new RemovalPlay(card.name() + "'s ability", r, !ofItsBlocker, cardsSpent(cp) + cardsGiven(ability), ability.cpCost().size(), stake,
+					usedUpBy(ability, card, cp), card, () -> activate(ability, card, mw.abilityCostDull(slot), cp)));
 		}
 	}
 
@@ -4027,7 +4057,7 @@ class ComputerPlayer implements OpponentController {
 	/** {@link #removalBreaks} with {@code extraDamage} more already on the Forward. */
 	private boolean removalBreaks(String text, CardData source, ForwardTarget target, boolean special, int extraDamage) {
 		Removal r = Removal.of(text);
-		return r != null && choiceReaches(text, source, target, special) && removalBreaks(r, target, extraDamage);
+		return r != null && !stepsOut(target) && choiceReaches(text, source, target, special) && removalBreaks(r, target, extraDamage);
 	}
 
 	/**
@@ -4048,6 +4078,342 @@ class ComputerPlayer implements OpponentController {
 				yield lost > 0 && mw.fieldForwardBreakableBy(isP1, target.zone(), target.idx(), lost + extraDamage);
 			}
 		};
+	}
+
+	// ── A Forward that leaves the game as it is chosen (cpu-decisions.md SO) ──
+
+	/** {@link AutoAbilityTriggers#stepsOutWhenChosen}: choosing the card at {@code t} does no more than send it off until the turn ends. */
+	private boolean stepsOut(ForwardTarget t) { return mw.autoAbilityTriggers.stepsOutWhenChosen(t); }
+
+	/**
+	 * Whether P1's card at {@code t}, sent off now, would do something as it comes back at the end of the turn: 12-024H
+	 * Emet-Selch breaks a dull Forward once P1 has 5 points of damage. On P2's turn those its attacks may yet deal count.
+	 */
+	boolean actsOnReturn(ForwardTarget t) {
+		CardData card = mw.autoAbilityTriggers.fieldCardData(t);
+		int damage = mw.gameState.getP1DamageZone().size()
+				+ (mw.gameState.getCurrentPlayer() == GameState.Player.P2 && attacksToCome() ? p2AttackSlots().size() : 0);
+		return mw.autoAbilityTriggers.selfEntryAbilitiesOnBlink(card, t.isP1(), card).stream()
+				.anyMatch(fa -> fa.damageThreshold() <= damage && !ActionResolver.effectIsOnlyAPrice(fa.effectText()));
+	}
+
+	/**
+	 * Whether P2 gains by having P1's Forward at {@code t} out of the game until the turn ends, on its own turn, with
+	 * {@code attackers} left to attack: it forces lethal without that one, or gets an attack past it — where that costs a
+	 * card for good ({@code spends}), an attack it alone holds back. Not for less than lethal where it would act as it
+	 * comes back ({@link #actsOnReturn}).
+	 */
+	private boolean worthSendingOff(ForwardTarget t, List<ForwardTarget> attackers, boolean spends) {
+		if (mw.gameState.getCurrentPlayer() != GameState.Player.P2 || !attacksToCome()) return false;
+		Set<ForwardTarget> gone = new HashSet<>(p2AttackSlots());
+		gone.removeAll(attackers);
+		gone.add(t);
+		if (lethalOpener() == null && lethalOpener(null, gone) != null) return true;
+		// Asked while an attack is weighed, the answer would turn on that attack.
+		if (weighingAttack || actsOnReturn(t)) return false;
+		return attackers.stream().anyMatch(a -> {
+			List<ForwardTarget> blockers = mw.p1BlockersAgainst(a);
+			return blockers.contains(t) && (!spends || blockers.size() == 1 && weighAttack(a, attackingCard(a)).hold() != null);
+		});
+	}
+
+	/** The one of P1's Forwards {@code ability} of {@code card}'s is worth using to send off ({@link #worthSendingOff}), or {@code null}. */
+	private CardData worthSendingOff(ActionAbility ability, CardData card) {
+		if (!harmsOrTakes(ability.effectText())) return null;
+		return eligibleOfP1s(ability, card).stream()
+				.filter(t -> stepsOut(t) && worthSendingOff(t, attackersAfter(ability, card), spendsForGood(ability)))
+				.findFirst().map(mw.autoAbilityTriggers::fieldCardData).orElse(null);
+	}
+
+	/**
+	 * Whether {@code ability} of {@code card}'s, a harm, does nothing to any card of P1's it can choose but send it off, or
+	 * have to choose one that cancels it ({@link #fizzles}).
+	 */
+	private boolean onlySendsOff(ActionAbility ability, CardData card) {
+		if (!harmsOrTakes(ability.effectText())) return false;
+		TargetSpec spec = ActionResolver.targetSpec(ability.effectText(), card);
+		List<ForwardTarget> reached = eligibleOfP1s(ability, card);
+		return !reached.isEmpty() && (reached.stream().allMatch(t -> stepsOut(t) || fizzles(t, card)) || hasToBeCancelled(spec, reached, card));
+	}
+
+	/** {@link #onlySendsOff}, where that is no use to P2 ({@link #worthSendingOff}): not an ability that costs nothing, which leaves one cancel fewer. */
+	private boolean choosesInVain(ActionAbility ability, CardData card) {
+		return onlySendsOff(ability, card) && worthSendingOff(ability, card) == null
+				&& !(costsNothing(ability) && eligibleOfP1s(ability, card).stream().anyMatch(t -> mw.autoAbilityTriggers.cancelsOnlyOnce(t, card)));
+	}
+
+	private static boolean costsNothing(ActionAbility ability) {
+		return ability.cpCost().isEmpty() && !ability.hasXCost() && !ability.requiresDull() && ability.dullForwardCosts().isEmpty() && !spendsForGood(ability);
+	}
+
+	private static boolean harmsOrTakes(String text) {
+		return harmsWhatItChooses(text) || TAKES_THE_CHOSEN_OFF.matcher(text.trim()).find();
+	}
+
+	/**
+	 * Has P1's {@code attacker}, which leaves the game as it is chosen, chosen by the cheapest removal there is, where its
+	 * attack would lose P2 the game and nothing can block it, and returns whether it did.
+	 */
+	private boolean sendOffTheLastAttacker(ForwardTarget attacker) {
+		if (!stepsOut(attacker) || !losesToOneMore() || !blockCandidates(attacker).isEmpty()) return false;
+		RemovalPlay play = removalPlays(attacker, r -> true).stream().filter(RemovalPlay::chooses).findFirst().orElse(null);
+		if (play == null) return false;
+		CardData card = mw.autoAbilityTriggers.fieldCardData(attacker);
+		mw.logEntry("[P2] Removal — " + play.what() + reasoning(" sends " + card.name() + " off before its attack loses the game"));
+		mw.aiAimedTarget = card;
+		play.play().run();
+		return true;
+	}
+
+	// ── A card that cancels what chooses it (cpu-decisions.md CC) ────────────
+
+	/**
+	 * What a play of P2's leaves less of for one made after it: the cards {@code gone} from its field or dulled there, those
+	 * whose ability cannot be used {@code again}, and the cards it takes out of the {@code hand}. {@code whole} says that is
+	 * all it takes.
+	 */
+	private record UsedUp(Set<CardData> gone, Set<CardData> again, Set<CardData> hand, boolean whole) {
+		static final UsedUp NOTHING = new UsedUp(Set.of(), Set.of(), Set.of(), true), UNTOLD = new UsedUp(Set.of(), Set.of(), Set.of(), false);
+
+		boolean unavailable(CardData c) { return gone.contains(c) || again.contains(c); }
+	}
+
+	/** What the play before the one being planned uses up ({@link #after}). */
+	private UsedUp before = UsedUp.NOTHING;
+	/** The card of P1's that the play before the one being planned has had cancel it, or {@code null}. */
+	private CardData opened = null;
+	/** Set where the play before the one being planned is a Summon, the first of the turn. */
+	private boolean firstSummonCast = false;
+
+	/** What {@code plan} answers of the board once {@code first} has been cancelled, by the card at {@code t} where it chooses it. */
+	private <T> T after(RemovalPlay first, ForwardTarget t, Supplier<T> plan) {
+		before = first.up();
+		opened = first.chooses() && mw.autoAbilityTriggers.cancelsWhatChooses(t, first.by()) ? mw.autoAbilityTriggers.fieldCardData(t) : null;
+		firstSummonCast = first.by().isSummon();
+		try {
+			return plan.get();
+		} finally {
+			before = UsedUp.NOTHING;
+			opened = null;
+			firstSummonCast = false;
+		}
+	}
+
+	/** The slots of P2's hand that {@link #before} takes. */
+	private Set<Integer> usedBefore() {
+		if (before.hand().isEmpty()) return Set.of();
+		List<CardData> hand = mw.gameState.getP2Hand();
+		return IntStream.range(0, hand.size()).filter(i -> before.hand().contains(hand.get(i))).boxed().collect(Collectors.toSet());
+	}
+
+	/** Whether an effect of {@code source}'s that chooses the card at {@code t} would be cancelled by it ({@link AutoAbilityTriggers#cancelsWhatChooses}). */
+	private boolean fizzles(ForwardTarget t, CardData source) {
+		return t.isP1() && mw.autoAbilityTriggers.cancelsWhatChooses(t, source) && mw.fieldCardDataOrNull(t) != opened;
+	}
+
+	/** Whether P1 would cancel the next Summon P2 casts, whatever it does, as its first of the turn (20-114L The Fiend). */
+	private boolean summonsWasted() { return !firstSummonCast && mw.nextSummonIsCancelled(false); }
+
+	/** {@link AutoAbilityTriggers#hasToBeCancelled}, of a choice P2 makes among the cards in {@code reached}. */
+	private boolean hasToBeCancelled(TargetSpec spec, List<ForwardTarget> reached, CardData source) {
+		return mw.autoAbilityTriggers.hasToBeCancelled(spec, reached.stream().filter(ForwardTarget::isP1).toList(), source, t -> fizzles(t, source));
+	}
+
+	/**
+	 * Whether {@code summon} would be cancelled by a card its choice has to take, or, where it may choose none, has no other to
+	 * choose and does nothing besides.
+	 */
+	private boolean isLostOnWhatCancelsIt(CardData summon) {
+		String text = unpaidText(summon);
+		TargetSpec spec = ActionResolver.targetSpec(text, summon);
+		if (spec == null || spec.zone() != null || !harmsWhatItChooses(text)) return false;
+		List<ForwardTarget> theirs = mw.eligibleChoiceTargets(spec, summon, false, false).stream().filter(ForwardTarget::isP1).toList();
+		if (hasToBeCancelled(spec, theirs, summon)) return true;
+		if (theirs.isEmpty() || !theirs.stream().allMatch(t -> fizzles(t, summon))) return false;
+		EffectWorth worth = effectWorth(text, summon, null, null);
+		return worth != null && worth.most() <= 0;
+	}
+
+	/** What casting {@code card} as {@code plan} uses up. */
+	private UsedUp usedUpBy(P2Plan plan, CardData card) {
+		Set<CardData> hand = plan.discardIndices().stream().map(mw.gameState.getP2Hand()::get).collect(Collectors.toSet());
+		hand.add(card);
+		return new UsedUp(plan.dullBackups().stream().map(i -> mw.p2BackupCards[i]).collect(Collectors.toSet()), Set.of(), hand,
+				plan.extra() == null && plan.altPayment() == null && plan.breaks().isEmpty());
+	}
+
+	/** What using {@code ability} of {@code source}'s uses up, {@code cp} paying for it. */
+	private UsedUp usedUpBy(ActionAbility ability, CardData source, AbilityCp cp) {
+		List<CardData> hand = mw.gameState.getP2Hand();
+		Set<Integer> taken = new LinkedHashSet<>(usedBefore());
+		if (ability.isSpecial() && !mw.canPaySpecialCostWithCrystal(source, false) && !mw.specialSCostWaivedThisTurn.contains(source))
+			taken.add(p2SpecialCostPayerSlot(source));
+		boolean whole = ability.crystalCost() == 0 && ability.selfMillCost() == 0 && !ability.hasXCost() && ability.counterCosts().isEmpty()
+				&& ability.dullForwardCosts().isEmpty() && ability.returnToHandCosts().isEmpty() && ability.removeFromGameCosts().isEmpty()
+				&& ability.breakZoneCosts().stream().allMatch(c -> source.name().equalsIgnoreCase(c.name())) && cp.breaks().isEmpty();
+		for (DiscardCost dc : ability.discardCosts()) {
+			List<Integer> payers = mw.autoAbilityTriggers.discardCostPayerIdxs(ability, source, dc, hand, taken);
+			whole &= dc.count() > 0 && payers.size() >= dc.count();
+			taken.addAll(payers.subList(0, Math.clamp(dc.count(), 0, payers.size())));
+		}
+		taken.addAll(cp.discards());
+		Set<CardData> gone = cp.dulls().stream().map(i -> mw.p2BackupCards[i]).collect(Collectors.toSet());
+		if (ability.requiresDull() || costSpendsSource(ability, source)) gone.add(source);
+		return new UsedUp(gone, ability.oncePerTurn() ? Set.of(source) : Set.of(),
+				taken.stream().filter(i -> i >= 0).map(hand::get).collect(Collectors.toSet()), whole);
+	}
+
+	/** Two plays of P2's: {@code first}, which P1 cancels, and one that breaks the card at {@code at} once it has, as {@code then} tells of any. */
+	private record Opening(ForwardTarget at, RemovalPlay first, Predicate<RemovalPlay> then) {}
+
+	/** The card P2 is about to break, its cancel spent, with a play {@link #following} accepts; {@code null}: none. */
+	private CardData toFollow = null;
+	private Predicate<RemovalPlay> following = null;
+	/** The cards P2 has had cancel something for this on turn {@link #openedOnTurn}: each once. */
+	private final Set<CardData> openedThisTurn = new HashSet<>();
+	private int openedOnTurn = -1;
+
+	/**
+	 * The cheapest way for P2 to break P1's Forward at {@code t} by having P1 cancel one play of its own and then making another,
+	 * such as {@code fits} accepts, or {@code null}. The first costs nothing but CP, unless {@code cards} says P2 would spend one
+	 * on it; the second is worth its price ({@link #worth}), or is for anything where it would.
+	 */
+	private Opening opening(ForwardTarget t, boolean cards, BiPredicate<RemovalPlay, RemovalPlay> fits) {
+		CardData card = mw.autoAbilityTriggers.fieldCardData(t);
+		if (stepsOut(t) || openedOnTurn == mw.gameState.getTurnNumber() && openedThisTurn.contains(card)) return null;
+		for (RemovalPlay first : openers(t, cards)) {
+			Predicate<RemovalPlay> then = p -> p.chooses() && (cards || worth(costOf(t), p.price())) && fits.test(first, p);
+			if (after(first, t, () -> breaking(t)).stream().anyMatch(then)) return new Opening(t, first, then);
+		}
+		return null;
+	}
+
+	/** The {@link #removalPlays} that break P1's Forward at {@code t} outright. */
+	private List<RemovalPlay> breaking(ForwardTarget t) { return removalPlays(t, r -> removalBreaks(r, t, 0)); }
+
+	/**
+	 * The plays P2 could have cancelled so that it can break P1's Forward at {@code t}, those that take fewest cards first: ones that
+	 * choose it, where it cancels one of them each turn, and Summons, where P1 cancels the first. Only abilities on its field that
+	 * give up nothing but CP, unless {@code cards}.
+	 */
+	private List<RemovalPlay> openers(ForwardTarget t, boolean cards) {
+		boolean cancels = mw.autoAbilityTriggers.hasACancelToSpend(t);
+		List<RemovalPlay> out = new ArrayList<>();
+		if (cancels) forEachFieldAbility((slot, source, ability) -> {
+			if (spendsForGood(ability) || !harmsOrTakes(ability.effectText()) || !mw.autoAbilityTriggers.cancelsOnlyOnce(t, source)
+					|| !eligibleOfP1s(ability, source).contains(t)) return;
+			AbilityCp cp = planAbilityCp(ability, source);
+			if (cp == null || cardsSpent(cp) > 0) return;
+			out.add(new RemovalPlay(source.name() + "'s ability", null, true, 0, ability.cpCost().size(), 0, usedUpBy(ability, source, cp), source,
+					() -> activate(ability, source, mw.abilityCostDull(slot), cp)));
+		});
+		if (cards && cancels) {
+			opened = mw.autoAbilityTriggers.fieldCardData(t);
+			try {
+				removalPlays(t, r -> true).stream().filter(p -> p.chooses() && mw.autoAbilityTriggers.cancelsOnlyOnce(t, p.by())).forEach(out::add);
+			} finally {
+				opened = null;
+			}
+		}
+		if (cards && summonsWasted()) out.addAll(leads(t));
+		out.removeIf(p -> !p.up().whole());
+		out.sort(Comparator.comparingInt((RemovalPlay p) -> p.up().hand().size()).thenComparingInt(RemovalPlay::price).thenComparingInt(RemovalPlay::cost));
+		return out;
+	}
+
+	/** The Summons P2 could cast from its hand to have P1 cancel the first, cheapest first; one that {@code chooses} may take the card at {@code t}. */
+	private List<RemovalPlay> leads(ForwardTarget t) {
+		List<RemovalPlay> out = new ArrayList<>();
+		if (mw.p2CastLimitReached() || mw.summonCastingBanned(false)) return out;
+		List<CardData> hand = mw.gameState.getP2Hand();
+		for (int i = 0; i < hand.size(); i++) {
+			CardData c = hand.get(i);
+			if (!c.isSummon() || before.hand().contains(c) || onlyWithExtraCost(c) || ActionResolver.cancelsAutoAbility(c.summonEffect()) || mw.summonCastBlocked(c, false)
+					|| !mw.castRestrictionMet(c, false)) continue;
+			P2Plan plan = planUnbroken(c, i, false);
+			if (plan == null) continue;
+			TargetSpec spec = ActionResolver.targetSpec(unpaidText(c), c);
+			boolean chooses = t != null && spec != null && spec.zone() == null && mw.eligibleChoiceTargets(spec, c, false, false).contains(t);
+			out.add(new RemovalPlay(c.name(), null, chooses, plan.cardsSpent(), c.cost(), stakeOf(plan), usedUpBy(plan, c), c, () -> executeP2HandPlay(plan)));
+		}
+		out.sort(Comparator.comparingInt(RemovalPlay::cost).thenComparingInt(RemovalPlay::discards));
+		return out;
+	}
+
+	/**
+	 * The hand slot of the Summon for P1 to cancel as the first of the turn: the cheapest, where another no cheaper can still be
+	 * paid for after it and does enough for both, or -1. Not where that one only breaks a card: two for one are spent for lethal
+	 * alone ({@link #openForLethal}), so it has to do more than break P1's dearest Forward would.
+	 */
+	private int leadingSummon() {
+		int dearest = p1Combatants().stream().mapToInt(t -> costOf(t) + CP_PER_CARD).max().orElse(0);
+		List<CardData> hand = mw.gameState.getP2Hand();
+		for (RemovalPlay lead : leads(null)) {
+			if (!lead.up().whole()) continue;
+			boolean followed = after(lead, null, () -> leads(null).stream().filter(p -> p.by() != lead.by() && p.cost() >= lead.cost()).anyMatch(p -> {
+				EffectWorth worth = summonHasSomethingToHit(p.by()) ? effectWorth(unpaidText(p.by()), p.by(), null, null) : null;
+				return worth != null && worth.flat() > Math.max(dearest, CP_PER_CARD * (lead.up().hand().size() + p.up().hand().size()));
+			}));
+			if (followed) return hand.indexOf(lead.by());
+		}
+		return -1;
+	}
+
+	/** Makes the first play of {@code o}, the second to come ({@link #followThrough}), and returns whether it did; {@code null}: there is none. */
+	private boolean open(Opening o) {
+		if (o == null) return false;
+		CardData card = mw.autoAbilityTriggers.fieldCardData(o.at());
+		if (openedOnTurn != mw.gameState.getTurnNumber()) openedThisTurn.clear();
+		openedOnTurn = mw.gameState.getTurnNumber();
+		openedThisTurn.add(card);
+		toFollow  = card;
+		following = o.then();
+		mw.logEntry("[P2] Removal — " + o.first().what() + reasoning(" is for P1 to cancel, so that the next can break " + card.name()));
+		aimedAt(o.first().chooses() ? card : null, o.first().play());
+		return true;
+	}
+
+	/** Breaks the card P2 has just had cancel a play for it ({@link #open}), if it still can, and returns whether it made the play. */
+	private boolean followThrough() {
+		CardData card = toFollow;
+		toFollow = null;
+		ForwardTarget t = card == null || openedOnTurn != mw.gameState.getTurnNumber() ? null : mw.findFieldSlot(card, true);
+		if (t == null) return false;
+		RemovalPlay then = breaking(t).stream().filter(following).findFirst().orElse(null);
+		if (then == null) return false;
+		mw.logEntry("[P2] Removal — " + then.what() + reasoning(" breaks " + card.name()));
+		aimedAt(card, then.play());
+		return true;
+	}
+
+	/** On its own turn, starts on a Forward of P1's that cancels what chooses it with a play that costs no card and no attack ({@link #opening}). */
+	private boolean breakWhatCancels() {
+		return dearestCombatants().stream().filter(mw.autoAbilityTriggers::hasACancelToSpend)
+				.anyMatch(t -> open(opening(t, false, (first, then) -> then.up().whole() && attackersUsedBy(first, then).isEmpty())));
+	}
+
+	/**
+	 * On its own turn, spends a card if it has to on having P1 cancel it, where breaking one Forward with another then lets P2's
+	 * attacks force lethal, as they could not ({@link #lethalOpener()}); returns whether it did.
+	 */
+	private boolean openForLethal() {
+		if (mw.gameState.getCurrentPlayer() != GameState.Player.P2 || !attacksToCome()) return false;
+		List<ForwardTarget> aims = dearestCombatants().stream().filter(t -> summonsWasted() || mw.autoAbilityTriggers.hasACancelToSpend(t)).toList();
+		if (aims.isEmpty() || lethalOpener() != null) return false;
+		return aims.stream().filter(t -> lethalOpener(null, Set.of(t)) != null && breaking(t).isEmpty())
+				.anyMatch(t -> open(opening(t, true, (first, then) -> {
+					Set<ForwardTarget> down = attackersUsedBy(first, then);
+					down.add(t);
+					return then.up().whole() && lethalOpener(null, down) != null;
+				})));
+	}
+
+	private List<ForwardTarget> dearestCombatants() { return p1Combatants().stream().sorted(Comparator.comparingInt(this::costOf).reversed()).toList(); }
+
+	/** P2's Characters with an attack to come this turn that one of {@code plays} dulls or gives up. */
+	private Set<ForwardTarget> attackersUsedBy(RemovalPlay... plays) {
+		return !attacksToCome() ? new HashSet<>() : p2AttackSlots().stream()
+				.filter(a -> Arrays.stream(plays).anyMatch(p -> p.up().gone().contains(attackingCard(a)))).collect(Collectors.toCollection(HashSet::new));
 	}
 
 	// ── Combat tricks on its own attacks (cpu-decisions.md OA) ───────────────
@@ -4071,7 +4437,8 @@ class ComputerPlayer implements OpponentController {
 
 	/**
 	 * A play that changes a battle: a {@code boost} to P2's Character in it ({@link CombatTrick}),
-	 * or a {@code weaken} of P1's ({@link Removal}) — exactly one — with the card its choice is
+	 * a {@code weaken} of P1's ({@link Removal}), or neither for a choice that sends P1's off
+	 * ({@link #stepsOut}) — with the card its choice is
 	 * {@code aim}ed at, what it costs, its {@code price} as a {@link TrickPlay} has one, and the play.
 	 */
 	private record BattlePlay(String what, CombatTrick boost, Removal weaken, CardData aim, int discards, int cost, int price, Runnable play) {}
@@ -4086,8 +4453,12 @@ class ComputerPlayer implements OpponentController {
 		List<BattlePlay> out = new ArrayList<>();
 		for (TrickPlay tp : availableTricks(b.ours(), b.foe(), false))
 			out.add(new BattlePlay(tp.what(), tp.trick(), null, b.oursCard(), tp.discards(), tp.cost(), tp.price(), tp.play()));
-		for (RemovalPlay rp : removalPlays(b.foe(), r -> true))
-			out.add(new BattlePlay(rp.what(), null, rp.removal(), b.foeCard(), rp.discards(), rp.cost(), rp.price(), rp.play()));
+		boolean leaves = stepsOut(b.foe()), acts = leaves && actsOnReturn(b.foe());
+		for (RemovalPlay rp : removalPlays(b.foe(), r -> true)) {
+			boolean sendsOff = leaves && rp.chooses();
+			if (sendsOff && acts) continue;   // what it saves would be broken as the turn ends
+			out.add(new BattlePlay(rp.what(), null, sendsOff ? null : rp.removal(), b.foeCard(), rp.discards(), rp.cost(), rp.price(), rp.play()));
+		}
 		out.sort(Comparator.comparingInt(BattlePlay::discards).thenComparingInt(BattlePlay::cost).thenComparingInt(BattlePlay::price));
 		return out;
 	}
@@ -4096,9 +4467,10 @@ class ComputerPlayer implements OpponentController {
 	 * How the battle between P2's {@code mine} and P1's {@code theirs} comes out once {@code play}
 	 * resolves and then {@code pending} — P1's trick under it on the Stack — if any:
 	 * {@code [mine survives, theirs survives]}. A blocker {@code play} takes off the field leaves the
-	 * attacker standing, and the trick it was waiting for with nothing to land on.
+	 * attacker standing, and the trick it was waiting for with nothing to land on; one it sends off is no loss to P1.
 	 */
 	static boolean[] outcome(Fighter mine, Fighter theirs, BattlePlay play, CombatTrick pending) {
+		if (play.boost() == null && play.weaken() == null) return new boolean[] { true, true };
 		if (play.boost() != null) mine = mine.with(play.boost());
 		if (play.weaken() != null) {
 			Fighter[] left = weakened(theirs, mine, play.weaken());
@@ -4208,7 +4580,7 @@ class ComputerPlayer implements OpponentController {
 			List<CardData> hand = mw.gameState.getP2Hand();
 			for (int i = 0; i < hand.size(); i++) {
 				CardData c = hand.get(i);
-				if (!c.isSummon() || mw.summonCastingBanned(false) || !mw.castRestrictionMet(c, false)) continue;
+				if (!c.isSummon() || mw.summonCastingBanned(false) || summonsWasted() || !mw.castRestrictionMet(c, false)) continue;
 				if (summonFinishes(c, i, target, 0, null)) continue;
 				if (summonFinishes(c, i, target, extraDamage, spent)) return true;
 			}
@@ -4231,7 +4603,7 @@ class ComputerPlayer implements OpponentController {
 	 */
 	private boolean summonFinishes(CardData summon, int at, ForwardTarget target, int extraDamage, CardData spent) {
 		for (WayToCast way : waysToCast(summon, at)) {
-			if (!choiceReaches(way.text(), summon, target, false)) continue;
+			if (stepsOut(target) || !choiceReaches(way.text(), summon, target, false)) continue;
 			SummonRemoval r = summonRemoval(way.text(), removal -> removalBreaks(removal, target, extraDamage), spent);
 			if (r != null && keepingActive(r.boosts(), () -> planCast(summon, at, way)) != null) return true;
 		}
@@ -4324,7 +4696,7 @@ class ComputerPlayer implements OpponentController {
 			HeldCard best = null;
 			for (int i = 0; i < hand.size(); i++) {
 				CardData c = hand.get(i);
-				if (!c.isSummon() || (best != null && c.cost() >= best.card().cost())) continue;
+				if (!c.isSummon() || summonsWasted() || (best != null && c.cost() >= best.card().cost())) continue;
 				if (mw.summonCastBlocked(c, false) || !mw.castRestrictionMet(c, false)) continue;
 				for (WayToCast way : waysToCast(c, i)) {
 					if (attackers.stream().noneMatch(a -> {
@@ -4355,12 +4727,13 @@ class ComputerPlayer implements OpponentController {
 		}
 	}
 
-	/** The held cards — the Back Attack Character, the trick — which no payment discards for CP. */
+	/** The held cards — the Back Attack Character, the trick — and those a play before it uses, which no payment discards for CP. */
 	private List<CardData> keptInHand() {
 		List<CardData> kept = new ArrayList<>(2);
 		HeldCard backAttack = heldBackAttack(), trick = heldTrick();
 		if (backAttack != null) kept.add(backAttack.card());
 		if (trick != null) kept.add(trick.card());
+		kept.addAll(before.hand());
 		return kept;
 	}
 
@@ -4765,6 +5138,7 @@ class ComputerPlayer implements OpponentController {
 	 * has it. A revealed one (7-127L Yuna) stays on the deck unless paid for with at most one hand card.
 	 */
 	MainWindow.EffectCast planEffectCast(CardData card, int at) {
+		if (summonsWasted()) return null;
 		P2Plan plain = summonHasSomethingToHit(card) ? planAt(card, at, mw.castCostFor(card, false), null, 0) : null;
 		P2Plan plan = planAtItsBest(card, at, at < 0 && plain != null && plain.cardsSpent() > 1 ? null : plain, null);
 		return plan == null ? null : new MainWindow.EffectCast(plan.extra(),
@@ -5080,6 +5454,8 @@ class ComputerPlayer implements OpponentController {
 					.map(o -> effectWorth(o, source, plan, answered)).map(w -> w == null ? EffectWorth.NOTHING : w).toList();
 			return new EffectWorth(bestPicks(options, 0, picks, Set.of()), Map.of());
 		}
+		TargetSpec spec = ActionResolver.targetSpec(core, source);
+		if (spec != null && spec.zone() == null && hasToBeCancelled(spec, mw.eligibleChoiceTargets(spec, source, false, false), source)) return EffectWorth.NOTHING;
 		double tails = 0;
 		for (Matcher tail = WORTH_TAIL.matcher(core); tail.matches(); tail = WORTH_TAIL.matcher(core)) {
 			String back = tail.group("back");
@@ -5178,7 +5554,7 @@ class ComputerPlayer implements OpponentController {
 		m = WORTH_BREAKS_AT_ATTACK.matcher(core);
 		if (m.matches()) {
 			if (mw.gameState.getCurrentPlayer() != GameState.Player.P2 || mw.gameState.getCurrentPhase() != GameState.GamePhase.MAIN_1) return EffectWorth.NOTHING;
-			List<Integer> chosen = p1Combatants().stream().filter(t -> !unbreakable(t)).map(taking::applyAsInt)
+			List<Integer> chosen = p1Combatants().stream().filter(t -> !unbreakable(t) && !stepsOut(t) && !fizzles(t, source)).map(taking::applyAsInt)
 					.sorted(Comparator.reverseOrder()).limit(Integer.parseInt(m.group("n"))).toList();
 			int saved = 0;
 			while (saved < chosen.size() && p1CouldPay(saved + 1, mw.gameState.getP1Hand().size())) saved++;
@@ -5229,6 +5605,7 @@ class ComputerPlayer implements OpponentController {
 		if (r == null) return null;
 		Map<ForwardTarget, Integer> at = new LinkedHashMap<>();
 		for (ForwardTarget t : p1Combatants()) {
+			if (stepsOut(t)) continue;
 			ForwardTarget on = removes ? t : removalTakes(r, t);
 			// A card removed from the game never comes back out of the Break Zone.
 			if (on != null && choiceReaches(asBreak, source, t, false)) at.put(t, taking.applyAsInt(on) + (removes ? 1 : 0));
@@ -5259,7 +5636,7 @@ class ComputerPlayer implements OpponentController {
 		Map<ForwardTarget, Integer> at = new LinkedHashMap<>();
 		if (spec != null)
 			for (ForwardTarget t : mw.eligibleChoiceTargets(spec, source, false, false))
-				if (t.isP1()) at.put(t, worth.applyAsInt(t));
+				if (t.isP1() && !fizzles(t, source)) at.put(t, worth.applyAsInt(t));
 		return at;
 	}
 
@@ -5870,6 +6247,10 @@ class ComputerPlayer implements OpponentController {
 			step(resume);
 			return;
 		}
+		if (!isAttackPrep && breakWhatCancels()) {
+			step(resume);
+			return;
+		}
 		if (useOwnAbility(false, resume)) return;
 		tryP2BzActionAbilities(() -> {
 			if (tryP2HandAbility(HandUse::changesTheBoard)) step(resume);
@@ -5962,6 +6343,7 @@ class ComputerPlayer implements OpponentController {
 				if (ActionResolver.parse(ability.effectText(), card) == null) continue;
 				if (abilityHarmsChosenTarget(ability) && !p1HasAnyForward()) continue;
 				if (harmWouldOnlyHitP2(ability, card)) continue;
+				if (choosesInVain(ability, card)) continue;
 				// Mirror of the above for the other side: an ability that can only choose a Forward P2
 				// controls does nothing while P2 has none, so paying its cost is pure waste.
 				if (ActionResolver.targetsOnlyOwnForwards(ability.effectText()) && !p2HasAnyForward()) continue;
@@ -6181,6 +6563,9 @@ class ComputerPlayer implements OpponentController {
 					+ (shots == null ? "" : reasoning(" (" + shots.count() + " shots break " + shots.target().name() + ")")));
 			if (shots != null) aim = shots.target();
 			if (aim == null) aim = brokenByWhatItCounts(own, card);
+			// One that breaks nothing was kept only to send a Forward off, out of an attack's way.
+			if (aim == null && (onlySendsOff(own, card) || AbilityTiming.onlyHitsItsChoice(own.effectText()) && breaksNothing(own, card, 1)))
+				aim = worthSendingOff(own, card);
 			if (aim != null) mw.aiAimedTarget = aim;
 			boolean activated;
 			try {
@@ -6243,6 +6628,9 @@ class ComputerPlayer implements OpponentController {
 			// Any other harm to what it chooses — a power loss, a break — with no P1 card to choose.
 			if (harmWouldOnlyHitP2(own, card)) return true;
 		}
+		// What leaves the game as it is chosen, and comes back as the turn ends, is worth choosing only to attack past it;
+		// what cancels the choice, only to have it over with.
+		if (choosesInVain(own, card)) return true;
 		// Mirror of the above for the other side: an ability that can only choose a Forward P2
 		// controls does nothing while P2 has none, so paying its cost is pure waste.
 		if (ActionResolver.targetsOnlyOwnForwards(text) && !p2HasAnyForward()) return true;
@@ -6297,7 +6685,7 @@ class ComputerPlayer implements OpponentController {
 				&& !(ActionResolver.isDullOrActivateToggle(text) && wakesOneOfItsOwn(own, card))) return true;
 		// Dulled and Frozen is worth a card for good only where that costs P1 more than the card (19-034C Nu Mou).
 		if (costSpendsSource(own, card) && AbilityTiming.DULLS_AND_FREEZES_ONE.matcher(text.trim()).matches() && !opensTheWay(own, card)
-				&& eligibleOfP1s(own, card).stream().noneMatch(t -> heldWorth(t, false) > card.cost())) return true;
+				&& eligibleOfP1s(own, card).stream().noneMatch(t -> !fizzles(t, card) && heldWorth(t, false) > card.cost())) return true;
 		// Doublecast is only worth its cost when a chain can actually fire: a payable hand
 		// Summon with a strictly cheaper Summon alongside it (which would then cast free).
 		if (ActionResolver.isDoublecastFreeSummonsEffect(text)
@@ -6312,7 +6700,7 @@ class ComputerPlayer implements OpponentController {
 		if (p2ShouldHoldSelfBoost(own, card)) return true;
 		// A card-for-damage trade that breaks nothing is worth holding for a later board — unless it
 		// is paid in Crystals, and the shots they buy break a Forward P1 has no known way to save.
-		if (p2ShouldHoldDamageAbility(own, card) && shotsBreakTogether(own, card) == null) return true;
+		if (p2ShouldHoldDamageAbility(own, card) && shotsBreakTogether(own, card) == null && worthSendingOff(own, card) == null) return true;
 		// One more active blocker for a turn is not worth a card for good (15-080C Geomancer), and Brave is
 		// nothing to a Forward that has it (21-062H Ash).
 		if (AbilityTiming.GIVES_BRAVE.matcher(text).matches() && (!own.breakZoneCosts().isEmpty() || p2ForwardSlots().stream()
@@ -6387,7 +6775,7 @@ class ComputerPlayer implements OpponentController {
 		if (CombatTrick.ofDoomed(text, card.name()) != null) return true;
 		Removal weakens = Removal.of(text);
 		if (weakens != null && (weakens.kind() == Removal.Kind.POWER_BECOMES || weakens.kind() == Removal.Kind.POWER_HALVES)
-				&& p1Combatants().stream().noneMatch(t -> removalBreaks(weakens, t, 0))) return true;
+				&& p1Combatants().stream().noneMatch(t -> !stepsOut(t) && removalBreaks(weakens, t, 0))) return true;
 		if (AbilityTiming.onlyShields(text) || AbilityTiming.onlyBarsAttacks(text) || AbilityTiming.breaksWithItsFoe(text)
 				|| AbilityTiming.breaksTheChosenOnceHit(text) || AbilityTiming.onlyBarsItsOwnBlock(text, card.name())
 				|| AbilityTiming.raise(text, card.name()) != null || AbilityTiming.shieldsItsPlayer(text, card.name()) >= 0
@@ -6478,7 +6866,7 @@ class ComputerPlayer implements OpponentController {
 
 	/** Whether an attack P2 holds back ({@link #weighAttack}) has for its only blocker a Forward that {@code ability} of {@code card}'s can choose. */
 	private boolean unblocksAnAttack(ActionAbility ability, CardData card) {
-		List<ForwardTarget> reached = eligibleOfP1s(ability, card);
+		List<ForwardTarget> reached = eligibleOfP1s(ability, card).stream().filter(t -> !fizzles(t, card)).toList();
 		return attackersAfter(ability, card).stream().filter(a -> weighAttack(a, attackingCard(a)).hold() != null)
 				.map(a -> blockersOf(List.of(a))).anyMatch(b -> b.size() == 1 && reached.containsAll(b));
 	}
@@ -7136,7 +7524,7 @@ class ComputerPlayer implements OpponentController {
 		ForwardTarget best = null;
 		int most = priceOf(use);
 		for (ForwardTarget t : mw.eligibleAbilityChoiceTargets(spec, use.ability(), use.card(), false)) {
-			if (!t.isP1()) continue;
+			if (!t.isP1() || stepsOut(t) || fizzles(t, use.card())) continue;
 			boolean fights = mw.isFieldForward(mw.fieldCardDataOrNull(t), true);
 			ForwardTarget takes = returns || !fights ? t : removalTakes(removal, t);
 			if (takes == null || !fights && removal.kind() == Removal.Kind.DAMAGE) continue;
@@ -7978,7 +8366,7 @@ class ComputerPlayer implements OpponentController {
 				CardData c = hand.get(i);
 				String text = null;
 				if (c.isSummon()) {
-					if (mw.summonCastingBanned(false) || mw.summonCastBlocked(c, false) || !mw.castRestrictionMet(c, false)) continue;
+					if (mw.summonCastingBanned(false) || summonsWasted() || mw.summonCastBlocked(c, false) || !mw.castRestrictionMet(c, false)) continue;
 					text = unpaidText(c);
 				} else if (c.hasTrait(CardData.Trait.BACK_ATTACK) && castableOnOpponentsTurn(c)) {
 					text = AutoAbilityTriggers.ownArrivalEffects(c).stream().filter(e -> cancels(e, entry)).findFirst().orElse(null);
@@ -8422,8 +8810,9 @@ class ComputerPlayer implements OpponentController {
 				special < 0 ? Set.of() : Set.of(special)).stream().findFirst().map(hand::get).orElse(null);
 	}
 
-	/** Whether {@code times} of {@code hit} break P1's Forward at {@code t}, or whoever takes its damage. */
+	/** Whether {@code times} of {@code hit}, aimed at P1's Forward at {@code t}, break it, or whoever takes its damage. */
 	private boolean breaks(DamageForecast.Hit hit, ForwardTarget t, int times) {
+		if (stepsOut(t)) return false;
 		return hit.powerLost() > 0
 				? mw.fieldForwardBreakableBy(true, t.zone(), t.idx(), times * (hit.powerLost() + hit.damage()))
 				: mw.damageResolver.breaksTaker(t, times * hit.damage());
@@ -8629,7 +9018,7 @@ class ComputerPlayer implements OpponentController {
 		boolean damage = ActionResolver.chooseTargetDamageAmount(text) > 0 || DEALS_ITS_POWER.matcher(text).find();
 		boolean hits = damage || ActionResolver.chooseTargetPowerLoss(text) > 0;
 		return mw.eligibleAbilityChoiceTargets(spec, ability, source, false).stream()
-				.filter(ForwardTarget::isP1)
+				.filter(t -> t.isP1() && !stepsOut(t) && !fizzles(t, source))
 				.filter(t -> {
 					DamageForecast.Hit hit = hits ? hitOf(ability, source, t) : null;
 					return hit == null || breaks(hit, t, 1);
@@ -8782,7 +9171,7 @@ class ComputerPlayer implements OpponentController {
 		ForwardTarget shooter = mw.findFieldTarget(source, false);
 		Shots best = null;
 		for (ForwardTarget t : p1Combatants()) {
-			if (!takerOf(t).equals(t)) continue;   // the shots are not dealt to it; whoever takes them is looked at itself
+			if (stepsOut(t) || !takerOf(t).equals(t)) continue;   // the shots are not dealt to it; whoever takes them is looked at itself
 			if (mw.fieldForwardBreakableBy(true, t.zone(), t.idx(), damage)) continue;   // one shot is enough
 			int needed = 2;
 			while (needed <= most && !mw.fieldForwardBreakableBy(true, t.zone(), t.idx(), needed * damage)) needed++;
@@ -8838,7 +9227,7 @@ class ComputerPlayer implements OpponentController {
 			boolean saves = SAVES_FROM_DAMAGE.matcher(text).find()
 					&& (ALL_YOUR_FORWARDS.matcher(text).find() || choiceReaches(text, source, target, special, true));
 			boolean stopsShooter = shooter != null && Removal.of(text) instanceof Removal r
-					&& choiceReaches(text, source, shooter, special, true) && removalBreaks(r, shooter, 0);
+					&& !stepsOut(shooter) && choiceReaches(text, source, shooter, special, true) && removalBreaks(r, shooter, 0);
 			if (saves || stopsShooter) avoids[0] = true;
 		});
 		return avoids[0] || p1CouldCancel(shot);
@@ -9135,15 +9524,15 @@ class ComputerPlayer implements OpponentController {
 		HeldCard held = heldBackAttack(), trick = heldTrick();
 		boolean spending = spentByTheOffer != null && Arrays.asList(row).contains(spentByTheOffer);
 		if ((held == null || held.backups().isEmpty()) && (trick == null || trick.backups().isEmpty()) && !spending
-				&& keptForBoost.isEmpty() && handedOverBackups.isEmpty()) return row;
+				&& keptForBoost.isEmpty() && handedOverBackups.isEmpty() && before.gone().isEmpty()) return row;
 		CardData[] open = row.clone();
 		if (held != null) for (int bi : held.backups()) if (bi < open.length) open[bi] = null;
 		if (trick != null) for (int bi : trick.backups()) if (bi < open.length) open[bi] = null;
 		// A Backup a sacrifice is about to put into the Break Zone pays for nothing after it, nor does
-		// one the cast being planned hands over.
+		// one the cast being planned hands over, or one the play before it dulls.
 		for (int bi = 0; bi < open.length; bi++)
 			if (open[bi] != null && (open[bi] == spentByTheOffer || keptForBoost.contains(open[bi])
-					|| handedOverBackups.contains(open[bi]))) open[bi] = null;
+					|| handedOverBackups.contains(open[bi]) || before.gone().contains(open[bi]))) open[bi] = null;
 		return open;
 	}
 
@@ -9487,7 +9876,7 @@ class ComputerPlayer implements OpponentController {
 		// terminates but pays in full for nothing. Both are answered the same way — reserve the
 		// payers up front, and call the ability unaffordable when they cannot all be found.
 		List<CardData> handNow = mw.gameState.getP2Hand();
-		Set<Integer> reservedHandIdxs = new LinkedHashSet<>();
+		Set<Integer> reservedHandIdxs = new LinkedHashSet<>(usedBefore());
 		if (ability.isSpecial() && !mw.canPaySpecialCostWithCrystal(source, false)
 				&& !mw.specialSCostWaivedThisTurn.contains(source)) {
 			int sCostSlot = p2SpecialCostPayerSlot(source);
@@ -9597,7 +9986,7 @@ class ComputerPlayer implements OpponentController {
 	private int p2SpecialCostPayerSlot(CardData source) {
 		List<CardData> hand = mw.gameState.getP2Hand();
 		return AutoAbilityTriggers.cheapest(hand,
-				mw.autoAbilityTriggers.specialCostCandidateIdxs(source, hand, Set.of(), false));
+				mw.autoAbilityTriggers.specialCostCandidateIdxs(source, hand, usedBefore(), false));
 	}
 
 	/**

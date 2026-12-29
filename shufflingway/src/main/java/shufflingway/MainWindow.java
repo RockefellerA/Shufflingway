@@ -2811,11 +2811,16 @@ public class MainWindow {
 		// --- Next Phase Button ---
 		// The ► this used to spell out as &#9658; has no glyph on macOS, so the pointer is drawn
 		// rather than typed. Icon below the text reproduces the old <center>Next<br>►</center>.
-		nextPhaseButton = new JButton("Next");
+		GlowButton nextButton = new GlowButton("Next");
+		nextPhaseButton = nextButton;
 		nextPhaseButton.setFont(FontLoader.loadPixelFont(UiScale.macSize(14f, 16f)));
 		nextPhaseButton.setIcon(new TriangleIcon(TriangleIcon.Direction.RIGHT,
 				UiScale.scale(UiScale.macSize(9, 11)), UiScale.scale(UiScale.macSize(11, 13))));
-		macPhaseButtonWidth(nextPhaseButton);
+		if (Platform.MAC) {
+			// As narrow as its label: at Attack's and Skip's width, "Take Damage" would push Skip off the row.
+			nextPhaseButton.putClientProperty(FlatClientProperties.MINIMUM_WIDTH, 0);
+			nextPhaseButton.setMargin(new Insets(2, 2, 2, 2));
+		}
 		nextPhaseButton.setHorizontalTextPosition(SwingConstants.CENTER);
 		nextPhaseButton.setVerticalTextPosition(SwingConstants.TOP);
 		nextPhaseButton.setIconTextGap(UiScale.scale(3));
@@ -2823,7 +2828,7 @@ public class MainWindow {
 		nextPhaseButton.setFocusPainted(false);
 		nextPhaseButton.addActionListener(e -> onNextPhase());
 
-		// Pulsing glow border. Runs only while the button is on screen and enabled, the one time it
+		// Pulsing glow. Runs only while the button is on screen and enabled, the one time it
 		// paints, so a window that is never shown — every one the test suite builds — never starts
 		// it. A started Swing Timer is held by the shared TimerQueue until stopped, along with the
 		// whole window its action reaches.
@@ -2833,13 +2838,12 @@ public class MainWindow {
 			float t = (float)(0.5 + 0.5 * Math.sin(glowAngle[0]));
 			int r = (int)(180 + t * 75);   // 180-255
 			int g = (int)(110 + t * 80);   // 110-190
-			nextPhaseButton.setBorder(BorderFactory.createLineBorder(
-					new Color(Math.min(r, 255), Math.min(g, 255), 20), 3, true));
+			nextButton.setGlow(new Color(Math.min(r, 255), Math.min(g, 255), 20));
 		});
 		Runnable syncGlow = () -> {
 			boolean wanted = nextPhaseButton.isShowing() && nextPhaseButton.isEnabled();
 			if (wanted && !glowTimer.isRunning()) glowTimer.start();
-			else if (!wanted && glowTimer.isRunning()) glowTimer.stop();
+			else if (!wanted) { glowTimer.stop(); nextButton.setGlow(null); }
 		};
 		nextPhaseButton.addPropertyChangeListener("enabled", e -> syncGlow.run());
 		nextPhaseButton.addHierarchyListener(e -> {
@@ -2964,7 +2968,6 @@ public class MainWindow {
 		// Attack button (enabled only during P1's Attack Phase with a selection)
 		attackButton = new MatchNextHeightButton("Attack");
 		attackButton.setFont(FontLoader.loadPixelFont(UiScale.macSize(12f, 14f)));
-		macPhaseButtonWidth(attackButton);
 		attackButton.setEnabled(false);
 		attackButton.setFocusPainted(false);
 		attackButton.addActionListener(e -> {
@@ -2982,7 +2985,6 @@ public class MainWindow {
 		// Skip button — ends the attack phase without declaring another attacker
 		skipAttackButton = new MatchNextHeightButton("Skip");
 		skipAttackButton.setFont(FontLoader.loadPixelFont(UiScale.macSize(12f, 14f)));
-		macPhaseButtonWidth(skipAttackButton);
 		skipAttackButton.setEnabled(false);
 		skipAttackButton.setFocusPainted(false);
 		skipAttackButton.addActionListener(e -> {
@@ -12568,7 +12570,15 @@ public class MainWindow {
 	 * entry goes on the Stack.
 	 */
 	boolean castSummonIsCancelledByOpponent(boolean casterIsP1) {
-		if (turn(casterIsP1).summonsCastThisTurn != 1) return false;
+		return turn(casterIsP1).summonsCastThisTurn == 1 && opponentCancelsFirstSummon(casterIsP1);
+	}
+
+	/** Whether the next Summon {@code casterIsP1} casts this turn would be cancelled so, asked before it is cast. */
+	boolean nextSummonIsCancelled(boolean casterIsP1) {
+		return turn(casterIsP1).summonsCastThisTurn == 0 && opponentCancelsFirstSummon(casterIsP1);
+	}
+
+	private boolean opponentCancelsFirstSummon(boolean casterIsP1) {
 		List<CardData> fwds = casterIsP1 ? p2ForwardCards : p1ForwardCards;
 		CardData[]     bkps = casterIsP1 ? p2BackupCards  : p1BackupCards;
 		List<CardData> mons = casterIsP1 ? p2MonsterCards : p1MonsterCards;
@@ -26358,26 +26368,51 @@ public class MainWindow {
 	}
 
 	/**
-	 * A phase-row button at least as tall as {@link #nextPhaseButton}, whose label and pointer
-	 * stack on two lines. Keeping Attack and Skip level with it gives the Attack button the height
-	 * a two-line label needs, and the row one height whatever the labels say.
+	 * Attack's and Skip's minimum width on macOS, past FlatLaf's own of 72, which sets their width
+	 * whatever their labels say: a larger font alone would leave them as narrow.
 	 */
-	/** The phase-row buttons' minimum width on macOS; FlatLaf's own minimum is 72. */
 	private static final int MAC_PHASE_BUTTON_MIN_W = 84;
 
 	/**
-	 * On macOS, widens a phase-row button past FlatLaf's minimum, which sets the width of Next,
-	 * Attack and Skip whatever their labels say: a larger font alone would leave them as narrow.
+	 * A button with an outline that can glow. The outline is painted over the button's own border, not
+	 * set in its place: a border with other insets would resize the button, and shift the ones beside
+	 * it, each time the glow came or went.
 	 */
-	private static void macPhaseButtonWidth(JButton b) {
-		if (Platform.MAC) b.putClientProperty(FlatClientProperties.MINIMUM_WIDTH, MAC_PHASE_BUTTON_MIN_W);
+	private static final class GlowButton extends JButton {
+		private Color glow;
+
+		GlowButton(String text) { super(text); }
+
+		/** Outlines the button in {@code c}, or not at all if it is {@code null}. */
+		void setGlow(Color c) {
+			glow = c;
+			repaint();
+		}
+
+		@Override protected void paintBorder(Graphics g) {
+			super.paintBorder(g);
+			if (glow != null) BorderFactory.createLineBorder(glow, 3, true).paintBorder(this, g, 0, 0, getWidth(), getHeight());
+		}
 	}
 
+	/**
+	 * A phase-row button at least as tall as {@link #nextPhaseButton}, whose label and pointer
+	 * stack on two lines. Keeping Attack and Skip level with it gives the Attack button the height
+	 * a two-line label needs, and the row one height whatever the labels say.
+	 *
+	 * <p>On macOS the margins are narrower than FlatLaf's 14 a side, with which "Take Damage" would
+	 * push Skip off the row of the narrowest side panel at 1440p. FlatLaf applies no minimum width to
+	 * a button with margins of its own, so that is done here.
+	 */
 	private final class MatchNextHeightButton extends JButton {
-		MatchNextHeightButton(String text) { super(text); }
+		MatchNextHeightButton(String text) {
+			super(text);
+			if (Platform.MAC) setMargin(new Insets(2, 6, 2, 6));
+		}
 
 		@Override public Dimension getPreferredSize() {
 			Dimension d = super.getPreferredSize();
+			if (Platform.MAC) d.width = Math.max(d.width, MAC_PHASE_BUTTON_MIN_W);
 			if (nextPhaseButton != null)
 				d.height = Math.max(d.height, nextPhaseButton.getPreferredSize().height);
 			return d;

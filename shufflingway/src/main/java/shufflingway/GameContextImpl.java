@@ -2663,6 +2663,32 @@ final class GameContextImpl implements GameContext {
 					List<ForwardTarget> others = pool.stream().filter(t -> !leaving.contains(t)).toList();
 					if (others.size() >= Math.min(maxCount, pool.size())) pool = others;
 				}
+				// One that leaves the game as it is chosen, until the turn ends (12-024H Emet-Selch), comes after any other the
+				// effect does something to, and is let be where it would then come back to act.
+				if (mw.aiAimedTarget == null && aiMenuAim == null) {
+					List<ForwardTarget> others = pool.stream()
+							.filter(t -> t.isP1() == isP1 || !mw.autoAbilityTriggers.stepsOutWhenChosen(t)).toList();
+					long useful = others.stream().filter(t -> aiTargetStateHint == null || mw.fieldSlotStateAt(t) == aiTargetStateHint).count();
+					if (useful >= Math.min(maxCount, pool.size())
+							|| upTo && pool.stream().anyMatch(t -> !others.contains(t) && mw.cpuSeat().actsOnReturn(t))) pool = others;
+					if (pool.isEmpty()) {
+						logEntry("[AI] chose nothing — what it could choose would leave the game, and come back");
+						return List.of();
+					}
+				}
+				// One that cancels what chooses it (17-092R Owe) comes after any other the effect does something to, and is let be
+				// where it can: the effect is lost on all it chose. Not one that must be chosen (10-098L Feolthanos).
+				if (mw.aiAimedTarget == null && aiMenuAim == null) {
+					List<ForwardTarget> others = pool.stream()
+							.filter(t -> t.isP1() == isP1 || !mw.autoAbilityTriggers.cancelsWhatChooses(t, choosing())
+									|| mw.mustBeChosenByOpponent(cardAtTarget(t), mw.currentResolutionIsSummon)).toList();
+					long useful = others.stream().filter(t -> aiTargetStateHint == null || mw.fieldSlotStateAt(t) == aiTargetStateHint).count();
+					if (upTo || useful >= Math.min(maxCount, pool.size())) pool = others;
+					if (pool.isEmpty()) {
+						logEntry("[AI] chose nothing — what it could choose would cancel the effect");
+						return List.of();
+					}
+				}
 				// The payoff only reaches a pick within the cost ceiling (setAiCostCeiling). A harm
 				// to the opponent, or a help to itself, is aimed inside it: 11-107C Izayoi chooses
 				// a Forward his Ninja count can bounce, not the dearest one on the board. A harm
@@ -3733,11 +3759,15 @@ final class GameContextImpl implements GameContext {
 
 			@Override public void adviseNumber(OptionalInt number) { numberAdvice = number == null ? OptionalInt.empty() : number; }
 
+			/** The Summon, or the card whose ability, is choosing. */
+			private CardData choosing() { return mw.currentResolutionIsSummon ? mw.currentSummonSource : mw.currentAbilitySource; }
+
 			@Override public OptionalInt aiOpposingWorthHarming(String effectText, CardData source) {
 				TargetSpec spec = isP1 ? null : ActionResolver.targetSpec(effectText, source);
 				int damage = ActionResolver.chooseTargetDamageAmount(effectText);
 				if (spec == null || spec.zone() != null || damage <= 0 && ActionResolver.aiTargetStateOf(effectText) == null) return OptionalInt.empty();
 				return OptionalInt.of((int) eligibleCharacters(spec).stream().filter(t -> t.isP1() != isP1)
+						.filter(t -> !mw.autoAbilityTriggers.wastesAChoice(t, source))
 						.filter(t -> damage > 0 ? mw.damageResolver.breaksTaker(t, damage) && !mw.damageResolver.breaksTaker(t, 0)
 								: !(isDull(t) && mw.fieldSlotFrozenAt(t))).count());
 			}
@@ -9557,6 +9587,8 @@ final class GameContextImpl implements GameContext {
 				for (int i = 0; i < aims.length; i++) {
 					AiMenuHit hit = hits.get(i);
 					if (hit == null) continue;
+					// One choice cancelled takes every action of the effect with it.
+					if (aims[i] != null && mw.autoAbilityTriggers.cancelsWhatChooses(aims[i], choosing())) return new int[] { 0, 0, 0 };
 					int damage = hit.damage() > 0 ? hit.damage() + mw.aiSummonDamageBoost : 0;
 					if (hit.spec() == null) {
 						for (ForwardTarget f : forwardSlots(!isP1)) {
@@ -9565,7 +9597,7 @@ final class GameContextImpl implements GameContext {
 						}
 						continue;
 					}
-					if (aims[i] == null) continue;
+					if (aims[i] == null || mw.autoAbilityTriggers.stepsOutWhenChosen(aims[i])) continue;
 					switch (hit.removal()) {
 						case BREAKS  -> { if (!cannotBreak(aims[i])) gone.merge(aims[i], 2, Math::max); }
 						case OTHER   -> gone.merge(aims[i], 2, Math::max);
@@ -10068,7 +10100,7 @@ final class GameContextImpl implements GameContext {
 					return eligible.stream().anyMatch(t -> t.isP1() == isP1);
 				return (ActionResolver.chooseTargetDamageAmount(option) <= 0
 							&& (spec.selfOnly() || !ActionResolver.chooseEffectPlainlyHarmsTarget(option)))
-						|| eligible.stream().anyMatch(t -> t.isP1() != isP1);
+						|| eligible.stream().anyMatch(t -> t.isP1() != isP1 && !mw.autoAbilityTriggers.wastesAChoice(t, source));
 			}
 
 			@Override public List<String> chooseActionsByOpponent(CardData source,
@@ -11588,7 +11620,8 @@ final class GameContextImpl implements GameContext {
 				} else {
 					TargetSpec spec = ActionResolver.targetSpec(advice.chooseText(), mw.currentAbilitySource);
 					reach = spec == null || spec.zone() != null ? List.of()
-							: mw.eligibleChoiceTargets(spec, mw.currentAbilitySource, isP1, mw.currentAbilityIsSpecial);
+							: mw.eligibleChoiceTargets(spec, mw.currentAbilitySource, isP1, mw.currentAbilityIsSpecial).stream()
+									.filter(t -> !mw.autoAbilityTriggers.wastesAChoice(t, mw.currentAbilitySource)).toList();
 				}
 				// A Forward the damage already on it dooms is going to the Break Zone whatever is paid:
 				// mid-resolution it is still on the field, which is when a replay is offered.

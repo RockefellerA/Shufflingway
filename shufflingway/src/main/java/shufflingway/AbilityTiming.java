@@ -437,7 +437,7 @@ final class AbilityTiming {
 		return m.find() && m.group("who").equalsIgnoreCase(selfName) ? m.group("counter") : null;
 	}
 
-	private static final Pattern STEPS_OUT = Pattern.compile("(?is)^Remove\\s+(?<who>[^.]+?)\\s+from\\s+the\\s+game\\.\\s+Play\\s+\\k<who>"
+	private static final Pattern STEPS_OUT = Pattern.compile("(?is)^Remove\\s+(?<who>[^.]+?)\\s+from\\s+the\\s+game\\.\\s+(?:If\\s+you\\s+do\\s+so,\\s+)?Play\\s+\\k<who>"
 			+ "\\s+onto\\s+the\\s+field\\s+at\\s+the\\s+end\\s+of\\s+the\\s+turn\\." + USE_NOTE + "$");
 
 	/** Whether {@code text}, on the card named {@code selfName}, has that card leave the game and come back as the turn ends. */

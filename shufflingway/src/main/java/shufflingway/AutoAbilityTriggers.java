@@ -2313,6 +2313,78 @@ final class AutoAbilityTriggers {
 	}
 
 	/**
+	 * Whether the card at {@code t} leaves the game as soon as its opponent's Summon or ability chooses it, and comes back as the
+	 * turn ends (12-024H Emet-Selch): whatever chose it does nothing to it.
+	 */
+	boolean stepsOutWhenChosen(ForwardTarget t) {
+		CardData card = mw.fieldCardDataOrNull(t);
+		return card != null && !mw.lostAbilitiesCards.contains(card) && mw.effectiveAutoAbilities(card).stream()
+				.anyMatch(fa -> fa.trigger().equals("chosen by opponent's summon or ability")
+						&& fa.triggerCard().equalsIgnoreCase(card.name()) && AbilityTiming.stepsOut(fa.effectText(), card.name()));
+	}
+
+	/**
+	 * Whether the opposing card at {@code t} cancels, now, a Summon or an ability of {@code source}'s that chooses it, asking
+	 * nothing for it: the first each turn (17-092R Owe, 5-099H Illua, the ability of 20-114L The Fiend) or every cheap one
+	 * (10-098L Feolthanos).
+	 */
+	boolean cancelsWhatChooses(ForwardTarget t, CardData source) { return !cancelsOf(t, source).isEmpty(); }
+
+	/** {@link #cancelsWhatChooses}, where it does so no more than once each turn. */
+	boolean cancelsOnlyOnce(ForwardTarget t, CardData source) {
+		List<AutoAbility> cancels = cancelsOf(t, source);
+		return !cancels.isEmpty() && cancels.stream().allMatch(AutoAbility::oncePerTurn);
+	}
+
+	/** Whether the card at {@code t} has yet to cancel a choice of it this turn, and will do so once. */
+	boolean hasACancelToSpend(ForwardTarget t) { return cancelsLeft(t).stream().anyMatch(AutoAbility::oncePerTurn); }
+
+	/** Those of {@link #cancelsLeft} that answer a choice made for {@code source}. */
+	private List<AutoAbility> cancelsOf(ForwardTarget t, CardData source) {
+		return source == null ? List.of() : cancelsLeft(t).stream().filter(fa -> answersTheChoiceOf(fa.trigger(), source)).toList();
+	}
+
+	/** The abilities of the card at {@code t} that cancel what chooses it, unasked and for nothing, and may still this turn. */
+	private List<AutoAbility> cancelsLeft(ForwardTarget t) {
+		CardData card = mw.fieldCardDataOrNull(t);
+		if (card == null || mw.lostAbilitiesCards.contains(card)) return List.of();
+		Set<String> used = mw.usedOncePerTurnAbilities.getOrDefault(card, Set.of());
+		int damage = (t.isP1() ? mw.gameState.getP1DamageZone() : mw.gameState.getP2DamageZone()).size();
+		return mw.effectiveAutoAbilities(card).stream()
+				.filter(fa -> PAYOFF_CANCELS_THE_CHOICE.matcher(fa.effectText().trim()).matches() && !fa.youMay() && !fa.opponentMay()
+						&& fa.triggerCard().equalsIgnoreCase(card.name()) && damage >= fa.damageThreshold()
+						&& !(fa.oncePerTurn() && used.contains(fa.effectText())) && fa.trigger().startsWith("chosen by opponent's"))
+				.toList();
+	}
+
+	/** Whether {@code trigger} is being chosen by an opponent's {@code source}: a Summon, or a card with the ability. */
+	private static boolean answersTheChoiceOf(String trigger, CardData source) {
+		return switch (trigger) {
+			case "chosen by opponent's summon or ability" -> true;
+			case "chosen by opponent's summon"            -> source.isSummon();
+			case "chosen by opponent's ability"           -> !source.isSummon();
+			default -> {
+				Matcher cheap = CHOSEN_BY_CHEAP_TRIGGER.matcher(trigger);
+				yield cheap.matches() && source.cost() <= Integer.parseInt(cheap.group("cap"));
+			}
+		};
+	}
+
+	/**
+	 * Whether a choice of {@code spec} for {@code source}, made among those of the opponent's cards in {@code theirs}, has to take
+	 * one that {@code cancels} it, and with it whatever it does to the others: there are too few others, or that one must be
+	 * chosen if possible (10-098L Feolthanos).
+	 */
+	boolean hasToBeCancelled(TargetSpec spec, List<ForwardTarget> theirs, CardData source, Predicate<ForwardTarget> cancels) {
+		List<ForwardTarget> cancelling = theirs.stream().filter(cancels).toList();
+		return !cancelling.isEmpty() && (!spec.upTo() && theirs.size() - cancelling.size() < Math.min(spec.maxCount(), theirs.size())
+				|| cancelling.stream().anyMatch(t -> mw.mustBeChosenByOpponent(mw.fieldCardDataOrNull(t), source.isSummon())));
+	}
+
+	/** Whether choosing the opposing card at {@code t} for {@code source} does nothing to it: it leaves, or cancels the effect. */
+	boolean wastesAChoice(ForwardTarget t, CardData source) { return stepsOutWhenChosen(t) || cancelsWhatChooses(t, source); }
+
+	/**
 	 * Locates {@code card} on its controller's field and returns a {@link ForwardTarget} for it,
 	 * or {@code null} if it is not currently on the field.
 	 */
@@ -4267,6 +4339,16 @@ final class AutoAbilityTriggers {
 			if (sweep != null && sweep[0] <= sweep[1])
 				idle = "its sweep takes cost " + sweep[0] + " of the opponent's and " + sweep[1] + " of its own";
 		}
+		TargetSpec aims = payoff == null || ActionResolver.chooseEffectBenefitsTarget(payoff) ? null : ActionResolver.targetSpec(payoff, source);
+		if (idle == null && aims != null && aims.zone() == null) {
+			List<ForwardTarget> reached = mw.eligibleChoiceTargets(aims, source, isP1, false).stream().filter(t -> t.isP1() != isP1).toList();
+			ForwardTarget cancelling = reached.stream().filter(t -> cancelsWhatChooses(t, source)).findFirst().orElse(null);
+			if (cancelling != null && hasToBeCancelled(aims, reached, source, t -> cancelsWhatChooses(t, source)))
+				idle = fieldCardData(cancelling).name() + " would cancel it";
+			else if (!reached.isEmpty() && reached.stream().allMatch(t -> wastesAChoice(t, source)))
+				idle = fieldCardData(reached.get(0)).name() + (stepsOutWhenChosen(reached.get(0)) ? " would leave the game as it is chosen, and come back"
+						: " would cancel it");
+		}
 		if (idle == null && Boolean.FALSE.equals(winsItsFight(payoff, source, isP1)))
 			idle = "its fight would take nothing worth what it loses";
 		// A card that puts itself into the Break Zone for damage pays only for damage that breaks, now
@@ -4341,7 +4423,7 @@ final class AutoAbilityTriggers {
 		if (effect == null) return null;
 		GameContext.Fight fight = ActionResolver.aiFightOf(effect, source, new GameContextImpl(mw, isP1, false));
 		List<ForwardTarget> foes = fight == null ? List.of() : opposingChoiceTargets(effect, source, isP1);
-		return foes.isEmpty() ? null : foes.stream().map(t -> mw.cpuSeat().fightEnd(fight.striker(), t, fight.struckBack(), fight.boost()))
+		return foes.isEmpty() ? null : foes.stream().filter(t -> !wastesAChoice(t, source)).map(t -> mw.cpuSeat().fightEnd(fight.striker(), t, fight.struckBack(), fight.boost()))
 				.anyMatch(end -> end.foeFalls() && end.gain() >= 0);
 	}
 
@@ -4422,7 +4504,7 @@ final class AutoAbilityTriggers {
 			reach = List.of(t);
 		} else if (chosen.matches()) {
 			damage = Integer.parseInt(chosen.group("n"));
-			reach = opposingChoiceTargets(payoff, source, isP1);
+			reach = opposingChoiceTargets(payoff, source, isP1).stream().filter(t -> !wastesAChoice(t, source)).toList();
 		} else {
 			return null;
 		}
@@ -4473,7 +4555,7 @@ final class AutoAbilityTriggers {
 	 */
 	boolean arrivalWorthACard(String payoff, CardData source, boolean isP1) {
 		if (ActionResolverPatterns.FOLLOWUP_MUTUAL_POWER_DAMAGE.matcher(payoff).find()
-				&& opposingChoiceTargets(payoff, source, isP1).stream().noneMatch(t -> mw.damageResolver.breaksTaker(t, source.power())
+				&& opposingChoiceTargets(payoff, source, isP1).stream().noneMatch(t -> !wastesAChoice(t, source) && mw.damageResolver.breaksTaker(t, source.power())
 						&& (mw.fieldForwardPower(t.isP1(), t.zone(), t.idx()) < source.power() || fieldCardData(t).cost() >= source.cost()))) return false;
 		AutoAbility offer = ownArrivals(source).get(0).withOptionalEffectText("discard 1 card. When you do so, " + payoff);
 		String text = offer.effectText();
@@ -4518,7 +4600,7 @@ final class AutoAbilityTriggers {
 				continue;
 			}
 			if (PAYOFF_RETURNS_ONE.matcher(e).matches()) {
-				int cost = opposingChoiceTargets(e, card, isP1).stream().mapToInt(t -> fieldCardData(t).cost()).max().orElse(-1);
+				int cost = opposingChoiceTargets(e, card, isP1).stream().filter(t -> !wastesAChoice(t, card)).mapToInt(t -> fieldCardData(t).cost()).max().orElse(-1);
 				if (cost >= 0) return "its arrival returns a cost-" + cost + " Forward to hand";
 				continue;
 			}
@@ -4526,7 +4608,7 @@ final class AutoAbilityTriggers {
 			if (one.matches()) {
 				int n = Integer.parseInt(one.group("n"));
 				if (opposingChoiceTargets(e, card, isP1).stream()
-						.anyMatch(t -> mw.damageResolver.breaksTaker(t, n) && !mw.damageResolver.breaksTaker(t, 0)))
+						.anyMatch(t -> !wastesAChoice(t, card) && mw.damageResolver.breaksTaker(t, n) && !mw.damageResolver.breaksTaker(t, 0)))
 					return "its arrival's " + n + " damage breaks a Forward";
 				continue;
 			}
@@ -4773,8 +4855,8 @@ final class AutoAbilityTriggers {
 		if (!m.matches()) return false;
 		List<ForwardTarget> opposing = opposingChoiceTargets(payoff, source, isP1);
 		int n = Integer.parseInt(m.group("n"));
-		return !opposing.isEmpty() && opposing.stream().noneMatch(t -> damage ? mw.damageResolver.breaksTaker(t, n)
-				: mw.fieldForwardBreakableBy(t.isP1(), t.zone(), t.idx(), n));
+		return !opposing.isEmpty() && opposing.stream().filter(t -> !wastesAChoice(t, source)).noneMatch(t -> damage
+				? mw.damageResolver.breaksTaker(t, n) : mw.fieldForwardBreakableBy(t.isP1(), t.zone(), t.idx(), n));
 	}
 
 	/** The opposing Forwards and Monsters the choice leading {@code payoff} can reach. */
@@ -4886,7 +4968,7 @@ final class AutoAbilityTriggers {
 					.anyMatch(c -> c.isForward() && c.cost() == cost) ? 0 : -1;
 		}
 		if (!PAYOFF_CHOICE.matcher(filled).find() || ActionResolver.targetSpec(filled, source) == null) return 0;
-		return opposingChoiceTargets(filled, source, isP1).stream()
+		return opposingChoiceTargets(filled, source, isP1).stream().filter(t -> !wastesAChoice(t, source))
 				.mapToInt(t -> fieldCardData(t).cost()).max().orElse(-1);
 	}
 
@@ -4894,7 +4976,7 @@ final class AutoAbilityTriggers {
 	private int dearestBrokenBy(int damage, String payoff, CardData source, boolean isP1) {
 		if (damage <= 0) return -1;
 		return opposingChoiceTargets(payoff, source, isP1).stream()
-				.filter(t -> mw.damageResolver.breaksTaker(t, damage))
+				.filter(t -> !wastesAChoice(t, source) && mw.damageResolver.breaksTaker(t, damage))
 				.mapToInt(t -> fieldCardData(mw.damageResolver.takerOf(t)).cost()).max().orElse(-1);
 	}
 
@@ -4921,7 +5003,7 @@ final class AutoAbilityTriggers {
 		TargetSpec spec = ActionResolver.targetSpec(payoff, source);
 		if (spec == null || spec.zone() != null) return -1;
 		return mw.eligibleChoiceTargets(spec, source, isP1, false).stream()
-				.filter(t -> t.isP1() != isP1)
+				.filter(t -> t.isP1() != isP1 && !wastesAChoice(t, source))
 				.mapToInt(t -> fieldCardData(t).cost())
 				.max().orElse(-1);
 	}

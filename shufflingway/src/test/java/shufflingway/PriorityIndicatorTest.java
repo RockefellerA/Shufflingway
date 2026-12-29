@@ -2,12 +2,18 @@ package shufflingway;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.awt.Color;
+import java.awt.Dimension;
+import java.awt.EventQueue;
+import java.awt.Graphics2D;
+import java.awt.image.BufferedImage;
 import java.lang.reflect.Field;
 import java.util.List;
 import java.util.Set;
 
 import javax.swing.JButton;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -83,5 +89,53 @@ public class PriorityIndicatorTest {
 		assertTrue(passed[0], "the pass should have run the continuation");
 		assertFalse((Boolean) get(tracker, PhaseTracker.class, "hasPriority"),
 				"priority has left P1, so the indicator goes back to the turn player");
+	}
+
+	/** The glow says Next can be clicked, so it ends as the button is disabled, and never resizes it. */
+	@Test
+	@Tag("display")
+	void theNextButtonGlowsOnlyWhileItIsEnabled() throws Exception {
+		MainWindow[] window = new MainWindow[1];
+		EventQueue.invokeAndWait(() -> {
+			window[0] = new MainWindow();
+			window[0].frame.setVisible(true);
+		});
+		JButton next = window[0].nextPhaseButton;
+		try {
+			Dimension[] size = new Dimension[3];
+			boolean[] glows = new boolean[3];
+			EventQueue.invokeAndWait(() -> {
+				size[0] = next.getPreferredSize();
+				glows[0] = glows(next);
+				next.setEnabled(true);
+			});
+			for (int i = 0; i < 100 && !glows[1]; i++) {
+				Thread.sleep(50);
+				EventQueue.invokeAndWait(() -> {
+					size[1] = next.getPreferredSize();
+					glows[1] = glows(next);
+				});
+			}
+			EventQueue.invokeAndWait(() -> {
+				next.setEnabled(false);
+				size[2] = next.getPreferredSize();
+				glows[2] = glows(next);
+			});
+			assertArrayEquals(new boolean[] { false, true, false }, glows, "disabled, enabled, disabled again");
+			assertEquals(size[0], size[1], "the buttons beside it would move as the glow came");
+			assertEquals(size[0], size[2], "and as it went");
+		} finally {
+			EventQueue.invokeAndWait(window[0].frame::dispose);
+		}
+	}
+
+	/** Whether the top edge of {@code button} is drawn in the glow's gold. */
+	private static boolean glows(JButton button) {
+		BufferedImage image = new BufferedImage(button.getWidth(), button.getHeight(), BufferedImage.TYPE_INT_RGB);
+		Graphics2D g = image.createGraphics();
+		button.paint(g);
+		g.dispose();
+		Color edge = new Color(image.getRGB(button.getWidth() / 2, 1));
+		return edge.getRed() - edge.getBlue() > 100;
 	}
 }

@@ -96988,7 +96988,13 @@ public class CardBehaviorTest {
 		for (String how : WAYS_TO_CHOOSE) {
 			CardData chosen = dealt("Owe", "Lightning", "Forward", 4, 8000, null, null, owe);
 			MainWindow mw = p2MainPhaseAgainst(chosen);
-			p2BreaksOne(mw, how, "Fire", 1);
+			if (how.equals("Summon")) {   // the CPU would not cast it to have it cancelled
+				CardData chooser = makeSummon("Chooser", "Fire", 1, "Choose 1 Forward opponent controls. Break it.");
+				mw.gameState.getIdentity().put(chooser, false);
+				mw.showFreeSummonOnStack(chooser, false);
+				resolveStack(mw);
+				assertTrue(mw.gameLogText().contains("effect cancelled"), mw.gameLogText());
+			} else p2BreaksOne(mw, how, "Fire", 1);
 			assertEquals(List.of(chosen), mw.p1ForwardCards, how + ", the first time");
 			p2BreaksOne(mw, "action", "Fire", 1);
 			assertEquals(List.of(), mw.p1ForwardCards, how + ", the second time");
@@ -97044,6 +97050,7 @@ public class CardBehaviorTest {
 		for (String how : WAYS_TO_CHOOSE) {
 			CardData emet = dealt("Emet-Selch", "Ice", "Forward", 4, 9000, "Ascian", "XIV", text), other = makeForward("Other", "Ice", 1, 1000);
 			MainWindow mw = p2MainPhaseAgainst(emet, other);
+			mw.aiAimedTarget = emet;   // left to itself, P2 would choose the other
 			p2BreaksOne(mw, how, "Fire", 1);
 			assertEquals(List.of(other), mw.p1ForwardCards, how);
 			assertTrue(mw.gameState.getP1RemovedFromGame().contains(emet) || mw.gameState.getP1PermanentRfp().contains(emet), how);
