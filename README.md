@@ -9,7 +9,6 @@ Lightweight unofficial FFTCG client.
 Includes a deck manager, full card browser, game board, CPU opponent, multiplayer, and tutorials.
 
 <img width="2560" height="1392" alt="game-board-paladin" src="https://github.com/user-attachments/assets/1fbae982-95f9-43b3-9dcc-8c736e722bd6" />
-<img width="2560" height="1392" alt="deck-manager-paladin" src="https://github.com/user-attachments/assets/7d659248-b0ad-4d0b-adbe-4d7a9a5c94b6" />
 
 Shufflingway allows you to play against a CPU or a friend with the application facilitating the flow of the game, tracking the game state and resolving card interactions.
 
