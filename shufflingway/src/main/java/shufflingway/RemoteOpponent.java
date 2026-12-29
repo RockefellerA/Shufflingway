@@ -1062,6 +1062,7 @@ class RemoteOpponent implements OpponentController {
 				? mw.gameState.advancePhaseExtraTurn()
 				: mw.gameState.advancePhase();
 		mw.refreshPhaseTracker();
+		if (extraTurn) mw.beginExtraTurn(false);
 
 		if (!entered.name().equals(expectedPhase) || mw.gameState.getTurnNumber() != expectedTurn) {
 			mw.reportDesync("phase drift — opponent is in " + expectedPhase + " on turn "
@@ -1078,7 +1079,11 @@ class RemoteOpponent implements OpponentController {
 		}
 	}
 
-	/** Runs the mechanical work for a phase the opponent has just entered. */
+	/**
+	 * Runs the mechanical work for a phase the opponent has just entered. One they sit out (16-037R Babus,
+	 * 6-127L Hraesvelgr) is spent here too and does nothing on this client either: their own turn flow asks
+	 * at the same point, ahead of the phase's Warp counters and its triggers.
+	 */
 	private void enterOpponentPhase(GameState.GamePhase phase) {
 		switch (phase) {
 			case ACTIVE -> mw.turnPhases().runP2ActivePhase();
@@ -1092,7 +1097,13 @@ class RemoteOpponent implements OpponentController {
 
 			case MAIN_1 -> {
 				mw.logEntry("[P2] Main Phase 1");
+				boolean settled = mw.isBoardSettled();
+				if (skipsPhase(phase)) {
+					mw.sendTurnStartChecksum(settled);
+					return;
+				}
 				mw.processWarpCounters(false);
+				mw.sendTurnStartChecksum(settled);
 				mw.firePendingMainPhase1(false);
 				mw.autoAbilityTriggers.triggerAutoAbilitiesForBeginningOfMainPhase1(false);
 				mw.autoAbilityTriggers.triggerAutoAbilitiesForBeginningOfMainPhase1EachTurn();
@@ -1101,6 +1112,7 @@ class RemoteOpponent implements OpponentController {
 
 			case ATTACK -> {
 				mw.logEntry("[P2] Attack Phase");
+				if (skipsPhase(phase)) return;
 				mw.autoAbilityTriggers.triggerAutoAbilitiesForBeginningOfAttackPhase(false);
 				mw.autoAbilityTriggers.triggerAutoAbilitiesForBeginningOfAttackPhaseEachTurn(false);
 				mw.autoAbilityTriggers.triggerAutoAbilitiesForBeginningOfOppAttackPhase(false);
@@ -1110,6 +1122,7 @@ class RemoteOpponent implements OpponentController {
 			case MAIN_2 -> {
 				mw.logEntry("[P2] Main Phase 2");
 				mw.refreshCombatGlows();   // attack phase over — the exhausted mark comes off
+				if (skipsPhase(phase)) return;
 				mw.autoAbilityTriggers.triggerAutoAbilitiesForBeginningOfMainPhase2(false);
 			}
 
@@ -1118,6 +1131,13 @@ class RemoteOpponent implements OpponentController {
 				mw.turnPhases().runEndPhase(false, () -> mw.p2Turn.resetCastTracking());
 			}
 		}
+	}
+
+	/** Whether the opponent sits out {@code phase}, which they have just entered, spending the mark if so. */
+	private boolean skipsPhase(GameState.GamePhase phase) {
+		if (!mw.consumePhaseSkip(false, phase)) return false;
+		mw.logEntry("[P2] " + phase.displayName + " skipped");
+		return true;
 	}
 
 	private static List<Integer> indices(JSONObject payload, String key) {

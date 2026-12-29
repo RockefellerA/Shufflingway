@@ -85,8 +85,10 @@ public enum ActionType {
                     //   sent, with a reason, to a joiner whose lobby's creator left. Only sent to,
                     //   and only sent by, a client and server that both said "lobbyBrowser" in
                     //   their HELLOs: either one without it would hang up on it.
-    STATE_CHECKSUM, // payload: { "label": "...", "checksum": "..." }
-                    //   Desync detection: a hash of state both clients must agree on.
+    STATE_CHECKSUM, // payload: { "label": "...", "zones": { "host hand": "...", ... } }
+                    //   Desync detection: hashes of the state both clients must agree on, one per
+                    //   zone, taken at the moment the label names ("openingDeal", "turnStart:7",
+                    //   "combat:3"). Each client sends its own and compares the two.
 
     // ── Opening hand ──────────────────────────────────────────────────────────
     KEEP_HAND,      // payload: { "order": [cardIdx, ...] }

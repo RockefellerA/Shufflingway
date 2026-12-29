@@ -580,6 +580,36 @@ class OfficialFaqBehaviorTest {
 	}
 
 	@Test
+	void shuyinRemovesHimselfAndNotTheOtherPlayersShuyin() {
+		MainWindow mw = new MainWindow();
+		CardData theirs = shuyin_28_030H(), shuyin = shuyin_28_030H();
+		seatForward(mw, true, makeForward("Theirs", "Fire", 5, 9000));
+		seatForward(mw, true, theirs);
+		p2Arrives(mw, shuyin);
+
+		resolveStack(mw);
+
+		assertFalse(mw.p2ForwardCards.contains(shuyin));
+		assertTrue(mw.gameState.getP2PermanentRfp().contains(shuyin));
+		assertTrue(mw.p1ForwardCards.contains(theirs), "P1's Shuyin was not chosen, and is not the one resolving");
+	}
+
+	@Test
+	void aShuyinBrokenBeforeHisAbilityResolvesStaysInTheBreakZone() {
+		// He is a new card there, which his ability does not reach (rule 7.4).
+		MainWindow mw = new MainWindow();
+		CardData theirs = makeForward("Theirs", "Fire", 5, 9000), shuyin = shuyin_28_030H();
+		seatForward(mw, true, theirs);
+		p2Arrives(mw, shuyin);
+
+		mw.breakP2Forward(mw.p2ForwardCards.indexOf(shuyin));
+		resolveStack(mw);
+
+		assertTrue(mw.gameState.getP2BreakZone().contains(shuyin));
+		assertFalse(mw.p1ForwardCards.contains(theirs), "the Forward he chose is still removed");
+	}
+
+	@Test
 	void shuyinRemovesTheChosenForwardAndHimself() {
 		MainWindow mw = new MainWindow();
 		CardData theirs = makeForward("Theirs", "Fire", 5, 9000);

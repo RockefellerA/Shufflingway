@@ -1011,8 +1011,8 @@ class MultiplayerSetupTest {
         return new MainWindow[] { host, joiner };
     }
 
-    private static String hostDigest(MainWindow mw)   { return MatchChecksum.ofCombat(mw, true,  1); }
-    private static String joinerDigest(MainWindow mw) { return MatchChecksum.ofCombat(mw, false, 1); }
+    private static Map<String, String> hostDigest(MainWindow mw)   { return MatchChecksum.ofCombat(mw, true,  1); }
+    private static Map<String, String> joinerDigest(MainWindow mw) { return MatchChecksum.ofCombat(mw, false, 1); }
 
     @Test
     void bothSeatsDigestTheSameBattleIdentically() {
@@ -1025,7 +1025,7 @@ class MultiplayerSetupTest {
     @Test
     void aPointOfDamageOnlyOneSeatAppliedChangesTheDigest() {
         MainWindow[] seats = mirroredSeats();
-        String before = hostDigest(seats[0]);
+        Map<String, String> before = hostDigest(seats[0]);
 
         seats[0].p1ForwardDamage.set(0, 3000);
 
@@ -1039,7 +1039,7 @@ class MultiplayerSetupTest {
     @Test
     void aMissedDullChangesTheDigest() {
         MainWindow[] seats = mirroredSeats();
-        String before = hostDigest(seats[0]);
+        Map<String, String> before = hostDigest(seats[0]);
 
         seats[0].p1ForwardStates.set(0, CardState.DULL);
 
@@ -1178,7 +1178,7 @@ class MultiplayerSetupTest {
         // face-up set in the digest two clients would agree on identical LB decks while
         // disagreeing about what is left to play from them.
         MainWindow[] seats = mirroredSeats();
-        String before = hostDigest(seats[0]);
+        Map<String, String> before = hostDigest(seats[0]);
 
         seats[0].spentLbIndices.add(2);
 

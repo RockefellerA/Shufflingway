@@ -213,21 +213,21 @@ final class ActionResolverPlay {
                 if (rest != null) rest.accept(ctx);
             };
         return ctx -> {
-            ctx.logEntry("Effect: Remove " + name + " from the game, then play it onto the field"
-                    + (dull ? " dull" : ""));
-            ctx.removeNamedCardFromGame(name);
-            ctx.playSourceFromRfpOntoField(source, dull);
+            if (removeSourceStillOnField(ctx, source)) ctx.playSourceFromRfpOntoField(source, dull);
             if (rest != null) rest.accept(ctx);
         };
     }
 
     /**
-     * The "remove [Self] from the game" of a "… If you do so, …" blink, done only while the source
-     * is still on the field — and whether it was. A card that has left the field since the ability
-     * triggered is a new object its ability cannot reach: 9-106R Ghis, broken by the damage that
-     * triggered him, stays in the Break Zone, and nothing after "If you do so" happens.
+     * The "remove [Self] from the game" of a blink, or of an effect that takes its own card along
+     * with what it chose (28-030H Shuyin), done only while the source is still on the field — and
+     * whether it was. A card that has left the field since the ability triggered is a new object
+     * its ability cannot reach: 9-106R Ghis, broken by the damage that triggered him, stays in the
+     * Break Zone, and nothing after "If you do so" happens. Not for a "when put from the field into
+     * the Break Zone" trigger, whose card is in the Break Zone from the start:
+     * {@link GameContext#removeSourceCardFromGame} looks there too.
      */
-    private static boolean removeSourceStillOnField(GameContext ctx, CardData source) {
+    static boolean removeSourceStillOnField(GameContext ctx, CardData source) {
         if (ctx.locateOnField(source) == null) {
             ctx.logEntry(source.name() + " is no longer on the field — not removed");
             ctx.markEffectFizzled();

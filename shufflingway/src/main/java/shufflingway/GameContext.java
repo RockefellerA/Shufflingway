@@ -3498,7 +3498,7 @@ public interface GameContext {
         if (sourcePower <= 0) sourcePower = source.power();
         logEntry(source.name() + " — Break all Forwards with power < " + sourcePower);
         int broken = 0;
-        for (boolean side : new boolean[]{true, false}) {
+        for (boolean side : ActionResolver.controllerFirst(this)) {
             int count = side ? p1ForwardCount() : p2ForwardCount();
             for (int i = count - 1; i >= 0; i--) {
                 ForwardTarget t = new ForwardTarget(side, i, ForwardTarget.CardZone.FORWARD);
@@ -3530,7 +3530,7 @@ public interface GameContext {
      */
     default void setAllForwardsBasePower(int power) {
         logEntry("Effect: all Forwards' base power becomes " + power + " until end of turn");
-        for (boolean side : new boolean[]{true, false}) {
+        for (boolean side : ActionResolver.controllerFirst(this)) {
             for (ForwardTarget t : forwardsOf(side).reversed()) setTargetBasePower(t, power);
         }
     }

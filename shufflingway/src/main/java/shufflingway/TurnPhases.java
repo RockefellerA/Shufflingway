@@ -33,8 +33,11 @@ class TurnPhases {
 	 */
 	void runP2ActivePhase() {
 		mw.p2Turn.resetCastTracking();
+		mw.clearPerTurnAbilityUse();   // P2's extra turn follows one of their own, with no P1 End Phase between
 		mw.p1Turn.forgetThisTurn();
 		mw.p2Turn.forgetThisTurn();
+		mw.p1Turn.partyAnyElementThisTurn = false;
+		mw.p2Turn.partyAnyElementThisTurn = false;
 		mw.dealtDamageToForwardThisTurn.clear();
 		mw.enteredOtherThanFromHandThisTurn.clear();
 		mw.blockedThisTurn.clear();
@@ -95,7 +98,8 @@ class TurnPhases {
 	 * Runs P1's turn start: per-turn tracking reset, Active Phase, and the turn's draw, leaving
 	 * the game in Main Phase 1 with the Next Phase button live.
 	 *
-	 * <p>Used both when the AI hands the turn back and when a remote opponent ends theirs.
+	 * <p>Used when the AI hands the turn back, when a remote opponent ends theirs, and for P1's own
+	 * extra turn.
 	 */
 	void runP1TurnStart() {
 		// Cleared again here, not only at the end of P1's own turn: anything P1 cast while holding
@@ -168,18 +172,17 @@ class TurnPhases {
 		mw.advanceLocalPhase(); // DRAW → MAIN_1
 		mw.refreshPhaseTracker();
 		mw.logEntry("Main Phase 1");
+		boolean settled = mw.isBoardSettled();
 		// Before the phase's own triggers and its Warp processing, as on the button-driven route.
 		if (mw.consumePhaseSkip(true, GameState.GamePhase.MAIN_1)) {
 			mw.logEntry("Main Phase 1 skipped");
-			mw.sendTurnStartChecksum();
+			mw.sendTurnStartChecksum(settled);
 			mw.onNextPhase();
 			return;
 		}
 		mw.processWarpCounters(true);
 		mw.nextPhaseButton.setEnabled(true);
-		// Taken before the phase sets anything off, where it always was, so both sides hash the
-		// same turn-start state.
-		mw.sendTurnStartChecksum();
+		mw.sendTurnStartChecksum(settled);
 		mw.beginP1MainPhase1();
 	}
 
@@ -321,9 +324,6 @@ class TurnPhases {
 		mw.p1Turn.cannotCastThisTurn = false;   mw.p2Turn.cannotCastThisTurn = false;
 		mw.p1Turn.cannotCastSummonsThisTurn = false; mw.p2Turn.cannotCastSummonsThisTurn = false;
 		mw.p1Turn.oppFieldEntryBecomesRfg = false; mw.p2Turn.oppFieldEntryBecomesRfg = false;
-		// Aged rather than cleared: 19-101R Leviathan's cast ban runs "until the end of the next
-		// turn", so it has to survive this boundary and expire at the following one.
-		mw.ageCastNameBans();
 		// Last, not with the row refreshes above: the exhausted-attacker glow reads
 		// attacksMadeThisTurn, which this method has just emptied.
 		mw.refreshCombatGlows();

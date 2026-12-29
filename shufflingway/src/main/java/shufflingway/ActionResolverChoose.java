@@ -4,6 +4,7 @@ import static shufflingway.ActionResolverPatterns.*;
 
 import static shufflingway.ActionResolver.*;
 import static shufflingway.ActionResolverDamage.damageOn;
+import static shufflingway.ActionResolverPlay.removeSourceStillOnField;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -7030,7 +7031,8 @@ final class ActionResolverChoose {
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters, jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard);
                 eachAtOnce(ctx, ts, t -> ctx.removeTargetFromGame(t));
-                ctx.removeNamedCardFromGame(alsoNamed);
+                if (namesThisCard(alsoNamed, source)) removeSourceStillOnField(ctx, source);
+                else                                  ctx.removeNamedCardFromGame(alsoNamed);
                 if (secondary != null) secondary.accept(ctx);
             };
         }
@@ -7198,7 +7200,7 @@ final class ActionResolverChoose {
                         opponentOnly, selfOnly, condition, element, zone, opponentZone, bothZones,
                         costVal, costCmp, powerVal, powerCmp, inclForwards, inclBackups, inclMonsters,
                         jobFilter, cardNameFilter, categoryFilter, excludeName, inclSummons, fExcludeElem, withoutMulticard));
-                for (boolean side : new boolean[] { true, false }) {
+                for (boolean side : controllerFirst(ctx)) {
                     for (ForwardTarget t : sortedByIdxDesc(ts, side).collect(java.util.stream.Collectors.toList())) {
                         CardData card = t.isP1() ? ctx.p1BreakZoneCard(t.idx()) : ctx.p2BreakZoneCard(t.idx());
                         if (card == null) continue;
@@ -9972,12 +9974,12 @@ final class ActionResolverChoose {
         return division.settle(ctx, ts, cardOf);
     }
 
-    /** Deals each of {@code ts} its share of {@code amounts}, P1's side first; a share of 0 deals nothing. */
+    /** Deals each of {@code ts} its share of {@code amounts}, the controller's side first; a share of 0 deals nothing. */
     static void dealDivided(GameContext ctx, List<ForwardTarget> ts, List<Integer> amounts, boolean unreduced) {
         if (amounts == null || amounts.size() != ts.size()) return;
         Map<ForwardTarget, Integer> amountByTarget = new HashMap<>();
         for (int i = 0; i < ts.size(); i++) amountByTarget.put(ts.get(i), amounts.get(i));
-        for (boolean side : new boolean[]{true, false})
+        for (boolean side : controllerFirst(ctx))
             sortedByIdxDesc(ts, side).forEach(t -> {
                 int amt = amountByTarget.get(t);
                 if (amt > 0) damageTargetMaybeUnreduced(ctx, t, amt, unreduced);

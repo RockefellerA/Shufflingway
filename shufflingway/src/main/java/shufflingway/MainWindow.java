@@ -305,16 +305,13 @@ public class MainWindow {
 	// Multiplayer menu reference (to access active connection)
 	private MultiplayerMenu multiplayerMenu;
 	// Non-null for the duration of a networked game; null for a game against the AI.
-	private MatchSetup matchSetup;
+	MatchSetup matchSetup;
 	/**
 	 * The format the game in progress is played in. Title plays by its own rules — a cast needs
 	 * no CP of the card's Element ({@link #isAnyElementCast}), and the uniqueness rule is by card
 	 * number ({@link #uniquenessClash}); every other format plays by the ordinary ones.
 	 */
 	private DeckFormat gameFormat = DeckFormat.STANDARD;
-	// Opening-deal digests, ours and the opponent's, compared once both exist.
-	private String localDealChecksum;
-	private String remoteDealChecksum;
 	// Turn 1 waits for both players to settle an opening hand.
 	private boolean localHandKept;
 	private boolean remoteHandKept;
@@ -1285,7 +1282,8 @@ public class MainWindow {
 
 	/**
 	 * Whether {@code isP1} must sit out {@code phase} now, spending the mark if so. Asked once as
-	 * each phase is entered, by both the button-driven flow and the AI's.
+	 * each phase is entered, by whichever driver runs that player's turn on this client: the button-driven
+	 * flow, the AI, or {@link RemoteOpponent} following the turn of a player elsewhere.
 	 */
 	boolean consumePhaseSkip(boolean isP1, GameState.GamePhase phase) {
 		return skipPhasesNextTurn(isP1).remove(phase);
@@ -1890,7 +1888,8 @@ public class MainWindow {
 	 *
 	 * <p>A countdown rather than a turn-scoped flag, because this is the one effect in the corpus
 	 * that outlives the turn it is set in: two boundaries from the cast, so it covers the rest of
-	 * this turn and the whole of the next. {@link TurnPhases} decrements it and drops what expires.
+	 * this turn and the whole of the next. {@link #clearTurnScopedGrantsAndMarks} counts each
+	 * player's turn end against it and drops what expires.
 	 */
 	final Map<String, Integer> p1CastNameBans = new HashMap<>();
 	final Map<String, Integer> p2CastNameBans = new HashMap<>();
@@ -2401,8 +2400,20 @@ public class MainWindow {
 		return choiceTravelsWithThePlay && opponent instanceof RemoteOpponent;
 	}
 
-	/** Set when "Take 1 more turn; lose at the end of that turn" fires. */
+	/** Set when P1's "Take 1 more turn after this one. At the end of that turn, you lose the game." resolves. */
 	boolean p1ExtraTurnThenLose = false;
+	/** P2's half of {@link #p1ExtraTurnThenLose}. */
+	boolean p2ExtraTurnThenLose = false;
+
+	/**
+	 * Begins the extra turn {@code isP1} was owed, whose end they lose the game at (5-147L Eald'narche).
+	 * Called as the phase wraps to it, by whichever driver runs that player's turn on this client.
+	 */
+	void beginExtraTurn(boolean isP1) {
+		if (isP1) p1ExtraTurnThenLose = false; else p2ExtraTurnThenLose = false;
+		logEntry("Extra Turn — " + (isP1 ? "P1" : "P2") + " takes one additional turn");
+		endOfTurnEffects.add(ctx -> playerLoses(isP1, "Extra Turn ended — " + (isP1 ? "You Lose!" : "You Win!")));
+	}
 
 	public static void main(String[] args) {
 		// macOS and Linux: a downloaded update newer than this copy runs instead of it, in this process.
@@ -3237,8 +3248,6 @@ public class MainWindow {
 		matchSetup         = setup;
 		gameFormat         = setup.format();
 		refreshDebugMenuAvailability();
-		localDealChecksum  = null;
-		remoteDealChecksum = null;
 		localHandKept      = false;
 		remoteHandKept     = false;
 		desyncReported     = false;
@@ -3550,6 +3559,17 @@ public class MainWindow {
 		triggeringEnteredCard = null;
 		lastDealtDamageAmount = 0;
 		resolvingAbilityEntry = null;
+		p1ExtraTurnThenLose = false;
+		p2ExtraTurnThenLose = false;
+		p1SkipPhasesNextTurn.clear();
+		p2SkipPhasesNextTurn.clear();
+		p1CastNameBans.clear();
+		p2CastNameBans.clear();
+		// Battles are counted per game: one the last game ended in the middle of was counted by only one of
+		// the two clients, and would have every battle of this one compared with its neighbour.
+		combatsResolved = 0;
+		localDigests.clear();
+		remoteDigests.clear();
 
 		gameState.reset();
 		// The Stack is empty now, so every card glowing for an ability on it goes dark.
@@ -3781,26 +3801,8 @@ public class MainWindow {
 	 */
 	private void sendOpeningDealChecksum() {
 		if (matchSetup == null) return;
-		localDealChecksum = MatchChecksum.ofOpeningDeal(
-				gameState, matchSetup.localIsHost(), matchSetup.hostGoesFirst());
-		GameConnection conn = multiplayerMenu == null ? null : multiplayerMenu.getActiveConnection();
-		if (conn != null) {
-			conn.send(GameAction.of(ActionType.STATE_CHECKSUM, new JSONObject()
-					.put("label", "openingDeal")
-					.put("checksum", localDealChecksum)));
-		}
-		compareDealChecksums();
-	}
-
-	/** Reports the opening-deal comparison once both halves have arrived. */
-	private void compareDealChecksums() {
-		if (localDealChecksum == null || remoteDealChecksum == null) return;
-		if (localDealChecksum.equals(remoteDealChecksum)) {
-			logEntry("[Sync] Opening deal matches the opponent's client.");
-		} else {
-			reportDesync("the two clients dealt different games — this usually means the decks "
-					+ "or card databases differ between the two installations");
-		}
+		shareDigest(OPENING_DEAL, MatchChecksum.ofOpeningDeal(
+				gameState, matchSetup.localIsHost(), matchSetup.hostGoesFirst()));
 	}
 
 	/**
@@ -3846,23 +3848,20 @@ public class MainWindow {
 		if (opponent instanceof RemoteOpponent remote) remote.send(action);
 	}
 
-	/**
-	 * Publishes a board digest at the start of the local player's turn.
-	 *
-	 * <p>Sent after the phase advances that precede it, so TCP ordering puts it in the
-	 * opponent's hands only once they have applied those advances — both clients are then at
-	 * the same point in the game and their digests are comparable.
-	 */
-	void sendTurnStartChecksum() {
-		if (matchSetup == null) return;
-		int turn = gameState.getTurnNumber();
-		sendToOpponent(GameAction.of(ActionType.STATE_CHECKSUM, new JSONObject()
-				.put("label", TURN_START_CHECKSUM + turn)
-				.put("checksum", MatchChecksum.ofTurnStart(this, matchSetup.localIsHost(), turn))));
-	}
+	/** What a digest's label begins with: the moment in the game it describes, with its number after it. */
+	private static final String OPENING_DEAL = "openingDeal", TURN_START = "turnStart:", COMBAT = "combat:";
 
-	private static final String TURN_START_CHECKSUM = "turnStart:";
-	private static final String COMBAT_CHECKSUM     = "combat:";
+	/**
+	 * Digests waiting for their counterpart, by label — this client's under {@link #localDigests}, the
+	 * opponent's under {@link #remoteDigests} — and dropped from both the moment the two are compared.
+	 *
+	 * <p>Both are held because the two clients reach a moment at different times and either digest can
+	 * arrive first: the defender resolves a battle as soon as its player declares, while the attacker waits
+	 * for the BLOCK to land and for a priority round after it. A digest describes the board as it stood at
+	 * its own moment, so neither is taken again to meet the other. By then the board has moved on.
+	 */
+	private final Map<String, Map<String, String>> localDigests  = new HashMap<>();
+	private final Map<String, Map<String, String>> remoteDigests = new HashMap<>();
 
 	/**
 	 * How many battles this client has finished. Both clients count the same battles — each
@@ -3872,74 +3871,71 @@ public class MainWindow {
 	private int combatsResolved = 0;
 
 	/**
-	 * Combat digests waiting for their counterpart, keyed by battle number — this client's under
-	 * {@link #localCombatChecksums}, the opponent's under {@link #remoteCombatChecksums}. A battle
-	 * is dropped from both the moment the two are compared.
+	 * Digests the board as a turn's Main Phase 1 begins, on both clients whichever player's turn it is:
+	 * once the phase's Warp counters are off, and before anything it sets off, which the client that gets
+	 * there first would have in its digest and the other not.
 	 *
-	 * <p>Both are needed because either side can arrive first, and a digest describes the board as
-	 * it stood at that battle. Recomputing it later would hash a board that has since moved on.
+	 * @param settled whether the turn before was done with here as the phase began. The opponent's phase
+	 *                is applied as it arrives, so this client can still be resolving what theirs already has;
+	 *                no digest is taken then, for theirs to be compared with a board they never had
 	 */
-	private final Map<Integer, String> localCombatChecksums  = new HashMap<>();
-	private final Map<Integer, String> remoteCombatChecksums = new HashMap<>();
+	void sendTurnStartChecksum(boolean settled) {
+		if (matchSetup == null || !settled) return;
+		int turn = gameState.getTurnNumber();
+		shareDigest(TURN_START + turn, MatchChecksum.ofTurnStart(this, matchSetup.localIsHost(), turn));
+	}
 
 	/**
-	 * Publishes a board digest at the end of a battle, and compares it with the opponent's for the
-	 * same battle as soon as both exist.
-	 *
-	 * <p>Unlike the turn-start digest, this one cannot be compared on arrival. The two clients
-	 * finish a battle at genuinely different moments: the defender resolves as soon as its player
-	 * declares, while the attacker only starts resolving when the BLOCK lands and then waits out a
-	 * priority round before damage. Comparing whatever state happened to be on the board when the
-	 * message arrived would report a desync on every single battle. So each side records its own
-	 * digest under the battle number and the comparison happens when the second of the two shows
-	 * up, whichever that is.
+	 * Digests the board at the end of a battle. Taken with nothing attacking or blocking any more, on both
+	 * clients alike: power and traits are in the digest, and an ability can ask about either.
 	 */
 	void sendCombatChecksum() {
 		if (matchSetup == null) return;
 		int battle = ++combatsResolved;
-		String local = MatchChecksum.ofCombat(this, matchSetup.localIsHost(), battle);
-		localCombatChecksums.put(battle, local);
+		shareDigest(COMBAT + battle, MatchChecksum.ofCombat(this, matchSetup.localIsHost(), battle));
+	}
+
+	/** Records this client's {@code digest} of the moment {@code label} names, and sends it to the opponent. */
+	private void shareDigest(String label, Map<String, String> digest) {
+		localDigests.put(label, digest);
 		sendToOpponent(GameAction.of(ActionType.STATE_CHECKSUM, new JSONObject()
-				.put("label", COMBAT_CHECKSUM + battle)
-				.put("checksum", local)));
-		matchCombatChecksums(battle);
+				.put("label", label)
+				.put("zones", new JSONObject(digest))));
+		compareDigests(label);
 	}
 
-	/** Compares the two digests for {@code battle} once both are in, and forgets it either way. */
-	private void matchCombatChecksums(int battle) {
-		String local  = localCombatChecksums.get(battle);
-		String remote = remoteCombatChecksums.get(battle);
+	/** Handles an inbound digest, held until this client has one of the same moment to compare it with. */
+	void onRemoteChecksum(JSONObject payload) {
+		JSONObject zones = payload.optJSONObject("zones");
+		if (zones == null) return;
+		Map<String, String> digest = new LinkedHashMap<>();
+		for (String zone : zones.keySet()) digest.put(zone, zones.optString(zone));
+		String label = payload.optString("label", "");
+		remoteDigests.put(label, digest);
+		compareDigests(label);
+	}
+
+	/** Compares the two digests of the moment {@code label} names once both are in, and says what differs. */
+	private void compareDigests(String label) {
+		Map<String, String> local = localDigests.get(label), remote = remoteDigests.get(label);
 		if (local == null || remote == null) return;
-		localCombatChecksums.remove(battle);
-		remoteCombatChecksums.remove(battle);
-		if (!local.equals(remote))
-			reportDesync("board state differs from the opponent's after battle " + battle
-					+ " of turn " + gameState.getTurnNumber());
-	}
-
-	/** Handles an inbound digest, whose label says which moment in the game it describes. */
-	private void onRemoteChecksum(JSONObject payload) {
-		String label  = payload.optString("label", "");
-		String remote = payload.optString("checksum", "");
-		if (label.startsWith(TURN_START_CHECKSUM)) {
-			if (matchSetup == null) return;
-			int turn = gameState.getTurnNumber();
-			String local = MatchChecksum.ofTurnStart(this, matchSetup.localIsHost(), turn);
-			if (!local.equals(remote))
-				reportDesync("board state differs from the opponent's at the start of turn " + turn);
+		localDigests.remove(label);
+		remoteDigests.remove(label);
+		String differs = MatchChecksum.differences(local, remote, matchSetup.localIsHost());
+		if (label.equals(OPENING_DEAL)) {
+			if (differs.isEmpty()) logEntry("[Sync] Opening deal matches the opponent's client.");
+			else reportDesync("the two clients dealt different games (" + differs + ") — this usually means "
+					+ "the decks or card databases differ between the two installations");
 			return;
 		}
-		if (label.startsWith(COMBAT_CHECKSUM)) {
-			if (matchSetup == null) return;
-			// Held rather than judged until this client has finished the same battle — until then
-			// the two boards are legitimately different.
-			int battle = Integer.parseInt(label.substring(COMBAT_CHECKSUM.length()));
-			remoteCombatChecksums.put(battle, remote);
-			matchCombatChecksums(battle);
-			return;
-		}
-		remoteDealChecksum = remote;
-		compareDealChecksums();
+		if (differs.isEmpty()) return;
+		String moment = label.startsWith(COMBAT)
+				? "after battle " + label.substring(COMBAT.length()) + " of turn " + gameState.getTurnNumber()
+				: "at the start of turn " + label.substring(TURN_START.length());
+		String report = "the board differs from the opponent's " + moment + ": " + differs;
+		// The game can still be played out, and goes wrong only if a card is picked from one of those piles.
+		if (MatchChecksum.differOnlyInOrder(local, remote)) logEntry("[Sync] " + report);
+		else reportDesync(report);
 	}
 
 	/**
@@ -4816,12 +4812,15 @@ public class MainWindow {
                             logEntry("Main Phase 1");
                             // Before the phase's own triggers and its Warp processing, for the
                             // reason given at the Main Phase 2 check (16-037R Babus).
+                            boolean settled = isBoardSettled();
                             if (consumePhaseSkip(true, GameState.GamePhase.MAIN_1)) {
                                 logEntry("Main Phase 1 skipped");
+                                sendTurnStartChecksum(settled);
                                 onNextPhase();
                                 return;
                             }
                             processWarpCounters(true);
+                            sendTurnStartChecksum(settled);
                             beginP1MainPhase1();
             }
 
@@ -4941,13 +4940,12 @@ public class MainWindow {
 				// priority.  Done before control is handed over, on both branches below.
 				p1Turn.resetCastTracking();
 				if (p1ExtraTurnThenLose) {
-					p1ExtraTurnThenLose = false;
-					logEntry("Extra Turn — P1 takes one additional turn");
 					advanceLocalPhaseExtraTurn(); // END → ACTIVE, same player
 					refreshPhaseTracker();
-					nextPhaseButton.setEnabled(true);
-					endOfTurnEffects.add(ctx -> playerLoses(true, "Extra Turn ended — You Lose!"));
-					onNextPhase(); // begin ACTIVE → DRAW automatically
+					beginExtraTurn(true);
+					// A turn like any other: its Active Phase and draw, and all that a new turn makes
+					// usable again, which is why the clearing below is the other branch's alone.
+					turnPhases.runP1TurnStart();
 				} else {
 					// END → ACTIVE: increments turn number and switches to P2
 					advanceLocalPhase();
@@ -4956,8 +4954,8 @@ public class MainWindow {
 					for (int i = 0; i < p2MonsterCards.size(); i++) refreshP2MonsterSlot(i);
 					nextPhaseButton.setEnabled(false);
 					opponent.runTurn();
+					clearPerTurnAbilityUse();
 				}
-				clearPerTurnAbilityUse();
 			}
 		}
 	}
@@ -7132,19 +7130,35 @@ public class MainWindow {
 	}
 
 	/**
+	 * The cards {@code warden}, on {@code wardenIsP1}'s side, has removed from the game "for as long as it is
+	 * on the field", in the order they were removed: its own player's first, then the other's.
+	 *
+	 * <p>The order is one the two clients of a networked game share. {@link #tempExiledCards} iterates in
+	 * identity-hash order, which differs from run to run, and P1 is a different player on each client.
+	 *
+	 * @param warden the card as it stands on the field: the one on top of a primed Forward
+	 */
+	List<CardData> exiledWhileOnField(CardData warden, boolean wardenIsP1) {
+		if (tempExiledCards.isEmpty()) return List.of();
+		List<CardData> removed = new ArrayList<>(wardenIsP1
+				? gameState.getP1RemovedFromGame() : gameState.getP2RemovedFromGame());
+		removed.addAll(wardenIsP1 ? gameState.getP2RemovedFromGame() : gameState.getP1RemovedFromGame());
+		removed.removeIf(c -> !tempExiledCards.containsKey(c) || Priming.acting(tempExiledCards.get(c)) != warden);
+		return removed;
+	}
+
+	/**
 	 * The cards {@code departing} removed "for as long as it is on the field" re-enter their owner's
 	 * field, each in the zone its type belongs to — a Backup Kraken (III) 25-091H took returns as a
 	 * Backup. One the field has no room for ({@link #fieldHasRoomFor}) stays removed: beside a
 	 * Character of its name (the FAQ for Deathgaze (IX) 8-056R and Dorgann 7-056H) it does not come
 	 * back to be put into the Break Zone by the uniqueness rule.
 	 */
-	void returnTempExiledOnLeave(CardData departing) {
-		if (tempExiledCards.isEmpty()) return;
-		List<CardData> toReturn = new ArrayList<>();
-		for (Map.Entry<CardData, CardData> e : tempExiledCards.entrySet())
-			if (Priming.acting(e.getValue()) == departing) toReturn.add(e.getKey());
+	void returnTempExiledOnLeave(CardData departing, boolean wasP1) {
+		List<CardData> toReturn = exiledWhileOnField(departing, wasP1);
+		// Every entry of its, a card that went elsewhere instead of being removed included.
+		tempExiledCards.values().removeIf(warden -> Priming.acting(warden) == departing);
 		for (CardData c : toReturn) {
-			tempExiledCards.remove(c);
 			boolean ownerP1 = Boolean.TRUE.equals(gameState.getIdentity().get(c));
 			if (!fieldHasRoomFor(c, ownerP1)) {
 				logEntry(c.name() + " stays removed from the game — it cannot enter its owner's field");
@@ -7167,11 +7181,13 @@ public class MainWindow {
 	 */
 	void restoreStolenOnLeave(CardData departing, boolean wasP1) {
 		String condKey = "whileCardOnField:" + departing.name();
+		// In the order they stand on the field, not the map's, which is by identity: both clients of a
+		// networked game have to seat them on their owner's side in the same order.
 		List<CardData> toRestore = new ArrayList<>();
-		for (Map.Entry<CardData, String> e : stolenForwards.entrySet()) {
-			if (!e.getValue().equalsIgnoreCase(condKey)) continue;
-			boolean heldByP1 = Boolean.TRUE.equals(fieldSideOf(e.getKey()));
-			if (heldByP1 == wasP1 || !namedCardOnField(departing.name(), heldByP1)) toRestore.add(e.getKey());
+		for (boolean heldByP1 : new boolean[] { wasP1, !wasP1 }) {
+			if (heldByP1 != wasP1 && namedCardOnField(departing.name(), heldByP1)) continue;
+			for (CardData c : fieldCards(heldByP1))
+				if (condKey.equalsIgnoreCase(stolenForwards.get(c))) toRestore.add(c);
 		}
 		for (CardData c : toRestore) {
 			stolenForwards.remove(c);
@@ -11396,10 +11412,12 @@ public class MainWindow {
 			}
 
 			// FA2: "If a Character is put from the field into the Break Zone, you may remove it from the game instead."
-			// Asked of whoever holds the ability, P1's holder first on both clients. The AI removes
-			// its opponent's Characters and leaves its own where it can get them back.
+			// Asked of whoever holds the ability, the turn player first: both clients of a networked game
+			// agree on who that is, where each of them has its own player as P1. The AI removes its
+			// opponent's Characters and leaves its own where it can get them back.
 			if (!card.isSummon()) {
-				for (boolean holder : new boolean[]{ true, false }) {
+				boolean p1sTurn = gameState.getCurrentPlayer() == GameState.Player.P1;
+				for (boolean holder : new boolean[]{ p1sTurn, !p1sTurn }) {
 					if (!anyWatcherAs(card, holder, AutoAbilityTriggers::hasCharacterFieldToBzMayRfg)) continue;
 					boolean remove = decideYesNo(holder,
 							"Waiting for your opponent to decide where " + card.name() + " goes...",
@@ -21049,6 +21067,9 @@ public class MainWindow {
 		effectOnFieldToBzThisTurn.clear();
 		delayedLeavesFieldTriggers.clear();
 		delayedSourceRefs.clear();
+		// Aged rather than cleared: 19-101R Leviathan's cast ban runs "until the end of the next
+		// turn", so it has to survive this boundary and expire at the following one, whoever's they are.
+		ageCastNameBans();
 	}
 
 	/** Makes every "once per turn" ability usable again, on both sides: a new turn is beginning. */
@@ -22183,6 +22204,9 @@ public class MainWindow {
 		// re-enter the lists while a break is still unwinding.
 		if (enforcingForwardBreakRuleProcess) return;
 		enforcingForwardBreakRuleProcess = true;
+		// The turn player's side first, an order both clients of a networked game share: a Forward that
+		// changed hands is filed among its owner's other cards from across the table.
+		boolean first = gameState.getCurrentPlayer() == GameState.Player.P1;
 		try {
 			// Breaking one Forward can withdraw a field power grant and push another below its
 			// damage, so repeat until a full pass breaks nothing. The bound is a safety net only.
@@ -22191,9 +22215,9 @@ public class MainWindow {
 				// Rule processes are carried out all at once (rule 12.3).
 				// Non-short-circuiting: both sides must be swept every pass.
 				asOneDeparture(() -> brokeAny[0] =
-						sweepForwardBreakRuleProcess(true) | sweepForwardBreakRuleProcess(false)
-						| sweepActingForwards(true) | sweepActingForwards(false)
-						| sweepSelfDamageCaps(true) | sweepSelfDamageCaps(false));
+						sweepForwardBreakRuleProcess(first) | sweepForwardBreakRuleProcess(!first)
+						| sweepActingForwards(first) | sweepActingForwards(!first)
+						| sweepSelfDamageCaps(first) | sweepSelfDamageCaps(!first));
 				if (!brokeAny[0]) return;
 			}
 		} finally {
@@ -25786,12 +25810,13 @@ public class MainWindow {
 		dealsNoCombatDamageSet.clear();
 		escapedFromBattle.clear();
 		if (breakAfterCombatSet.isEmpty()) return;
-		// In field order — P1's row, then P2's — rather than the set's, which has none: both clients
-		// of a networked game have to break them in the same order. A card no longer in either row
-		// was already broken or otherwise left.
+		// In field order — the turn player's row, then their opponent's — rather than the set's, which
+		// has none: both clients of a networked game have to break them in the same order. A card no
+		// longer in either row was already broken or otherwise left.
+		boolean p1sTurn = gameState.getCurrentPlayer() == GameState.Player.P1;
 		List<CardData> pending = new ArrayList<>();
-		for (CardData c : p1ForwardCards) if (breakAfterCombatSet.contains(c)) pending.add(c);
-		for (CardData c : p2ForwardCards) if (breakAfterCombatSet.contains(c)) pending.add(c);
+		for (boolean side : new boolean[] { p1sTurn, !p1sTurn })
+			for (CardData c : playerForwardCards(side)) if (breakAfterCombatSet.contains(c)) pending.add(c);
 		breakAfterCombatSet.clear();
 		for (CardData card : pending) {
 			int p1Idx = identityIndexOf(p1ForwardCards, card);
@@ -25812,13 +25837,13 @@ public class MainWindow {
 	 */
 	private void continueAttackPhase() {
 		resolvePostCombatBreaks();
+		p1AttackSelection.clear();
+		p1DeclaredAttackers.clear();
+		p2DeclaredBlocker = null;
 		// Every battle P1 declares ends here — both branches of all three single-attacker paths, and
 		// the party path's onDone — which makes this the one place to digest the result. The
 		// opponent's mirror of it is the finish runnable in initP1BlockDeclaration.
 		sendCombatChecksum();
-		p1AttackSelection.clear();
-		p1DeclaredAttackers.clear();
-		p2DeclaredBlocker = null;
 		// Combat is over: red and orange come off, the attackers and a surviving blocker settle back
 		// into their rows, and gray goes on for whatever has now spent its last declaration. Both
 		// rows, since the opponent's screen is showing the same board.

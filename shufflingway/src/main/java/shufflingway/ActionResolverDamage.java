@@ -149,7 +149,7 @@ final class ActionResolverDamage {
             }
             ctx.logEntry("Effect: named " + named + " — deal " + damage
                     + " damage to all Forwards " + (byJob ? "with that Job" : "of that Element"));
-            for (boolean p1 : new boolean[] { false, true }) {
+            for (boolean p1 : controllerFirst(ctx)) {
                 int count = p1 ? ctx.p1ForwardCount() : ctx.p2ForwardCount();
                 List<Integer> hits = new ArrayList<>();
                 for (int i = 0; i < count; i++) {
@@ -220,8 +220,6 @@ final class ActionResolverDamage {
                     + (costList != null ? costList : costCmp != null ? " or " + costCmp : "");
             String exclLabel   = excludeJob != null ? " [not Job " + excludeJob + "]"
                     : excludeName != null ? " [not " + excludeName + "]" : "";
-            boolean oppIsP2    = opponentOnly && ctx.isP1();   // ability owner is P1 → opponent is P2
-            boolean oppIsP1    = opponentOnly && !ctx.isP1();  // ability owner is P2 → opponent is P1
             String scopeLabel  = opponentOnly ? "opponent's " : "all ";
             String unredLabel  = unreduced ? " (cannot be reduced)" : "";
             ctx.logEntry("Effect: Deal " + damage + " damage to "
@@ -232,8 +230,7 @@ final class ActionResolverDamage {
                     && !(excludeJob != null && ctx.effectiveHasJob(af.card(), excludeJob))
                     && !(excludeName != null && excludeName.equalsIgnoreCase(af.card().name())));
 
-            // --- P2 forwards (included when not opponent-only, or when opponent IS P2) ---
-            if (!opponentOnly || oppIsP2) {
+            Runnable p2Side = () -> {
                 List<Integer> p2Targets = new ArrayList<>();
                 for (int i = 0; i < ctx.p2ForwardCount(); i++) {
                     CardData c = ctx.p2Forward(i);
@@ -253,10 +250,9 @@ final class ActionResolverDamage {
                     }
                 }
                 damageActingForwards(ctx, false, damage, unreduced, acting);
-            }
+            };
 
-            // --- P1 forwards (included when not opponent-only, or when opponent IS P1) ---
-            if (!opponentOnly || oppIsP1) {
+            Runnable p1Side = () -> {
                 List<Integer> p1Targets = new ArrayList<>();
                 for (int i = 0; i < ctx.p1ForwardCount(); i++) {
                     CardData c = ctx.p1Forward(i);
@@ -276,9 +272,19 @@ final class ActionResolverDamage {
                     }
                 }
                 damageActingForwards(ctx, true, damage, unreduced, acting);
-            }
+            };
+            sweepSides(ctx, opponentOnly, p1Side, p2Side);
             if (afterDamage != null) afterDamage.accept(ctx);
         });
+    }
+
+    /**
+     * Runs each side's part of an "all the Forwards" damage sweep in {@link #controllerFirst}'s order, or
+     * the opponent's alone when the sweep is {@code opponentOnly}.
+     */
+    private static void sweepSides(GameContext ctx, boolean opponentOnly, Runnable p1Side, Runnable p2Side) {
+        for (boolean side : controllerFirst(ctx))
+            if (!opponentOnly || side != ctx.isP1()) (side ? p1Side : p2Side).run();
     }
 
     /**
@@ -357,21 +363,16 @@ final class ActionResolverDamage {
                 return;
             }
             ctx.logEntry("Effect: Deal " + xValue + " damage to all Forwards other than " + excluded);
-            for (int i = ctx.p2ForwardCount() - 1; i >= 0; i--) {
-                CardData c = ctx.p2Forward(i);
-                if (c == null || excluded.equalsIgnoreCase(c.name())) continue;
-                // Armed before the damage: a lethal hit breaks the Forward inside the call.
-                if (rfgRider) ctx.markTargetRfgInsteadOfBzThisTurn(new ForwardTarget(false, i, ForwardTarget.CardZone.FORWARD));
-                ctx.damageP2Forward(i, xValue);
+            for (boolean p1 : controllerFirst(ctx)) {
+                for (int i = (p1 ? ctx.p1ForwardCount() : ctx.p2ForwardCount()) - 1; i >= 0; i--) {
+                    CardData c = p1 ? ctx.p1Forward(i) : ctx.p2Forward(i);
+                    if (c == null || excluded.equalsIgnoreCase(c.name())) continue;
+                    // Armed before the damage: a lethal hit breaks the Forward inside the call.
+                    if (rfgRider) ctx.markTargetRfgInsteadOfBzThisTurn(new ForwardTarget(p1, i, ForwardTarget.CardZone.FORWARD));
+                    if (p1) ctx.damageP1Forward(i, xValue); else ctx.damageP2Forward(i, xValue);
+                }
+                sameAmountToActingForwards(ctx, p1, xValue, excluded, rfgRider);
             }
-            sameAmountToActingForwards(ctx, false, xValue, excluded, rfgRider);
-            for (int i = ctx.p1ForwardCount() - 1; i >= 0; i--) {
-                CardData c = ctx.p1Forward(i);
-                if (c == null || excluded.equalsIgnoreCase(c.name())) continue;
-                if (rfgRider) ctx.markTargetRfgInsteadOfBzThisTurn(new ForwardTarget(true, i, ForwardTarget.CardZone.FORWARD));
-                ctx.damageP1Forward(i, xValue);
-            }
-            sameAmountToActingForwards(ctx, true, xValue, excluded, rfgRider);
         });
     }
 
@@ -402,16 +403,13 @@ final class ActionResolverDamage {
         String excludeElem = m.group("excludeelem").trim();
         return atOnce(ctx -> {
             ctx.logEntry("Effect: Deal " + damage + " damage to all Forwards of all Elements except " + excludeElem);
-            for (int i = ctx.p2ForwardCount() - 1; i >= 0; i--) {
-                if (ctx.fieldCardHasElement(ctx.p2Forward(i), excludeElem)) continue;
-                ctx.damageP2Forward(i, damage);
+            for (boolean p1 : controllerFirst(ctx)) {
+                for (int i = (p1 ? ctx.p1ForwardCount() : ctx.p2ForwardCount()) - 1; i >= 0; i--) {
+                    if (ctx.fieldCardHasElement(p1 ? ctx.p1Forward(i) : ctx.p2Forward(i), excludeElem)) continue;
+                    if (p1) ctx.damageP1Forward(i, damage); else ctx.damageP2Forward(i, damage);
+                }
+                damageActingForwards(ctx, p1, damage, false, af -> !ctx.fieldCardHasElement(af.card(), excludeElem));
             }
-            damageActingForwards(ctx, false, damage, false, af -> !ctx.fieldCardHasElement(af.card(), excludeElem));
-            for (int i = ctx.p1ForwardCount() - 1; i >= 0; i--) {
-                if (ctx.fieldCardHasElement(ctx.p1Forward(i), excludeElem)) continue;
-                ctx.damageP1Forward(i, damage);
-            }
-            damageActingForwards(ctx, true, damage, false, af -> !ctx.fieldCardHasElement(af.card(), excludeElem));
         });
     }
     static Consumer<GameContext> tryParseDealDamageToForwardsForEach(String text) {
@@ -464,10 +462,7 @@ final class ActionResolverDamage {
                     + multLabel + ") to " + scopeLabel + condLabel + "Forwards" + unredLabel);
             if (damage <= 0) return;
 
-            boolean oppIsP2 = opponentOnly && ctx.isP1();
-            boolean oppIsP1 = opponentOnly && !ctx.isP1();
-
-            if (!opponentOnly || oppIsP2) {
+            Runnable p2Side = () -> {
                 List<Integer> p2Targets = new ArrayList<>();
                 for (int i = 0; i < ctx.p2ForwardCount(); i++) {
                     if (!spared.test(ctx.p2Forward(i)) && meetsCondition(ctx.p2ForwardState(i), ctx.p2ForwardCurrentDamage(i),
@@ -482,8 +477,8 @@ final class ActionResolverDamage {
                     }
                 }
                 damageActingForwards(ctx, false, damage, unreduced, meeting(condition).and(af -> !spared.test(af.card())));
-            }
-            if (!opponentOnly || oppIsP1) {
+            };
+            Runnable p1Side = () -> {
                 List<Integer> p1Targets = new ArrayList<>();
                 for (int i = 0; i < ctx.p1ForwardCount(); i++) {
                     if (!spared.test(ctx.p1Forward(i)) && meetsCondition(ctx.p1ForwardState(i), ctx.p1ForwardCurrentDamage(i),
@@ -498,7 +493,8 @@ final class ActionResolverDamage {
                     }
                 }
                 damageActingForwards(ctx, true, damage, unreduced, meeting(condition).and(af -> !spared.test(af.card())));
-            }
+            };
+            sweepSides(ctx, opponentOnly, p1Side, p2Side);
         });
     }
     static Consumer<GameContext> tryParseForEachJobAndNameDealDamageToForwards(String text) {
@@ -512,22 +508,21 @@ final class ActionResolverDamage {
             int count = ctx.countSelfFieldCards(true, true, true, job, null)
                       + ctx.countSelfFieldCards(true, true, true, null, cardName);
             int damage = baseDmg * count;
-            boolean oppIsP2 = opponentOnly && ctx.isP1();
-            boolean oppIsP1 = opponentOnly && !ctx.isP1();
             String scopeLabel = opponentOnly ? "opponent's " : "all ";
             ctx.logEntry("Effect: For each Job " + job + " and Card name " + cardName
                     + " (" + count + "), deal " + damage + " damage to " + scopeLabel + "Forwards");
             if (damage <= 0) return;
-            if (!opponentOnly || oppIsP2) {
+            Runnable p2Side = () -> {
                 for (int i = ctx.p2ForwardCount() - 1; i >= 0; i--)
                     if (i < ctx.p2ForwardCount()) ctx.damageP2Forward(i, damage);
                 damageActingForwards(ctx, false, damage, false, ANY_ACTING_FORWARD);
-            }
-            if (!opponentOnly || oppIsP1) {
+            };
+            Runnable p1Side = () -> {
                 for (int i = ctx.p1ForwardCount() - 1; i >= 0; i--)
                     if (i < ctx.p1ForwardCount()) ctx.damageP1Forward(i, damage);
                 damageActingForwards(ctx, true, damage, false, ANY_ACTING_FORWARD);
-            }
+            };
+            sweepSides(ctx, opponentOnly, p1Side, p2Side);
         });
     }
     static Consumer<GameContext> tryParseDealBasePlusBzNameDamageToForwards(String text) {
@@ -540,22 +535,21 @@ final class ActionResolverDamage {
         return atOnce(ctx -> {
             int count  = ctx.countSelfBreakZoneCards(cardName, null);
             int damage = base + per * count;
-            boolean oppIsP2 = opponentOnly && ctx.isP1();
-            boolean oppIsP1 = opponentOnly && !ctx.isP1();
             String scopeLabel = opponentOnly ? "opponent's " : "all ";
             ctx.logEntry("Effect: Deal " + damage + " damage (" + base + " + " + per + "×" + count
                     + " [" + cardName + "] in BZ) to " + scopeLabel + "Forwards");
             if (damage <= 0) return;
-            if (!opponentOnly || oppIsP2) {
+            Runnable p2Side = () -> {
                 for (int i = ctx.p2ForwardCount() - 1; i >= 0; i--)
                     if (i < ctx.p2ForwardCount()) ctx.damageP2Forward(i, damage);
                 damageActingForwards(ctx, false, damage, false, ANY_ACTING_FORWARD);
-            }
-            if (!opponentOnly || oppIsP1) {
+            };
+            Runnable p1Side = () -> {
                 for (int i = ctx.p1ForwardCount() - 1; i >= 0; i--)
                     if (i < ctx.p1ForwardCount()) ctx.damageP1Forward(i, damage);
                 damageActingForwards(ctx, true, damage, false, ANY_ACTING_FORWARD);
-            }
+            };
+            sweepSides(ctx, opponentOnly, p1Side, p2Side);
         });
     }
     static Consumer<GameContext> tryParseDealHalfPowerDamageToForwards(String text) {
@@ -567,13 +561,11 @@ final class ActionResolverDamage {
 
         return atOnce(ctx -> {
             String  condLabel  = condition   != null ? (condition + " ")  : "";
-            boolean oppIsP2    = opponentOnly && ctx.isP1();
-            boolean oppIsP1    = opponentOnly && !ctx.isP1();
             String  scopeLabel = opponentOnly ? "opponent's " : "all ";
             ctx.logEntry("Effect: Deal each " + scopeLabel + condLabel
                     + "Forward damage equal to half power (round up to nearest 1000)");
 
-            if (!opponentOnly || oppIsP2) {
+            Runnable p2Side = () -> {
                 List<Integer> p2Targets = new ArrayList<>();
                 for (int i = 0; i < ctx.p2ForwardCount(); i++) {
                     if (meetsCondition(ctx.p2ForwardState(i), ctx.p2ForwardCurrentDamage(i),
@@ -586,9 +578,9 @@ final class ActionResolverDamage {
                         ctx.damageP2Forward(idx, halfPowerDamage(ctx.p2Forward(idx).power()));
                 }
                 damageActingForwards(ctx, false, false, meeting(condition), af -> halfPowerDamage(af.power()));
-            }
+            };
 
-            if (!opponentOnly || oppIsP1) {
+            Runnable p1Side = () -> {
                 List<Integer> p1Targets = new ArrayList<>();
                 for (int i = 0; i < ctx.p1ForwardCount(); i++) {
                     if (meetsCondition(ctx.p1ForwardState(i), ctx.p1ForwardCurrentDamage(i),
@@ -601,7 +593,8 @@ final class ActionResolverDamage {
                         ctx.damageP1Forward(idx, halfPowerDamage(ctx.p1Forward(idx).power()));
                 }
                 damageActingForwards(ctx, true, false, meeting(condition), af -> halfPowerDamage(af.power()));
-            }
+            };
+            sweepSides(ctx, opponentOnly, p1Side, p2Side);
         });
     }
     static Consumer<GameContext> tryParseDealPowerMinusNDamageToForwards(String text) {
@@ -614,13 +607,11 @@ final class ActionResolverDamage {
 
         return atOnce(ctx -> {
             String  condLabel  = condition != null ? (condition + " ") : "";
-            boolean oppIsP2    = opponentOnly && ctx.isP1();
-            boolean oppIsP1    = opponentOnly && !ctx.isP1();
             String  scopeLabel = opponentOnly ? "opponent's " : "all ";
             ctx.logEntry("Effect: Deal each " + scopeLabel + condLabel
                     + "Forward damage equal to its power minus " + reduction);
 
-            if (!opponentOnly || oppIsP2) {
+            Runnable p2Side = () -> {
                 List<Integer> targets = new ArrayList<>();
                 for (int i = 0; i < ctx.p2ForwardCount(); i++) {
                     if (meetsCondition(ctx.p2ForwardState(i), ctx.p2ForwardCurrentDamage(i),
@@ -633,9 +624,9 @@ final class ActionResolverDamage {
                         ctx.damageP2Forward(idx, Math.max(0, ctx.p2Forward(idx).power() - reduction));
                 }
                 damageActingForwards(ctx, false, false, meeting(condition), af -> Math.max(0, af.power() - reduction));
-            }
+            };
 
-            if (!opponentOnly || oppIsP1) {
+            Runnable p1Side = () -> {
                 List<Integer> targets = new ArrayList<>();
                 for (int i = 0; i < ctx.p1ForwardCount(); i++) {
                     if (meetsCondition(ctx.p1ForwardState(i), ctx.p1ForwardCurrentDamage(i),
@@ -648,7 +639,8 @@ final class ActionResolverDamage {
                         ctx.damageP1Forward(idx, Math.max(0, ctx.p1Forward(idx).power() - reduction));
                 }
                 damageActingForwards(ctx, true, false, meeting(condition), af -> Math.max(0, af.power() - reduction));
-            }
+            };
+            sweepSides(ctx, opponentOnly, p1Side, p2Side);
         });
     }
     static Consumer<GameContext> tryParseDealHalfSourcePowerDamageToForwards(String text, CardData source) {
@@ -665,14 +657,12 @@ final class ActionResolverDamage {
             int raw       = Math.max(0, self ? ctx.powerOf(source) : ctx.fieldForwardPowerByName(sourceName));
             int damage    = roundUp ? halfPowerDamage(raw) : (raw / 2 / 1000) * 1000;
             String condLabel  = condition   != null ? (condition + " ")   : "";
-            boolean oppIsP2   = opponentOnly && ctx.isP1();
-            boolean oppIsP1   = opponentOnly && !ctx.isP1();
             String  scopeLabel = opponentOnly ? "opponent's " : "all ";
             String  dir        = roundUp ? "up" : "down";
             ctx.logEntry("Effect: Deal " + damage + " damage (half of " + sourceName
                     + "'s power, round " + dir + ") to " + scopeLabel + condLabel + "Forwards");
 
-            if (!opponentOnly || oppIsP2) {
+            Runnable p2Side = () -> {
                 List<Integer> p2Targets = new ArrayList<>();
                 for (int i = 0; i < ctx.p2ForwardCount(); i++) {
                     if (meetsCondition(ctx.p2ForwardState(i), ctx.p2ForwardCurrentDamage(i),
@@ -685,9 +675,9 @@ final class ActionResolverDamage {
                         ctx.damageP2Forward(idx, damage);
                 }
                 damageActingForwards(ctx, false, damage, false, meeting(condition));
-            }
+            };
 
-            if (!opponentOnly || oppIsP1) {
+            Runnable p1Side = () -> {
                 List<Integer> p1Targets = new ArrayList<>();
                 for (int i = 0; i < ctx.p1ForwardCount(); i++) {
                     if (meetsCondition(ctx.p1ForwardState(i), ctx.p1ForwardCurrentDamage(i),
@@ -700,7 +690,8 @@ final class ActionResolverDamage {
                         ctx.damageP1Forward(idx, damage);
                 }
                 damageActingForwards(ctx, true, damage, false, meeting(condition));
-            }
+            };
+            sweepSides(ctx, opponentOnly, p1Side, p2Side);
         });
     }
     static Consumer<GameContext> tryParseDamageToCombatBlocker(String text) {

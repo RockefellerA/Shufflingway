@@ -1102,6 +1102,13 @@ class ComputerPlayer implements OpponentController {
 				// P2's turn is over — refresh their cast allowance for the turn now beginning, the
 				// mirror of what MainWindow's End Phase does for P1.
 				mw.p2Turn.resetCastTracking();
+				if (mw.p2ExtraTurnThenLose) {
+					mw.gameState.advancePhaseExtraTurn(); // END → ACTIVE, still P2's
+					mw.refreshPhaseTracker();
+					mw.beginExtraTurn(false);
+					runTurn();
+					return;
+				}
 				mw.gameState.advancePhase(); // END → ACTIVE (switches to P1, increments turn)
 				mw.refreshPhaseTracker();
 				step(() -> mw.turnPhases().runP1TurnStart());  // expects phase == ACTIVE

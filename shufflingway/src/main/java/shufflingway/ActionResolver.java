@@ -6174,13 +6174,24 @@ public class ActionResolver {
     }
 
     /**
-     * Does {@code act} to each of {@code targets} as one event: P1's side then P2's, the highest slot
-     * first, so a card leaving does not shift one still waiting.
+     * Both sides of the field, each as "is it P1's", in the order an effect takes cards off them: its
+     * controller's, then their opponent's. Never P1's then P2's: P1 is a different player on each client
+     * of a networked game, and a Forward that changed hands is filed among its owner's other cards from
+     * across the table, so that order would leave their Break Zone, hand or deck in a different order
+     * on each client.
+     */
+    static boolean[] controllerFirst(GameContext ctx) {
+        return new boolean[] { ctx.isP1(), !ctx.isP1() };
+    }
+
+    /**
+     * Does {@code act} to each of {@code targets} as one event: a side at a time
+     * ({@link #controllerFirst}), the highest slot first, so a card leaving does not shift one still
+     * waiting.
      */
     static void eachAtOnce(GameContext ctx, List<ForwardTarget> targets, Consumer<ForwardTarget> act) {
         atOnce(ctx, () -> {
-            sortedByIdxDesc(targets, true) .forEach(act);
-            sortedByIdxDesc(targets, false).forEach(act);
+            for (boolean side : controllerFirst(ctx)) sortedByIdxDesc(targets, side).forEach(act);
         });
     }
 
@@ -6245,7 +6256,7 @@ public class ActionResolver {
 
     /** {@link #putOnOwnersDeck(GameContext, List, boolean)}, the player choosing the top or the bottom for each. */
     static void putOnTopOrBottomOfOwnersDeck(GameContext ctx, List<ForwardTarget> ts) {
-        for (boolean side : new boolean[] { true, false })
+        for (boolean side : controllerFirst(ctx))
             sortedByIdxDesc(ts, side).forEach(t -> {
                 CardData card = fieldCardAt(ctx, t);
                 if (card != null) putOnOwnersDeck(ctx, t, !ctx.askTopOrBottom(card.name()));

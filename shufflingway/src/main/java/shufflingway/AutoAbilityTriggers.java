@@ -3813,7 +3813,7 @@ final class AutoAbilityTriggers {
 		mw.clearCombatRestrictionsFor(departing);
 		// Necron: cards the departing card had removed "for as long as it is on the field"
 		// re-enter their owner's field.
-		mw.returnTempExiledOnLeave(departing);
+		mw.returnTempExiledOnLeave(departing, isP1);
 		// Don Corneo: a Forward taken "for as long as [it] is on the field" goes back.
 		mw.restoreStolenOnLeave(departing, isP1);
 		// Garland / Lunafreya: what the departing card was granting "as long as [it] is on the

@@ -1268,19 +1268,12 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void putCardRemovedBySourceIntoBreakZone(CardData source) {
-				List<CardData> removed = new ArrayList<>();
-				for (Map.Entry<CardData, CardData> e : mw.tempExiledCards.entrySet())
-					if (e.getValue() == source) removed.add(e.getKey());
+				List<CardData> removed = mw.exiledWhileOnField(Priming.acting(source), isP1);
 				if (removed.isEmpty()) {
 					logEntry("No card removed by " + source.name() + "'s ability — effect fizzles");
 					markEffectFizzled();
 					return;
 				}
-				// tempExiledCards iterates in identity-hash order, which differs between the two
-				// clients; the order the cards reached the zone does not.
-				List<CardData> rfgOrder = new ArrayList<>(mw.gameState.getP1RemovedFromGame());
-				rfgOrder.addAll(mw.gameState.getP2RemovedFromGame());
-				removed.sort(Comparator.comparingInt(c -> MainWindow.identityIndexOf(rfgOrder, c)));
 				int idx = chosenCardIndex("putCardRemovedBySourceIntoBreakZone", removed,
 						() -> removed.size() == 1 ? 0 : mw.decideOption(isP1, removed.size(),
 						"Waiting for your opponent to choose a card removed by " + source.name() + "...",
@@ -6798,8 +6791,10 @@ final class GameContextImpl implements GameContext {
 						() -> mw.aiPickForwardToSurvive(amount));
 
 				mw.asOneDeparture(() -> {
-					if (p1Pick != null) damageTarget(p1Pick, amount);
-					if (p2Pick != null) damageTarget(p2Pick, amount);
+					for (boolean side : ActionResolver.controllerFirst(this)) {
+						ForwardTarget pick = side ? p1Pick : p2Pick;
+						if (pick != null) damageTarget(pick, amount);
+					}
 				});
 			}
 
@@ -6818,8 +6813,10 @@ final class GameContextImpl implements GameContext {
 				// A break leaves a pick that cannot be broken by an ability that deals no damage where
 				// it is: Wicked Thunder itself at Damage 3. A put moves it anyway.
 				Consumer<ForwardTarget> remove = asBreak ? this::breakTarget : this::forceTargetToBreakZone;
-				if (p1Pick != null) remove.accept(p1Pick);
-				if (p2Pick != null) remove.accept(p2Pick);
+				for (boolean side : ActionResolver.controllerFirst(this)) {
+					ForwardTarget pick = side ? p1Pick : p2Pick;
+					if (pick != null) remove.accept(pick);
+				}
 			}
 
 			/**
@@ -7572,8 +7569,8 @@ final class GameContextImpl implements GameContext {
 
 				List<CardData> p1Going = p1Picks.stream().map(mw::fieldCardDataOrNull).toList();
 				List<CardData> p2Going = p2Picks.stream().map(mw::fieldCardDataOrNull).toList();
-				putIntoBreakZone(true,  p1Going);
-				putIntoBreakZone(false, p2Going);
+				for (boolean side : ActionResolver.controllerFirst(this))
+					putIntoBreakZone(side, side ? p1Going : p2Going);
 			}
 
 			/**
@@ -7606,8 +7603,8 @@ final class GameContextImpl implements GameContext {
 						"Waiting for your opponent to select the Forward they keep...");
 
 				mw.asOneDeparture(() -> {
-					breakForwardsOtherThan(true,  p1Kept);
-					breakForwardsOtherThan(false, p2Kept);
+					for (boolean side : ActionResolver.controllerFirst(this))
+						breakForwardsOtherThan(side, side ? p1Kept : p2Kept);
 				});
 			}
 
@@ -11343,7 +11340,7 @@ final class GameContextImpl implements GameContext {
 
 			@Override public void takeExtraTurnThenLose() {
 				logEntry("Effect: Take 1 more turn — you will lose at the end of that turn");
-				mw.p1ExtraTurnThenLose = true;
+				if (isP1) mw.p1ExtraTurnThenLose = true; else mw.p2ExtraTurnThenLose = true;
 			}
 
 			@Override public boolean isNamedCardOnField(String name) {
@@ -12509,7 +12506,7 @@ final class GameContextImpl implements GameContext {
 				// leave an earlier one's tally standing to be read as its own.
 				mw.lastMassActivateCount = 0;
 				mw.lastMassBreakForwardCount = 0;
-				if (touchP1) {
+				Runnable sweepP1 = () -> {
 					if (forwards || monsters) {
 						for (int i = mw.p1ForwardCards.size() - 1; i >= 0; i--) {
 							CardData c = p1Forward(i);
@@ -12605,8 +12602,8 @@ final class GameContextImpl implements GameContext {
 							}
 						}
 					}
-				}
-				if (touchP2) {
+				};
+				Runnable sweepP2 = () -> {
 					if (forwards || monsters) {
 						for (int i = mw.p2ForwardCards.size() - 1; i >= 0; i--) {
 							CardData c = mw.p2ForwardCards.get(i);
@@ -12693,7 +12690,9 @@ final class GameContextImpl implements GameContext {
 							}
 						}
 					}
-				}
+				};
+				for (boolean side : ActionResolver.controllerFirst(this))
+					if (side ? touchP1 : touchP2) (side ? sweepP1 : sweepP2).run();
 			}
 
 

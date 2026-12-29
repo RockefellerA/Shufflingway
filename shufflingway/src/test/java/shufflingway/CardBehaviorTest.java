@@ -16711,14 +16711,51 @@ public class CardBehaviorTest {
 
 		Consumer<GameContext> fn = ActionResolver.parse(LIGHTNING_BLINK, lightning);
 		assertNotNull(fn);
-		GameContext ctx = mock(GameContext.class);
+		GameContext ctx = contextWithOnTheField(lightning);
 		fn.accept(ctx);
 
 		InOrder order = inOrder(ctx);
-		order.verify(ctx).removeNamedCardFromGame("Lightning");
+		order.verify(ctx).removeSourceCardFromGame(lightning);
 		// The RFG route, not the Break-Zone one — the card is in the RFG zone by this point.
 		order.verify(ctx).playSourceFromRfpOntoField(lightning, true);
 		verify(ctx, never()).playAllByNameFromOwnBreakZoneDull(any(), anyBoolean());
+	}
+
+	@Test
+	void theSelfBlinkTakesItsOwnCardAndNotTheOpponentsCopy() {
+		MainWindow mw = new MainWindow();
+		CardData theirs = makeForward("Lightning", "Lightning", 5, 7000);
+		CardData own    = makeForward("Lightning", "Lightning", 5, 7000);
+		placeP1Forward(mw, theirs);
+		placeP2Forward(mw, own);
+
+		ActionResolver.parse(LIGHTNING_BLINK, own).accept(mw.buildGameContext(false));
+
+		assertSame(theirs, mw.p1ForwardCards.get(0));
+		assertEquals(CardState.ACTIVE, mw.p1ForwardStates.get(0), "P1's never left");
+		assertSame(own, mw.p2ForwardCards.get(0));
+		assertEquals(CardState.DULL, mw.p2ForwardStates.get(0), "P2's came back dull");
+	}
+
+	@Test
+	void aBlinkerBrokenBeforeItsAbilityResolvesStaysInTheBreakZone() {
+		// It is a new card there, which the ability does not reach (rule 7.4).
+		MainWindow mw = new MainWindow();
+		CardData lightning = makeForward("Lightning", "Lightning", 5, 7000);
+		placeP2Forward(mw, lightning);
+		mw.breakP2Forward(0);
+
+		ActionResolver.parse(LIGHTNING_BLINK, lightning).accept(mw.buildGameContext(false));
+
+		assertTrue(mw.p2ForwardCards.isEmpty());
+		assertTrue(mw.gameState.getP2BreakZone().contains(lightning));
+	}
+
+	/** A mocked context in which {@code card} stands on the field. */
+	private static GameContext contextWithOnTheField(CardData card) {
+		GameContext ctx = mock(GameContext.class);
+		when(ctx.locateOnField(card)).thenReturn(new ForwardTarget(true, 0, ForwardTarget.CardZone.FORWARD));
+		return ctx;
 	}
 
 	@Test
@@ -16755,7 +16792,7 @@ public class CardBehaviorTest {
 	@Test
 	void theBlinkCarriesTheDullFlagOffTheCardText() {
 		CardData snow = makeForward("Snow", "Ice", 4, 8000);
-		GameContext ctx = mock(GameContext.class);
+		GameContext ctx = contextWithOnTheField(snow);
 		ActionResolver.parse("Remove Snow from the game. Then, play Snow onto the field.", snow)
 				.accept(ctx);
 		verify(ctx).playSourceFromRfpOntoField(snow, false);
@@ -16773,9 +16810,9 @@ public class CardBehaviorTest {
 		assertEquals("RemoveSelfThenPlaySelfOntoField",
 				ActionResolver.matchedPatternName(effect, shiva));
 
-		GameContext ctx = mock(GameContext.class);
+		GameContext ctx = contextWithOnTheField(shiva);
 		ActionResolver.parse(effect, shiva).accept(ctx);
-		verify(ctx).removeNamedCardFromGame("Shiva, Lady of Frost");
+		verify(ctx).removeSourceCardFromGame(shiva);
 		verify(ctx).playSourceFromRfpOntoField(shiva, false);
 	}
 
@@ -54695,17 +54732,18 @@ public class CardBehaviorTest {
 	@Test
 	void bothSidesOfTheBoardAreSweptInDescendingOrder() {
 		// Removing a card closes the zone list up, so the higher index has to go first or the
-		// second removal lands on the survivor that slid into its place.
-		ForwardTarget low  = new ForwardTarget(false, 0, ForwardTarget.CardZone.FORWARD);
-		ForwardTarget high = new ForwardTarget(false, 2, ForwardTarget.CardZone.FORWARD);
-		ForwardTarget mine = new ForwardTarget(true,  1, ForwardTarget.CardZone.FORWARD);
+		// second removal lands on the survivor that slid into its place. The controller's side goes
+		// first, which is P2's here: the mock's isP1() is false.
+		ForwardTarget low    = new ForwardTarget(false, 0, ForwardTarget.CardZone.FORWARD);
+		ForwardTarget high   = new ForwardTarget(false, 2, ForwardTarget.CardZone.FORWARD);
+		ForwardTarget theirs = new ForwardTarget(true,  1, ForwardTarget.CardZone.FORWARD);
 		GameContext ctx = resolveChoose("Choose 3 Forwards. Put them into the Break Zone.", 0,
-				List.of(low, high, mine));
+				List.of(low, theirs, high));
 
 		InOrder order = inOrder(ctx);
-		order.verify(ctx).forceTargetToBreakZone(mine);
 		order.verify(ctx).forceTargetToBreakZone(high);
 		order.verify(ctx).forceTargetToBreakZone(low);
+		order.verify(ctx).forceTargetToBreakZone(theirs);
 	}
 
 	// ---- What the anchored followup deliberately leaves alone -----------------------------------
@@ -86021,7 +86059,7 @@ public class CardBehaviorTest {
 
 		assertTrue(mw.gameState.removeFromPermanentRfp(exiled));
 		mw.gameState.addToPermanentRfp(exiled, false);
-		mw.returnTempExiledOnLeave(necron);
+		mw.returnTempExiledOnLeave(necron, true);
 		assertTrue(mw.gameState.getP2PermanentRfp().contains(exiled), "the Exiled there now was never held");
 		assertTrue(mw.p2ForwardCards.isEmpty());
 	}

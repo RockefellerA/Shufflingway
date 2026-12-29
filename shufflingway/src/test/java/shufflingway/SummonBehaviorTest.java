@@ -16,6 +16,8 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 
@@ -7793,18 +7795,28 @@ class SummonBehaviorTest {
 		assertTrue(mw.castRestrictionMet(victim, true), "the caster is free to cast their own copy");
 	}
 
-	@Test
-	void andItSurvivesThisTurnsEndButNotTheNextTurnsEnd() {
-		// "Until the end of the next turn" is two boundaries from the cast, which is the whole
-		// reason this is a countdown rather than one of the turn-scoped flags beside it.
+	/** Cast on either player's turn: "until the end of the next turn" is two turn ends from the cast. */
+	@ParameterizedTest
+	@ValueSource(booleans = { true, false })
+	void andItSurvivesThisTurnsEndButNotTheNextTurnsEnd(boolean castOnP1sTurn) {
 		CardData victim = makeForward("Bounced", "Fire", 3, 7000);
 		MainWindow mw = leviathanBounce(victim);
 
-		mw.ageCastNameBans();
+		mw.turnPhases().runEndPhase(castOnP1sTurn, () -> { });
 		assertFalse(mw.castRestrictionMet(victim, false), "still barred through the next turn");
 
-		mw.ageCastNameBans();
+		mw.turnPhases().runEndPhase(!castOnP1sTurn, () -> { });
 		assertTrue(mw.castRestrictionMet(victim, false), "and free once that turn has ended");
+	}
+
+	@Test
+	void andItDoesNotReachTheNextGame() {
+		CardData victim = makeForward("Bounced", "Fire", 3, 7000);
+		MainWindow mw = leviathanBounce(victim);
+
+		mw.resetForNewGame();
+
+		assertTrue(mw.castRestrictionMet(victim, false));
 	}
 
 	@Test
