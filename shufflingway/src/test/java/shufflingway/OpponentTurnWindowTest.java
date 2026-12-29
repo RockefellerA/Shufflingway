@@ -2038,6 +2038,96 @@ class OpponentTurnWindowTest {
 		assertTrue(cpuAttacks(mw));
 	}
 
+	/**
+	 * The playtest of 2026-12-29: 30-130S Estinien, whose attack breaks a Forward, stayed home facing 14-036L Shiva,
+	 * who can slip away for 3 Backups, and 30-121S Haurchefant, who can shield a Forward by going to the Break Zone.
+	 */
+	private static MainWindow estinienFacing(int p2FireCharacters, int p1Backups) {
+		MainWindow mw = p2sAttackPhase();
+		placeP2Forward(mw, makeTextCard("Estinien", "Fire", "Forward", 7, 8000, null,
+				"When Estinien attacks, choose 1 Forward opponent controls. If you control 4 or more Fire Characters, break it."));
+		mw.p2ForwardPlayedOnTurn.set(0, 0);
+		for (int i = 1; i < p2FireCharacters; i++) placeP2Backup(mw, makeBackup("Squire " + i, "Fire", 1));
+		placeP1Forward(mw, makeTextCard("Shiva", "Ice", "Forward", 5, 9000, null,
+				"Put 3 Backups into the Break Zone: Remove Shiva from the game. Then, play Shiva onto the field."));
+		placeP1Forward(mw, makeTextCard("Haurchefant", "Ice", "Forward", 4, 8000, null,
+				"Put Haurchefant into the Break Zone: Choose 1 Forward. During this turn, the next damage dealt to it becomes 0 instead."));
+		for (int i = 0; i < p1Backups; i++) placeP1Backup(mw, makeBackup("Ally " + i, "Water", 1));
+		return mw;
+	}
+
+	private static ComputerPlayer.AttackCall callOfTheFirst(MainWindow mw) {
+		return new ComputerPlayer(mw).weighAttack(new ForwardTarget(false, 0, ForwardTarget.CardZone.FORWARD),
+				mw.p2ForwardCards.get(0));
+	}
+
+	@Test
+	void aForwardItsAttackBreaksPaysForTheOneItMayLose() throws Exception {
+		// Shiva (5) for nothing, and Haurchefant (4) if he blocks: more than Estinien (7).
+		MainWindow mw = estinienFacing(4, 2);
+		CardData shiva = mw.p1ForwardCards.get(0);
+
+		assertSame(shiva, callOfTheFirst(mw).aim());
+		assertTrue(cpuAttacks(mw));
+		playOut(mw, () -> mw.gameState.getP1BreakZone().contains(shiva), "the attack trigger to break Shiva");
+	}
+
+	@Test
+	void aBreakYouCouldSlipAwayFromPaysForNothing() {
+		assertNotNull(callOfTheFirst(estinienFacing(4, 3)).hold(), "3 Backups send Shiva off and back, and she blocks");
+	}
+
+	@Test
+	void anAttackTriggerWhoseConditionIsNotMetPaysForNothing() {
+		assertNotNull(callOfTheFirst(estinienFacing(3, 2)).hold());
+	}
+
+	@Test
+	void aBreakWorthLessThanTheAttackerDoesNotPayForIt() {
+		// Either Forward broken leaves one that breaks Estinien (7) and survives, for a card of cost 5.
+		MainWindow mw = estinienFacing(4, 2);
+		placeP1Forward(mw, makeForward("Titan", "Earth", 5, 9000));
+
+		assertNotNull(callOfTheFirst(mw).hold());
+	}
+
+	@Test
+	void aBreakOnYourDullForwardPaysForTheAttackerToo() {
+		// Dull, she cannot block; with two who can, no one break clears the way, and hers is worth the most.
+		MainWindow mw = estinienFacing(4, 2);
+		mw.p1ForwardStates.set(0, CardState.DULL);
+		placeP1Forward(mw, makeForward("Francel", "Ice", 4, 8000));
+		mw.lostAbilitiesCards.add(mw.p1ForwardCards.get(1));   // or Haurchefant would shield Francel
+
+		assertSame(mw.p1ForwardCards.get(0), callOfTheFirst(mw).aim());
+	}
+
+	@Test
+	void aConditionedAttackTriggerClearsTheBlocker() {
+		// 27-122S Wuk Lamat's wording.
+		MainWindow mw = p2sAttackPhase();
+		p2TextForward(mw, "Wuk Lamat", 5000,
+				"When Wuk Lamat attacks, choose 1 Forward opponent controls. If you control 3 or more Characters, deal it 7000 damage.");
+		CardData blocker = p1Blocker(mw, "Blocker", 7000);
+		placeP2Backup(mw, makeBackup("Squire 1", "Fire", 1));
+		assertNotNull(callOfTheFirst(mw).hold(), "2 Characters");
+
+		placeP2Backup(mw, makeBackup("Squire 2", "Fire", 1));
+		assertSame(blocker, callOfTheFirst(mw).aim());
+	}
+
+	@Test
+	void aBlockerThatGoesToTheBreakZoneToShieldAForwardCannotShieldItself() {
+		MainWindow mw = p2sAttackPhase();
+		p2Forward(mw, "Striker", 5000);
+		placeP1Forward(mw, makeTextCard("Martyr", "Water", "Forward", 3, 5000, null,
+				"Put Martyr into the Break Zone: Choose 1 Forward. During this turn, the next damage dealt to it becomes 0 instead."));
+		assertNull(callOfTheFirst(mw).hold(), "an even trade at worst");
+
+		placeP1Forward(mw, makeForward("Friend", "Water", 3, 5000));
+		assertNotNull(callOfTheFirst(mw).hold(), "but it can shield Friend");
+	}
+
 	// ---- Parties, lethal, and keeping a blocker home ------------------------------------------
 
 	@Test

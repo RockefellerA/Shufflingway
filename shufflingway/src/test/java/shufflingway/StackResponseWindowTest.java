@@ -38,6 +38,8 @@ import javax.swing.JLabel;
 import javax.swing.JLayeredPane;
 import javax.swing.JWindow;
 import javax.swing.SwingUtilities;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
@@ -46,6 +48,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import shufflingway.graphics.ResolvingGlow;
+import shufflingway.graphics.TargetBead;
 import shufflingway.graphics.WrappedTextLabel;
 import shufflingway.net.ActionType;
 import shufflingway.net.ChoiceKind;
@@ -586,6 +589,175 @@ class StackResponseWindowTest {
         awaitTrue(() -> onEdtGet(() -> litGlows().isEmpty()), "and goes once it has resolved");
     }
 
+    // =========================================================================================
+    // Target beads: the red bead on each card an entry on the Stack chose
+    // =========================================================================================
+
+    private static final String HIT = "When Watcher attacks, choose 1 Forward. Deal it 1000 damage.";
+
+    @Test
+    void theSecondOfTwoSameNamedForwardsAloneWearsTheBeadUntilTheEffectStarts() throws Exception {
+        assumeDisplay();
+        CardData watcher = forwardWithAuto("Watcher", HIT);
+        CardData first = plainForward("Viking"), second = plainForward("Viking");
+        AtomicBoolean beadedAsItHit = new AtomicBoolean(), hit = new AtomicBoolean();
+        onEdt(() -> {
+            seatWith(List.of(watcher), List.of(first, second));
+            mw.gameLogDocument().addDocumentListener(new DocumentListener() {
+                @Override public void insertUpdate(DocumentEvent e) {
+                    if (mw.p1ForwardDamage.get(1) == 0 || hit.getAndSet(true)) return;
+                    beadedAsItHit.set(mw.targetBeadActive(second) != null);
+                }
+                @Override public void removeUpdate(DocumentEvent e) {}
+                @Override public void changedUpdate(DocumentEvent e) {}
+            });
+            pushAndShow(autoEntry(watcher, new ForwardTarget(true, 1, ForwardTarget.CardZone.FORWARD)));
+        });
+
+        assertEquals(Boolean.TRUE, onEdtGet(() -> mw.targetBeadActive(second)), "the Viking it chose");
+        assertNull(onEdtGet(() -> mw.targetBeadActive(first)), "the other Viking is not a target");
+        assertNull(onEdtGet(() -> mw.targetBeadActive(watcher)), "nor is the card using the ability");
+        awaitTrue(() -> onEdtGet(() -> beadsOver(second) == 1 && litBeads().size() == 1),
+                "one bead, on the middle of the chosen Viking's top edge");
+
+        click(awaitButton("OK"));
+
+        awaitTrue(hit::get, "the ability deals its damage");
+        assertFalse(beadedAsItHit.get(), "the bead is let go of before the effect runs");
+        assertEquals(1000, onEdtGet(() -> mw.p1ForwardDamage.get(1)));
+        awaitTrue(() -> onEdtGet(() -> litBeads().isEmpty()), "and fades off the board");
+    }
+
+    @Test
+    void aBeadStaysWithItsCardWhenTheSlotsMoveAndGoesWhenTheCardLeaves() throws Exception {
+        assumeDisplay();
+        CardData watcher = forwardWithAuto("Watcher", HIT);
+        CardData ahead = plainForward("Ahead"), viking = plainForward("Viking"), behind = plainForward("Behind");
+        onEdt(() -> {
+            seatWith(List.of(watcher), List.of(ahead, viking, behind));
+            pushAndShow(autoEntry(watcher, new ForwardTarget(true, 1, ForwardTarget.CardZone.FORWARD)));
+            mw.breakP1Forward(0);
+            mw.showStackWindow();
+        });
+        awaitTrue(() -> onEdtGet(() -> beadsOver(viking) == 1 && litBeads().size() == 1),
+                "Viking moved up a slot, and Behind has the one Viking was chosen in");
+        assertEquals(Boolean.TRUE, onEdtGet(() -> mw.targetBeadActive(viking)));
+        assertNull(onEdtGet(() -> mw.targetBeadActive(behind)));
+
+        onEdt(() -> {
+            mw.breakP1Forward(0);
+            mw.showStackWindow();
+        });
+        assertNull(onEdtGet(() -> mw.targetBeadActive(viking)), "Viking has left the field");
+        awaitTrue(() -> onEdtGet(() -> litBeads().isEmpty()), "and takes its bead with it");
+    }
+
+    @Test
+    void theTopEntrysBeadsAreBrightAndThoseBeneathItWaitTheirTurn() throws Exception {
+        // A Summon beneath, which has no card on the field to circle: its beads are all that shows.
+        assumeDisplay();
+        CardData watcher = forwardWithAuto("Watcher", HIT);
+        CardData bolt = summon("Bolt", "Choose 1 Forward. Deal it 1000 damage.");
+        CardData viking = plainForward("Viking"), samurai = plainForward("Samurai");
+        onEdt(() -> {
+            seatWith(List.of(watcher), List.of(viking, samurai));
+            mw.gameState.getIdentity().put(bolt, false);
+            mw.gameState.pushStack(new StackEntry(bolt, null, null, false, 0, false,
+                    List.of(new ForwardTarget(true, 0, ForwardTarget.CardZone.FORWARD)), false, false, 0, 0));
+            pushAndShow(autoEntry(watcher, new ForwardTarget(true, 1, ForwardTarget.CardZone.FORWARD)));
+        });
+        assertEquals(Boolean.TRUE, onEdtGet(() -> mw.targetBeadActive(samurai)), "Watcher's, on top");
+        assertEquals(Boolean.FALSE, onEdtGet(() -> mw.targetBeadActive(viking)), "the Summon's waits");
+
+        click(awaitButton("OK"));
+
+        awaitTrue(() -> onEdtGet(() -> mw.targetBeadActive(samurai) == null
+                && mw.targetBeadActive(viking) == Boolean.TRUE), "with Watcher's resolved, the Summon's is next");
+    }
+
+    @Test
+    void aCardBothEntriesChoseIsBrightAndACancelledEntryHasNoBead() throws Exception {
+        assumeDisplay();
+        CardData watcher = forwardWithAuto("Watcher", HIT);
+        CardData viking = plainForward("Viking");
+        ForwardTarget onViking = new ForwardTarget(true, 0, ForwardTarget.CardZone.FORWARD);
+        onEdt(() -> {
+            seatWith(List.of(watcher), List.of(viking));
+            mw.gameState.pushStack(autoEntry(watcher, onViking));
+            pushAndShow(autoEntry(watcher, onViking));
+        });
+        assertEquals(Boolean.TRUE, onEdtGet(() -> mw.targetBeadActive(viking)));
+        awaitTrue(() -> onEdtGet(() -> litBeads().size() == 1), "one bead for the one card");
+
+        onEdt(() -> {
+            mw.gameState.getStack().forEach(mw::cancelStackEntry);
+            mw.runWithAbilityFocus(watcher, "", () -> {});   // re-reads the Stack, as resolving the cancel does
+        });
+        assertNull(onEdtGet(() -> mw.targetBeadActive(viking)), "neither entry will do anything to it");
+    }
+
+    @Test
+    void aTargetInTheBreakZoneHasNoBead() throws Exception {
+        assumeDisplay();
+        CardData watcher = forwardWithAuto("Watcher",
+                "When Watcher attacks, choose 1 Forward in your Break Zone. Add it to your hand.");
+        CardData fallen = plainForward("Fallen"), standing = plainForward("Standing");
+        onEdt(() -> {
+            seatWith(List.of(watcher), List.of(standing));
+            mw.gameState.getIdentity().put(fallen, false);
+            mw.gameState.getP2BreakZone().add(fallen);
+            pushAndShow(autoEntry(watcher, new ForwardTarget(false, 0, ForwardTarget.CardZone.BREAK_ZONE)));
+        });
+        awaitButton("OK");
+        assertNull(onEdtGet(() -> mw.targetBeadActive(fallen)));
+        assertTrue(onEdtGet(() -> litBeads().isEmpty()), "nor does any card on the field");
+    }
+
+    /** Seats a match with {@code theirs} on the opponent's field and {@code ours} on this player's, as Forwards. */
+    private void seatWith(List<CardData> theirs, List<CardData> ours) {
+        seat();
+        for (CardData c : theirs) { mw.gameState.getIdentity().put(c, false); mw.placeP2CardInForwardZone(c); }
+        for (CardData c : ours)   { mw.gameState.getIdentity().put(c, true);  mw.placeCardInForwardZone(c); }
+    }
+
+    private void pushAndShow(StackEntry entry) {
+        mw.gameState.pushStack(entry);
+        mw.frame.setVisible(true);
+        mw.showStackWindow();
+    }
+
+    /** {@link #autoEntry(CardData)}, having chosen {@code target} as it went on the Stack. */
+    private static StackEntry autoEntry(CardData source, ForwardTarget target) {
+        return new StackEntry(source, null, source.autoAbilities().get(0), false, 0, false, List.of(target),
+                false, false, 0, 0);
+    }
+
+    /** A Forward with no ability, and the multi-card mark, so one player may have two of it on the field. */
+    private static CardData plainForward(String name) {
+        return new CardData(null, name, "Fire", 2, 5000, "Forward", false, 0, false, true,
+                Set.of(), 0, List.of(), "", List.of(),
+                List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
+                List.of(), List.of(), List.of(), List.of(),
+                false, false, null, false, false, false, false, false, 1,
+                null, null, null, "");
+    }
+
+    private List<Rectangle> litBeads() {
+        List<Rectangle> out = new ArrayList<>();
+        for (Component c : mw.frame.getRootPane().getLayeredPane().getComponents())
+            if (c instanceof TargetBead b && !b.getBounds().isEmpty()) out.add(b.getBounds());
+        return out;
+    }
+
+    /** How many beads sit within {@code card}'s slot on this player's field, across its middle and in its top half. */
+    private long beadsOver(CardData card) {
+        JLabel slot = mw.findFieldSlotLabel(card, true);
+        Rectangle in = SwingUtilities.convertRectangle(slot.getParent(), slot.getBounds(),
+                mw.frame.getRootPane().getLayeredPane());
+        return litBeads().stream().filter(b -> Math.abs(b.getCenterX() - in.getCenterX()) <= in.width / 8.0
+                && b.getCenterY() >= in.y && b.getCenterY() < in.getCenterY()).count();
+    }
+
     @Test
     void aSummonLentOutOfTheBreakZoneWaitsForRespondAndSaysSo() throws Exception {
         assumeDisplay();
@@ -788,13 +960,15 @@ class StackResponseWindowTest {
     }
 
     /** A Summon with no text: it resolves to nothing, which is all a placeholder response needs. */
-    private static CardData vanillaSummon(String name) {
+    private static CardData vanillaSummon(String name) { return summon(name, ""); }
+
+    private static CardData summon(String name, String text) {
         return new CardData(null, name, "Fire", 2, 0, "Summon", false, 0, false, false,
                 Set.of(), 0, List.of(), null, List.of(),
                 List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
                 List.of(), List.of(), List.of(),
                 false, false, null, false, false, false, false, false, 1,
-                null, null, null, "");
+                null, null, null, text);
     }
 
     /**

@@ -607,8 +607,10 @@ class ComputerPlayer implements OpponentController {
 	 * as) — HANDOFF-cpu-backlog.md item 6. Each block P1 could make ({@link MainWindow#p1BlockersAgainst})
 	 * is fought out ({@link #holdReason}); one that goes wrong holds the attacker back, unless one of
 	 * its attack triggers can be aimed to take that blocker out of the way first — a removal or a
-	 * "cannot block" on a P1 Forward its choice reaches — and nothing else goes wrong then. A
-	 * Character that must attack ({@link #p2MustAttackWith}) attacks whatever it meets.
+	 * "cannot block" on a P1 Forward its choice reaches — and nothing else goes wrong then. Failing
+	 * that, a Forward the trigger is sure to break ({@link #surelyBreaks}), a blocker or not, counts
+	 * towards what the attack may lose: it goes ahead when no block takes the dearer cards from P2 in all.
+	 * A Character that must attack ({@link #p2MustAttackWith}) attacks whatever it meets.
 	 */
 	AttackCall weighAttack(ForwardTarget slot, CardData card) {
 		if (p2MustAttackWith(mw.autoAbilityTriggers.fieldCardData(slot), card)) return AttackCall.GO;
@@ -616,23 +618,85 @@ class ComputerPlayer implements OpponentController {
 		try {
 			Fighter mine = attackingFighter(slot, card);
 			List<ForwardTarget> blockers = mw.p1BlockersAgainst(slot);
-			String hold = holdReason(slot, card, mine, blockers, null, null);
+			String hold = holdReason(slot, card, mine, blockers, null, null, 0);
 			if (hold == null) return AttackCall.GO;
-			for (AutoAbilityTriggers.TriggeredEffect te : mw.autoAbilityTriggers.attackEffects(card, false)) {
-				Removal hit = Removal.of(te.effectText());
-				if (hit == null && !Removal.deniesBlock(te.effectText())) continue;
+			List<AutoAbilityTriggers.TriggeredEffect> triggers = mw.autoAbilityTriggers.attackEffects(card, false);
+			for (AutoAbilityTriggers.TriggeredEffect te : triggers) {
+				String does = asTheBoardStands(te.effectText(), te.source());
+				Removal hit = Removal.of(does);
+				if (hit == null && !Removal.deniesBlock(does)) continue;
 				for (ForwardTarget b : blockers) {
-					if (!choiceReaches(te.effectText(), te.source(), b, false)) continue;
+					if (!choiceReaches(does, te.source(), b, false)) continue;
 					boolean leaves = stepsOut(b);
 					if (leaves && actsOnReturn(b)) continue;
-					if (holdReason(slot, card, mine, blockers, b, leaves ? null : hit) == null)
+					if (holdReason(slot, card, mine, blockers, b, leaves ? null : hit, 0) == null)
 						return new AttackCall(null, mw.autoAbilityTriggers.fieldCardData(b));
 				}
+			}
+			for (AutoAbilityTriggers.TriggeredEffect te : triggers) {
+				String does = asTheBoardStands(te.effectText(), te.source());
+				Removal hit = Removal.of(does);
+				if (hit == null) continue;
+				List<ForwardTarget> dearestFirst = new ArrayList<>(p1Combatants());
+				dearestFirst.sort(Comparator.comparingInt(this::costOf).reversed());
+				for (ForwardTarget t : dearestFirst)
+					if (choiceReaches(does, te.source(), t, false)
+							&& holdReason(slot, card, mine, blockers, t, hit, costOf(t)) == null && surelyBreaks(te, hit, t))
+						return new AttackCall(null, mw.autoAbilityTriggers.fieldCardData(t));
 			}
 			return new AttackCall(hold, null);
 		} finally {
 			weighingAttack = false;
 		}
+	}
+
+	/** "Choose 1 …. If &lt;a state of the board&gt;, &lt;what it does&gt;." — not "If it …" or "If its …", which ask about the chosen card. */
+	private static final Pattern CHOOSES_THEN_ASKS = Pattern.compile(
+			"(?is)^(?<choice>choose\\s+1\\s+[^.]*\\.\\s+)If\\s+(?!its?\\b)(?<cond>[^.,]+),\\s+(?<then>.+)$");
+
+	/**
+	 * {@code text}, an effect of P2's {@code source}, with the condition on what it does to its choice settled as the
+	 * board stands — "choose 1 Forward opponent controls. If you control 4 or more Category XIV Characters, break it."
+	 * (30-130S Estinien): without the condition when it is met, empty when it is not, and as printed when there is none
+	 * or it is one {@link ActionResolverChoose#boardStateCondition} does not read.
+	 */
+	private String asTheBoardStands(String text, CardData source) {
+		Matcher m = CHOOSES_THEN_ASKS.matcher(text.trim());
+		if (!m.matches()) return text;
+		DamageInsteadCondition cond = ActionResolverChoose.boardStateCondition(m.group("cond"), source);
+		if (cond == null) return text;
+		return ActionResolver.insteadConditionMet(new GameContextImpl(mw, false, false), cond) ? m.group("choice") + m.group("then") : "";
+	}
+
+	/** A play that keeps the Forward it is for from being broken, or takes it off the field first: "cannot be broken", a return to hand, out of the game. */
+	private static final Pattern SAVES_FROM_A_BREAK = Pattern.compile("(?i)\\bcannot\\s+be\\s+(?:broken|chosen)\\b"
+			+ "|\\breturn\\s+(?:it|them)\\s+to\\b|\\bremove\\s+(?:it|them)\\s+from\\s+the\\s+game\\b");
+
+	/** The same on the card that makes the play: "Remove Shiva, Lady of Frost from the game. Then, play …" (14-036L). */
+	private static final Pattern SAVES_ITSELF_FROM_A_BREAK = Pattern.compile("(?i)\\bcannot\\s+be\\s+(?:broken|chosen)\\b"
+			+ "|^(?:return|remove)\\s+(?!it\\b|them\\b|\\d)[^.]+?\\s+(?:to\\s+(?:its|your)\\b|from\\s+the\\s+game\\b)");
+
+	/**
+	 * Whether {@code hit}, what P2's attack trigger {@code te} does, is sure to break P1's Forward at {@code t}, as far as
+	 * P2 can see: it breaks it as the board stands, nothing of P1's answers its being chosen, and no play P1 is known to
+	 * have ({@link #forEachKnownP1Play}) saves it or cancels the trigger. A shield against damage saves it from damage only.
+	 */
+	private boolean surelyBreaks(AutoAbilityTriggers.TriggeredEffect te, Removal hit, ForwardTarget t) {
+		CardData card = mw.autoAbilityTriggers.fieldCardData(t);
+		if (card == null || stepsOut(t) || !removalBreaks(hit, t, 0) || answersBeingChosen(card)) return false;
+		boolean[] saved = { false };
+		forEachKnownP1Play((what, text, source, special, spendsItself) -> {
+			if (saved[0] || text == null || spendsItself && source == card) return;
+			if (source == card && SAVES_ITSELF_FROM_A_BREAK.matcher(text).find()) { saved[0] = true; return; }
+			boolean saves = SAVES_FROM_A_BREAK.matcher(text).find()
+					|| hit.kind() != Removal.Kind.BREAK && SAVES_FROM_DAMAGE.matcher(text).find();
+			saved[0] = saves && (ALL_YOUR_FORWARDS.matcher(text).find() || choiceReaches(text, source, t, special, true));
+		});
+		if (saved[0]) return false;
+		AutoAbility trigger = mw.effectiveAutoAbilities(te.source()).stream()
+				.filter(a -> a.effectText().equals(te.effectText())).findFirst().orElse(null);
+		return trigger == null || !p1CouldCancel(new StackEntry(te.source(), null, trigger, false, 0, false, List.of(t),
+				false, false, 0, 0));
 	}
 
 	/**
@@ -647,10 +711,10 @@ class ComputerPlayer implements OpponentController {
 	 * attacker's "When … is blocked" damage to the blocking Forward — gone, if that breaks it. When
 	 * {@code aimed} is set, the attack trigger has reached that one before blocks: it cannot block
 	 * when {@code hit} is {@code null} (dulled, "cannot block", or out of the game), and otherwise blocks as {@code hit}
-	 * leaves it.
+	 * leaves it. {@code taken} is the cost of what the attack takes from P1 whatever the block, set against what P2 loses.
 	 */
 	private String holdReason(ForwardTarget slot, CardData card, Fighter mine, List<ForwardTarget> blockers,
-			ForwardTarget aimed, Removal hit) {
+			ForwardTarget aimed, Removal hit, int taken) {
 		List<Removal> onBlocker = new ArrayList<>();
 		for (String e : mw.autoAbilityTriggers.isBlockedEffects(card)) {
 			Removal r = Removal.ofBlocker(e);
@@ -678,7 +742,7 @@ class ComputerPlayer implements OpponentController {
 			boolean trade = !f.result()[1];
 			CardData risked = atStake(slot, ours, b, theirs), yours = atStake(b, theirs, slot, ours);
 			if (risked == mw.autoAbilityTriggers.fieldCardData(slot)) risked = card;
-			if (trade && risked.cost() <= yours.cost()) continue;
+			if ((trade || taken > 0) && risked.cost() <= taken + (trade ? yours.cost() : 0)) continue;
 			String lost = risked == card ? "it" : risked.name() + (risked == takerCard(slot) ? ", which takes its damage"
 					: ", which takes the damage it deals");
 			return card.name() + ": " + blocker.name() + (trade
@@ -795,13 +859,16 @@ class ComputerPlayer implements OpponentController {
 	 */
 	private List<KnownTrick> knownP1Tricks(ForwardTarget blocker, ForwardTarget attacker) {
 		List<KnownTrick> out = new ArrayList<>();
-		forEachKnownP1Play((what, text, source, special) ->
-				addKnownTrick(out, what, text, source, special, blocker, attacker));
+		CardData blocking = mw.autoAbilityTriggers.fieldCardData(blocker);
+		forEachKnownP1Play((what, text, source, special, spendsItself) -> {
+			// Gone to pay for it, the blocker has no battle left for its play to win.
+			if (!spendsItself || source != blocking) addKnownTrick(out, what, text, source, special, blocker, attacker);
+		});
 		return out;
 	}
 
-	/** One play P1 is known to have: what to call it, its effect, the card that makes it, and whether it is a special ability. */
-	private interface KnownPlayVisitor { void visit(String what, String text, CardData source, boolean special); }
+	/** One play P1 is known to have: what to call it, its effect, the card that makes it, whether it is a special ability, and whether its cost takes that card off the field. */
+	private interface KnownPlayVisitor { void visit(String what, String text, CardData source, boolean special, boolean spendsItself); }
 
 	/**
 	 * Visits every play P1 is known to have now, as {@link #knownP1Tricks} reads them: the action
@@ -813,11 +880,12 @@ class ComputerPlayer implements OpponentController {
 		if (!mw.p1CastLimitReached() && !mw.summonCastingBanned(true))
 			for (CardData c : mw.shownInHand(true)) {
 				if (!c.isSummon() || mw.summonCastBlocked(c, true) || !mw.castRestrictionMet(c, true)) continue;
-				if (p1CouldPay(mw.castCostFor(c, true), hand - 1)) visitor.visit(c.name(), c.summonEffect(), c, false);
+				if (p1CouldPay(mw.castCostFor(c, true), hand - 1)) visitor.visit(c.name(), c.summonEffect(), c, false, false);
 			}
 		forEachFieldAbility(true, (slot, card, ability) -> {
 			if (p1CouldPay(ability.cpCost().size(), hand))
-				visitor.visit(card.name() + "'s ability", ability.effectText(), card, ability.isSpecial());
+				visitor.visit(card.name() + "'s ability", ability.effectText(), card, ability.isSpecial(),
+						costSpendsSource(ability, card));
 		});
 	}
 
@@ -9429,13 +9497,9 @@ class ComputerPlayer implements OpponentController {
 		if (mw.fieldForwardTrait(true, target.zone(), target.idx(), CardData.Trait.CANNOT_BE_BROKEN)) return true;
 		DamageResolver.DamageProtections shields = mw.damageResolver.protections(true, target.zone(), target.idx());
 		if (!shields.zeroed().isEmpty() || !shields.reduced().isEmpty()) return true;
-		for (CardData c : p1FieldCards()) {
-			String text = c.textEn();
-			if (text != null && ANSWERS_BEING_CHOSEN.matcher(text).find()
-					&& (c == card || EVERY_FORWARD_CHOSEN.matcher(text).find())) return true;
-		}
+		if (answersBeingChosen(card)) return true;
 		boolean[] avoids = { false };
-		forEachKnownP1Play((what, text, source, special) -> {
+		forEachKnownP1Play((what, text, source, special, spendsItself) -> {
 			if (avoids[0] || text == null) return;
 			boolean saves = SAVES_FROM_DAMAGE.matcher(text).find()
 					&& (ALL_YOUR_FORWARDS.matcher(text).find() || choiceReaches(text, source, target, special, true));
@@ -9444,6 +9508,12 @@ class ComputerPlayer implements OpponentController {
 			if (saves || stopsShooter) avoids[0] = true;
 		});
 		return avoids[0] || p1CouldCancel(shot);
+	}
+
+	/** Whether an auto ability on P1's field answers P2 choosing its {@code card}: that card's own, or one for every Forward P1 controls. */
+	private boolean answersBeingChosen(CardData card) {
+		return p1FieldCards().stream().anyMatch(c -> c.textEn() != null && ANSWERS_BEING_CHOSEN.matcher(c.textEn()).find()
+				&& (c == card || EVERY_FORWARD_CHOSEN.matcher(c.textEn()).find()));
 	}
 
 	/**

@@ -52,6 +52,7 @@ class StayScopedStateTest {
         NOT_STAY_SCOPED.put("PlayerTurnState.putToBzFromFieldThisTurn", TURN_LOG);
         NOT_STAY_SCOPED.put("MainWindow.abilityGlows", DISPLAY);
         NOT_STAY_SCOPED.put("MainWindow.idleAbilityGlows", DISPLAY);
+        NOT_STAY_SCOPED.put("MainWindow.targetBeads", DISPLAY);
         NOT_STAY_SCOPED.put("MainWindow.promotionsBeingRead", TRANSIENT);
     }
 
@@ -72,6 +73,7 @@ class StayScopedStateTest {
         NOT_KEPT_AS_IT_PRIMES.put("PlayerTurnState.putToBzFromFieldArrivals", OTHER_ZONE);
         NOT_KEPT_AS_IT_PRIMES.put("MainWindow.abilityGlows", DISPLAY);
         NOT_KEPT_AS_IT_PRIMES.put("MainWindow.idleAbilityGlows", DISPLAY);
+        NOT_KEPT_AS_IT_PRIMES.put("MainWindow.targetBeads", DISPLAY);
         NOT_KEPT_AS_IT_PRIMES.put("MainWindow.promotionsBeingRead", TRANSIENT);
     }
 

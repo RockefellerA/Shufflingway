@@ -181,6 +181,7 @@ import shufflingway.graphics.GameOverOverlay;
 import shufflingway.graphics.PlayerHandFanPanel;
 import shufflingway.graphics.ShieldIcon;
 import shufflingway.graphics.SlotLiftOverlay;
+import shufflingway.graphics.TargetBead;
 import shufflingway.graphics.TraitTab;
 import shufflingway.graphics.TintedToggleButton;
 import shufflingway.graphics.TriangleIcon;
@@ -16351,8 +16352,8 @@ public class MainWindow {
 		// Off the Stack, an ability's card keeps its glow until it has finished resolving.
 		StackEntry previousResolvingAbility = resolvingAbilityEntry;
 		if (glowsOnItsCard(entry)) resolvingAbilityEntry = entry;
-		refreshAbilityGlows();
 		isResolvingStack = true;
+		refreshAbilityGlows();
 		CardData castAgain = null;
 		// Re-establish the card whose event fired this entry, for the length of its resolution.
 		// The trigger dispatcher sets the same field while it pushes and unwinds it immediately
@@ -16852,6 +16853,59 @@ public class MainWindow {
 			glow.glow().setActive(card == active);
 			if (!placed) glow.glow().track(glow.bounds());
 		}
+		refreshTargetBeads();
+	}
+
+	/** The bead on each card on the field that an entry on the Stack targets, by the card itself, as {@link #abilityGlows}. */
+	private final Map<CardData, TargetBead> targetBeads = new IdentityHashMap<>();
+
+	/**
+	 * Puts a red bead on every card on the field that an entry on the Stack chose, a Summon's targets
+	 * included, and takes it off a card no waiting entry targets. An entry is off the Stack before its
+	 * effect runs, so its beads go as it starts to resolve; a cancelled one's go with the cancel.
+	 *
+	 * <p>The targets of the entry on top are active, the one to be answered next. Those of the entries
+	 * beneath it wait, as do all of them while an ability is choosing its targets or an effect is
+	 * under way. A card that both choose is active.
+	 */
+	private void refreshTargetBeads() {
+		StackEntry next = abilityFocus.isEmpty() && resolvingAbilityEntry == null && !isResolvingStack
+				? gameState.peekStack() : null;
+		Map<CardData, Boolean> targeted = new IdentityHashMap<>();
+		for (StackEntry e : gameState.getStack()) {
+			if (cancelledStackEntries.contains(e)) continue;
+			for (LiveTarget t : followTargets(e, false)) {
+				CardData card = t.now().zone() == ForwardTarget.CardZone.BREAK_ZONE ? null : stackTargetCardOrNull(t.now());
+				if (card != null) targeted.merge(card, e == next, Boolean::logicalOr);
+			}
+		}
+		targetBeads.entrySet().removeIf(on -> {
+			if (targeted.containsKey(on.getKey())) return false;
+			on.getValue().stop();
+			return true;
+		});
+		targeted.forEach((card, active) -> {
+			TargetBead bead = targetBeads.get(card);
+			if (bead != null) {
+				bead.setActive(active);
+				return;
+			}
+			bead = new TargetBead(() -> fieldCardBounds(card), active);
+			targetBeads.put(card, bead);
+			JLayeredPane lp = frame.getRootPane().getLayeredPane();
+			lp.add(bead, JLayeredPane.PALETTE_LAYER);
+			lp.moveToFront(bead);   // over the trail, on a card that targets itself
+			bead.start();
+		});
+	}
+
+	/**
+	 * Whether {@code card}'s bead is bright, rather than waiting; {@code null} when it has none. Read
+	 * by the tests.
+	 */
+	Boolean targetBeadActive(CardData card) {
+		TargetBead bead = targetBeads.get(card);
+		return bead == null ? null : bead.isActive();
 	}
 
 	/**
