@@ -87,6 +87,12 @@ final class FieldEntryAnimator {
 	private int generation;
 
 	/**
+	 * How long a card waits for its art before it lands without an animation. Its triggers, and in a
+	 * networked game both players, wait for it to land, and a download can stall for good.
+	 */
+	int artWaitMs = 4000;
+
+	/**
 	 * What a held slot keeps showing until its animation covers it, for a card that was already on
 	 * the field when the hold began — a Forward about to be primed. A held card with no entry here is
 	 * held blank.
@@ -207,6 +213,7 @@ final class FieldEntryAnimator {
 		pending.put(top, queue);
 		if (shown != null) heldIcons.put(top, shown);
 		inFlight++;
+		Timer overdue = landsWithoutArt(top, isP1, () -> heldIcons.remove(top));
 		new SwingWorker<BufferedImage[], Void>() {
 			@Override protected BufferedImage[] doInBackground() throws Exception {
 				Image raw = ImageCache.load(url);
@@ -221,7 +228,8 @@ final class FieldEntryAnimator {
 				return from == null ? null : new BufferedImage[] { from, to };
 			}
 			@Override protected void done() {
-				if (!isEntering(top)) return;   // the game was replaced meanwhile
+				if (pending.get(top) != queue) return;   // the game was replaced, or it landed without this
+				overdue.stop();
 				BufferedImage[] imgs = null;
 				Throwable why = null;
 				try { imgs = get(); } catch (InterruptedException | ExecutionException e) { why = e; }
@@ -337,6 +345,8 @@ final class FieldEntryAnimator {
 		JLayeredPane lp     = mw.frame.getRootPane().getLayeredPane();
 		Point        center = SwingUtilities.convertPoint(label, label.getWidth() / 2, label.getHeight() / 2, lp);
 		CardState    state  = mw.fieldSlotState(card, isP1);
+		List<Runnable> arrival = pending.get(card);
+		Timer        overdue = landsWithoutArt(card, isP1, FieldEntryAnimator::tap);
 		new SwingWorker<BufferedImage, Void>() {
 			@Override protected BufferedImage doInBackground() throws Exception {
 				Image raw = ImageCache.load(url);
@@ -344,7 +354,8 @@ final class FieldEntryAnimator {
 						: CardAnimation.renderBackupCard(CardAnimation.fieldCard(raw), state);
 			}
 			@Override protected void done() {
-				if (!isEntering(card)) return;
+				if (pending.get(card) != arrival) return;   // the game was replaced, or it landed without this
+				overdue.stop();
 				BufferedImage loaded = null;
 				try { loaded = get(); } catch (InterruptedException | ExecutionException ignored) {}
 				if (loaded == null) { tap(); finish(card, isP1, null); return; }
@@ -363,6 +374,23 @@ final class FieldEntryAnimator {
 				t.start();
 			}
 		}.execute();
+	}
+
+	/**
+	 * Lands {@code card}, arriving now, without an animation if its art is not here in
+	 * {@link #artWaitMs}, running {@code first} as it does. Stop the timer once the art is here.
+	 */
+	private Timer landsWithoutArt(CardData card, boolean isP1, Runnable first) {
+		List<Runnable> arrival = pending.get(card);
+		Timer overdue = new Timer(artWaitMs, e -> {
+			if (pending.get(card) != arrival) return;
+			AppLogger.log("No art in time for " + card.name() + ": it lands without an animation", null);
+			first.run();
+			finish(card, isP1, null);
+		});
+		overdue.setRepeats(false);
+		overdue.start();
+		return overdue;
 	}
 
 	/**
@@ -410,6 +438,7 @@ final class FieldEntryAnimator {
 		} finally {
 			if (game == generation) inFlight--;
 		}
+		mw.refreshHandCardStates();   // what is castable may have waited for this card to land
 	}
 
 	/**
@@ -417,6 +446,12 @@ final class FieldEntryAnimator {
 	 * arrival triggered. Callers that end a turn or hand over priority must wait for this to clear.
 	 */
 	boolean isBusy() { return inFlight > 0; }
+
+	/** True while a card is on its way to its slot, which ends without anyone doing anything. */
+	boolean isLanding() { return !pending.isEmpty(); }
+
+	/** How many cards have landed and are still resolving what their arrival triggered. */
+	int landedAndUnresolved() { return Math.max(0, inFlight - pending.size()); }
 
 	/** The card is heard being set down on the board: {@link Sound#CARD_PLACE}. */
 	private static void tap() {

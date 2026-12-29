@@ -169,6 +169,11 @@ class TurnPhases {
 		mw.refreshP1DeckLabel();
 		if (drawn.size() < 2 && mw.playerLoses(true, "Milled Out - You Lose!")) return;
 		mw.logEntry("Draw Phase — Drew " + drawn.size() + " card(s)");
+		mw.onceStepIsOver(this::enterP1MainPhase1);
+	}
+
+	/** The rest of {@link #runP1TurnStart}, once what the draw set off is done with. */
+	private void enterP1MainPhase1() {
 		mw.advanceLocalPhase(); // DRAW → MAIN_1
 		mw.refreshPhaseTracker();
 		mw.logEntry("Main Phase 1");

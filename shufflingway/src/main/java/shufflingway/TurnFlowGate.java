@@ -27,6 +27,8 @@ final class TurnFlowGate {
 
 	private int openChoices;
 	private int pendingTriggers;
+	/** The pending triggers still waiting on the animation in front of them. */
+	private int awaitedTriggers;
 
 	/** Registers that a blocking player choice is now on screen. */
 	void beginChoice() {
@@ -45,11 +47,21 @@ final class TurnFlowGate {
 	/** Registers an ability that has been queued to fire but has not reached the stack yet. */
 	void beginPendingTrigger() {
 		pendingTriggers++;
+		awaitedTriggers++;
+	}
+
+	/**
+	 * Says that the animation a queued ability waited for is over, and it is being dealt with. It stays
+	 * pending until {@link #endPendingTrigger}, which can be a player's decision later.
+	 */
+	void pendingTriggerDue() {
+		if (awaitedTriggers > 0) awaitedTriggers--;
 	}
 
 	/** Registers that a queued ability has reached the stack (or been dropped). Clamped at zero. */
 	void endPendingTrigger() {
 		if (pendingTriggers > 0) pendingTriggers--;
+		awaitedTriggers = Math.min(awaitedTriggers, pendingTriggers);
 	}
 
 	/** True when nothing this gate tracks is outstanding, so turn flow may advance. */
@@ -57,20 +69,26 @@ final class TurnFlowGate {
 		return openChoices == 0 && pendingTriggers == 0;
 	}
 
-	/** Number of blocking choices currently open; for diagnostics and tests. */
+	/** Number of blocking choices currently open. */
 	int openChoices() {
 		return openChoices;
 	}
 
-	/** Number of queued-but-unstacked triggers; for diagnostics and tests. */
+	/** Number of queued-but-unstacked triggers. */
 	int pendingTriggers() {
 		return pendingTriggers;
+	}
+
+	/** Number of those still waiting on an animation, which ends without anyone doing anything. */
+	int awaitedTriggers() {
+		return awaitedTriggers;
 	}
 
 	/** Clears all counters. Called when a new game starts, so a wedged count cannot outlive it. */
 	void reset() {
 		openChoices = 0;
 		pendingTriggers = 0;
+		awaitedTriggers = 0;
 	}
 
 	@Override public String toString() {

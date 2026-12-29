@@ -143,6 +143,34 @@ class StackResponseWindowTest {
     }
 
     @Test
+    void okWaitsForWhatIsStillArriving() throws Exception {
+        // Their client has what is on its way in already, and would resolve it ahead of this pass.
+        assumeDisplay();
+        Cards c = cards();
+        onEdt(() -> {
+            seat();
+            mw.gameState.getIdentity().put(c.reeve, false);
+            mw.gameState.pushStack(reeveTrigger(c.reeve, false));
+            mw.turnFlowGate.beginPendingTrigger();
+            mw.frame.setVisible(true);
+            mw.showStackWindow();
+        });
+        JButton ok = awaitButton("OK");
+
+        click(ok);
+        click(ok);
+        settle();
+        assertEquals(1, (int) onEdtGet(() -> mw.gameState.stackSize()), "nothing resolves yet");
+        assertTrue(sent.isEmpty(), "and no pass has gone out");
+
+        onEdt(() -> mw.turnFlowGate.endPendingTrigger());
+        awaitTrue(() -> onEdtGet(() -> mw.gameState.stackSize()) == 0, "the click was lost");
+        assertStackPassSent();
+        settle();
+        assertTrue(sent.isEmpty(), "one pass, however often it was clicked");
+    }
+
+    @Test
     void theOpponentsResponseCanBePassedWhileTheirPassOnYourEntryIsAwaited() throws Exception {
         assumeDisplay();
         Cards c = cards();
@@ -596,32 +624,25 @@ class StackResponseWindowTest {
 
     @Test
     void reevesControllerPassingOnYshtolaCancelsReeveAndReleasesTheWait() throws Exception {
-        // On screen, though no wait is started: off screen the Stack window treats this player's
-        // own entry as it would against the CPU and resolves it, and paying Y'shtola's cost asks
-        // for that window before her ability is pushed.
         assumeDisplay();
         Cards c = cards();
+        StackEntry reeve = openReeveWaitAndRespondWithYshtola(c);
+
         onEdt(() -> {
-            seat();
-            mw.frame.setVisible(true);
-            mw.gameState.getIdentity().put(c.yshtola, false);
-            mw.placeP2CardInForwardZone(c.yshtola);
-            mw.gameState.getIdentity().put(c.reeve, true);
-            mw.gameState.pushStack(reeveTrigger(c.reeve, true));
-            mw.desyncReported = true;   // a desync dialog would hold the run open
-            remote.onActionReceived(yshtolaCancel(c.yshtola));
             assertEquals(2, mw.gameState.stackSize(),
                     () -> "her ability went on the Stack above Reeve's\n" + mw.gameLogText());
             assertSame(c.yshtola, mw.gameState.peekStack().source());
 
             mw.passStackPriority();
 
-            assertEquals(0, mw.gameState.stackSize(), "Y'shtola resolved and Reeve's trigger left cancelled");
             assertTrue(mw.gameState.getP2BreakZone().contains(c.yshtola), () -> "her cost put her there;"
                     + " still on P2's field = " + mw.p2ForwardCards.contains(c.yshtola)
                     + ", in P1's Break Zone = " + mw.gameState.getP1BreakZone().contains(c.yshtola)
                     + "\n" + mw.gameLogText());
         });
+
+        awaitTrue(() -> onEdtGet(() -> mw.gameState.stackSize()) == 0, "Y'shtola resolved and Reeve's trigger left cancelled");
+        assertFalse(onEdtGet(() -> remote.isAwaitingStackPass(reeve)));
         assertStackPassSent();
     }
 

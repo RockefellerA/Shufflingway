@@ -22,6 +22,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
+import javax.swing.JDialog;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 
@@ -123,6 +124,12 @@ class SeatMirrorTest {
 
 		@Override void reportDesync(String detail) { desyncs.add(detail); }
 
+		@Override JDialog buildWaitingForOpponentDialog(String prompt) {
+			return new JDialog(frame, prompt, false) {
+				@Override public void setVisible(boolean show) { }
+			};
+		}
+
 		@Override void sendCombatChecksum() {
 			attackingAtDigest.add(p1DeclaredAttackers.size() + p2DeclaredAttackers.size());
 			super.sendCombatChecksum();
@@ -162,12 +169,16 @@ class SeatMirrorTest {
 		}
 	}
 
-	private static void deliver(Seat from, Seat to) {
+	/** Blocks kept off the wire: a client handed its passes early declares one before the attacker could have it. */
+	private List<GameAction> blocksKeptBack;
+
+	private void deliver(Seat from, Seat to) {
 		List<GameAction> batch = new ArrayList<>(from.sent);
 		from.sent.clear();
 		for (GameAction sent : batch) {
 			GameAction arrived = GameAction.deserialize(sent.serialize());
 			if (arrived.type() == ActionType.STATE_CHECKSUM) to.onRemoteChecksum(arrived.payload());
+			else if (arrived.type() == ActionType.BLOCK && blocksKeptBack != null) blocksKeptBack.add(arrived);
 			else if (arrived.type() != ActionType.PRIORITY_OFFER && !isPass(arrived)) to.remote().onActionReceived(arrived);
 		}
 	}
@@ -751,15 +762,43 @@ class SeatMirrorTest {
 		assertEquals(List.of("the board differs from the opponent's at the start of turn 2: their Break Zone"), joiner.desyncs);
 	}
 
-	@Test
-	void aClientStillCatchingUpTakesNoDigest() {
+	/** Begins the host's turn there, with a card the last one put in the Break Zone still to go on the joiner's client. */
+	private void hostsTurnBeginsAheadOfTheJoiner() {
 		begin(Player.P2, GamePhase.END);
+		host.gameState.getP2BreakZone().add(forward("Resolved"));
 		joiner.onNextPhase();
-		deliver(joiner, host);               // the host's turn has begun there
-		joiner.gameState.getP1BreakZone().add(forward("Resolved late"));
+		deliver(joiner, host);
 		joiner.turnFlowGate.beginPendingTrigger();
-
 		deliver();
+		assertEquals(GamePhase.MAIN_1, host.gameState.getCurrentPhase());
+		assertEquals(GamePhase.ACTIVE, joiner.gameState.getCurrentPhase(), "their turn waits for it");
+	}
+
+	private void awaitTheJoinersMainPhase() {
+		awaitOnEventThread(() -> {
+			deliver();
+			return joiner.gameState.getCurrentPhase() == GamePhase.MAIN_1;
+		});
+		deliver();
+	}
+
+	@Test
+	void aClientStillCatchingUpTakesItsDigestOnceItHas() {
+		hostsTurnBeginsAheadOfTheJoiner();
+
+		joiner.gameState.getP1BreakZone().add(forward("Resolved"));
+		joiner.turnFlowGate.endPendingTrigger();
+		awaitTheJoinersMainPhase();
+
+		assertInStep();
+	}
+
+	@Test
+	void aClientThatWentOnWithoutCatchingUpTakesNoDigest() {
+		hostsTurnBeginsAheadOfTheJoiner();
+
+		joiner.remote().heldLimitMs = 100;
+		awaitTheJoinersMainPhase();
 
 		assertEquals(List.of(), host.desyncs, "the joiner's board is not one to compare with yet");
 		assertEquals(List.of(), joiner.desyncs);
@@ -793,6 +832,42 @@ class SeatMirrorTest {
 		assertEquals(1, joiner.gameState.getP1DamageZone().size());
 		assertEquals(List.of(0), host.attackingAtDigest, "an ability asking who is attacking hears the same on both");
 		assertEquals(List.of(0), joiner.attackingAtDigest);
+		assertInStep();
+	}
+
+	@Test
+	void theDefendersOwnAbilityChoosesAsTheAttackIsDeclared() {
+		begin(Player.P1, GamePhase.ATTACK);
+		both((mw, hostIsP1) -> {
+			for (int i = 0; i < 3; i++) {
+				seat(mw, hostIsP1, forward("Attacker " + i));
+				(hostIsP1 ? mw.p1ForwardStates : mw.p2ForwardStates).set(i, CardState.ACTIVE);
+				(hostIsP1 ? mw.p1ForwardPlayedOnTurn : mw.p2ForwardPlayedOnTurn).set(i, -1);
+			}
+			seat(mw, !hostIsP1, card("Babus", "Forward",
+					"When a Forward opponent controls attacks, choose 1 Forward opponent controls. Dull it."));
+			(hostIsP1 ? mw.p2ForwardStates : mw.p1ForwardStates).set(0, CardState.DULL);
+		});
+		host.attackSubStep = 1;
+		host.theyPass(2);
+		joiner.theyPass(2);
+		joiner.ownPick = 2;
+		blocksKeptBack = new ArrayList<>();
+
+		// The host waits inside its own declaration for the joiner's answer.
+		Timer wire = new Timer(20, e -> SwingUtilities.invokeLater(this::deliver));
+		wire.start();
+		host.executeP1Attack(List.of(0));
+		host.passStackPriority();
+		assertEquals(1, blocksKeptBack.size());
+		host.remote().onActionReceived(blocksKeptBack.get(0));
+		awaitOnEventThread(() -> host.attackingAtDigest.size() == 1 && joiner.attackingAtDigest.size() == 1);
+		wire.stop();
+		deliver();
+
+		assertEquals(List.of(CardState.DULL, CardState.ACTIVE, CardState.DULL), host.p1ForwardStates, "the one they chose");
+		assertEquals(host.p1ForwardStates, joiner.p2ForwardStates);
+		assertEquals(1, joiner.gameState.getP1DamageZone().size(), "and the attack went through");
 		assertInStep();
 	}
 

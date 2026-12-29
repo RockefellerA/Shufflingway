@@ -266,11 +266,23 @@ final class GameContextImpl implements GameContext {
 	 * which the entry's effects on "itself" do not reach. Set by {@code MainWindow.resolveTopOfStack}
 	 * on the context it builds for that resolution, and on no other: a trigger the card there now
 	 * fires meanwhile resolves in a context of its own, and reaches it.
+	 *
+	 * @param wasOnField whether the card was on the field as the entry went on
+	 *                   ({@link GameState#stackSourceWasOnField}): 28-081L Kain, broken in response to
+	 *                   his own Jump, stays in the Break Zone
 	 */
-	void noteOwnCard(CardRef ref) {
+	void noteOwnCard(CardRef ref, boolean wasOnField) {
 		ownCard = ref;
-		movedOwnCard = ref != null && !mw.gameState.isCurrent(ref) ? ref.card() : null;
+		movedOwnCard = ref != null && !isStill(ref, wasOnField) ? ref.card() : null;
 		movedOwnCardLogged = false;
+	}
+
+	/**
+	 * Whether {@code ref}'s card is still the card it was taken from: no new incarnation, and still
+	 * on the field if it {@code wasOnField} then, since leaving the field is not counted as one.
+	 */
+	private boolean isStill(CardRef ref, boolean wasOnField) {
+		return mw.gameState.isCurrent(ref) && (!wasOnField || mw.isOnField(ref.card()));
 	}
 
 	/**
@@ -308,9 +320,11 @@ final class GameContextImpl implements GameContext {
 		CardRef base = ownCard != null ? ownCard
 				: mw.currentAbilitySource != null ? mw.gameState.refTo(mw.currentAbilitySource) : null;
 		if (base == null) return effect;
-		CardRef own = movedOwnCard != null ? base : mw.gameState.refTo(base.card());
+		boolean alreadyMoved = movedOwnCard != null;
+		CardRef own = alreadyMoved ? base : mw.gameState.refTo(base.card());
+		boolean onField = mw.isOnField(base.card());
 		return later -> {
-			if (mw.gameState.isCurrent(own) || !(later instanceof GameContextImpl at)) { effect.accept(later); return; }
+			if (!alreadyMoved && isStill(own, onField) || !(later instanceof GameContextImpl at)) { effect.accept(later); return; }
 			// Contexts are shared by everything queued for the same moment, so the mark is lifted
 			// again for the next one.
 			CardData savedMoved = at.movedOwnCard;
@@ -10765,7 +10779,7 @@ final class GameContextImpl implements GameContext {
 			}
 
 			@Override public void removeSourceCardFromGame(CardData source) {
-				if (isMovedOwnCard(source)) return;
+				if (isMovedOwnCard(source)) { markEffectFizzled(); return; }
 				if (source == null) { markEffectFizzled(); return; }
 				// Field first, by identity. Each zone delegates to the removal that already knows
 				// how to tear that row down and refresh it.
@@ -14788,7 +14802,7 @@ final class GameContextImpl implements GameContext {
 	// Source to deck; flip-until effects
 	// =========================================================================================
 			@Override public void putSourceToBottomOfDeck(CardData source) {
-				if (isMovedOwnCard(source)) return;
+				if (isMovedOwnCard(source)) { markEffectFizzled(); return; }
 				List<CardData> fwds = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
 				for (int i = fwds.size() - 1; i >= 0; i--) {
 					if (fwds.get(i) == Priming.acting(source)) {
@@ -14815,7 +14829,7 @@ final class GameContextImpl implements GameContext {
 			 * The field is checked first, the Break Zone second; missing both is a real fizzle.
 			 */
 			@Override public void putSourceOnTopOfDeck(CardData source) {
-				if (isMovedOwnCard(source)) return;
+				if (isMovedOwnCard(source)) { markEffectFizzled(); return; }
 				List<CardData> fwds = isP1 ? mw.p1ForwardCards : mw.p2ForwardCards;
 				for (int i = fwds.size() - 1; i >= 0; i--) {
 					if (fwds.get(i) == Priming.acting(source)) {

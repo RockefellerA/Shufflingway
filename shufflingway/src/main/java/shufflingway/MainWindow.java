@@ -2466,7 +2466,7 @@ public class MainWindow {
 			forgetShownInHand(c, p1);
 		});
 		gameState.setStackTargetLookup(this::stackTargetCardOrNull);
-		gameState.setStackSourceLookup(this::sourceRefForStack);
+		gameState.setStackSourceLookup(this::sourceRefForStack, this::isOnField);
 		initialize();
 	}
 
@@ -2837,7 +2837,7 @@ public class MainWindow {
 		nextPhaseButton.setIconTextGap(UiScale.scale(3));
 		nextPhaseButton.setEnabled(false);
 		nextPhaseButton.setFocusPainted(false);
-		nextPhaseButton.addActionListener(e -> { if (!p1BattleSettling) onNextPhase(); });
+		nextPhaseButton.addActionListener(e -> turnClick(() -> { if (!p1BattleSettling) onNextPhase(); }));
 
 		// Pulsing glow. Runs only while the button is on screen and enabled, the one time it
 		// paints, so a window that is never shown — every one the test suite builds — never starts
@@ -2981,7 +2981,7 @@ public class MainWindow {
 		attackButton.setFont(FontLoader.loadPixelFont(UiScale.macSize(12f, 14f)));
 		attackButton.setEnabled(false);
 		attackButton.setFocusPainted(false);
-		attackButton.addActionListener(e -> {
+		attackButton.addActionListener(e -> turnClick(() -> {
 			if (p1InBlockDeclaration()) {
 				// Block declaration mode: P1 commits to their block choice (or takes damage)
 				handleP1BlockAction();
@@ -2991,21 +2991,21 @@ public class MainWindow {
 				refreshAttackButton();
 				executeP1Attack(sel);
 			}
-		});
+		}));
 
 		// Skip button — ends the attack phase without declaring another attacker
 		skipAttackButton = new MatchNextHeightButton("Skip");
 		skipAttackButton.setFont(FontLoader.loadPixelFont(UiScale.macSize(12f, 14f)));
 		skipAttackButton.setEnabled(false);
 		skipAttackButton.setFocusPainted(false);
-		skipAttackButton.addActionListener(e -> {
+		skipAttackButton.addActionListener(e -> turnClick(() -> {
 			if (attackSubStep == 1
 					&& gameState.getCurrentPhase() == GameState.GamePhase.ATTACK
 					&& gameState.getCurrentPlayer() == GameState.Player.P1
 					&& !p1AttackDeclarationInFlight()) {
 				onNextPhase();
 			}
-		});
+		}));
 
 		// Next-phase button, centered below the preview
 		JPanel nextBtnPanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 8));
@@ -4803,7 +4803,7 @@ public class MainWindow {
 						+ " card" + (drawn.size() != 1 ? "s" : ""));
 				if (drawn.size() < drawCount && playerLoses(true, "Milled Out - You Lose!")) return;
 				// No choices to make during Draw phase — advance automatically
-				onNextPhase();
+				onceStepIsOver(this::onNextPhase);
 			}
 
 			case DRAW -> {
@@ -4843,17 +4843,19 @@ public class MainWindow {
                                 autoAbilityTriggers.triggerAutoAbilitiesForBeginningOfAttackPhaseEachTurn(true);
                                 autoAbilityTriggers.triggerAutoAbilitiesForBeginningOfOppAttackPhase(true);
                                 refreshAllForwardSlots();
-                                if (!hasAttackableForward() && !hasPlayableBackAttackInHand()) {
-                                    logEntry("No attackers available — skipping to Main Phase 2");
-                                    onNextPhase();
-                                    return;
-                                }
-                                // Sub-step 0: Attack Preparation — P1 has priority first
-                                setAttackSubStep(0);
-                                if (nextPhaseButton != null) nextPhaseButton.setEnabled(true);
-                                refreshPhaseTracker();
-                                refreshAttackButton();
-                                logEntry("Attack Preparation — use abilities or click Next to pass priority.");
+                                onceStepIsOver(() -> {
+                                    if (!hasAttackableForward() && !hasPlayableBackAttackInHand()) {
+                                        logEntry("No attackers available — skipping to Main Phase 2");
+                                        onNextPhase();
+                                        return;
+                                    }
+                                    // Sub-step 0: Attack Preparation — P1 has priority first
+                                    setAttackSubStep(0);
+                                    if (nextPhaseButton != null) nextPhaseButton.setEnabled(true);
+                                    refreshPhaseTracker();
+                                    refreshAttackButton();
+                                    logEntry("Attack Preparation — use abilities or click Next to pass priority.");
+                                });
                             });
             }
 
@@ -4929,7 +4931,7 @@ public class MainWindow {
                                 // ended, a card still arriving and its abilities among them.
                                 turnPhases.runEndPhase(true, () -> {
                                     showEndPhaseDiscardDialog();
-                                    onNextPhase();         // END → ACTIVE (auto-advance)
+                                    onceStepIsOver(this::onNextPhase);   // END → ACTIVE (auto-advance)
                                 });
                             });
             }
@@ -5865,6 +5867,7 @@ public class MainWindow {
 		Timer revealTimer = new Timer(animDelay, e -> {
 			// The new game cleared the gate, so not even the finally below may run for the old one.
 			if (game != gameGeneration) return;
+			turnFlowGate.pendingTriggerDue();
 			try {
 				if (p1DamageSlotPanel != null) {
 					p1DamageSlotPanel.putClientProperty("exBurst", isEx ? Boolean.TRUE : Boolean.FALSE);
@@ -5900,6 +5903,7 @@ public class MainWindow {
 				if (onDone != null) onDone.run();
 			} finally {
 				turnFlowGate.endPendingTrigger();
+				refreshHandCardStates();   // what is castable may have waited for this
 			}
 		});
 		revealTimer.setRepeats(false);
@@ -5978,6 +5982,7 @@ public class MainWindow {
 		Timer revealTimer = new Timer(animDelay, e -> {
 			// The new game cleared the gate, so not even the finally below may run for the old one.
 			if (game != gameGeneration) return;
+			turnFlowGate.pendingTriggerDue();
 			try {
 				if (slotIdx >= 0 && slotIdx < p2DamageSlots.length && p2DamageSlots[slotIdx] != null) {
 					DamageSlot slot = p2DamageSlots[slotIdx];
@@ -6009,6 +6014,7 @@ public class MainWindow {
 				if (onDone != null) onDone.run();
 			} finally {
 				turnFlowGate.endPendingTrigger();
+				refreshHandCardStates();   // what is castable may have waited for this
 			}
 		});
 		revealTimer.setRepeats(false);
@@ -13947,7 +13953,7 @@ public class MainWindow {
 	private void executeAltPlayAndSend(CardData card, int handIdx, AltPayment payment,
 			List<Integer> discardIndices, List<Integer> backupDullIndices,
 			Map<Integer, String> backupBreaks) {
-		sendingCast(targets -> sendToOpponent(RemoteOpponent.playCardAction(card, handIdx, discardIndices,
+		sendingCast(card, targets -> sendToOpponent(RemoteOpponent.playCardAction(card, handIdx, discardIndices,
 						backupDullIndices, Map.of(), targets, backupBreaks, payment)),
 				() -> executeAltPlay(true, card, handIdx, payment, discardIndices, backupDullIndices,
 						backupBreaks, null, false));
@@ -13970,18 +13976,17 @@ public class MainWindow {
 	// -------------------------------------------------------------------------
 
 	/**
-	 * P1's side of a Warp play: runs the shared executor and sends the play to a networked
-	 * opponent, the same pairing {@link #executePlay(CardData, int, List, List, Map, Map)} makes
-	 * for a cast from hand and {@link #executeLbPlay(CardData, int, Set, List, List, Map)} for an
-	 * LB cast.
+	 * P1's side of a Warp play: sends the play to a networked opponent and runs the shared executor,
+	 * the same pairing {@link #executePlay(CardData, int, List, List, Map, Map)} makes for a cast from
+	 * hand and {@link #executeLbPlay(CardData, int, Set, List, List, Map)} for an LB cast.
 	 */
-	private void executeWarpPlay(CardData card, int cardHandIdx,
+	void executeWarpPlay(CardData card, int cardHandIdx,
 			List<Integer> discardIndices, List<Integer> backupDullIndices,
 			Map<Integer, String> elementOverrides, Map<Integer, String> backupBreaks) {
-		executeWarpPlay(true, card, cardHandIdx, discardIndices, backupDullIndices,
-				elementOverrides, backupBreaks);
 		sendToOpponent(RemoteOpponent.warpPlayAction(card, cardHandIdx, discardIndices,
 				backupDullIndices, elementOverrides, backupBreaks));
+		executeWarpPlay(true, card, cardHandIdx, discardIndices, backupDullIndices,
+				elementOverrides, backupBreaks);
 	}
 
 	/**
@@ -14891,7 +14896,7 @@ public class MainWindow {
 			List<Integer> discardIndices, List<Integer> backupDullIndices,
 			Map<Integer, String> backupElementOverrides, Map<Integer, String> backupBreaks,
 			ExtraPayment extra) {
-		sendingCast(targets -> sendToOpponent(RemoteOpponent.playCardAction(card, cardHandIdx, discardIndices,
+		sendingCast(card, targets -> sendToOpponent(RemoteOpponent.playCardAction(card, cardHandIdx, discardIndices,
 						backupDullIndices, backupElementOverrides, targets, backupBreaks, null, extra)),
 				() -> executePlay(true, card, cardHandIdx, discardIndices, backupDullIndices,
 						backupElementOverrides, null, false, backupBreaks, extra));
@@ -15629,11 +15634,13 @@ public class MainWindow {
 	private Consumer<List<ForwardTarget>> castToSend = null;
 
 	/**
-	 * Runs {@code play}, the local player's cast, and has {@code send} tell a networked opponent of it
-	 * once: as soon as its Summon's targets are chosen, or once it is done when it chooses none.
+	 * Runs {@code play}, the local player's cast of {@code card}, and has {@code send} tell a networked
+	 * opponent of it once: before it for a Character, which has no targets to send along, and for a Summon
+	 * as soon as its targets are chosen, or it turns out to choose none.
 	 */
-	private void sendingCast(Consumer<List<ForwardTarget>> send, Runnable play) {
+	private void sendingCast(CardData card, Consumer<List<ForwardTarget>> send, Runnable play) {
 		castToSend = send;
+		if (!card.isSummon()) sendCastWith(null);
 		try {
 			play.run();
 			sendCastWith(null);
@@ -16023,7 +16030,7 @@ public class MainWindow {
 		// the Stack gets back to it. A remote player is holding the same entry on their own client,
 		// in the window below, so this client waits for their pass.
 		if (entry.isP1()) {
-			if (opponent instanceof RemoteOpponent remote && frame.isShowing())
+			if (opponent instanceof RemoteOpponent remote && waitsForStackPasses())
 				awaitOpponentsStackPass(remote, entry);
 			else if (!cpuRespondsTo(entry))
 				resolveTopOfStack();
@@ -16071,7 +16078,8 @@ public class MainWindow {
 					// OK passes. After Respond it still does: a player who looked for a response and
 					// found none passes the same way.
 					@Override public void pass() {
-						if (stackWindowGeneration == myGeneration) passStackPriority();
+						onceLanded(() -> stackWindowGeneration == myGeneration && stackWindow != null,
+								MainWindow.this::passStackPriority);
 					}
 					@Override public void respond() {
 						if (stackWindowGeneration == myGeneration) respondOnStack();
@@ -16128,7 +16136,7 @@ public class MainWindow {
 	 * respond with. Never in the tutorial, which has them read the window and answer it.
 	 */
 	boolean p1PassesStackByItself() {
-		if (tutorial != null || !passesByItself() || gameState.isP1GameOver()) return false;
+		if (tutorial != null || !passesByItself() || gameState.isP1GameOver() || p1WaitsForArrival()) return false;
 		StackEntry top = gameState.peekStack();
 		if (top == null || top.isP1() || p1IsRespondingToStack) return false;
 		return p1StackResponse() == null;
@@ -16171,9 +16179,11 @@ public class MainWindow {
 	 * <p>This player's own gate, for the controls they click. The CPU acts in its own response
 	 * windows, and reads this player's possible responses off the board, through checks that never
 	 * ask it.
+	 *
+	 * <p>In a networked game it does not while something is on its way there ({@link #p1WaitsForArrival}).
 	 */
 	boolean stackLetsP1Act() {
-		return gameState.getStack().isEmpty() || p1IsRespondingToStack;
+		return (gameState.getStack().isEmpty() || p1IsRespondingToStack) && !p1WaitsForArrival();
 	}
 
 	/**
@@ -16214,6 +16224,14 @@ public class MainWindow {
 	private void awaitOpponentsStackPass(RemoteOpponent remote, StackEntry entry) {
 		if (remote.isAwaitingStackPass(entry)) return;
 		SwingUtilities.invokeLater(() -> resolveOnOpponentsPass(remote, entry));
+	}
+
+	/**
+	 * Whether this player's own entries wait for a remote opponent's pass. Not on a board that is never
+	 * shown, which has no opponent behind it unless a test puts one there.
+	 */
+	boolean waitsForStackPasses() {
+		return frame.isShowing();
 	}
 
 	/** The body of {@link #awaitOpponentsStackPass}, run once the play that pushed {@code entry} has gone out. */
@@ -16293,7 +16311,8 @@ public class MainWindow {
 			// A source that has changed zones since this went onto the Stack is a new card (rule
 			// 7.4), which the entry's effects on its own card do not reach, now or later.
 			CardRef sourceRef = gameState.stackSourceRef(entry);
-			if (sourceRef != null && ctx instanceof GameContextImpl own) own.noteOwnCard(sourceRef);
+			if (sourceRef != null && ctx instanceof GameContextImpl own)
+				own.noteOwnCard(sourceRef, gameState.stackSourceWasOnField(entry));
 			if (entry.isSummon()) {
 				// Propagate extra cost context so GameContextImpl can expose it.
 				currentSummonPaidExtraCost          = entry.paidExtraCost();
@@ -16908,6 +16927,93 @@ public class MainWindow {
 	}
 
 	/**
+	 * Whether something is on its way that ends without anyone doing anything, and may put an ability on
+	 * the Stack when it does: a card sliding into its slot, a point of damage about to be turned over.
+	 */
+	boolean isArriving() {
+		return fieldEntryAnimator.isLanding() || turnFlowGate.awaitedTriggers() > 0;
+	}
+
+	/**
+	 * How much this client has begun and not finished, what {@link #isArriving} covers aside: abilities
+	 * a card set off as it landed or a point of damage as it was turned over, a choice open on the
+	 * board, an entry of the Stack resolving.
+	 */
+	int stepsUnderWay() {
+		return fieldEntryAnimator.landedAndUnresolved()
+				+ turnFlowGate.pendingTriggers() - turnFlowGate.awaitedTriggers() + turnFlowGate.openChoices()
+				+ (isResolvingStack ? 1 : 0);
+	}
+
+	/** Whether the game waits on something this player has in front of them: a window, a dialog or a pick. */
+	boolean p1IsDeciding() {
+		return stackWindow != null || fieldTargetingActive || p1InBlockDeclaration() || p1IsHoldingCombatPriority()
+				|| p1PriorityInP2MainOnDone != null || anyModalDialogShowing();
+	}
+
+	/**
+	 * Whether this player must let something finish arriving ({@link #isArriving}) before they do
+	 * anything. In a networked game what it sets off goes on the Stack before their next move, never
+	 * after: the two clients play their animations at their own pace, and the opponent's takes the move
+	 * only once its own board has come to rest.
+	 */
+	boolean p1WaitsForArrival() {
+		return opponent instanceof RemoteOpponent && isArriving();
+	}
+
+	/** The click {@link #onceLanded} is keeping, or {@code null}. */
+	private Timer clickOnceLanded;
+
+	/**
+	 * Runs a click of this player's that moves the game on: now, or once they no longer have to wait for
+	 * something arriving ({@link #p1WaitsForArrival}).
+	 *
+	 * @param stillMeant asked as it is about to run. What landed may have put an ability on the Stack,
+	 *                   and the click was not about that.
+	 */
+	private void onceLanded(BooleanSupplier stillMeant, Runnable click) {
+		if (!p1WaitsForArrival()) {
+			if (stillMeant.getAsBoolean()) click.run();
+			return;
+		}
+		if (clickOnceLanded != null) return;
+		final int game = gameGeneration;
+		clickOnceLanded = new Timer(LANDING_POLL_MS, e -> {
+			if (game == gameGeneration && p1WaitsForArrival()) return;
+			((Timer) e.getSource()).stop();
+			clickOnceLanded = null;
+			if (game == gameGeneration && stillMeant.getAsBoolean()) click.run();
+		});
+		clickOnceLanded.start();
+	}
+
+	private static final int LANDING_POLL_MS = 40;
+
+	/**
+	 * A click on one of the turn's own buttons: Next, Attack, Block or Skip. In a networked game it counts
+	 * only with the Stack empty, and in the step it was made in ({@link #onceLanded}).
+	 */
+	private void turnClick(Runnable click) {
+		if (!(opponent instanceof RemoteOpponent)) { click.run(); return; }
+		GameState.GamePhase phase  = gameState.getCurrentPhase();
+		int                 step   = attackSubStep;
+		Runnable            window = p1CombatPriorityOnPass;
+		onceLanded(() -> gameState.getStack().isEmpty() && !isResolvingStack
+				&& gameState.getCurrentPhase() == phase && attackSubStep == step && p1CombatPriorityOnPass == window, click);
+	}
+
+	/**
+	 * Goes on to the turn's next step once this one is over: at once against the CPU, and in a networked
+	 * game when what it set off has resolved. The opponent's client takes a step only as its board comes to
+	 * rest, so one taken here with abilities still on the Stack would come before them here and after them
+	 * there.
+	 */
+	void onceStepIsOver(Runnable next) {
+		if (!(opponent instanceof RemoteOpponent)) { next.run(); return; }
+		runWhenBoardSettled(() -> { if (!gameState.isP1GameOver()) next.run(); });
+	}
+
+	/**
 	 * True while any modal dialog is on screen.  Every blocking choice the effect resolver opens —
 	 * the {@code CardPickerDialog} family, hand picks, deck looks, name selections, stack ordering,
 	 * cost payment — is a modal {@code JDialog}, and showing one runs a nested event pump that keeps
@@ -16963,16 +17069,16 @@ public class MainWindow {
 
 
 	/**
-	 * P1's side of an LB play: runs the shared executor and sends the play to a networked
-	 * opponent, the same pairing {@link #executePlay(CardData, int, List, List, Map, Map)} makes
-	 * for a cast from hand.
+	 * P1's side of an LB play: sends the play to a networked opponent and runs the shared executor,
+	 * the same pairing {@link #executePlay(CardData, int, List, List, Map, Map)} makes for a cast from
+	 * hand. Sent first, so that they hold it before anything it sets off asks them a question.
 	 */
-	private void executeLbPlay(CardData card, int lbIdx, Set<Integer> paymentIndices,
+	void executeLbPlay(CardData card, int lbIdx, Set<Integer> paymentIndices,
 			List<Integer> discardIndices, List<Integer> backupDullIndices,
 			Map<Integer, String> backupBreaks) {
-		executeLbPlay(true, card, lbIdx, paymentIndices, discardIndices, backupDullIndices, backupBreaks);
 		sendToOpponent(RemoteOpponent.lbPlayAction(card, lbIdx, paymentIndices, discardIndices,
 				backupDullIndices, backupBreaks));
+		executeLbPlay(true, card, lbIdx, paymentIndices, discardIndices, backupDullIndices, backupBreaks);
 	}
 
 	/**
@@ -22100,6 +22206,9 @@ public class MainWindow {
 		return card.primingCost();
 	}
 
+	/** Whether {@code card} is on the field, on either side, beneath the card it was primed with included. */
+	boolean isOnField(CardData card) { return fieldSideOf(Priming.acting(card)) != null; }
+
 	/** Which side of the field {@code card} is on, or {@code null} when it is on neither. */
 	Boolean fieldSideOf(CardData card) {
 		for (CardData c : p1ForwardCards) if (c == card) return Boolean.TRUE;
@@ -25453,6 +25562,13 @@ public class MainWindow {
 	 * @param announcement game-log line for what just happened, or {@code null} to log only the prompt
 	 */
 	private void p1HoldPriority(String announcement, Runnable onPass) {
+		// The window follows whatever the declaration put on the Stack, and a pass made before that has
+		// resolved would reach the opponent ahead of it.
+		if (opponent instanceof RemoteOpponent && !isBoardSettled()) {
+			if (announcement != null) logEntry(announcement);
+			runWhenBoardSettled(() -> { if (!gameState.isP1GameOver()) p1HoldPriority(null, onPass); });
+			return;
+		}
 		String lead = announcement != null ? announcement + " " : "";
 		// Registered before the check, which asks the timing rules — and they only open Attack Phase
 		// plays to a player who holds priority there.
@@ -25540,11 +25656,11 @@ public class MainWindow {
 	/**
 	 * Tells a remote opponent this client has passed a priority window they are holding open.
 	 *
-	 * <p>The rule this must not break is that a pass is only ever sent when the far client is
-	 * already waiting for one — otherwise it sits in the delivered-answer buffer and releases some
-	 * later window early. Both senders satisfy it: a combat round is mirrored, so the other client
-	 * is in the opposite half of the same round, and a phase offer is followed immediately by the
-	 * offerer waiting.
+	 * <p>The rule this must not break is that a pass is only ever sent for a window the far client is
+	 * waiting in or on its way to — it is kept for them until they get there, so a spare one would
+	 * release some later window early. Both senders satisfy it: a combat round is mirrored, so the
+	 * other client is in the opposite half of the same round, and a phase offer is followed immediately
+	 * by the offerer waiting.
 	 */
 	private void sendPriorityPass() {
 		if (opponent instanceof RemoteOpponent remote)
@@ -25777,8 +25893,11 @@ public class MainWindow {
 	 * A card that {@linkplain CardData#castsAtSummonSpeed() casts at Summon speed} — a Summon, or
 	 * a Character with Back Attack — may also be cast at any priority window P1 holds: P2's Main
 	 * Phase, either player's Attack Phase, and in response to an entry on the stack.
+	 *
+	 * <p>In a networked game no card may be while something is arriving ({@link #p1WaitsForArrival}).
 	 */
 	boolean castTimingWindowOpen(CardData card) {
+		if (p1WaitsForArrival()) return false;
 		boolean summonSpeed = card.castsAtSummonSpeed();
 		GameState.GamePhase phase = gameState.getCurrentPhase();
 		boolean isMainPhase = phase == GameState.GamePhase.MAIN_1 || phase == GameState.GamePhase.MAIN_2;
@@ -25940,6 +26059,7 @@ public class MainWindow {
 		p1Turn.attackDeclarationsThisTurn++;
 		CardData attacker = p1MonsterCards.get(monIdx);
 		int attackerPower = p1MonsterForwardPower(monIdx);
+		sendAttack(ForwardTarget.CardZone.MONSTER, List.of(monIdx), attackerPower);
 
 		if (!effectiveMonsterHasTrait(true, monIdx, CardData.Trait.BRAVE)) {
 			p1MonsterStates.set(monIdx, CardState.DULL);
@@ -25954,8 +26074,6 @@ public class MainWindow {
 
 		// Combat stays on Declare Attackers until both players have passed on the declaration.
 		refreshAttackButton();
-		sendToOpponent(RemoteOpponent.attackAction(
-				ForwardTarget.CardZone.MONSTER, List.of(monIdx), attackerPower));
 
 		combatPriorityRound(true, attacker.name() + " attacks! (Forward — " + attackerPower + ")", () -> {
 			if (survivingDeclaredAttackers(true).isEmpty()) { skipBlockStepNoAttackers(); return; }
@@ -26327,6 +26445,7 @@ public class MainWindow {
 		CardData attacker = p1BackupCards[bIdx];
 		if (attacker == null) return;
 		int attackerPower = p1BackupForwardPower(bIdx);
+		sendAttack(ForwardTarget.CardZone.BACKUP, List.of(bIdx), attackerPower);
 
 		if (!effectiveBackupHasTrait(true, bIdx, CardData.Trait.BRAVE)) {
 			p1BackupStates[bIdx] = CardState.DULL;
@@ -26341,8 +26460,6 @@ public class MainWindow {
 
 		// Combat stays on Declare Attackers until both players have passed on the declaration.
 		refreshAttackButton();
-		sendToOpponent(RemoteOpponent.attackAction(
-				ForwardTarget.CardZone.BACKUP, List.of(bIdx), attackerPower));
 
 		combatPriorityRound(true, attacker.name() + " attacks! (Forward — " + attackerPower + ")", () -> {
 			if (survivingDeclaredAttackers(true).isEmpty()) { skipBlockStepNoAttackers(); return; }
@@ -26492,6 +26609,16 @@ public class MainWindow {
 	}
 
 	/**
+	 * Tells a networked opponent of the attack this player has just declared. Before it does anything
+	 * here: an ability of theirs can trigger on it (4-042C Babus) and ask them what it chooses as it goes
+	 * on the Stack, and this client waits for an answer they can give only about an attack they know of.
+	 * It also names the board, and the power, as theirs still has them.
+	 */
+	private void sendAttack(ForwardTarget.CardZone zone, List<Integer> indices, int power) {
+		sendToOpponent(RemoteOpponent.attackAction(zone, indices, power));
+	}
+
+	/**
 	 * Declares P1's attack with the Characters at slot codes {@code selection}. One Monster or
 	 * Backup acting as a Forward goes through its own single-attacker path; anything else — a lone
 	 * Forward, or a party of any mix — is resolved here.
@@ -26505,6 +26632,8 @@ public class MainWindow {
 		}
 		p1Turn.attackDeclarationsThisTurn++;
 		p1AttackJoiners.clear();
+		// A party travels as slot codes under FORWARD, which for an all-Forward party are its indices.
+		sendAttack(ForwardTarget.CardZone.FORWARD, selection, partyPower(true, selection));
 
 		// Dull the attackers (Brave ones stay active) and trigger their attack auto-abilities
 		for (int code : selection) dullAndRecordAttacker(true, code);
@@ -26522,11 +26651,8 @@ public class MainWindow {
 		}
 		refreshCombatGlows();
 
-		// Combat stays on Declare Attackers until both players have passed on the declaration. A
-		// party travels as slot codes under FORWARD, which for an all-Forward party are its indices.
+		// Combat stays on Declare Attackers until both players have passed on the declaration.
 		refreshAttackButton();
-		sendToOpponent(RemoteOpponent.attackAction(ForwardTarget.CardZone.FORWARD, selection,
-				partyPower(true, selection)));
 
 		if (selection.size() == 1) {
 			int idx = selection.get(0);

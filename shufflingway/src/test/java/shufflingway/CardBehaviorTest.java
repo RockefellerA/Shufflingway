@@ -16817,6 +16817,198 @@ public class CardBehaviorTest {
 	}
 
 	// =========================================================================================
+	// Rule 7.4: a card that leaves the field while its own ability waits on the Stack is a new card
+	// where it lands, and the ability does not reach it there. 28-081L Kain, broken in response to
+	// his own Jump, stays in the Break Zone. An ability that went on the Stack with its card already
+	// off the field ("when … is put from the field into the Break Zone", or one watching from the
+	// Break Zone) is about that card where it lies, and does reach it.
+	// =========================================================================================
+
+	/** One card and the ability it is moved by; {@code comesBack} when that ability returns it to the field. */
+	private record SelfMover(String name, String type, String text, boolean comesBack) {}
+
+	private static final List<SelfMover> SELF_MOVING_ACTIONS = List.of(
+			new SelfMover("Kain", "Forward", "[[s]]Jump[[/]] 《S》: Remove Kain from the game. Play Kain onto the field "
+					+ "at the end of the turn.", true),
+			new SelfMover("Lightning", "Forward", "[[s]]Switch Schemata[[/]] 《S》: Remove Lightning from the game. "
+					+ "Play Lightning onto the field at the end of the turn.", true),
+			new SelfMover("Rhus", "Forward", "Discard 1 card: Remove Rhus from the game. Play Rhus onto the field at "
+					+ "the end of the turn.", true),
+			new SelfMover("Onion Knight", "Forward", "《Wind》: Remove Onion Knight from the game. If you do so, place "
+					+ "2 Warp Counters on Onion Knight.", false),
+			new SelfMover("Chelinka", "Backup", "《Wind》《Wind》《Dull》: Return Chelinka to your hand.", false),
+			new SelfMover("Ninja", "Forward", "《Water》《Dull》: Return Ninja to your hand.", false),
+			new SelfMover("Gau", "Forward", "《1》《Dull》: Put Gau on top of its owner's deck and shuffle your deck. "
+					+ "Draw 1 card.", false),
+			new SelfMover("Ultros", "Forward", "《Water》《Water》: Put Ultros at the bottom of its owner's deck. If you do "
+					+ "so, shuffle your deck. Then, reveal the top 5 cards of your deck. Play 1 Card Name Ultros among them "
+					+ "onto the field and return the other cards to the bottom of your deck in any order.", false),
+			new SelfMover("Onion Knight", "Forward", "[[s]]Job change: Ninja[[/]] 《S》: Place Onion Knight at the bottom "
+					+ "of your deck. If you do so, search for 1 Card Name Onion Knight with Job Sage and play it onto the "
+					+ "field.", false));
+
+	/**
+	 * P2 with {@code card} on the field and its action ability on the Stack, the cost paid, over a
+	 * deck whose top card is another of that name with Job Sage: what the "If you do so" payoffs find.
+	 */
+	private static MainWindow p2UsingTheAbilityOf(CardData card) {
+		MainWindow mw = new MainWindow();
+		for (int i = 0; i < 6; i++) {
+			CardData inDeck = i == 0 ? makeTextCard(card.name(), "Wind", "Forward", 2, 5000, "Sage", "")
+					: makeForward("Deck " + i, "Wind", 2, 5000);
+			mw.gameState.getIdentity().put(inDeck, false);
+			mw.gameState.getP2MainDeck().addLast(inDeck);
+		}
+		if (card.isBackup()) {
+			mw.gameState.getIdentity().put(card, false);
+			mw.placeP2CardInFirstBackupSlot(card);
+		} else placeP2Forward(mw, card);
+		mw.gameState.pushStack(new StackEntry(card, card.actionAbilities().get(0), false));
+		return mw;
+	}
+
+	/** Seats at P2 another player who takes every "you may" offered. */
+	private static void p2SaysYes(MainWindow mw) {
+		RemoteOpponent p2 = mock(RemoteOpponent.class);
+		when(p2.awaitAnswer(any())).thenReturn(List.of(1));
+		mw.opponent = p2;
+	}
+
+	private static void breakOnP2sField(MainWindow mw, CardData card) {
+		mw.buildGameContext(true).breakTarget(mw.findFieldTarget(card, false));
+		assertTrue(mw.gameState.getP2BreakZone().contains(card), card.name() + " is broken in response");
+	}
+
+	@Test
+	void aCardBrokenInResponseToItsOwnAbilityStaysInTheBreakZone() {
+		for (SelfMover s : SELF_MOVING_ACTIONS) {
+			CardData card = makeTextCard(s.name(), "Wind", s.type(), 2, 5000, null, s.text());
+			MainWindow mw = p2UsingTheAbilityOf(card);
+
+			breakOnP2sField(mw, card);
+			resolveStack(mw);
+			mw.fireEndOfTurnEffects(false);
+			resolveStack(mw);
+
+			assertEquals(List.of(card), mw.gameState.getP2BreakZone(), s.text());
+			assertTrue(mw.p2ForwardCards.isEmpty(), "nothing it does \"if you do so\" happens: " + s.text());
+			assertTrue(mw.gameState.getP2RemovedFromGame().isEmpty(), s.text());
+		}
+	}
+
+	@Test
+	void theSameAbilitiesMoveACardStillOnTheField() {
+		for (SelfMover s : SELF_MOVING_ACTIONS) {
+			CardData card = makeTextCard(s.name(), "Wind", s.type(), 2, 5000, null, s.text());
+			MainWindow mw = p2UsingTheAbilityOf(card);
+			CardRef before = mw.gameState.refTo(card);
+
+			resolveStack(mw);
+
+			// Ultros may be among the five he reveals, and play himself: a new card by then.
+			assertFalse(mw.isOnField(card) && mw.gameState.isCurrent(before), "it left: " + s.text());
+			assertFalse(mw.gameState.getP2BreakZone().contains(card), s.text());
+			if (!s.comesBack()) continue;
+			assertFalse(mw.isOnField(card), s.text());
+			mw.fireEndOfTurnEffects(false);
+			assertTrue(mw.p2ForwardCards.contains(card), s.text());
+		}
+	}
+
+	@Test
+	void kadajBrokenInResponseToHisEndOfTurnAbilityStaysInTheBreakZone() {
+		for (String text : List.of(
+				"At the end of each of your turns, you may remove Kadaj from the game. If you do so, at the end of your "
+						+ "opponent's turn, play Kadaj onto the field.",
+				"At the end of each of your turns, remove Kadaj from the game. At the end of your opponent's turn, play "
+						+ "Kadaj onto the field.")) {
+			for (boolean broken : new boolean[] { true, false }) {
+				MainWindow mw = new MainWindow();
+				p2SaysYes(mw);
+				CardData kadaj = makeTextCard("Kadaj", "Ice", "Forward", 3, 9000, null, text);
+				placeP2Forward(mw, kadaj);
+				mw.autoAbilityTriggers.triggerAutoAbilitiesForEndOfTurn(false);
+				assertEquals(List.of(kadaj), triggerSources(mw), text);
+
+				if (broken) breakOnP2sField(mw, kadaj);
+				resolveStack(mw);
+
+				assertEquals(broken, mw.gameState.getP2BreakZone().contains(kadaj), text);
+				assertEquals(!broken, mw.gameState.getP2RemovedFromGame().contains(kadaj), text);
+			}
+		}
+	}
+
+	@Test
+	void lugaeBrokenInResponseStaysInTheBreakZoneAndGrantsNothing() {
+		for (boolean broken : new boolean[] { true, false }) {
+			MainWindow mw = new MainWindow();
+			CardData lugae = makeLugae(), arrival = makeForward("Arrival", "Ice", 3, 5000);
+			mw.gameState.getIdentity().put(lugae, false);
+			mw.placeP2CardInFirstBackupSlot(lugae);
+			placeP2Forward(mw, arrival);
+			assertEquals(List.of(lugae), triggerSources(mw));
+
+			if (broken) breakOnP2sField(mw, lugae);
+			resolveStack(mw);
+
+			assertEquals(broken, mw.gameState.getP2BreakZone().contains(lugae));
+			assertEquals(broken ? 5000 : 7000, mw.effectiveP2ForwardPower(mw.p2ForwardCards.indexOf(arrival)));
+		}
+	}
+
+	@Test
+	void zenosBrokenBeforeTheEndOfTheTurnStaysInTheBreakZone() {
+		for (boolean broken : new boolean[] { true, false }) {
+			MainWindow mw = new MainWindow();
+			CardData zenos = makeForwardWithText("Zenos", "Dark", 4, 8000, ZENOS_20_130L);
+			p2PlaysFromBreakZone(mw, zenos);
+			resolveStack(mw);
+
+			if (broken) breakOnP2sField(mw, zenos);
+			mw.fireEndOfTurnEffects(false);
+
+			assertEquals(broken, mw.gameState.getP2BreakZone().contains(zenos));
+			assertEquals(!broken, mw.gameState.getP2RemovedFromGame().contains(zenos));
+		}
+	}
+
+	@Test
+	void anAbilityThatWatchesFromTheBreakZoneStillReachesItsCardThere() {
+		// 28-116H Louise: "This effect will trigger only if Louise is in the Break Zone."
+		MainWindow mw = new MainWindow();
+		p2SaysYes(mw);
+		CardData louise = makeTextCard("Louise", "Light", "Forward", 1, 7000, null, "When a Job Warrior of the Crystal enters "
+				+ "your field, you may remove Louise from the game. When you do so, gain 《C》. This effect will trigger only "
+				+ "if Louise is in the Break Zone.");
+		mw.gameState.getIdentity().put(louise, false);
+		mw.gameState.getP2BreakZone().add(louise);
+
+		placeP2Forward(mw, makeTextCard("Warrior", "Light", "Forward", 2, 5000, "Warrior of the Crystal", ""));
+		assertEquals(List.of(louise), triggerSources(mw));
+		resolveStack(mw);
+
+		assertTrue(mw.gameState.getP2RemovedFromGame().contains(louise));
+		assertEquals(1, mw.gameState.getP2Crystals());
+	}
+
+	@Test
+	void ardynStillComesBackFromTheBreakZoneThatSetHimOff() {
+		// 11-065H: he went there before his ability went on the Stack.
+		MainWindow mw = new MainWindow();
+		CardData ardyn = makeTextCard("Ardyn", "Earth", "Forward", 5, 9000, null, "When Ardyn is put from the field into the "
+				+ "Break Zone by your opponent's Summons or abilities, play Ardyn onto the field at the end of the turn.");
+		placeP2Forward(mw, ardyn);
+
+		asAbilityOf(mw, makeForward("Breaker", "Fire", 2, 5000), true, () -> breakOnP2sField(mw, ardyn));
+		assertEquals(List.of(ardyn), triggerSources(mw));
+		resolveStack(mw);
+		mw.fireEndOfTurnEffects(false);
+
+		assertEquals(List.of(ardyn), mw.p2ForwardCards);
+	}
+
+	// =========================================================================================
 	// Dio 26-075C: "Choose 1 Forward. It gains "This Forward must block Dio if possible." until
 	// the end of the turn." The followup was unrecognised, so the ability chose a Forward and did
 	// nothing at all. It is the blocker-side mirror of "Opponent must block [X] if possible":

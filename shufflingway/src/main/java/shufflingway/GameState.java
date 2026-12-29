@@ -3,6 +3,7 @@ package shufflingway;
 import java.util.*;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 /**
  * Holds all mutable game state for an in-progress FFTCG match.
@@ -263,7 +264,7 @@ public class GameState {
         stack.clear();
         stackTargetCards.clear();
         stackTargetRefs.clear();
-        stackSourceRefs.clear();
+        stackSources.clear();
         p2MainDeck.clear();
         p2LbDeck.clear();
         p2DamageZone.clearSilently();
@@ -1172,14 +1173,29 @@ public class GameState {
      * ability that set it up was used — or {@code null} when nothing was recorded. An effect on the
      * ability's own card refers to that incarnation only.
      */
-    public CardRef stackSourceRef(StackEntry entry) { return stackSourceRefs.get(entry); }
+    public CardRef stackSourceRef(StackEntry entry) {
+        StackSource source = stackSources.get(entry);
+        return source == null ? null : source.ref();
+    }
+
+    /**
+     * Whether {@code entry}'s source was on the field as it went onto the Stack. One that was, and no
+     * longer is as the entry resolves, is a new card where it now lies (rule 7.4), though
+     * {@link #isCurrent} still holds: leaving the field is not counted, so that a "when put from the
+     * field into the Break Zone" trigger, which goes on the Stack after the move, reaches its card.
+     */
+    public boolean stackSourceWasOnField(StackEntry entry) {
+        StackSource source = stackSources.get(entry);
+        return source != null && source.onField();
+    }
 
     /**
      * Tells the Stack what an entry's source reference is, when it is not simply its source now (a
-     * delayed auto ability's); set once by the board that owns the field.
+     * delayed auto ability's), and whether a card is on the field; set once by the board that owns it.
      */
-    public void setStackSourceLookup(Function<StackEntry, CardRef> lookup) {
+    public void setStackSourceLookup(Function<StackEntry, CardRef> lookup, Predicate<CardData> onField) {
         stackSourceLookup = lookup != null ? lookup : e -> refTo(e.source());
+        fieldLookup = onField != null ? onField : c -> false;
     }
 
     private void recordTargetCards(StackEntry entry) {
@@ -1196,17 +1212,21 @@ public class GameState {
     }
 
     private void recordSourceRef(StackEntry entry) {
-        if (entry.source() != null) stackSourceRefs.put(entry, stackSourceLookup.apply(entry));
+        if (entry.source() != null)
+            stackSources.put(entry, new StackSource(stackSourceLookup.apply(entry), fieldLookup.test(entry.source())));
     }
 
     /** See {@link #stackTargetCards}; identity-keyed, because two entries can be equal records. */
     private final Map<StackEntry, List<CardData>> stackTargetCards = new IdentityHashMap<>();
     /** See {@link #stackTargetRefs}; kept and dropped with {@link #stackTargetCards}. */
     private final Map<StackEntry, List<CardRef>> stackTargetRefs = new IdentityHashMap<>();
-    /** See {@link #stackSourceRef}; kept past the pop, as {@link #stackTargetCards} is. */
-    private final Map<StackEntry, CardRef> stackSourceRefs = new IdentityHashMap<>();
+    /** An entry's source as it went onto the Stack: {@link #stackSourceRef}, {@link #stackSourceWasOnField}. */
+    private record StackSource(CardRef ref, boolean onField) {}
+    /** See {@link StackSource}; kept past the pop, as {@link #stackTargetCards} is. */
+    private final Map<StackEntry, StackSource> stackSources = new IdentityHashMap<>();
     private Function<ForwardTarget, CardData> stackTargetLookup;
     private Function<StackEntry, CardRef> stackSourceLookup = e -> refTo(e.source());
+    private Predicate<CardData> fieldLookup = c -> false;
 
     // -------------------------------------------------------------------------
     // Card incarnations (rule 7.4)
@@ -1299,8 +1319,8 @@ public class GameState {
                 stackTargetRefs.remove(oldEntry);
                 recordTargetCards(newEntry);
                 // The same ability, redirected: its source is the object it always was.
-                CardRef sourceRef = stackSourceRefs.remove(oldEntry);
-                if (sourceRef != null) stackSourceRefs.put(newEntry, sourceRef);
+                StackSource source = stackSources.remove(oldEntry);
+                if (source != null) stackSources.put(newEntry, source);
                 return true;
             }
         }

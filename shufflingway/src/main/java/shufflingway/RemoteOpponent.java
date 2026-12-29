@@ -16,6 +16,7 @@ import java.util.function.Consumer;
 
 import javax.swing.JDialog;
 import javax.swing.SwingUtilities;
+import javax.swing.Timer;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -48,12 +49,13 @@ import shufflingway.net.MatchSetup;
  * <p><b>Combat priority rounds are replicated</b>: each client holds its own player's half of the
  * window and waits on {@link #awaitPriorityPass} for the other, which works because
  * {@code combatPriorityRound} is written from the local seat and so takes opposite branches on the
- * two clients. A response cast inside the window is an ordinary PLAY_CARD and crosses as one.
+ * two clients. A response cast inside the window is an ordinary PLAY_CARD and crosses as one. At a
+ * phase transition only the player whose turn it is has a window to walk into, so they offer it: a
+ * PRIORITY_OFFER goes out ahead of the ADVANCE_PHASE, and the pass that answers it lets the phase move on.
  *
- * <p>What is <em>not</em> replicated is the priority the phase transitions offer. The client
- * advancing a phase pauses for the opponent, but the other client applies the PHASE_ADVANCE after
- * the fact and has no window to open — giving a remote player priority there needs the offer to go
- * out before the advance, which is a protocol addition rather than another pass.
+ * <p><b>The opponent's actions are taken in turn.</b> The two clients reach one point in the game at
+ * different times, so what arrives is kept in {@link #held} until this board has come to rest where
+ * theirs was when they acted ({@link #isAtRest}). Answers are not: this client may be stopped until it has one.
  */
 class RemoteOpponent implements OpponentController {
 
@@ -88,6 +90,7 @@ class RemoteOpponent implements OpponentController {
 		pendingPartyBlock = null;
 		earlyBlock        = null;
 		held.clear();
+		heldPoll.stop();
 		mw.setAwaitingRemoteBlock(false);
 		for (StackWait w : stackWaits) w.released = true;
 		for (Parked p : parked) p.end();
@@ -108,20 +111,81 @@ class RemoteOpponent implements OpponentController {
 	// ── Inbound ──────────────────────────────────────────────────────────
 
 	/**
-	 * Applies one action from the remote player. Always called on the EDT.
+	 * Applies one action from the remote player, or keeps it until this client is ready for it. Always
+	 * called on the EDT.
 	 *
 	 * @return true if the action was consumed here
 	 */
 	boolean onActionReceived(GameAction action) {
 		if (cancelled || mw.gameState.isP1GameOver()) return false;
-		if (mustHold(action)) {
-			held.add(action);
-			return true;
-		}
-		return apply(action);
+		if (!takesItsTurn(action) || (held.isEmpty() && isReadyFor(action))) return apply(action);
+		if (held.isEmpty()) heldSince = System.nanoTime();
+		held.add(action);
+		heldPoll.start();
+		return true;
 	}
 
-	// ── Holding what follows a battle until it is over here ──────────────
+	// ── Taking the opponent's actions in turn ────────────────────────────
+
+	/**
+	 * What the opponent has done that this client has not caught up with, in the order they did it.
+	 *
+	 * <p>The two clients reach one point in the game at different times: a card slides into its slot
+	 * for as long as its art takes to load, a point of damage is turned over on a timer, a player reads
+	 * a reveal before closing it. Everything on the wire names a card by where it stands, and what
+	 * resolves first is part of the game, so an action is applied only once this board has come to
+	 * rest where theirs was when they took it ({@link #isAtRest}).
+	 */
+	private final ArrayDeque<GameAction> held = new ArrayDeque<>();
+
+	/**
+	 * Looks again at {@link #held} while there is any. It only posts the look: applying an action can
+	 * park in a nested event loop, and a Swing timer stays silent until its listener has returned.
+	 */
+	private final Timer heldPoll = new Timer(HELD_POLL_MS, e -> SwingUtilities.invokeLater(this::applyNextHeld));
+	private static final int HELD_POLL_MS = 50;
+
+	/**
+	 * How long the first held action waits with nothing on this client left to account for it, before
+	 * it is applied regardless. A board read as busy when it is not would otherwise stop the game for
+	 * both players. Longer than any animation, and never run down by a player who is deciding.
+	 */
+	long heldLimitMs = 20_000;
+
+	/** When the first held action was last known to have something to wait for ({@link System#nanoTime}). */
+	private long heldSince;
+
+	/**
+	 * Whether {@code action} waits behind what the opponent did before it. A pass does: it says they
+	 * are done, so what they did first comes first. An answer to a question never does, nor a BLOCK:
+	 * this client may be stopped until it has it. Nor does the opening hand, settled before there is a
+	 * board, or a goodbye.
+	 */
+	private static boolean takesItsTurn(GameAction action) {
+		return switch (action.type()) {
+			case PLAY_CARD, LB_PLAY, WARP_PLAY, PRIME, BORROWED_PLAY, ACTIVATE_ABILITY, DISCARD_HAND,
+					ATTACK, ADVANCE_PHASE, PRIORITY_OFFER, DEBUG -> true;
+			case CHOICE -> passKind(action) != null;
+			default -> false;
+		};
+	}
+
+	/** Which pass {@code action} is, or {@code null} for anything else. */
+	private static ChoiceKind passKind(GameAction action) {
+		if (action.type() != ActionType.CHOICE) return null;
+		String kind = action.payload().optString("kind", "");
+		return kind.equals(ChoiceKind.STACK_PASS.name())    ? ChoiceKind.STACK_PASS
+			 : kind.equals(ChoiceKind.PRIORITY_PASS.name()) ? ChoiceKind.PRIORITY_PASS
+			 : null;
+	}
+
+	/** Whether {@code action} moves the turn on, rather than being made inside a step of it. */
+	private static boolean movesTheTurnOn(GameAction action) {
+		return switch (action.type()) {
+			case ATTACK, ADVANCE_PHASE, PRIORITY_OFFER -> true;
+			default -> false;
+		};
+	}
 
 	/**
 	 * True from the opponent's ATTACK until its battle is over on this client and whatever it set
@@ -132,26 +196,101 @@ class RemoteOpponent implements OpponentController {
 	 */
 	private boolean battleInProgress;
 
-	/** Actions waiting on {@link #battleInProgress}, in the order they arrived. */
-	private final ArrayDeque<GameAction> held = new ArrayDeque<>();
+	/** How many actions are being applied, one inside another's nested event loop. */
+	private int applying;
 
-	/** Whether {@code action} belongs after the battle being fought, rather than to it. */
-	private static boolean followsBattle(GameAction action) {
-		return switch (action.type()) {
-			case ATTACK, ADVANCE_PHASE, PRIORITY_OFFER -> true;
-			default -> false;
-		};
+	/** Everything begun on this client and not finished, whatever nested event loop it is in. */
+	private int underWay() {
+		return applying + mw.stepsUnderWay();
+	}
+
+	/** The wait holding the EDT, or {@code null} when none is. */
+	private Parked innermostWait() {
+		return parked.isEmpty() ? null : parked.get(parked.size() - 1);
 	}
 
 	/**
-	 * Anything behind a held action waits with it, to keep the opponent's order. Answers never do:
-	 * a CHOICE or BLOCK may be what the battle itself is waiting on, and a DISCONNECT ends it.
+	 * Whether this client has come to rest at a point where the opponent may act: waiting for their
+	 * pass with nothing begun since the wait did, or with no wait, nothing under way and the Stack
+	 * empty. Inside a battle of theirs only a wait counts, as they act there in priority windows alone.
 	 */
-	private boolean mustHold(GameAction action) {
-		return switch (action.type()) {
-			case CHOICE, BLOCK, DISCONNECT -> false;
-			default -> !held.isEmpty() || (battleInProgress && followsBattle(action));
+	private boolean isAtRest() {
+		if (mw.isArriving()) return false;
+		Parked wait = innermostWait();
+		if (wait == null) return underWay() == 0 && !battleInProgress && mw.gameState.getStack().isEmpty();
+		if (wait.ended || underWay() > wait.underWay) return false;
+		return switch (wait.kind) {
+			case STACK_PASS    -> stackWaits.get(stackWaits.size() - 1).entry == mw.gameState.peekStack();
+			case PRIORITY_PASS -> mw.gameState.getStack().isEmpty();
+			default            -> false;   // they are answering a question, and act only once they have
 		};
+	}
+
+	/** Whether {@code action} comes next here: the board is at rest, and it is one they take at that point. */
+	private boolean isReadyFor(GameAction action) {
+		if (!isAtRest()) return false;
+		Parked wait = innermostWait();
+		// With no wait, a pass is for a priority round this client is about to open, and is kept for it.
+		if (wait == null) return true;
+		ChoiceKind pass = passKind(action);
+		return pass != null ? pass == wait.kind : !movesTheTurnOn(action);
+	}
+
+	/**
+	 * The held action that comes next, or {@code null} while none does. That is the first — but at
+	 * rest in a wait, nothing on this client can go on until the opponent acts, so one that cannot
+	 * come in the wait lets the ones behind it through: it was sent ahead of its time.
+	 */
+	private GameAction nextHeld() {
+		if (!isAtRest()) return null;
+		for (GameAction action : held) {
+			if (isReadyFor(action)) return action;
+			if (innermostWait() == null) return null;
+		}
+		return null;
+	}
+
+	/**
+	 * Applies the held action that comes next, if one does. The next look is posted before this one is
+	 * applied, since applying it can park in a nested event loop.
+	 */
+	private void applyNextHeld() {
+		if (cancelled || mw.gameState.isP1GameOver() || held.isEmpty()) { heldPoll.stop(); return; }
+		GameAction next = nextHeld();
+		if (next == null) {
+			if (!heldTooLong()) return;
+			next = held.peek();
+			mw.logEntry("[Sync] Went ahead with the opponent's " + next.type() + " without this board coming to rest.");
+		}
+		unhold(next);
+		if (!held.isEmpty()) SwingUtilities.invokeLater(this::applyNextHeld);
+		apply(next);
+	}
+
+	/** Takes {@code action} itself off {@link #held}. */
+	private void unhold(GameAction action) {
+		held.removeIf(a -> a == action);
+		heldSince = System.nanoTime();
+		if (held.isEmpty()) heldPoll.stop();
+	}
+
+	/**
+	 * Whether the first held action has waited out {@link #heldLimitMs}. The time does not run while
+	 * this player has something to decide, or the opponent a question to answer.
+	 */
+	private boolean heldTooLong() {
+		Parked wait = innermostWait();
+		boolean asked = wait != null && wait.kind != ChoiceKind.STACK_PASS && wait.kind != ChoiceKind.PRIORITY_PASS;
+		if (asked || mw.p1IsDeciding()) heldSince = System.nanoTime();
+		return System.nanoTime() - heldSince > heldLimitMs * 1_000_000;
+	}
+
+	/** Takes the pass a wait about to begin is for, when it is here and comes next. */
+	private boolean takeHeldPass(ChoiceKind kind) {
+		GameAction first = held.peek();
+		if (first == null || passKind(first) != kind || mw.isArriving()) return false;
+		unhold(first);
+		return true;
 	}
 
 	private void onBattleOver() {
@@ -159,20 +298,16 @@ class RemoteOpponent implements OpponentController {
 		if (!held.isEmpty()) SwingUtilities.invokeLater(this::applyNextHeld);
 	}
 
-	/**
-	 * Applies the first held action, stopping at one that must wait for a battle an earlier one
-	 * began. A response to that battle does not wait, as it is part of it. The next is scheduled
-	 * before this one is applied, since applying it can park in a nested event loop.
-	 */
-	private void applyNextHeld() {
-		if (cancelled || mw.gameState.isP1GameOver() || held.isEmpty()) return;
-		if (battleInProgress && followsBattle(held.peek())) return;
-		GameAction action = held.poll();
-		if (!held.isEmpty()) SwingUtilities.invokeLater(this::applyNextHeld);
-		apply(action);
+	private boolean apply(GameAction action) {
+		applying++;
+		try {
+			return applyByType(action);
+		} finally {
+			applying--;
+		}
 	}
 
-	private boolean apply(GameAction action) {
+	private boolean applyByType(GameAction action) {
 		switch (action.type()) {
 			case KEEP_HAND      -> applyKeepHand(action.payload());
 			case MULLIGAN       -> applyMulligan(action.payload());
@@ -786,6 +921,8 @@ class RemoteOpponent implements OpponentController {
 		final ChoiceKind    kind;
 		final JDialog       dialog;
 		final SecondaryLoop loop = Toolkit.getDefaultToolkit().getSystemEventQueue().createSecondaryLoop();
+		/** What was under way as the wait began, beneath it: none of that can finish before the wait does. */
+		int                 underWay;
 		boolean             ended;
 		Parked(ChoiceKind kind, JDialog dialog) { this.kind = kind; this.dialog = dialog; }
 
@@ -869,8 +1006,10 @@ class RemoteOpponent implements OpponentController {
 	private void parkUntilAnswered(Parked wait) {
 		// A loop told to exit before it is entered blocks anyway, so an ended wait never enters.
 		if (cancelled || wait.ended || hasDelivered(wait.kind)) return;
+		wait.underWay = underWay();
 		parked.add(wait);
 		mw.refreshOpponentWaitBlock();
+		if (!held.isEmpty()) SwingUtilities.invokeLater(this::applyNextHeld);
 		try {
 			wait.loop.enter();
 		} finally {
@@ -879,6 +1018,7 @@ class RemoteOpponent implements OpponentController {
 			for (Parked outer : parked)
 				if (cancelled || hasDelivered(outer.kind)) outer.end();
 			mw.refreshOpponentWaitBlock();
+			if (!held.isEmpty()) SwingUtilities.invokeLater(this::applyNextHeld);
 		}
 	}
 
@@ -927,7 +1067,7 @@ class RemoteOpponent implements OpponentController {
 	 */
 	boolean awaitStackPass(StackEntry entry) {
 		if (cancelled) return false;
-		if (takeDelivered(ChoiceKind.STACK_PASS) != null) return true;
+		if (takeDelivered(ChoiceKind.STACK_PASS) != null || takeHeldPass(ChoiceKind.STACK_PASS)) return true;
 		StackWait wait = new StackWait(entry, new Parked(ChoiceKind.STACK_PASS,
 				mw.buildWaitingForOpponentDialog(
 						"Waiting for your opponent to respond to " + entry.source().name() + "...")));
@@ -1252,6 +1392,7 @@ class RemoteOpponent implements OpponentController {
 	 * releases this wait.
 	 */
 	void awaitPriorityPass() {
+		if (!hasDelivered(ChoiceKind.PRIORITY_PASS) && takeHeldPass(ChoiceKind.PRIORITY_PASS)) return;
 		awaitChoice(ChoiceKind.PRIORITY_PASS, "Waiting for your opponent to respond...");
 	}
 

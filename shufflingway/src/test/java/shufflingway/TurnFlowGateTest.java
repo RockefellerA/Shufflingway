@@ -92,6 +92,31 @@ public class TurnFlowGateTest {
         assertTrue(gate.isClear());
     }
 
+    /** One that has come up still blocks until it is dealt with, but nothing is on its way any more. */
+    @Test
+    void aTriggerThatHasComeUpIsPendingButNotAwaited() {
+        TurnFlowGate gate = new TurnFlowGate();
+        gate.beginPendingTrigger();
+        gate.beginPendingTrigger();
+        assertEquals(2, gate.awaitedTriggers());
+
+        gate.pendingTriggerDue();
+        assertEquals(1, gate.awaitedTriggers());
+        assertEquals(2, gate.pendingTriggers());
+
+        gate.endPendingTrigger();
+        assertEquals(1, gate.awaitedTriggers(), "the other is still behind its animation");
+
+        gate.endPendingTrigger();
+        assertEquals(0, gate.awaitedTriggers(), "dropped before it came up, it is not on its way either");
+        assertTrue(gate.isClear());
+
+        gate.pendingTriggerDue();
+        gate.beginPendingTrigger();
+        gate.reset();
+        assertEquals(0, gate.awaitedTriggers());
+    }
+
     /**
      * An unbalanced end is a caller bug, but it must not drive the count negative — that would
      * report the board settled while a genuinely later choice is open, freezing the game rather

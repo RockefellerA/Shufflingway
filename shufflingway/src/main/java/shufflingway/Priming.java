@@ -192,7 +192,7 @@ class Priming {
 	/**
 	 * True when {@code isP1} currently holds a window in which they may prime. Priming is a Main Phase action:
 	 * it may be taken only during its controller's own Main Phase 1 or Main Phase 2, and only while
-	 * the Stack is empty.
+	 * the Stack is empty and nothing is on its way there ({@link MainWindow#p1WaitsForArrival}).
 	 *
 	 * <p>All three conditions are load-bearing and the phase alone is not enough — the phase is a
 	 * property of the game, not of a player, so P2's Main Phase reads as a Main Phase to P1 too.
@@ -204,7 +204,7 @@ class Priming {
 		GameState.GamePhase phase = mw.gameState.getCurrentPhase();
 		return (phase == GameState.GamePhase.MAIN_1 || phase == GameState.GamePhase.MAIN_2)
 				&& mw.gameState.getCurrentPlayer() == (isP1 ? GameState.Player.P1 : GameState.Player.P2)
-				&& mw.gameState.getStack().isEmpty();
+				&& mw.gameState.getStack().isEmpty() && !(isP1 && mw.p1WaitsForArrival());
 	}
 
 	/** Whether {@code isP1} may prime its Forward at {@code idx} right now, paying for it aside. */
