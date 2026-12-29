@@ -14,6 +14,7 @@ import java.awt.Toolkit;
 import java.awt.Window;
 import java.awt.event.InputEvent;
 import java.awt.event.MouseEvent;
+import java.awt.event.WindowEvent;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
@@ -24,6 +25,7 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JTabbedPane;
@@ -43,7 +45,8 @@ import shufflingway.dialog.CardPickerDialog;
  * Both pickers give it one Confirm that says how many are picked, open from the start: the Break
  * Zone dialog (15-140S Rufus), in place of its Confirm and Skip, and the field's in-place target bar
  * (11-126R Rosa; 2-077L Vincent's "as many as you want", beside his running total). A bounded
- * "up to N" keeps the buttons it had.
+ * "up to N" keeps the buttons it had. A choice that has to be made, there or in an ability's menu of
+ * actions, has no way out but its Confirm.
  *
  * <p>The pickers are modal dialogs, shown on screen for the clicks to pass their event filter, so
  * these run only with {@code -Pdisplay}.
@@ -126,6 +129,37 @@ class AnyNumberPickerTest {
     }
 
     @Test
+    void aMandatoryChoiceCannotBeClosedUnanswered() throws Exception {
+        // 25-114R Kain: "choose 1 Forward in your Break Zone."
+        assumeDisplay();
+        mw = new MainWindow();
+        List<CardData> zone = List.of(turk("Reno", 3), turk("Rude", 3));
+        List<ForwardTarget> eligible = targetsInto(zone);
+        BlockingQueue<List<ForwardTarget>> answer = new ArrayBlockingQueue<>(1);
+        SwingUtilities.invokeLater(() -> answer.add(mw.showBreakZoneSelectDialog(eligible, zone, 1, false, TITLE)));
+
+        JDialog dlg = awaitDialog();
+        close(dlg);
+        assertTrue(onEdt(dlg::isShowing), "one of them has to be chosen");
+        assertTrue(answer.isEmpty());
+
+        click(labels(dlg, l -> "Rude".equals(l.getText())).get(0));
+        SwingUtilities.invokeLater(button(dlg, "Confirm")::doClick);
+        assertEquals(List.of(eligible.get(1)), answer.poll(5, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void closingAnUpToChoiceSkipsIt() throws Exception {
+        assumeDisplay();
+        mw = new MainWindow();
+        List<CardData> zone = List.of(turk("Reno", 3), turk("Rude", 3));
+        BlockingQueue<List<ForwardTarget>> answer = openBreakZone(zone, targetsInto(zone), 1, PickGate.ANY);
+
+        close(awaitDialog());
+        assertEquals(List.of(), answer.poll(5, TimeUnit.SECONDS));
+    }
+
+    @Test
     void bothPlayersCardsShareOneSelectionAcrossTheirTabs() throws Exception {
         assumeDisplay();
         mw = new MainWindow();
@@ -170,6 +204,55 @@ class AnyNumberPickerTest {
 
         SwingUtilities.invokeLater(select::doClick);
         assertEquals(List.of(1), answer.poll(5, TimeUnit.SECONDS));
+    }
+
+    // ── Action menu ──────────────────────────────────────────────────────
+
+    @Test
+    void aMandatoryActionMenuCannotBeClosedUnanswered() throws Exception {
+        assumeDisplay();
+        mw = new MainWindow();
+        BlockingQueue<List<String>> answer = openMenu(1, false);
+
+        JDialog dlg = awaitDialog("Reno — Select 1 action");
+        close(dlg);
+        assertTrue(onEdt(dlg::isShowing), "one of them has to be selected");
+        assertTrue(answer.isEmpty());
+
+        SwingUtilities.invokeLater(button(dlg, "Confirm")::doClick);
+        assertEquals(List.of("Draw 1 card."), answer.poll(5, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void closingAnUpToActionMenuSelectsNothing() throws Exception {
+        assumeDisplay();
+        mw = new MainWindow();
+        BlockingQueue<List<String>> answer = openMenu(2, true);
+
+        close(awaitDialog("Reno — Select up to 2 actions"));
+        assertEquals(List.of(), answer.poll(5, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void anActionMenuShortOfOptionsConfirmsWithAllOfThem() throws Exception {
+        assumeDisplay();
+        mw = new MainWindow();
+        BlockingQueue<List<String>> answer = openMenu(3, false);
+
+        JDialog dlg = awaitDialog("Reno — Select 3 actions");
+        JButton confirm = button(dlg, "Confirm");
+        List<JCheckBox> boxes = onEdt(() -> {
+            List<JCheckBox> out = new ArrayList<>();
+            collectBoxes(dlg.getContentPane(), out);
+            return out;
+        });
+        SwingUtilities.invokeAndWait(boxes.get(0)::doClick);
+        assertFalse(onEdt(confirm::isEnabled));
+        SwingUtilities.invokeAndWait(boxes.get(1)::doClick);
+        assertTrue(onEdt(confirm::isEnabled), "both of the two there are");
+
+        SwingUtilities.invokeLater(confirm::doClick);
+        assertEquals(List.of("Draw 1 card.", "Gain 1 Crystal."), answer.poll(5, TimeUnit.SECONDS));
     }
 
     // ── Field target bar ─────────────────────────────────────────────────
@@ -270,6 +353,14 @@ class AnyNumberPickerTest {
         return answer;
     }
 
+    /** Opens Reno's menu of two actions, {@code count} to be selected; the answer lands in the queue. */
+    private BlockingQueue<List<String>> openMenu(int count, boolean upTo) {
+        BlockingQueue<List<String>> answer = new ArrayBlockingQueue<>(1);
+        SwingUtilities.invokeLater(() -> answer.add(mw.autoAbilityTriggers.showSelectActionsDialog(turk("Reno", 3),
+                List.of("Draw 1 card.", "Gain 1 Crystal."), count, upTo)));
+        return answer;
+    }
+
     /** Opens the field's in-place bar as an "up to {@code max}", budgeted when {@code budget} ≥ 0. */
     private BlockingQueue<List<ForwardTarget>> openFieldBar(List<ForwardTarget> eligible, int max, int budget) {
         BlockingQueue<List<ForwardTarget>> answer = new ArrayBlockingQueue<>(1);
@@ -308,6 +399,11 @@ class AnyNumberPickerTest {
         return null;
     }
 
+    /** Closes {@code dlg} as the X in its title bar does. */
+    private static void close(JDialog dlg) throws Exception {
+        SwingUtilities.invokeAndWait(() -> dlg.dispatchEvent(new WindowEvent(dlg, WindowEvent.WINDOW_CLOSING)));
+    }
+
     private static JButton button(JDialog dlg, String text) throws Exception {
         return onEdt(() -> buttons(dlg).stream().filter(b -> text.equals(b.getText())).findFirst()
                 .orElseThrow(() -> new AssertionError("no " + text + " button")));
@@ -320,6 +416,13 @@ class AnyNumberPickerTest {
             if (found != null) return found;
         }
         return null;
+    }
+
+    private static void collectBoxes(Container root, List<JCheckBox> out) {
+        for (Component c : root.getComponents()) {
+            if (c instanceof JCheckBox b) out.add(b);
+            if (c instanceof Container k) collectBoxes(k, out);
+        }
     }
 
     private static List<JButton> buttons(Container root) {

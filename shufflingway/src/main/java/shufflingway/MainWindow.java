@@ -16266,7 +16266,8 @@ public class MainWindow {
 			abilityCostCards.remove(entry);
 			String pfx = entry.isP1() ? "" : "[P2] ";
 			logEntry(pfx + "\"" + entry.source().name() + "\" — "
-					+ (noTargetLeft ? "none of its targets remain, effect cancelled" : "effect cancelled"));
+					+ (!noTargetLeft ? "" : entry.preSelectedTargets().isEmpty() ? "no target was chosen, "
+							: "none of its targets remain, ") + "effect cancelled");
 			if (entry.isSummon()) {
 				if (entry.isP1()) {
 					addToBreakZone(entry.source());
@@ -17055,8 +17056,8 @@ public class MainWindow {
 	 * CP payment dialog for LB casting — mirrors showPaymentDialog but has no
 	 * hand-card to exclude and calls executeLbPlay on confirm.
 	 */
-	private void showLbCpPaymentDialog(CardData card, int lbCastIdx, Set<Integer> pendingLbPayment) {
-		new LbPaymentDialog(frame, card,
+	void showLbCpPaymentDialog(CardData card, int lbCastIdx, Set<Integer> pendingLbPayment) {
+		new LbPaymentDialog(frame, card, effectiveCastCost(card), isAnyElementCast(card),
 				gameState.getP1Hand(), cpPayableBackupCards(true), p1BackupStates, p1BackupUrls,
 				this::showZoomAt, this::hideZoom,
 				lightDarkDiscardGrants(true),

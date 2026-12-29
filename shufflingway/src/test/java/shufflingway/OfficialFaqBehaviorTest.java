@@ -1228,6 +1228,7 @@ class OfficialFaqBehaviorTest {
 		p2Arrives(mw, halone_26_037H());
 		resolveStack(mw);
 		assertTrue(mw.gameState.getP1Hand().contains(kept));
+		assertTrue(mw.gameLogText().contains("\"Halone\" — no target was chosen, effect cancelled"), mw.gameLogText());
 	}
 
 	@Test

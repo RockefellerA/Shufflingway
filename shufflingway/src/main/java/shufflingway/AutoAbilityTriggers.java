@@ -8971,7 +8971,8 @@ final class AutoAbilityTriggers {
 	/**
 	 * Shows a modal dialog for P1 to choose actions from a "select N of M" list.
 	 * Uses radio buttons when exactly 1 must be chosen, checkboxes otherwise.
-	 * Returns the chosen action texts, or an empty list if the dialog is dismissed.
+	 * Returns the chosen action texts. Closing the window selects none of an {@code upTo} list; a list
+	 * that has to be selected from has no way out but Confirm.
 	 */
 	List<String> showSelectActionsDialog(
 			CardData source, List<String> actions, int selectCount, boolean upTo) {
@@ -8983,7 +8984,7 @@ final class AutoAbilityTriggers {
 
 		JDialog dlg = new JDialog(mw.frame, title, true);
 		dlg.setResizable(false);
-		dlg.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+		dlg.setDefaultCloseOperation(upTo ? JDialog.DISPOSE_ON_CLOSE : JDialog.DO_NOTHING_ON_CLOSE);
 
 		List<String> result = new ArrayList<>();
 
@@ -9034,7 +9035,8 @@ final class AutoAbilityTriggers {
 					} else {
 						for (javax.swing.JCheckBox c : checks) c.setEnabled(true);
 					}
-					confirmBtn.setEnabled(upTo || sel == selectCount);
+					// All of them will do when there are fewer than it asks for: Confirm is the only way out.
+					confirmBtn.setEnabled(upTo || sel == Math.min(selectCount, n));
 				});
 				choicesPanel.add(cb);
 			}

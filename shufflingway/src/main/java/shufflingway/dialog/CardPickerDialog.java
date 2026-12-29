@@ -1551,6 +1551,7 @@ public class CardPickerDialog {
      *
      * <p>A gate can put {@code maxCount} out of reach — four different Elements cannot be found in
      * a zone holding three — so a mandatory selection confirms at the largest legal size instead.
+     * Confirm is the only way out of one; closing the window skips an {@code upTo} selection.
      *
      * <p>{@code sides} names the two pools of an effect that offers both players' cards, which gives
      * each a tab, an empty one included; the picks are shared across them. {@code null} is an effect
@@ -1562,7 +1563,7 @@ public class CardPickerDialog {
             int maxCount, boolean upTo, String title, PickGate gate, Sides sides) {
         JDialog dlg = new JDialog(owner, title, true);
         dlg.setResizable(false);
-        dlg.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+        dlg.setDefaultCloseOperation(upTo ? JDialog.DISPOSE_ON_CLOSE : JDialog.DO_NOTHING_ON_CLOSE);
 
         List<ForwardTarget> chosen = new ArrayList<>();
         Set<Integer> sel = new LinkedHashSet<>();

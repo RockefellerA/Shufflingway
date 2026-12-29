@@ -45,6 +45,8 @@ public class LbPaymentDialog {
 
     private final JFrame         owner;
     private final CardData       card;
+    private final int            cost;
+    private final boolean        anyElementCast;
     private final List<CardData> hand;
     private final CardData[]     backupCards;
     private final CardState[]    backupStates;
@@ -71,6 +73,10 @@ public class LbPaymentDialog {
     private final java.util.Set<String> ldDiscardGrants;
 
     /**
+     * @param cost what the cast costs now, with every reduction and increase applied (see
+     *     {@code MainWindow.effectiveCastCost})
+     * @param anyElementCast whether CP of any Element pays for it, as for a Light/Dark card (see
+     *     {@code MainWindow.isAnyElementCast})
      * @param ldDiscardGrants Light/Dark elements the player may discard from hand for CP via a
      *     field grant (see {@code MainWindow.lightDarkDiscardGrants}); empty when none apply.
      * @param breakForCpSlots backup slots that may be broken for CP, mapped to how much each
@@ -78,7 +84,7 @@ public class LbPaymentDialog {
      * @param cpElements every Element a Backup can produce CP of here (see
      *     {@code MainWindow.cpElementsOf})
      */
-    public LbPaymentDialog(JFrame owner, CardData card,
+    public LbPaymentDialog(JFrame owner, CardData card, int cost, boolean anyElementCast,
             List<CardData> hand, CardData[] backupCards, CardState[] backupStates,
             String[] backupUrls, Consumer<String> onZoom, Runnable onZoomHide,
             java.util.Set<String> ldDiscardGrants,
@@ -88,6 +94,8 @@ public class LbPaymentDialog {
         this.breakForCpSlots = breakForCpSlots == null ? Map.of() : breakForCpSlots;
         this.owner        = owner;
         this.card         = card;
+        this.cost         = cost;
+        this.anyElementCast = anyElementCast;
         this.hand         = hand;
         this.backupCards  = backupCards;
         this.backupStates = backupStates;
@@ -105,8 +113,7 @@ public class LbPaymentDialog {
 
         String   elem  = card.element();
         String[] elems = card.elements();
-        int      cost  = card.cost();
-        boolean  isLD  = card.isLightOrDark();
+        boolean  isLD  = card.isLightOrDark() || anyElementCast;
 
         Map<String, Integer> bankCpByElem = new LinkedHashMap<>();
         if (isLD) bankCpByElem.put(elem, 0);
@@ -121,7 +128,8 @@ public class LbPaymentDialog {
                 eligibleBackupSlots.add(i);
         }
 
-        // 1 CP of each of the card's Elements; a Light/Dark card owes none in particular.
+        // 1 CP of each of the card's Elements; a Light/Dark card owes none in particular, nor does one
+        // that CP of any Element pays for.
         Map<String, Integer> costByElem = isLD ? new LinkedHashMap<>() : requiredCpByElement(elems, null);
         CpPaymentBar cpBar = new CpPaymentBar(cost, costByElem);
         JButton confirmBtn = new JButton("Confirm");
