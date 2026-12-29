@@ -50655,6 +50655,55 @@ public class CardBehaviorTest {
 		assertEquals("play", RevealTake.FIELD.takeVerb());
 	}
 
+	@Test
+	void theRevealDialogNamesNoCountWhereTheCardPrintsNone() {
+		// 23-070H Hythlodaeus: "Play any number of Characters among them onto the field".
+		String hythlodaeus = RevealTake.takes(Integer.MAX_VALUE, false, "Character");
+		assertEquals("Reveal \u2014 Play any number of Characters onto Field, Rest to Break Zone",
+				RevealTake.FIELD.title(hythlodaeus, RevealRest.BREAK_ZONE));
+		assertEquals("Click '\u2192 Field' on any number of Characters to play. The rest go to your Break Zone.",
+				RevealTake.FIELD.instruction(hythlodaeus, -1, RevealRest.BREAK_ZONE));
+		// 10-065L Warrior of Light: "as many Job Standard Unit Forwards as you want with a total cost of 5 or less".
+		String warrior = RevealTake.takes(Integer.MAX_VALUE, false, "Job Standard Unit Forward");
+		assertEquals("Reveal \u2014 Play any number of Job Standard Unit Forwards onto Field, Rest to Bottom",
+				RevealTake.FIELD.title(warrior, RevealRest.BOTTOM));
+		assertTrue(RevealTake.FIELD.instruction(warrior, 5, RevealRest.BOTTOM)
+				.startsWith("Click '\u2192 Field' on any number of Job Standard Unit Forwards totalling cost 5 or less to play."));
+	}
+
+	@Test
+	void theRevealDialogNamesTheCountTheCardPrints() {
+		// 16-070L Kirin's "Play 1 Forward of cost 4" is owed; 26-053L Bartz's "Play up to 1" is an offer.
+		assertEquals("1 Forward of cost 4", RevealTake.takes(1, true, "Forward of cost 4"));
+		assertEquals("up to 1 Character of cost 3 or less", RevealTake.takes(1, false, "Character of cost 3 or less"));
+		// 21-121L Warrior of Light: the plural goes on the noun, not on the end of the cost.
+		assertEquals("up to 2 Characters of cost 3", RevealTake.takes(2, false, "Character of cost 3"));
+		// 18-109C Snow, whose removal is owed as well.
+		String snow = RevealTake.takes(1, true, "Category XIII card");
+		assertEquals("Reveal \u2014 Remove 1 Category XIII card from the Game, Rest to Bottom",
+				RevealTake.RFG_CASTABLE.title(snow, RevealRest.BOTTOM));
+		assertTrue(RevealTake.RFG_CASTABLE.instruction(snow, -1, RevealRest.BOTTOM)
+				.startsWith("Click '\u2192 Remove' on 1 Category XIII card to remove from the game."));
+		// 22-097L Curilla prints both: "up to 2 Job Knight with a total cost of 4 or less".
+		assertTrue(RevealTake.FIELD.instruction(RevealTake.takes(2, false, "Job Knight Character"), 4, RevealRest.BOTTOM)
+				.startsWith("Click '\u2192 Field' on up to 2 Job Knight Characters totalling cost 4 or less to play."));
+	}
+
+	@Test
+	void theRevealDialogPutsNoTotalOnACountForEachKind() {
+		// 26-115H Mid Previa, and the cost budget her phrase already ends in is not said twice.
+		String previa = LookAtDeckDialogs.describeTypeQuotas(List.of("Forward", "Backup", "Monster"))
+				+ " with a total cost of 8 or less";
+		assertEquals("Reveal \u2014 Play up to 1 Forward, up to 1 Backup and up to 1 Monster with a total cost of 8 "
+				+ "or less onto Field, Rest to Break Zone", RevealTake.FIELD.title(previa, RevealRest.BREAK_ZONE));
+		assertEquals("Click '\u2192 Field' on up to 1 Forward, up to 1 Backup and up to 1 Monster with a total cost of 8 "
+				+ "or less to play. The rest go to your Break Zone.",
+				RevealTake.FIELD.instruction(previa, -1, RevealRest.BREAK_ZONE));
+		assertEquals("up to 2 Forwards and up to 1 Backup",
+				LookAtDeckDialogs.describeTypeQuotas(List.of("Forward", "Forward", "Backup")));
+		assertEquals("up to 1 Forward", LookAtDeckDialogs.describeTypeQuotas(List.of("Forward")));
+	}
+
 
 	// =========================================================================================
 	// Golbez 17-140S: a cast-time discount whose price is a triggered ability.

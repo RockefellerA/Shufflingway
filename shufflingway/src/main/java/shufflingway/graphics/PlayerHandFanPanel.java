@@ -115,7 +115,7 @@ public class PlayerHandFanPanel extends JComponent {
 	 */
 	private static final int FACE_SUPERSAMPLE = 2;
 
-	/** Ring drawn around a card you can actually pay for right now. */
+	/** Ring drawn around a card you can play or use right now, by any route its menu offers. */
 	private static final Color PLAYABLE_GLOW = new Color(30, 144, 255);
 	/** A cost that an effect has brought down, and one an effect has pushed up. */
 	private static final Color COST_DOWN = new Color(0x44EE44);
@@ -125,8 +125,8 @@ public class PlayerHandFanPanel extends JComponent {
 
 	/**
 	 * What the rules currently say about a card in hand: what it would cost to cast right now
-	 * against what is printed on it, whether it can be cast at all, and whether the opponent has
-	 * seen it — revealed from the hand, or revealed on its way in — which draws an eye on it.
+	 * against what is printed on it, whether it can be played or used at all, and whether the opponent
+	 * has seen it — revealed from the hand, or revealed on its way in — which draws an eye on it.
 	 *
 	 * <p>Every judgement here is the window's to make — affordability, timing, name conflicts — so
 	 * the panel is handed the answers rather than the rules.
@@ -171,7 +171,7 @@ public class PlayerHandFanPanel extends JComponent {
 	private boolean hoverFrozen;
 
 	/**
-	 * @param stateOf        asked, per hand index, what that card costs and whether it can be cast;
+	 * @param stateOf        asked, per hand index, what that card costs and whether it can be played;
 	 *                       consulted on every paint, so it must be cheap and side-effect free
 	 * @param onHoverChanged fired with the newly hovered index, or -1 when the pointer leaves every
 	 *                       card — drives the side-panel preview

@@ -2826,7 +2826,7 @@ public class MainWindow {
 		nextPhaseButton.setIconTextGap(UiScale.scale(3));
 		nextPhaseButton.setEnabled(false);
 		nextPhaseButton.setFocusPainted(false);
-		nextPhaseButton.addActionListener(e -> onNextPhase());
+		nextPhaseButton.addActionListener(e -> { if (!p1BattleSettling) onNextPhase(); });
 
 		// Pulsing glow. Runs only while the button is on screen and enabled, the one time it
 		// paints, so a window that is never shown — every one the test suite builds — never starts
@@ -3611,6 +3611,7 @@ public class MainWindow {
 	 */
 	private void clearPendingCombatState() {
 		setAttackSubStep(-1);
+		p1BattleSettling           = false;
 		pendingP2Attacker          = null;
 		pendingP2AttackerIdx       = -1;
 		pendingP2AttackerIsMonster = false;
@@ -4277,18 +4278,18 @@ public class MainWindow {
 
 	/**
 	 * What the fan should say about the card at {@code handIdx} right now: its printed cost, what
-	 * casting it would actually cost, and whether it can be cast at all.
+	 * casting it would actually cost, and whether anything can be done with it at all.
 	 *
 	 * <p>Reached from the fan's paint, which is what keeps it honest — every input here moves
 	 * without the hand changing, and the popover this replaced got the same freshness for free by
 	 * being rebuilt each time it opened.
 	 */
-	private PlayerHandFanPanel.State handCardState(int handIdx) {
+	PlayerHandFanPanel.State handCardState(int handIdx) {
 		List<CardData> hand = gameState.getP1Hand();
 		if (handIdx < 0 || handIdx >= hand.size()) return PlayerHandFanPanel.State.UNKNOWN;
 		CardData card = hand.get(handIdx);
 		return new PlayerHandFanPanel.State(
-				card.cost(), effectiveCastCost(card), canCastFromHand(card, handIdx),
+				card.cost(), effectiveCastCost(card), p1HandCardHasAnyPlay(card, handIdx),
 				identityIndexOf(p1ShownInHand, card) >= 0);
 	}
 
@@ -4297,9 +4298,8 @@ public class MainWindow {
 	 * Light/Dark conflicts, affordability, a free Backup slot, cast restrictions and the per-turn
 	 * cast limit.
 	 *
-	 * <p>One method because two things ask: the fan rings a castable card in blue, and the card's
-	 * own menu enables or greys its Play item. They were the same expression written twice, and a
-	 * fan that says yes over a menu that says no is worse than either answer alone.
+	 * <p>The enabling rule for the hand menu's plain "Play" item, and so one of the routes
+	 * {@link #p1HandCardHasAnyPlay} asks about.
 	 */
 	boolean canCastFromHand(CardData card, int handIdx) {
 		return castTimingWindowOpen(card) && !characterCastConflict(card)
@@ -4382,7 +4382,13 @@ public class MainWindow {
 				&& !summonCastBlocked(card, true) && !p1CastLimitReached();
 	}
 
-	/** Whether any item on the card's hand menu would be enabled right now. */
+	/**
+	 * Whether any item on the card's hand menu would be enabled right now.
+	 *
+	 * <p>The fan rings the card in blue by this same answer that holds P1's Main Phase open
+	 * ({@link #p1HasAnyPlay}), so a phase waiting on a card in hand always shows which: Estinien
+	 * 20-088L, too dear to cast but with his Warp cost in hand, is a play like any other.
+	 */
 	private boolean p1HandCardHasAnyPlay(CardData card, int handIdx) {
 		if (canCastFromHand(card, handIdx) || canWarpFromHand(card, handIdx)) return true;
 		ExtraCost ec = offeredExtraCost(card);
@@ -9607,16 +9613,20 @@ public class MainWindow {
 	 * player their block declaration — has to run here exactly as it does for a local AI attack.
 	 * Both clients then resolve the same combat from the same state.
 	 *
-	 * <p>The completion callback is empty on purpose. When the AI attacks it drives its own next
+	 * <p>Nothing is declared once the battle ends. When the AI attacks it drives its own next
 	 * declaration from there; a remote attacker instead sends the next ATTACK, or advances the
-	 * phase, of its own accord.
+	 * phase, of its own accord. {@code onOver} runs once the battle is over and all it set off has
+	 * resolved, which is when either may be applied here.
 	 */
-	void replayRemoteAttack(ForwardTarget.CardZone zone, List<Integer> indices) {
+	void replayRemoteAttack(ForwardTarget.CardZone zone, List<Integer> indices, Runnable onOver) {
 		p2Turn.attackDeclarationsThisTurn++;
 		pendingP2AttackerIsMonster = zone == ForwardTarget.CardZone.MONSTER;
 		pendingP2AttackerIsBackup  = zone == ForwardTarget.CardZone.BACKUP;
 		pendingP2AttackerPower     = remoteAttackPower(zone, indices);
-		Runnable onDone = () -> refreshAllForwardSlots();
+		Runnable onDone = () -> {
+			refreshAllForwardSlots();
+			runWhenBoardSettled(onOver);
+		};
 
 		if (indices.size() > 1) {
 			// A party arrives as slot codes under FORWARD; see ForwardTarget#slotCode.
@@ -16232,6 +16242,7 @@ public class MainWindow {
 				logEntry("\"" + entry.source().name() + "\" → Break Zone");
 			}
 			refreshAbilityGlows();
+			refreshHandCardStates();   // an empty Stack opens the hand again
 			if (!gameState.getStack().isEmpty()) showStackWindow();
 			return;
 		}
@@ -25791,9 +25802,13 @@ public class MainWindow {
 		}
 	}
 
+	/** True while P1's battle is over but what it set off is still to resolve. */
+	private boolean p1BattleSettling = false;
+
 	/**
 	 * After combat damage resolves, checks whether P1 has more eligible attackers.
-	 * If yes, returns to sub-step 1 (Declare). If no, ends the attack phase.
+	 * If yes, returns to sub-step 1 (Declare). If no, ends the attack phase. Either waits for the
+	 * abilities the battle triggered (25-105L Vegnagun's search, as it is broken) to resolve.
 	 */
 	private void continueAttackPhase() {
 		resolvePostCombatBreaks();
@@ -25809,6 +25824,15 @@ public class MainWindow {
 		// rows, since the opponent's screen is showing the same board.
 		refreshCombatGlows();
 		for (int i = 0; i < p1BackupCards.length; i++) refreshP1BackupSlot(i);
+		p1BattleSettling = true;
+		runWhenBoardSettled(() -> {
+			p1BattleSettling = false;
+			if (!gameState.isP1GameOver()) offerNextAttack();
+		});
+	}
+
+	/** Reopens the Declare step for P1's next attack, or ends the phase when there is none to make. */
+	private void offerNextAttack() {
 		if (attackDeclarationsExhausted(true)) {
 			logEntry("Attack declaration limit reached — ending attack phase.");
 			onNextPhase();

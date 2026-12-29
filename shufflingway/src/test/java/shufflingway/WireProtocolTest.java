@@ -772,6 +772,136 @@ class WireProtocolTest {
         assertTrue(chosen.isEmpty(), "it answered no attack, so it must not answer a later one");
     }
 
+    // -----------------------------------------------------------------------------------------
+    // The attacker moving on before the defender's battle is over. Reported from a playtest of
+    // 25-105L Vegnagun as both players left waiting: the next ATTACK was replayed while the battle
+    // before it was still finishing here, whose end then cleared the new attacker. This client
+    // found no attacker left and never sent a BLOCK, and the attacker waited on it for good.
+    // -----------------------------------------------------------------------------------------
+
+    private static final String VEGNAGUN_25_105L = "When Vegnagun is put from the field into the Break Zone, you may "
+            + "search for 1 Card Name Vegnagun and play it onto the field dull.";
+
+    /** Runs {@code check} on the EDT until it holds; fails after 5s. */
+    private static void awaitOnEdt(java.util.function.BooleanSupplier check, String what) throws Exception {
+        boolean[] held = {false};
+        for (int i = 0; i < 100 && !held[0]; i++) {
+            SwingUtilities.invokeAndWait(() -> held[0] = check.getAsBoolean());
+            if (!held[0]) Thread.sleep(50);
+        }
+        assertTrue(held[0], what);
+    }
+
+    /** On P2's Attack Phase, with two Forwards of theirs and nothing of this player's to block with. */
+    private MainWindow defendingAgainstTwo() {
+        MainWindow mw = defendingWindow();
+        mw.desyncReported = true;
+        List<CardData> deck = new ArrayList<>();
+        for (int i = 0; i < 10; i++) deck.add(forward("Filler " + i));
+        mw.gameState.initializeDeck(deck, List.of(), new Random(1));
+        seatP2Forward(mw, forward("First"));
+        seatP2Forward(mw, forward("Second"));
+        return mw;
+    }
+
+    private static GameAction pass() {
+        return RemoteOpponent.choiceAction(ChoiceKind.PRIORITY_PASS, List.of());
+    }
+
+    private static GameAction attackWith(int idx) {
+        return RemoteOpponent.attackAction(ForwardTarget.CardZone.FORWARD, List.of(idx), 7000);
+    }
+
+    @Test
+    void anAttackThatArrivesBeforeTheLastBattleEndsIsStillAnswered() throws Exception {
+        MainWindow[] window = new MainWindow[1];
+        SwingUtilities.invokeAndWait(() -> {
+            MainWindow mw = window[0] = defendingAgainstTwo();
+            RemoteOpponent remote = (RemoteOpponent) mw.opponent;
+            // The window has the first battle's two passes. These are the second's, here with the attack
+            // itself before the first point of damage has been revealed on this board.
+            for (int i = 0; i < 2; i++) remote.onActionReceived(pass());
+            remote.onActionReceived(attackWith(0));
+            assertEquals(1, mw.gameState.getP1DamageZone().size(), "the first attack is dealing its damage");
+            remote.onActionReceived(attackWith(1));
+            assertEquals(CardState.ACTIVE, mw.p2ForwardStates.get(1), "the second waits for that battle to end");
+        });
+
+        awaitOnEdt(() -> window[0].gameState.getP1DamageZone().size() == 2,
+                "the second attack was lost with the end of the first");
+        assertEquals(2, blocksSent().size(), "and each attack was answered");
+    }
+
+    @Test
+    void whatFollowsAHeldAttackKeepsItsPlaceBehindIt() throws Exception {
+        MainWindow[] window = new MainWindow[1];
+        SwingUtilities.invokeAndWait(() -> {
+            MainWindow mw = window[0] = defendingAgainstTwo();
+            RemoteOpponent remote = (RemoteOpponent) mw.opponent;
+            for (int i = 0; i < 2; i++) remote.onActionReceived(pass());
+            remote.onActionReceived(attackWith(0));
+            remote.onActionReceived(attackWith(1));
+            remote.onActionReceived(RemoteOpponent.phaseAdvanceAction(GameState.GamePhase.MAIN_2,
+                    mw.gameState.getTurnNumber(), false));
+            assertEquals(GameState.GamePhase.ATTACK, mw.gameState.getCurrentPhase(), "still in the first battle");
+        });
+
+        awaitOnEdt(() -> window[0].gameState.getCurrentPhase() == GameState.GamePhase.MAIN_2, "the phase moved on");
+        SwingUtilities.invokeAndWait(() -> assertEquals(2, window[0].gameState.getP1DamageZone().size(),
+                "only once both battles were over"));
+    }
+
+    @Test
+    void aResponseToAHeldAttackIsNotHeldUntilThatBattleEnds() throws Exception {
+        MainWindow[] window = new MainWindow[1];
+        SwingUtilities.invokeAndWait(() -> {
+            MainWindow mw = window[0] = defendingAgainstTwo();
+            CardData inHand = forward("Discarded");
+            mw.gameState.getIdentity().put(inHand, false);
+            mw.gameState.getP2Hand().add(inHand);
+            RemoteOpponent remote = (RemoteOpponent) mw.opponent;
+            // The window has the first battle's two passes; the second is left waiting on its own.
+            remote.onActionReceived(attackWith(0));
+            remote.onActionReceived(attackWith(1));
+            // Any action that is not itself the start of something new stands for the response.
+            remote.onActionReceived(RemoteOpponent.discardAction(List.of(0)));
+            assertEquals(1, mw.gameState.getP2Hand().size(), "it follows the held attack");
+        });
+
+        awaitOnEdt(() -> window[0].gameState.getP2Hand().isEmpty(), "the response was never applied");
+        SwingUtilities.invokeAndWait(() -> assertEquals(1, window[0].gameState.getP1DamageZone().size(),
+                "applied while the second battle still waits on its passes"));
+    }
+
+    /** Vegnagun blocks and is broken; its controller, the opponent, takes up the search. */
+    @Test
+    void noNextAttackIsOfferedWhileABrokenVegnagunsSearchIsOnTheStack() throws Exception {
+        MainWindow[] window = new MainWindow[1];
+        CardData copy = triggered("Vegnagun", VEGNAGUN_25_105L);
+        SwingUtilities.invokeAndWait(() -> {
+            MainWindow mw = window[0] = attackingWindow();
+            mw.gameState.getIdentity().put(copy, false);
+            mw.gameState.getP2MainDeck().add(copy);
+            seatP2Forward(mw, triggered("Vegnagun", VEGNAGUN_25_105L));
+            for (CardData mine : mw.p1ForwardCards) mw.gameState.getIdentity().put(mine, true);
+            RemoteOpponent remote = (RemoteOpponent) mw.opponent;
+            remote.onActionReceived(pass());
+            remote.onActionReceived(pass());
+            remote.onActionReceived(RemoteOpponent.choiceAction(ChoiceKind.MAY, List.of(1)));
+            remote.onActionReceived(RemoteOpponent.choiceAction(ChoiceKind.DECK_SEARCH, List.of(0)));
+            mw.executeP1Attack(List.of(0));
+            remote.onActionReceived(RemoteOpponent.blockAction(ForwardTarget.CardZone.FORWARD, 0));
+
+            assertEquals(1, mw.gameState.stackSize(), "Vegnagun was broken and its search is on the Stack");
+            assertEquals(3, mw.attackSubStep, "combat stays on damage until it has resolved");
+            mw.resolveTopOfStack();
+            assertEquals(List.of(copy), mw.p2ForwardCards);
+            assertEquals(List.of(CardState.DULL), mw.p2ForwardStates, "the copy came in dull, in the slot it left");
+        });
+
+        awaitOnEdt(() -> window[0].attackSubStep == 1, "then the reserve may attack");
+    }
+
     @Test
     void aBlockStepWithNothingToBlockStillAnswersTheAttacker() throws InterruptedException {
         MainWindow mw = defendingWindow();

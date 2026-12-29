@@ -15,6 +15,7 @@ import java.util.Set;
 import java.util.function.Consumer;
 
 import javax.swing.JDialog;
+import javax.swing.SwingUtilities;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -86,6 +87,7 @@ class RemoteOpponent implements OpponentController {
 		pendingBlock      = null;
 		pendingPartyBlock = null;
 		earlyBlock        = null;
+		held.clear();
 		mw.setAwaitingRemoteBlock(false);
 		for (StackWait w : stackWaits) w.released = true;
 		for (Parked p : parked) p.end();
@@ -112,6 +114,65 @@ class RemoteOpponent implements OpponentController {
 	 */
 	boolean onActionReceived(GameAction action) {
 		if (cancelled || mw.gameState.isP1GameOver()) return false;
+		if (mustHold(action)) {
+			held.add(action);
+			return true;
+		}
+		return apply(action);
+	}
+
+	// ── Holding what follows a battle until it is over here ──────────────
+
+	/**
+	 * True from the opponent's ATTACK until its battle is over on this client and whatever it set
+	 * off has resolved. The attacker can be done first: this side still has damage to reveal, and
+	 * an ability like 25-105L Vegnagun's to resolve. Replaying their next attack over that battle
+	 * let the end of the first clear the second's attacker, so no BLOCK was ever sent for it and
+	 * both players were left waiting.
+	 */
+	private boolean battleInProgress;
+
+	/** Actions waiting on {@link #battleInProgress}, in the order they arrived. */
+	private final ArrayDeque<GameAction> held = new ArrayDeque<>();
+
+	/** Whether {@code action} belongs after the battle being fought, rather than to it. */
+	private static boolean followsBattle(GameAction action) {
+		return switch (action.type()) {
+			case ATTACK, ADVANCE_PHASE, PRIORITY_OFFER -> true;
+			default -> false;
+		};
+	}
+
+	/**
+	 * Anything behind a held action waits with it, to keep the opponent's order. Answers never do:
+	 * a CHOICE or BLOCK may be what the battle itself is waiting on, and a DISCONNECT ends it.
+	 */
+	private boolean mustHold(GameAction action) {
+		return switch (action.type()) {
+			case CHOICE, BLOCK, DISCONNECT -> false;
+			default -> !held.isEmpty() || (battleInProgress && followsBattle(action));
+		};
+	}
+
+	private void onBattleOver() {
+		battleInProgress = false;
+		if (!held.isEmpty()) SwingUtilities.invokeLater(this::applyNextHeld);
+	}
+
+	/**
+	 * Applies the first held action, stopping at one that must wait for a battle an earlier one
+	 * began. A response to that battle does not wait, as it is part of it. The next is scheduled
+	 * before this one is applied, since applying it can park in a nested event loop.
+	 */
+	private void applyNextHeld() {
+		if (cancelled || mw.gameState.isP1GameOver() || held.isEmpty()) return;
+		if (battleInProgress && followsBattle(held.peek())) return;
+		GameAction action = held.poll();
+		if (!held.isEmpty()) SwingUtilities.invokeLater(this::applyNextHeld);
+		apply(action);
+	}
+
+	private boolean apply(GameAction action) {
 		switch (action.type()) {
 			case KEEP_HAND      -> applyKeepHand(action.payload());
 			case MULLIGAN       -> applyMulligan(action.payload());
@@ -644,7 +705,8 @@ class RemoteOpponent implements OpponentController {
 			mw.reportDesync("opponent's attacker has power " + expectedPower + " there and "
 					+ localPower + " here");
 
-		mw.replayRemoteAttack(zone, indices);
+		battleInProgress = true;
+		mw.replayRemoteAttack(zone, indices, this::onBattleOver);
 	}
 
 	/**

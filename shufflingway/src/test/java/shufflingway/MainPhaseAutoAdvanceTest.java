@@ -1,11 +1,16 @@
 package shufflingway;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 import java.util.List;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
+
+import shufflingway.graphics.PlayerHandFanPanel;
 
 /**
  * Tests for the Main Phase auto-advance: the timing rule in {@link MainPhaseAutoAdvance}, and
@@ -111,6 +116,68 @@ public class MainPhaseAutoAdvanceTest {
 
         mw.p1ForwardStates.set(0, CardState.DULL);
         assertFalse(mw.p1HasAnyPlay(), "dulled, it can no longer pay the 《Dull》 cost");
+    }
+
+    // ── What the hand rings in blue ──────────────────────────────────────
+    //
+    // The ring and the auto-advance give one answer, so a Main Phase held open by a card in hand
+    // shows which card it is.
+
+    /** A 4-cost Lightning Forward with "Warp 1 -- 《Lightning》", as Estinien 20-088L has. */
+    private static CardData warpForLightning() {
+        return new CardData(null, "Estinien", "Lightning", 4, 8000, "Forward", false, 0, false, false,
+                Set.of(), 1, List.of("Lightning"), "", List.of(),
+                List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
+                List.of(), List.of(), List.of(), List.of(),
+                false, false, null, false, false, false, false, false, 1,
+                null, null, null, "");
+    }
+
+    @Test
+    void aCardThatCanOnlyBeWarpedIsRinged() {
+        MainWindow mw = inP1Main1();
+        List<CardData> hand = mw.gameState.getP1Hand();
+        hand.add(warpForLightning());
+        hand.add(forward("Vrtra", "Lightning", 5, ""));
+
+        assertFalse(mw.canCastFromHand(hand.get(0), 0), "one discard does not pay for a cost of 4");
+        assertTrue(mw.p1HasAnyPlay(), "but it pays the Warp cost, so the phase waits");
+        assertTrue(mw.handCardState(0).playable(), "and the hand shows what for");
+        assertFalse(mw.handCardState(1).playable(), "the other card has no play of its own");
+
+        hand.remove(1);
+        assertFalse(mw.p1HasAnyPlay());
+        assertFalse(mw.handCardState(0).playable(), "nothing is left to pay the Warp cost with");
+    }
+
+    @Test
+    void aCardWithAnAbilityUsableFromHandIsRingedWhileItCanBeUsed() {
+        MainWindow mw = inP1Main1();
+        mw.gameState.getP1Hand().add(forward("Coeurl", "Lightning", 2, "Discard Coeurl: Choose 1 Forward. "
+                + "Break it. You can only use this ability if Coeurl is in your hand."));
+        assertFalse(mw.handCardState(0).playable(), "there is no Forward to choose");
+
+        mw.placeP2CardInForwardZone(forward("Target", "Fire", 2, ""));
+        assertTrue(mw.handCardState(0).playable());
+        assertTrue(mw.p1HasAnyPlay());
+    }
+
+    @Test
+    void theHandIsAskedAgainWhenACancelledEntryLeavesTheStack() {
+        // Nothing in hand can be cast over an entry on the Stack, so the rings are off until it goes.
+        MainWindow mw = inP1Main1();
+        mw.gameState.getP1Hand().add(warpForLightning());
+        mw.gameState.getP1Hand().add(forward("Vrtra", "Lightning", 5, ""));
+        CardData source = forward("Emet-Selch", "Earth", 4, "《Dull》: Choose 1 Forward. Deal it 8000 damage.");
+        StackEntry entry = new StackEntry(source, source.actionAbilities().get(0), true);
+        mw.gameState.pushStack(entry);
+        mw.cancelledStackEntries.add(entry);
+        assertFalse(mw.handCardState(0).playable());
+
+        PlayerHandFanPanel fan = mw.p1HandFan = mock(PlayerHandFanPanel.class);
+        mw.resolveTopOfStack();
+        verify(fan, atLeastOnce()).repaint();
+        assertTrue(mw.handCardState(0).playable());
     }
 
     // ── Priority windows on the opponent's turn ─────────────────────────

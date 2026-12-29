@@ -2509,8 +2509,8 @@ class LookAtDeckDialogs {
         return (taken, c) -> typeQuotaHasRoom(c, taken, types);
     }
 
-    /** The printed quota list as one phrase: "up to 1 Forward, up to 1 Backup, up to 1 Monster". */
-    private static String describeTypeQuotas(List<String> types) {
+    /** The printed quota list as one phrase: "up to 1 Forward, up to 1 Backup and up to 1 Monster". */
+    static String describeTypeQuotas(List<String> types) {
         List<String> parts = new ArrayList<>();
         List<String> seen  = new ArrayList<>();
         for (String t : types) {
@@ -2519,7 +2519,9 @@ class LookAtDeckDialogs {
             int quota = quotaFor(types, t);
             parts.add("up to " + quota + " " + t + (quota == 1 ? "" : "s"));
         }
-        return String.join(", ", parts);
+        int last = parts.size() - 1;
+        return last < 1 ? String.join("", parts)
+                : String.join(", ", parts.subList(0, last)) + " and " + parts.get(last);
     }
 
     /**
@@ -2571,7 +2573,7 @@ class LookAtDeckDialogs {
         // admits no "up to" arm at all, so a future optional printing would go unparsed rather
         // than arrive here mislabelled.
         resolveReveal(cards, deck, isP1,
-                () -> askRevealPlayOntoField(cards, 1, -1, typeLabel, eligible, RevealRest.BOTTOM, RevealTake.RFG_CASTABLE, true, null),
+                () -> askRevealPlayOntoField(cards, 1, -1, typeLabel, false, eligible, RevealRest.BOTTOM, RevealTake.RFG_CASTABLE, true, null),
                 () -> cpuRevealPlayOntoField(cards, 1, cards.stream().anyMatch(eligible.and(castable)) ? eligible.and(castable) : eligible,
                         RevealRest.BOTTOM),
                 takeCard, RevealTake.RFG_CASTABLE);
@@ -2658,7 +2660,8 @@ class LookAtDeckDialogs {
      * As above, for an effect printing quotas as well — Mid Previa 26-115H's one per card type,
      * Jayden Rundall 30-104H's overlapping two. {@code haulRule} answers whether the cards taken so
      * far plus one more are still a legal haul. Every other caller passes {@code null} and is
-     * bounded by {@code maxPlay} alone.
+     * bounded by {@code maxPlay} alone. With quotas {@code typeLabel} is the whole printed phrase,
+     * counts and any cost budget included, and the dialog shows it as it is.
      *
      * <p>A take onto the field also asks whether each card may enter, beside the ones already
      * picked ({@link Callbacks#mayEnterField}): a card that cannot is not offered, to either seat.
@@ -2677,7 +2680,7 @@ class LookAtDeckDialogs {
         Predicate<CardData> offeredFinal = offered;
         BiPredicate<List<CardData>, CardData> haulFinal = haul;
         resolveReveal(cards, deck, isP1,
-                () -> askRevealPlayOntoField(cards, maxPlay, costBudget, typeLabel, offeredFinal, rest, take, mustPlay, haulFinal),
+                () -> askRevealPlayOntoField(cards, maxPlay, costBudget, typeLabel, haulRule != null, offeredFinal, rest, take, mustPlay, haulFinal),
                 () -> cpuRevealPlayOntoField(cards, maxPlay, costBudget, offeredFinal, rest, haulFinal),
                 takeCard, take);
     }
@@ -2807,12 +2810,14 @@ class LookAtDeckDialogs {
         return used < quotaFor(typeQuotas, type);
     }
 
+    /** @param labelCounts whether {@code typeLabel} already says how many may be taken, as a quota effect's does */
     private DeckLookDecision askRevealPlayOntoField(List<CardData> cards,
-            int maxPlay, int costBudget, String typeLabel, Predicate<CardData> eligible,
-            RevealRest rest, RevealTake take, boolean mustPlay,
+            int maxPlay, int costBudget, String typeLabel, boolean labelCounts,
+            Predicate<CardData> eligible, RevealRest rest, RevealTake take, boolean mustPlay,
             BiPredicate<List<CardData>, CardData> haulRule) {
         int n = cards.size();
-        JDialog dlg = new JDialog(frame, take.title(maxPlay, typeLabel, rest), true);
+        String takes = labelCounts ? typeLabel : RevealTake.takes(maxPlay, mustPlay, typeLabel);
+        JDialog dlg = new JDialog(frame, take.title(takes, rest), true);
         dlg.setResizable(false);
         dlg.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
 
@@ -2860,7 +2865,7 @@ class LookAtDeckDialogs {
                 // "Remove 1 … from the game", where telling the player to play something would
                 // name an action the card never mentions.
                 confirmBtn.setToolTipText(canAddMore
-                        ? "You must " + take.takeVerb() + " " + typeLabel + " revealed by this effect."
+                        ? "You must " + take.takeVerb() + " " + takes + " revealed by this effect."
                         : null);
             }
         };
@@ -2950,18 +2955,7 @@ class LookAtDeckDialogs {
         }
 
         JLabel instructions = new JLabel(
-                txt("Click '" + take.buttonLabel() + "' on " + (costBudget >= 0
-                                ? "any number of " + typeLabel + "(s) totalling cost "
-                                        + costBudget + " or less"
-                                : "up to " + maxPlay + " " + typeLabel + "(s)")
-                        + " to " + take.takeVerb() + ". "
-                        + switch (rest) {
-                            case HAND       -> "The rest go to your hand.";
-                            case BREAK_ZONE -> "The rest go to your Break Zone.";
-                            case BOTTOM     -> "Swap the rest to set bottom-of-deck order (left = first).";
-                            case SHUFFLED_BOTTOM -> "The rest are shuffled and go under your deck.";
-                        }),
-                SwingConstants.CENTER);
+                txt(take.instruction(takes, labelCounts ? -1 : costBudget, rest)), SwingConstants.CENTER);
         instructions.setFont(FontLoader.loadPixelFont(9));
         confirmBtn.addActionListener(ae -> { hideZoom(); dlg.dispose(); });
 
