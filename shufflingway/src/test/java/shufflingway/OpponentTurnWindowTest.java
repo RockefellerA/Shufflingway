@@ -1165,6 +1165,243 @@ class OpponentTurnWindowTest {
 		assertTrue(mw.p2ForwardCards.contains(guard), "Thunder was cancelled");
 	}
 
+	// ---- A last use of a card your entry is about to take (decision 7f) ----------------------
+
+	/** 30-126S Cid Garlond: a 5000-power Forward that gives itself up for +3000 power. */
+	private static CardData cidGarlond() {
+		return dealt("Cid Garlond", "Lightning", "Forward", 3, 5000, "Put Cid Garlond into the Break Zone: Choose 1 Forward. "
+				+ "It gains +3000 power until the end of the turn.");
+	}
+
+	/** 3-018C Vivi's damage, as a Summon: {@code damage} to one Forward. */
+	private static CardData fireball(int damage) {
+		return makeSummon("Fireball", "Fire", 2, "Choose 1 Forward opponent controls. Deal it " + damage + " damage.");
+	}
+
+	/** Lets P1's {@code summon}, aimed at {@code target}, resolve with the CPU's answers to it. */
+	private static void answered(MainWindow mw, CardData summon, CardData target) throws Exception {
+		mw.opponent = new ScriptedCpu(mw);
+		p1CastsAt(mw, summon, mw.findFieldSlot(target, false));
+		playOut(mw, () -> mw.gameState.getStack().isEmpty() && mw.isBoardSettled(), "the Stack to empty");
+	}
+
+	private static int p2Power(MainWindow mw, CardData forward) {
+		return mw.effectiveP2ForwardPower(mw.p2ForwardCards.indexOf(forward));
+	}
+
+	@Test
+	void aForwardYourDamageWouldBreakGivesItsPowerToAnotherFirst() throws Exception {
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.MAIN_1);
+		CardData cid = cidGarlond();
+		placeP2Forward(mw, cid);
+		CardData ally = p2Forward(mw, "Ally", 7000);
+		placeP1Forward(mw, makeForward("Brute", "Water", 5, 9000));
+
+		answered(mw, fireball(5000), cid);
+
+		assertTrue(mw.gameState.getP2BreakZone().contains(cid));
+		assertEquals(10000, p2Power(mw, ally), mw.gameLogText());
+		assertTrue(mw.gameLogText().contains("[P2] Answers Fireball — uses Cid Garlond's ability"), mw.gameLogText());
+		assertFalse(mw.gameLogText().contains("Cid Garlond takes"), "Fireball had nothing left to hit");
+	}
+
+	@Test
+	void aBreakIsAnsweredTheSameWay() throws Exception {
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.MAIN_1);
+		CardData cid = cidGarlond();
+		placeP2Forward(mw, cid);
+		CardData ally = p2Forward(mw, "Ally", 7000);
+
+		answered(mw, makeSummon("Doom", "Dark", 3, "Choose 1 Forward opponent controls. Break it."), cid);
+
+		assertEquals(10000, p2Power(mw, ally), mw.gameLogText());
+	}
+
+	@Test
+	void aForwardThatSurvivesYourDamageIsNotGivenUp() throws Exception {
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.MAIN_1);
+		CardData cid = cidGarlond();
+		placeP2Forward(mw, cid);
+		CardData ally = p2Forward(mw, "Ally", 7000);
+
+		answered(mw, fireball(4000), cid);
+
+		assertTrue(mw.p2ForwardCards.contains(cid));
+		assertEquals(7000, p2Power(mw, ally));
+	}
+
+	@Test
+	void aLastUseIsNotMadeForYourForward() throws Exception {
+		// Cid is the CPU's only Forward: once he is gone, the only one to choose is P1's.
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.MAIN_1);
+		CardData cid = cidGarlond();
+		placeP2Forward(mw, cid);
+		CardData brute = makeForward("Brute", "Water", 5, 9000);
+		placeP1Forward(mw, brute);
+
+		answered(mw, fireball(5000), cid);
+
+		assertTrue(mw.gameState.getP2BreakZone().contains(cid));
+		assertEquals(9000, mw.effectiveP1ForwardPower(mw.p1ForwardCards.indexOf(brute)));
+		assertFalse(mw.gameLogText().contains("[P2] Answers"), mw.gameLogText());
+	}
+
+	@Test
+	void aForwardThatCanBeSavedIsSavedRatherThanGivenUp() throws Exception {
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.MAIN_1);
+		CardData cid = cidGarlond();
+		placeP2Forward(mw, cid);
+		p2Forward(mw, "Ally", 7000);
+		p2Holds(mw, makeSummon("Veil", "Fire", 1,
+				"Choose 1 Forward. During this turn, the next damage dealt to it becomes 0 instead."), 1);
+
+		answered(mw, fireball(5000), cid);
+
+		assertTrue(mw.p2ForwardCards.contains(cid), mw.gameLogText());
+	}
+
+	@Test
+	void aForwardShieldedAlreadyIsNotShieldedAgain() throws Exception {
+		// The CPU is asked again as the Stack comes back round to Fireball, the first Veil resolved.
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.MAIN_1);
+		CardData guard = p2Forward(mw, "Guard", 5000);
+		String veil = "Choose 1 Forward. During this turn, the next damage dealt to it becomes 0 instead.";
+		p2Holds(mw, makeSummon("Veil", "Fire", 1, veil), 1);
+		p2Holds(mw, makeSummon("Spare", "Fire", 1, veil), 1);
+
+		answered(mw, fireball(5000), guard);
+
+		assertTrue(mw.p2ForwardCards.contains(guard));
+		assertEquals(1, mw.gameState.getP2Hand().size(), mw.gameLogText());
+	}
+
+	@Test
+	void aBreakThatHangsOnAConditionTakesNothingForCertain() throws Exception {
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.MAIN_1);
+		CardData cid = cidGarlond();
+		placeP2Forward(mw, cid);
+		p2Forward(mw, "Ally", 7000);
+
+		// 27-031H Moomba's wording.
+		answered(mw, makeSummon("Verdict", "Fire", 2, "Choose 1 Forward opponent controls. If it is dull or has received damage, break it."), cid);
+
+		assertTrue(mw.p2ForwardCards.contains(cid), mw.gameLogText());
+	}
+
+	@Test
+	void theLastUseGoesToTheForwardItTurnsABattleFor() throws Exception {
+		// Against a 9000: the 10000 beats it as it is, the 2000 loses to it either way.
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.MAIN_1);
+		CardData cid = cidGarlond();
+		placeP2Forward(mw, cid);
+		CardData strong = p2Forward(mw, "Strong", 10000);
+		CardData middle = p2Forward(mw, "Middle", 7000);
+		CardData weak = p2Forward(mw, "Weak", 2000);
+		placeP1Forward(mw, makeForward("Brute", "Water", 5, 9000));
+
+		answered(mw, fireball(5000), cid);
+
+		assertEquals(List.of(10000, 10000, 2000), List.of(p2Power(mw, strong), p2Power(mw, middle), p2Power(mw, weak)), mw.gameLogText());
+	}
+
+	@Test
+	void aSweepThatTakesBothIsAnsweredWithOneToSaveTheOther() throws Exception {
+		// Cheaper than Cid, so not worth him — but the sweep takes him too.
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.MAIN_1);
+		CardData cid = cidGarlond();
+		placeP2Forward(mw, cid);
+		CardData ally = makeForward("Ally", "Fire", 1, 4000);
+		placeP2Forward(mw, ally);
+		mw.opponent = new ScriptedCpu(mw);
+
+		p1Casts(mw, makeSummon("Meteor", "Fire", 5, "Deal 5000 damage to all the Forwards opponent controls."));
+		playOut(mw, () -> mw.gameState.getStack().isEmpty() && mw.isBoardSettled(), "the Stack to empty");
+
+		assertTrue(mw.p2ForwardCards.contains(ally), mw.gameLogText());
+		assertTrue(mw.gameState.getP2BreakZone().contains(cid));
+	}
+
+	@Test
+	void aBackupYouBreakDrawsItsCardsFirst() throws Exception {
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.MAIN_1);
+		CardData scholar = dealt("Scholar", "Water", "Backup", 2, 0, "《Dull》, put Scholar into the Break Zone: Draw 1 card.");
+		placeP2Backup(mw, scholar);
+		int held = mw.gameState.getP2Hand().size();
+
+		answered(mw, makeSummon("Quake", "Earth", 2, "Choose 1 Backup opponent controls. Break it."), scholar);
+
+		assertEquals(held + 1, mw.gameState.getP2Hand().size(), mw.gameLogText());
+		assertTrue(mw.gameState.getP2BreakZone().contains(scholar));
+	}
+
+	@Test
+	void aForwardYouBreakTakesOneOfYoursWithIt() throws Exception {
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.MAIN_1);
+		// 13-001R Irvine's wording.
+		CardData irvine = dealt("Irvine", "Fire", "Forward", 2, 5000, "Put Irvine into the Break Zone: Choose 1 Forward. Deal it 5000 damage.");
+		placeP2Forward(mw, irvine);
+		CardData ally = p2Forward(mw, "Ally", 4000);
+		CardData small = makeForward("Small", "Water", 1, 5000);
+		placeP1Forward(mw, makeForward("Brute", "Water", 5, 9000));
+		placeP1Forward(mw, small);
+
+		answered(mw, fireball(5000), irvine);
+
+		assertTrue(mw.gameState.getP1BreakZone().contains(small), mw.gameLogText());
+		assertTrue(mw.p2ForwardCards.contains(ally));
+	}
+
+	@Test
+	void aBackupYouBreakBarsAnAttackFirst() throws Exception {
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.MAIN_1);
+		// 2-033C Black Mage's wording.
+		CardData mage = dealt("Black Mage", "Ice", "Backup", 3, 0, "Put Black Mage into the Break Zone: No Forward of cost 3 or less can attack this turn.");
+		placeP2Backup(mw, mage);
+		CardData attacker = p1Attacker(mw, 7000);
+		assertTrue(mw.p1CouldAttackWith(mw.findFieldSlot(attacker, true)));
+
+		answered(mw, makeSummon("Quake", "Earth", 2, "Choose 1 Backup opponent controls. Break it."), mage);
+
+		assertFalse(mw.p1CouldAttackWith(mw.findFieldSlot(attacker, true)), mw.gameLogText());
+	}
+
+	@Test
+	void aLastUseThatAimsAtYourForwardLeavesTheCpuADeck() throws Exception {
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.MAIN_1);
+		// 27-078R Kylma. Of a deck of 12 the CPU keeps 8: enough to break the Forward of cost 2, not the one of cost 5.
+		CardData kylma = dealt("Kylma", "Lightning", "Backup", 3, 0, "《Dull》, put Kylma into the Break Zone: Choose 1 Forward. Break it. "
+				+ "Remove the top 2 cards of your deck from the game for each CP required to cast the chosen Forward.");
+		placeP2Backup(mw, kylma);
+		for (int i = 0; i < 7; i++) {
+			CardData filler = makeForward("More " + i, "Ice", 1, 1000);
+			mw.gameState.getIdentity().put(filler, false);
+			mw.gameState.getP2MainDeck().add(filler);
+		}
+		CardData brute = makeForward("Brute", "Water", 5, 9000), small = makeForward("Small", "Water", 2, 4000);
+		placeP1Forward(mw, brute);
+		placeP1Forward(mw, small);
+
+		answered(mw, makeSummon("Quake", "Earth", 2, "Choose 1 Backup opponent controls. Break it."), kylma);
+
+		assertTrue(mw.gameState.getP1BreakZone().contains(small), mw.gameLogText());
+		assertEquals(8, mw.gameState.getP2MainDeck().size());
+	}
+
+	@Test
+	void aLastUseIsNotPaidForWithACardFromHand() throws Exception {
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.MAIN_1);
+		CardData squire = dealt("Squire", "Fire", "Forward", 2, 3000, "《Fire》《Fire》, put Squire into the Break Zone: Choose 1 Forward. "
+				+ "It gains +1000 power until the end of the turn.");
+		placeP2Forward(mw, squire);
+		p2Forward(mw, "Ally", 7000);
+		CardData kept = makeForward("Kept", "Fire", 9, 9000);
+		p2Holds(mw, kept, 0);
+
+		answered(mw, fireball(5000), squire);
+
+		assertTrue(mw.gameState.getP2Hand().contains(kept), mw.gameLogText());
+	}
+
 	// ---- Sacrifice for damage, counting a follow-up (cpu-decisions.md YM 16) ------------------
 
 	private static final String JACK_28_010R = "When a Forward enters your opponent's field other than from their hand, "

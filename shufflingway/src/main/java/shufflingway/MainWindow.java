@@ -2262,6 +2262,70 @@ public class MainWindow {
 		return String.join(" · ", shares);
 	}
 
+	/**
+	 * What {@code entry} settled as it went on the Stack, a line each, for the player answering it to
+	 * read: the options it selected from a menu (rule 11.8.10), what it chose (rule 11.8.9), and how it
+	 * divides its damage, which names its targets itself. Where more than one option chooses, each is
+	 * followed by its own choice. Empty for an entry that settled nothing.
+	 */
+	List<String> stackChoiceLines(StackEntry entry) {
+		List<String>      lines      = new ArrayList<>();
+		List<String>      declared   = declaredSelectActions.get(entry);
+		List<StackChoice> selections = stackSelections.getOrDefault(entry, List.of());
+		List<String>      targets    = stackTargetLabels(entry);
+		String            division   = divisionText(entry);
+		boolean perOption = selections.stream().anyMatch(StackChoice::isOptionStart);
+		if (declared != null && !perOption) {
+			if (declared.isEmpty()) lines.add("Selected: no action");
+			declared.forEach(option -> lines.add("Selected: " + option));
+		}
+		if (selections.isEmpty()) {
+			if (entry.preSelectedTargets() != null && division == null) lines.add(targetLine(targets));
+		} else {
+			int option = 0, at = 0;
+			List<String> chosen = null;   // null while the option being read has chosen nothing yet
+			for (StackChoice s : selections) {
+				if (s.isOptionStart()) {
+					if (chosen != null) lines.add(targetLine(chosen));
+					chosen = null;
+					lines.add("Selected: " + declared.get(option++));
+					continue;
+				}
+				if (chosen == null) chosen = new ArrayList<>();
+				for (int i = 0; i < s.targets().size(); i++)
+					chosen.add(targets.get(at++) + (s.amounts() == null ? "" : ": " + s.amounts().get(i) + " damage"));
+				for (StackPick p : s.picks()) chosen.add(p.label() + (p.isLive(gameState) ? "" : NO_LONGER_A_TARGET));
+			}
+			if (chosen != null) lines.add(targetLine(chosen));
+		}
+		if (division != null) lines.add("Divided: " + division);
+		return lines;
+	}
+
+	private static final String NO_LONGER_A_TARGET = " (no longer a target)";
+
+	private static String targetLine(List<String> chosen) {
+		return (chosen.size() > 1 ? "Targets: " : "Target: ") + (chosen.isEmpty() ? "none" : String.join(" · ", chosen));
+	}
+
+	/** Each of {@code entry}'s pre-selected targets by name, with whose it is now, in the order they were chosen. */
+	private List<String> stackTargetLabels(StackEntry entry) {
+		List<CardData> cards = gameState.stackTargetCards(entry);
+		if (cards == null) return List.of();
+		Map<Integer, ForwardTarget> live = followTargets(entry, false).stream()
+				.collect(Collectors.toMap(LiveTarget::chosenIndex, LiveTarget::now));
+		List<String> labels = new ArrayList<>();
+		for (int i = 0; i < cards.size(); i++) {
+			ForwardTarget now = live.get(i);
+			String whose = now == null ? NO_LONGER_A_TARGET
+					: now.zone() == ForwardTarget.CardZone.BREAK_ZONE
+							? now.isP1() ? " (your Break Zone)" : " (opponent's Break Zone)"
+					: now.isP1() ? " (yours)" : " (opponent's)";
+			labels.add((cards.get(i) == null ? "?" : cards.get(i).name()) + whose);
+		}
+		return labels;
+	}
+
 	/** Keeps the {@code selections} {@code entry} made, and logs those that name no card on the board. */
 	private void recordSelections(StackEntry entry, List<StackChoice> selections) {
 		stackSelections.put(entry, selections);
@@ -16074,7 +16138,7 @@ public class MainWindow {
 		// them after a moment (startStackAutoPass), as OK does — so a remote opponent is told.
 		stackWindow = new StackWindow(frame, kind, entry.source().name(),
 				stackEffectText == null || stackEffectText.isBlank() ? null : capitalizeFirst(stackEffectText),
-				divisionText(entry), entry.source().imageUrl(), this::stackBoardCentre, new StackWindow.Actions() {
+				stackChoiceLines(entry), entry.source().imageUrl(), this::stackBoardCentre, new StackWindow.Actions() {
 					// OK passes. After Respond it still does: a player who looked for a response and
 					// found none passes the same way.
 					@Override public void pass() {

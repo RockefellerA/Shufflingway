@@ -12,6 +12,7 @@ import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Supplier;
@@ -92,12 +93,12 @@ final class StackWindow {
 	 *
 	 * @param kind       "Summon", "Auto" or "Action": the header, and the collapsed bar's label
 	 * @param effectText what the entry will do, as it will resolve; {@code null} or blank for none
-	 * @param division   what each target of an entry that divides damage is to be dealt; {@code null}
-	 *                   for an entry that divides none
+	 * @param choices    what the entry settled as it went on the Stack, a line each: the menu options it
+	 *                   selected, its targets, a division of damage; empty for one that settled nothing
 	 * @param boardCentre where on screen the window centres, at either size, asked each time it is
 	 *                    placed; {@code null} from it puts the window in the middle of the frame
 	 */
-	StackWindow(JFrame owner, String kind, String cardName, String effectText, String division, String imageUrl,
+	StackWindow(JFrame owner, String kind, String cardName, String effectText, List<String> choices, String imageUrl,
 			Supplier<Point> boardCentre, Actions actions) {
 		this.owner = owner;
 		this.kind = kind;
@@ -111,7 +112,7 @@ final class StackWindow {
 		barRespond   = button("Respond");
 		openOk       = button("OK");
 		barOk        = button("OK");
-		openPane = buildOpenPane(cardName, effectText, division, imageUrl);
+		openPane = buildOpenPane(cardName, effectText, choices, imageUrl);
 		barPane  = buildBarPane(cardName);
 		window.setContentPane(openPane);
 	}
@@ -162,7 +163,7 @@ final class StackWindow {
 
 	// ---- Building ------------------------------------------------------------
 
-	private JPanel buildOpenPane(String cardName, String effectText, String division, String imageUrl) {
+	private JPanel buildOpenPane(String cardName, String effectText, List<String> choices, String imageUrl) {
 		JPanel panel = framed(new JPanel(new BorderLayout(6, 6)), 10, 14);
 
 		JLabel header = new JLabel(spaced(kind), SwingConstants.CENTER);
@@ -194,7 +195,7 @@ final class StackWindow {
 		textPanel.setOpaque(false);
 		textPanel.add(nameLabel);
 		if (effectText != null && !effectText.isBlank()) textPanel.add(wrapped(effectText, EFFECT, 3, 0));
-		if (division != null) textPanel.add(wrapped("Divided: " + division, Color.WHITE, 6, 2));
+		for (String choice : choices) textPanel.add(wrapped(choice, Color.WHITE, 6, 2));
 
 		JPanel imagePanel = new JPanel(new BorderLayout(3, 3));
 		imagePanel.setOpaque(false);

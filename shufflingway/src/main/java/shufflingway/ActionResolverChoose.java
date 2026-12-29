@@ -272,25 +272,30 @@ final class ActionResolverChoose {
         SelectMenu menu = selectMenu(text, source);
         if (menu == null) return null;
         return ctx -> {
+            boolean declared = ctx.hasPreloadedSelectedActions();
             List<String> chosen = menu.choose().apply(ctx);
             if (chosen == null) return;
             if (chosen.isEmpty()) {
                 ctx.logEntry("Select actions — none chosen");
                 return;
             }
-            resolveOptions(chosen, source, ctx.isP1() != menu.oppSelects(), ctx);
+            resolveOptions(chosen, source, ctx.isP1() != menu.oppSelects(), declared, ctx);
         };
     }
 
-    /** Resolves the {@code chosen} options of a menu in order; {@code byP1} is who selected them, for the log. */
-    static void resolveOptions(List<String> chosen, CardData source, boolean byP1, GameContext ctx) {
+    /**
+     * Resolves the {@code chosen} options of a menu in order. {@code byP1} is who selected them and
+     * {@code declared} whether that was as the menu went on the Stack, for the log: an option the
+     * opponent has already answered is not logged as one selected now.
+     */
+    static void resolveOptions(List<String> chosen, CardData source, boolean byP1, boolean declared, GameContext ctx) {
         for (String actionText : chosen) {
             ctx.beginMenuOption();
             Consumer<GameContext> effect = parse(actionText, source);
             if (effect == null) {
                 ctx.logEntry("Select actions — unrecognized: " + actionText);
             } else {
-                ctx.logEntry((byP1 ? "Selected: " : "[AI] Selected: ") + actionText);
+                ctx.logEntry((byP1 ? "" : "[AI] ") + (declared ? "As declared: " : "Selected: ") + actionText);
                 effect.accept(ctx);
             }
         }

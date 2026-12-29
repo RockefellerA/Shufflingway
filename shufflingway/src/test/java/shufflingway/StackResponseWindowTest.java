@@ -366,6 +366,33 @@ class StackResponseWindowTest {
                 onEdtGet(() -> texts(((JWindow) again).getContentPane())));
     }
 
+    @Test
+    void theWindowShowsWhatTheOpponentSelectedAndChose() throws Exception {
+        // The printed menu alone says neither, and both were settled as the ability went on the Stack.
+        assumeDisplay();
+        String text = "When Physalis enters the field or attacks, if your opponent has 3 cards or less in their hand, "
+                + "select 1 of the 2 following actions. If your opponent has no cards in their hand, select up to 2 of "
+                + "the 2 following actions instead. \"Choose 1 Character. Dull it and Freeze it.\" \"Draw 1 card.\"";
+        CardData physalis = TestCards.makeTextCard("Physalis", "Ice", "Forward", 5, 9000, null, text);
+        onEdt(() -> {
+            seat();
+            TestCards.placeP1Forward(mw, TestCards.makeForward("Viking", "Water", 3, 6000));
+            mw.gameState.getIdentity().put(physalis, false);
+            StackEntry entry = new StackEntry(physalis, null, physalis.autoAbilities().get(0), false, 0, false,
+                    List.of(TestCards.fwd(true, 0)), false, false, 0, 0);
+            mw.gameState.pushStack(entry);
+            mw.declaredSelectActions.put(entry, List.of("Choose 1 Character. Dull it and Freeze it."));
+            mw.frame.setVisible(true);
+            mw.showStackWindow();
+        });
+        Window window = SwingUtilities.getWindowAncestor(awaitButton("Respond"));
+        List<String> shown = onEdtGet(() -> texts(((JWindow) window).getContentPane()));
+        assertEquals(3, shown.size(), shown.toString());
+        assertTrue(shown.get(0).startsWith("If your opponent has 3 cards or less"), shown.get(0));
+        assertEquals(List.of("Selected: Choose 1 Character. Dull it and Freeze it.", "Target: Viking (yours)"),
+                shown.subList(1, 3));
+    }
+
     /** The wrapped text in {@code root}, top to bottom. */
     private static List<String> texts(Container root) {
         List<String> out = new ArrayList<>();

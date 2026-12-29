@@ -50727,42 +50727,6 @@ public class CardBehaviorTest {
 	}
 
 	@Test
-	void theOptionalBreakZonePriceIsDispatchedRatherThanLeftToTheChooseParser() {
-		// parse() still answers for the opening clause, which is exactly the problem: it reads
-		// "choose 1 Forward opponent controls" and reports success having dropped the price and
-		// the payoff. What makes these cards work is that the dispatcher claims them first.
-		CardData delita = makePricedAutoForward("Delita", "Earth", 3, 7000, DELITA_4_087R_TEXT);
-		AutoAbility fa = delita.autoAbilities().get(0);
-		assertTrue(AutoAbilityTriggers.dispatchedByTriggers(fa, delita),
-				"the whole sentence is resolved by the trigger dispatcher, not by parse()");
-
-		Matcher m = AutoAbilityTriggers.FA_CHOOSE_THEN_MAY_PUT_INTO_BZ.matcher(fa.effectText());
-		assertTrue(m.find());
-		assertEquals("Forward", m.group("tgttype"));
-		assertEquals("opponent controls", m.group("tgtctl"));
-		assertNotNull(m.group("samecost"), "the price has to match the chosen Forward's cost");
-		assertEquals("Delita", m.group("excludename"), "Delita cannot pay her own price");
-		assertNotNull(m.group("ofyour"), "\"1 of your Forwards\" is the ownership clause here");
-		assertEquals("break the chosen Forward.", m.group("sub"));
-	}
-
-	@Test
-	void lulusPriceIsAnOtherThanGroupRatherThanACostMatch() {
-		CardData lulu = makePricedAutoBackup("Lulu", "Fire", 2, LULU_7_020C_TEXT);
-		AutoAbility fa = lulu.autoAbilities().get(0);
-		assertTrue(AutoAbilityTriggers.dispatchedByTriggers(fa, lulu));
-
-		Matcher m = AutoAbilityTriggers.FA_CHOOSE_THEN_MAY_PUT_INTO_BZ.matcher(fa.effectText());
-		assertTrue(m.find());
-		assertNull(m.group("tgtctl"), "\"choose 1 Forward\" reaches either side of the table");
-		assertEquals("Backup", m.group("pricetype"));
-		assertNull(m.group("samecost"), "no cost relation here");
-		assertEquals("Lulu", m.group("excludename"));
-		assertNotNull(m.group("youcontrol"), "the ownership clause is printed after the exclusion");
-		assertEquals("deal it 7000 damage.", m.group("sub"));
-	}
-
-	@Test
 	void breakTheChosenForwardResolvesAgainstAnAlreadyChosenTarget() {
 		// The payoff names the card the ability chose two clauses earlier. "Break it" was the only
 		// wording the target-action vocabulary knew, so Delita's half had nowhere to land.
@@ -50787,6 +50751,54 @@ public class CardBehaviorTest {
 		assertTrue(mw.gameState.getP1BreakZone().contains(victim));
 		assertTrue(mw.gameState.getP2BreakZone().contains(tribute), "and the price was paid");
 		assertTrue(mw.p2ForwardCards.contains(delita), "Delita is not the price");
+	}
+
+	// The choice is printed ahead of the price and is no part of it, so it is made as the ability goes
+	// on the Stack (rule 11.8.9), where the opponent can answer it. Losing the chosen Forward cancels
+	// the ability (rule 11.8.19): it does not choose again, and no price is asked for.
+
+	@Test
+	void delitaChoosesAsHerAbilityGoesOnTheStackAndDoesNotChooseAgain() {
+		MainWindow mw = new MainWindow();
+		CardData delita  = makePricedAutoForward("Delita", "Earth", 3, 7000, DELITA_4_087R_TEXT);
+		CardData tribute = makeForward("Tribute", "Earth", 4, 5000);
+		placeP2Forward(mw, tribute);
+		placeP1Forward(mw, makeForward("Samurai", "Water", 4, 9000));
+		placeP1Forward(mw, makeForward("Viking", "Ice", 4, 9000));
+		placeP2Forward(mw, delita);
+
+		List<ForwardTarget> chosen = mw.gameState.peekStack().preSelectedTargets();
+		assertNotNull(chosen, "chosen before the opponent answers");
+		assertEquals(1, chosen.size());
+		assertTrue(chosen.get(0).isP1());
+
+		mw.buildGameContext(true).returnP1ForwardToHand(chosen.get(0).idx());
+		resolveStack(mw);
+
+		assertEquals(1, mw.p1ForwardCards.size(), "the Forward she did not choose is left alone");
+		assertTrue(mw.p2ForwardCards.contains(tribute), "and nothing is handed over");
+	}
+
+	@Test
+	void luluChoosesAsHerAbilityGoesOnTheStackAndDoesNotChooseAgain() {
+		MainWindow mw = new MainWindow();
+		CardData lulu     = makePricedAutoBackup("Lulu", "Fire", 2, LULU_7_020C_TEXT);
+		CardData sidekick = makePlainBackup("Sidekick", "Fire", 1);
+		seatP2Backup(mw, 0, lulu, CardState.ACTIVE);
+		seatP2Backup(mw, 1, sidekick, CardState.ACTIVE);
+		placeP1Forward(mw, makeForward("Samurai", "Water", 4, 7000));
+		placeP1Forward(mw, makeForward("Viking", "Ice", 4, 7000));
+		mw.autoAbilityTriggers.triggerAutoAbilitiesForEntersField(lulu, false);
+
+		List<ForwardTarget> chosen = mw.gameState.peekStack().preSelectedTargets();
+		assertNotNull(chosen, "chosen before the opponent answers");
+		assertEquals(1, chosen.size());
+
+		mw.buildGameContext(true).returnP1ForwardToHand(chosen.get(0).idx());
+		resolveStack(mw);
+
+		assertEquals(1, mw.p1ForwardCards.size(), "the Forward she did not choose is left alone");
+		assertSame(sidekick, mw.p2BackupCards[1], "and nothing is handed over");
 	}
 
 	@Test
