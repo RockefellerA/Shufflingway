@@ -25,7 +25,7 @@ record Removal(Kind kind, int amount) {
 	 * reduced.", and the note of when an ability can be used, which is asked before it is (26-093C Ninja).
 	 */
 	private static final Pattern HARMLESS_TAIL = Pattern.compile("(?i)^(?:\\s*(?:(?:If\\s+[^,.]+,\\s+)?draw\\s+\\d+\\s+cards?"
-			+ "|This\\s+damage\\s+cannot\\s+be\\s+reduced|You\\s+can\\s+only\\s+use\\s+this\\s+ability\\s+[^.]*)\\.)*\\s*$");
+			+ "|This\\s+damage\\s+cannot\\s+be\\s+reduced|Freeze\\s+all\\s+the\\s+Forwards\\s+opponent\\s+controls|You\\s+can\\s+only\\s+use\\s+this\\s+ability\\s+[^.]*)\\.)*\\s*$");
 
 	/** "choose 1 [filters] Forward / Character [opponent controls]." — never one of its controller's own. */
 	private static final String CHOICE =

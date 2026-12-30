@@ -10,6 +10,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 import javax.swing.SwingUtilities;
@@ -1316,5 +1317,216 @@ class CpuAbilityTimingTest {
 		aides(mw, "Fire", 3);
 		playsItsMainPhase(mw);
 		assertEquals(2, mw.gameState.getP2Hand().size(), mw.gameLogText());
+	}
+
+	// ---- Leaving the game to come straight back (cpu-decisions.md CB) --------------------------
+
+	/** 4-115L. */
+	private static CardData lightning() {
+		return forward("Lightning", "Lightning", 5, 7000, "Haste[[br]] When Lightning enters the field or attacks, choose 1 Forward opponent controls. "
+				+ "If you control a Category XIII Character other than Lightning, dull it.[[br]] Discard 1 Card Name Lightning: Remove Lightning from "
+				+ "the game. Then, play Lightning onto the field dull.");
+	}
+
+	/** 17-135S. */
+	private static CardData edge() {
+		return forward("Edge", "Lightning", 4, 8000, "When Edge enters the field, choose 1 Forward opponent controls. If you control 4 or more Category IV "
+				+ "Characters, break it. [[br]] [[s]]Mirage[[/]] 《S》《Lightning》: Remove Edge from the game. Then, play Edge onto the field.");
+	}
+
+	/** 14-036L. */
+	private static CardData shiva() {
+		return forward("Shiva, Lady of Frost", "Ice", 5, 9000, "When Shiva, Lady of Frost enters the field, choose 1 Character opponent controls. Dull it. "
+				+ "Freeze all the Forwards opponent controls.[[br]]   Put 3 Backups into the Break Zone: Remove Shiva, Lady of Frost from the game. "
+				+ "Then, play Shiva, Lady of Frost onto the field.");
+	}
+
+	/** 30-108R, without what she does to P1's arrivals. */
+	private static CardData elusive() {
+		return forward("Lightning", "Fire", 4, 8000, "When Lightning or a Forward enters your field other than from your hand, choose 1 Forward opponent "
+				+ "controls. Deal it 5000 damage.[[br]][[s]]Elude[[/]] 《S》《1》: Remove Lightning from the game. Then, play Lightning onto the field.");
+	}
+
+	private static CardData ofCategory(String name, String type, int power, String category) {
+		return MainWindow.buildCardData(new DeckCardDetail(null, name, "Lightning", 3, power, type, false, 0, false, "", false, null, category, null));
+	}
+
+	/** P2's {@code c} has made its attack this turn. */
+	private static void hasAttacked(MainWindow mw, CardData c) {
+		mw.p2ForwardStates.set(mw.p2ForwardCards.indexOf(c), CardState.DULL);
+		mw.recordAttackDeclared(c);
+	}
+
+	/** Seats {@code c} on P2's field as if it had long been there, what it does as it enters done with. */
+	private static void settled(MainWindow mw, CardData c) {
+		mw.suppressAutoAbilityForNextCards = 1;
+		p2(mw, c);
+	}
+
+	/** {@link #uses}, with the CPU there to choose for what the card does as it is back on the field, which this waits for. */
+	private static boolean leavesAndReturns(MainWindow mw, CardData c) throws Exception {
+		ComputerPlayer cpu = new ComputerPlayer(mw);
+		cpu.pauseMs = 1;
+		mw.opponent = cpu;
+		boolean[] used = { false }, done = { false };
+		SwingUtilities.invokeAndWait(() -> used[0] = cpu.tryP2UseAbility(c, false, mw.p2ForwardStates.get(mw.p2ForwardCards.indexOf(c)), -1,
+				() -> {}, () -> done[0] = true));
+		runs(mw, () -> done[0] || !used[0]);
+		cpu.cancel();
+		return used[0];
+	}
+
+	/** Lets the game go on until {@code done}, P1 passing on what the CPU puts on the Stack and blocking nothing. */
+	private static void runs(MainWindow mw, BooleanSupplier done) throws Exception {
+		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+		while (!done.getAsBoolean() && System.nanoTime() < deadline) {
+			SwingUtilities.invokeAndWait(() -> {
+				StackEntry top = mw.gameState.peekStack();
+				if (top != null && !top.isP1()) mw.passStackPriority();
+				else if (mw.pendingP2Attacker != null) mw.handleP1BlockAction();
+			});
+			Thread.sleep(2);
+		}
+		assertTrue(done.getAsBoolean(), "timed out; log:\n" + mw.gameLogText());
+	}
+
+	@Test
+	void aForwardDoesNotLeaveAndComeStraightBackForNothing() throws Exception {
+		record Row(String why, GameState.GamePhase phase, boolean attacked, boolean thirteen, int foes, int others) {}
+		for (Row row : List.of(
+				new Row("the playtest of 2026-12-29: P1 has no Forward", GameState.GamePhase.MAIN_1, false, false, 0, 0),
+				new Row("no Category XIII Character, so nothing is dulled", GameState.GamePhase.ATTACK, true, false, 1, 1),
+				new Row("no other attack to clear the way for", GameState.GamePhase.ATTACK, true, true, 1, 0),
+				new Row("she has her own attack to make", GameState.GamePhase.ATTACK, false, true, 1, 1),
+				new Row("the attacks are over", GameState.GamePhase.MAIN_2, true, true, 1, 1),
+				new Row("another blocker is left", GameState.GamePhase.ATTACK, true, true, 2, 1))) {
+			MainWindow mw = at(GameState.Player.P2, row.phase());
+			CardData mine = lightning();
+			settled(mw, mine);
+			if (row.thirteen()) placeP2Backup(mw, ofCategory("Hope", "Backup", 0, "XIII"));
+			for (int i = 0; i < row.others(); i++) p2(mw, plain("Other " + i, 3, 5000));
+			for (int i = 0; i < row.foes(); i++) foe(mw, "Foe " + i, 4, 6000);
+			if (row.attacked()) hasAttacked(mw, mine);
+			spare(mw, mine);
+			assertFalse(leavesAndReturns(mw, mine), row.why() + "\n" + mw.gameLogText());
+			assertEquals(1, mw.gameState.getP2Hand().size(), row.why());
+		}
+	}
+
+	@Test
+	void aForwardThatHasAttackedComesBackToClearTheWayForAnother() throws Exception {
+		// Barred cannot block, so the one in the way is Wall, and the choice goes there.
+		MainWindow mw = at(GameState.Player.P2, GameState.GamePhase.ATTACK);
+		CardData mine = lightning(), other = plain("Other", 3, 5000);
+		settled(mw, mine);
+		p2(mw, other);
+		placeP2Backup(mw, ofCategory("Hope", "Backup", 0, "XIII"));
+		CardData barred = forward("Barred", "Water", 9, 9000, "Barred cannot block.");
+		placeP1Forward(mw, barred);
+		CardData wall = foe(mw, "Wall", 2, 6000);
+		hasAttacked(mw, mine);
+		spare(mw, mine);
+		assertNotNull(new ComputerPlayer(mw).weighAttack(p2Slot(1), other).hold(), "Wall would break it");
+
+		assertTrue(leavesAndReturns(mw, mine), mw.gameLogText());
+
+		assertEquals(CardState.DULL, mw.p1ForwardStates.get(mw.p1ForwardCards.indexOf(wall)), mw.gameLogText());
+		assertEquals(CardState.ACTIVE, mw.p1ForwardStates.get(mw.p1ForwardCards.indexOf(barred)));
+		assertTrue(mw.gameState.getP2Hand().isEmpty());
+		assertTrue(mw.p2ForwardCards.contains(mine));
+	}
+
+	@Test
+	void theWayIsClearedBetweenTwoAttacks() throws Exception {
+		MainWindow mw = at(GameState.Player.P2, GameState.GamePhase.ATTACK);
+		for (int i = 0; i < 9; i++) mw.gameState.getP1MainDeck().addLast(plain("Deck " + i, 1, 1000));
+		CardData mine = lightning(), other = plain("Other", 3, 5000);
+		settled(mw, mine);
+		p2(mw, other);
+		placeP2Backup(mw, ofCategory("Hope", "Backup", 0, "XIII"));
+		// Her attack dulls one of them; the other would hold off Other's.
+		foe(mw, "One", 3, 6000);
+		foe(mw, "Two", 3, 6000);
+		spare(mw, mine);
+		ComputerPlayer cpu = new ComputerPlayer(mw);
+		cpu.pauseMs = 1;
+		mw.opponent = cpu;
+		mw.attackSubStep = 0;
+		boolean[] over = { false };
+		SwingUtilities.invokeAndWait(() -> cpu.doAttackPhase(() -> over[0] = true));
+		runs(mw, () -> over[0]);
+		cpu.cancel();
+		String log = mw.gameLogText();
+		assertEquals(2, mw.gameState.getP1DamageZone().size(), log);
+		assertTrue(mw.gameState.getP2Hand().isEmpty(), log);
+		int hers = log.indexOf("[P2] Lightning ("), back = log.indexOf("[P2] Activates ability: Lightning"), its = log.indexOf("[P2] Other (");
+		assertTrue(0 <= hers && hers < back && back < its, log);
+		assertNull(mw.aiAimedTarget);
+	}
+
+	@Test
+	void threeBackupsArePaidToComeBackOnlyForLethal() throws Exception {
+		for (int damage : new int[] {5, 6}) {
+			CardData mine = shiva();
+			MainWindow mw = at(GameState.Player.P2, GameState.GamePhase.MAIN_1);
+			for (int i = 0; i < damage; i++) mw.gameState.getP1DamageZone().add(plain(1, 1000));
+			settled(mw, mine);
+			foe(mw, "Wall", 4, 9000);
+			p2(mw, plain("Other", 3, 5000));
+			hasAttacked(mw, mine);
+			aides(mw, "Ice", 3);
+			assertEquals(damage == 6, leavesAndReturns(mw, mine), damage + "\n" + mw.gameLogText());
+			assertEquals(damage == 6 ? CardState.DULL : CardState.ACTIVE, mw.p1ForwardStates.get(0));
+			assertEquals(damage == 6 ? 0 : 3, Arrays.stream(mw.p2BackupCards).filter(b -> b != null).count());
+		}
+	}
+
+	@Test
+	void aForwardComesBackForWhatItBreaksOnArriving() throws Exception {
+		record Row(CardData mine, int allies, int foePower, boolean used) {}
+		for (Row row : List.of(new Row(edge(), 4, 9000, true), new Row(edge(), 2, 9000, false),
+				new Row(elusive(), 0, 5000, true), new Row(elusive(), 0, 9000, false))) {
+			MainWindow mw = at(GameState.Player.P2, GameState.GamePhase.MAIN_2);
+			settled(mw, row.mine());
+			for (int i = 0; i < row.allies(); i++) placeP2Backup(mw, ofCategory("Ally " + i, "Backup", 0, "IV"));
+			aides(mw, row.mine().elements()[0], 1);
+			spare(mw, row.mine());
+			foe(mw, "Foe", 4, row.foePower());
+			String what = row.mine().name() + " " + row.allies() + " " + row.foePower();
+			assertEquals(row.used(), leavesAndReturns(mw, row.mine()), what + "\n" + mw.gameLogText());
+			assertEquals(row.used() ? List.of() : List.of("Foe"), names(mw.p1ForwardCards), what);
+		}
+	}
+
+	@Test
+	void aForwardComesStraightBackOutOfReachOfWhatWouldTakeItOff() throws Exception {
+		record Row(String text, boolean used) {}
+		for (Row row : List.of(new Row("Choose 1 Forward. Break it.", true), new Row("Choose 1 Forward. Deal it 7000 damage.", true),
+				new Row("Choose 1 Forward. Remove it from the game.", true), new Row("Choose 1 Forward. Deal it 5000 damage.", false),
+				new Row("Choose 1 Forward. Dull it.", false)))
+			for (boolean summon : new boolean[] {true, false}) {
+				MainWindow mw = at(GameState.Player.P1, GameState.GamePhase.MAIN_1);
+				CardData mine = lightning();
+				settled(mw, mine);
+				spare(mw, mine);
+				faces(mw, summon, row.text(), p2Slot(0));
+				String what = row + " " + summon + "\n" + mw.gameLogText();
+				assertEquals(List.of("Lightning"), names(mw.p2ForwardCards), what);
+				assertEquals(row.used() ? 0 : 1, mw.gameState.getP2Hand().size(), what);
+			}
+	}
+
+	@Test
+	void aForwardThatComesStraightBackDoesNotLeaveALostBattle() {
+		// The user's rule: only out of the reach of an effect, for another's attack, or to win.
+		MainWindow mw = at(GameState.Player.P1, GameState.GamePhase.ATTACK);
+		CardData mine = lightning(), foe = foe(mw, "Foe", 5, 9000);
+		settled(mw, mine);
+		spare(mw, mine);
+		mw.attackSubStep = 2;
+		mw.p1DeclaredAttackers.add(foe);
+		mw.p2BlockingIdx = 0;
+		mw.p2BlockedByAttacker = foe;
+		assertFalse(plays(mw, PriorityWindow.BLOCK_DECLARED), mw.gameLogText());
 	}
 }

@@ -446,6 +446,19 @@ final class AbilityTiming {
 		return m.matches() && m.group("who").equalsIgnoreCase(selfName);
 	}
 
+	private static final Pattern COMES_STRAIGHT_BACK = Pattern.compile("(?is)^Remove\\s+(?<who>[^.]+?)\\s+from\\s+the\\s+game\\.\\s+(?:Then,?\\s+|If\\s+you\\s+do\\s+so,\\s+)?"
+			+ "(?:play|return)\\s+\\k<who>\\s+onto\\s+the\\s+field(?<dull>\\s+dull)?\\." + USE_NOTE + "$");
+
+	/**
+	 * The state in which the card named {@code selfName} is back on the field where {@code text}, on it, has it leave the game and
+	 * come straight back (4-115L Lightning: dull; 17-135S Edge: active), or {@code null} where that is not all {@code text} does.
+	 */
+	static CardState comesStraightBack(String text, String selfName) {
+		Matcher m = COMES_STRAIGHT_BACK.matcher(text.trim());
+		if (!m.matches() || !m.group("who").equalsIgnoreCase(selfName)) return null;
+		return m.group("dull") != null ? CardState.DULL : CardState.ACTIVE;
+	}
+
 	private static final Pattern WARPS_ITSELF_OUT = Pattern.compile("(?i)^Remove\\s+(?<who>[^.]+?)\\s+from\\s+the\\s+game\\.\\s+If\\s+you\\s+do\\s+so,"
 			+ "\\s+place\\s+\\d+\\s+Warp\\s+Counters?\\s+on\\s+\\k<who>\\." + USE_NOTE + "$");
 

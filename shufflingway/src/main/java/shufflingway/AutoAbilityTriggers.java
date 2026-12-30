@@ -2245,8 +2245,10 @@ final class AutoAbilityTriggers {
 		boolean ownTurn   = (mw.gameState.getCurrentPlayer() == GameState.Player.P1) == isP1;
 		List<AutoAbility> fires = new ArrayList<>();
 		for (AutoAbility fa : card.autoAbilities()) {
-			if (!fa.triggerCard().equalsIgnoreCase(card.name())) continue;
 			String trigger = fa.trigger();
+			// "When Lightning or a Forward enters your field other than from your hand" (30-108R) sees her own arrival too.
+			if (!fa.triggerCard().equalsIgnoreCase(card.name())
+					&& !(trigger.equals("enters your field not from hand") && matchesEntersFieldSubject(fa.triggerCard(), card, card))) continue;
 			if (!trigger.contains("enter")) continue;
 			if (trigger.equals("enters the field from hand")
 					|| trigger.equals("enters the field from break zone")

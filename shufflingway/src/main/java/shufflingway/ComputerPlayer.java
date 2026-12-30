@@ -502,6 +502,11 @@ class ComputerPlayer implements OpponentController {
 			return;
 		}
 
+		// The damage of the last attack is dealt and P2 has priority again (rule 10.1.4.4): a Forward that has
+		// attacked may come back to clear the way for the next one.
+		if (useOwnAbility((ability, card) -> AbilityTiming.comesStraightBack(ability.effectText(), card.name()) != null,
+				() -> doAttackPhase(onDone))) return;
+
 		// Why each Character that could attack is not, logged once, as the phase ends: the loop is
 		// re-entered after every attack, and asks again of the board that attack left.
 		List<String> heldBack = new ArrayList<>();
@@ -2776,7 +2781,7 @@ class ComputerPlayer implements OpponentController {
 		if (window != PriorityWindow.ATTACK_DECLARED && window != PriorityWindow.BLOCK_DECLARED) return false;
 		blockToCome = window == PriorityWindow.ATTACK_DECLARED;
 		try {
-			return useOwnAbility(true, () -> {});
+			return useOwnAbility((ability, card) -> needsAnAttack(ability), () -> {});
 		} finally {
 			blockToCome = false;
 		}
@@ -4238,6 +4243,59 @@ class ComputerPlayer implements OpponentController {
 		mw.aiAimedTarget = card;
 		play.play().run();
 		return true;
+	}
+
+	// ── A Forward that leaves the game and comes straight back (cpu-decisions.md CB) ──
+
+	/** What P2 has a Forward of its own leave the game and come straight back for; {@code aim}: P1's Forward what it does on arriving goes at, or {@code null} for none in particular. */
+	private record Comeback(CardData aim) {}
+
+	/**
+	 * What {@code ability}, by which {@code card} leaves the game and comes straight back ({@link AbilityTiming#comesStraightBack}),
+	 * is worth using for on P2's own turn, or {@code null}. The trip changes nothing by itself, so it is made for what the
+	 * card does as it arrives, as the board stands:
+	 * <ul>
+	 *   <li>it takes a blocker out of the way, and P2's other attacks then force lethal, whatever that costs;</li>
+	 *   <li>it takes the one blocker of another attack out of the way, for no more than a card;</li>
+	 *   <li>it does something worth more than the cost, by {@link #effectWorth}: 17-135S Edge breaks a Forward.</li>
+	 * </ul>
+	 * But for lethal, {@code card} makes its own attack first, and stays home where it would come back dull and is an active
+	 * blocker. Its other use, out of the reach of what would break it, is {@link #leavesToSaveItself}'s.
+	 */
+	private Comeback worthComingBack(ActionAbility ability, CardData card) {
+		ForwardTarget slot = mw.findFieldSlot(card, false);
+		if (slot == null || card.isLb() || weighingAttack || mw.gameState.getCurrentPlayer() != GameState.Player.P2 || losesByEntering(card)) return null;
+		AbilityCp cp = planAbilityCp(ability, card);
+		int stake = cp == null ? -1 : stakeOf(ability, card, cp);
+		boolean attacks = attacksToCome();
+		if (stake < 0 || attacks && lethalOpener() != null) return null;
+		int damage = mw.gameState.getP2DamageZone().size(), price = stake + CP_PER_CARD * cp.discards().size();
+		List<String> arrival = mw.autoAbilityTriggers.selfEntryAbilitiesOnBlink(card, false, card).stream()
+				.filter(fa -> fa.damageThreshold() <= damage).map(fa -> asTheBoardStands(fa.effectText(), card)).filter(does -> !does.isBlank()).toList();
+		List<ForwardTarget> cleared = p1Combatants().stream().filter(t -> arrival.stream().anyMatch(does -> clearsTheWay(does, card, t))).toList();
+		if (attacks)
+			for (ForwardTarget t : cleared)
+				if (lethalOpener(null, Set.of(slot, t)) != null) return new Comeback(mw.autoAbilityTriggers.fieldCardData(t));
+
+		if (mw.fieldSlotStateAt(slot) == CardState.ACTIVE && (AbilityTiming.comesStraightBack(ability.effectText(), card.name()) == CardState.DULL
+				|| attacks && p2AttackSlots().contains(slot) && weighAttack(slot, attackingCard(slot)).hold() == null)) return null;
+		if (attacks && price <= CP_PER_CARD)
+			for (ForwardTarget t : cleared)
+				if (p2AttackSlots().stream().anyMatch(a -> !a.equals(slot) && mw.p1BlockersAgainst(a).equals(List.of(t)) && keptToBlock(List.of(a)) == null))
+					return new Comeback(mw.autoAbilityTriggers.fieldCardData(t));
+		for (String does : arrival) {
+			EffectWorth worth = effectWorth(does, card, null, null);
+			if (worth != null && worth.most() > price)
+				return new Comeback(worth.aim() == null ? null : mw.autoAbilityTriggers.fieldCardData(worth.aim()));
+		}
+		return null;
+	}
+
+	/** Whether {@code does}, an effect of P2's {@code source}, can be aimed at P1's Forward at {@code t} and keeps it from blocking this turn: dulled, broken or sent off. */
+	private boolean clearsTheWay(String does, CardData source, ForwardTarget t) {
+		Removal hit = Removal.of(does);
+		if (hit == null && !Removal.deniesBlock(does) || !choiceReaches(does, source, t, false)) return false;
+		return stepsOut(t) ? !actsOnReturn(t) : hit == null || removalBreaks(hit, t, 0);
 	}
 
 	// ── A card that cancels what chooses it (cpu-decisions.md CC) ────────────
@@ -6326,25 +6384,27 @@ class ComputerPlayer implements OpponentController {
 			step(resume);
 			return;
 		}
-		if (useOwnAbility(false, resume)) return;
+		if (useOwnAbility((ability, card) -> !needsAnAttack(ability), resume)) return;
 		tryP2BzActionAbilities(() -> {
 			if (tryP2HandAbility(HandUse::changesTheBoard)) step(resume);
 			else tryP2SharedOpponentAbilities(onDone, resume);
 		}, resume);
 	}
 
-	/**
-	 * Uses the first ability on P2's field worth it now, and returns whether it did: one that needs an attack of its
-	 * own under way where {@code attacking}, any other where not.
-	 */
-	private boolean useOwnAbility(boolean attacking, Runnable resume) {
+	/** Whether {@code ability} can be used only while an attack of its own side's is under way. */
+	private static boolean needsAnAttack(ActionAbility ability) {
+		return ability.whileCardAttacking() != null || ability.whilePartyAttacking();
+	}
+
+	/** Uses the first ability on P2's field worth it now, of those {@code which} accepts, given its card, and returns whether it did. */
+	private boolean useOwnAbility(BiPredicate<ActionAbility, CardData> which, Runnable resume) {
 		for (int i = 0; i < mw.p2ForwardCards.size(); i++) {
 			CardData card = mw.p2ForwardCards.get(i);
 			if (card == null) continue;
 			if (tryP2UseAbility(card, mw.p2ForwardFrozen.get(i), mw.p2ForwardStates.get(i),
 					mw.p2ForwardPlayedOnTurn.get(i),
 					mw.abilityCostDull(new ForwardTarget(false, i, ForwardTarget.CardZone.FORWARD)),
-					resume, attacking)) return true;
+					resume, which)) return true;
 		}
 		for (int i = 0; i < mw.p2BackupCards.length; i++) {
 			CardData card = mw.p2BackupCards[i];
@@ -6354,7 +6414,7 @@ class ComputerPlayer implements OpponentController {
 			if (reservedBackup(i)) continue;
 			if (tryP2UseAbility(card, mw.p2BackupFrozen[i], mw.p2BackupStates[i], mw.p2BackupPlayedOnTurn[i],
 					mw.abilityCostDull(new ForwardTarget(false, i, ForwardTarget.CardZone.BACKUP)),
-					resume, attacking)) return true;
+					resume, which)) return true;
 		}
 		for (int i = 0; i < mw.p2MonsterCards.size(); i++) {
 			CardData card = mw.p2MonsterCards.get(i);
@@ -6362,7 +6422,7 @@ class ComputerPlayer implements OpponentController {
 			if (tryP2UseAbility(card, mw.p2MonsterFrozen.get(i), mw.p2MonsterStates.get(i),
 					mw.p2MonsterPlayedOnTurn.get(i),
 					mw.abilityCostDull(new ForwardTarget(false, i, ForwardTarget.CardZone.MONSTER)),
-					resume, attacking)) return true;
+					resume, which)) return true;
 		}
 		return false;
 	}
@@ -6582,18 +6642,17 @@ class ComputerPlayer implements OpponentController {
 	 */
 	boolean tryP2UseAbility(CardData card, boolean isFrozen, CardState state,
 			int playedTurn, Runnable applyDull, Runnable resume) {
-		return tryP2UseAbility(card, isFrozen, state, playedTurn, applyDull, resume, false);
+		return tryP2UseAbility(card, isFrozen, state, playedTurn, applyDull, resume, (ability, c) -> !needsAnAttack(ability));
 	}
 
-	/** {@link #tryP2UseAbility}, of the abilities that need an attack of P2's under way where {@code attacking}, or of the others. */
+	/** {@link #tryP2UseAbility}, of the abilities {@code which} accepts, given {@code card}. */
 	private boolean tryP2UseAbility(CardData card, boolean isFrozen, CardState state,
-			int playedTurn, Runnable applyDull, Runnable resume, boolean attacking) {
+			int playedTurn, Runnable applyDull, Runnable resume, BiPredicate<ActionAbility, CardData> which) {
 		if (mw.lostAbilitiesCards.contains(card)) return false;
 		for (ActionAbility ability : mw.autoAbilityTriggers.actingAbilities(card, false)) {
 			if (ability.whileCardInHand()) continue;
 			if (ability.breakZoneOnly() != null) continue;
-			if ((ability.whileCardAttacking() != null || ability.whilePartyAttacking()) != attacking
-					|| ability.whileCardBlocking() != null || ability.hasBlockingTargetEffect()
+			if (!which.test(ability, card) || ability.whileCardBlocking() != null || ability.hasBlockingTargetEffect()
 					|| ability.blockerForAttacker() != null) continue;
 			if (!mw.canActivateAbility(ability, isFrozen, state, playedTurn, card, false)) continue;
 			if (ActionResolver.parse(ability.effectText(), card) == null) continue;
@@ -6634,18 +6693,23 @@ class ComputerPlayer implements OpponentController {
 			if (aim == null && (onlySendsOff(own, card) || AbilityTiming.onlyHitsItsChoice(own.effectText()) && breaksNothing(own, card, 1)))
 				aim = worthSendingOff(own, card);
 			if (aim != null) mw.aiAimedTarget = aim;
-			boolean activated;
+			boolean activated = false;
+			// What a card does as it comes straight back chooses only once the ability has resolved: the aim stands until then.
+			boolean choosesLater = AbilityTiming.comesStraightBack(ability.effectText(), card.name()) != null;
 			try {
 				activated = mw.autoAbilityTriggers.executeP2AbilityActivation(ability, card, applyDull,
 						cp.dulls(), cp.discards(), xValue, cp.breaks());
 			} finally {
-				if (aim != null) mw.aiAimedTarget = null;
+				if (aim != null && !(activated && choosesLater)) mw.aiAimedTarget = null;
 			}
 			if (!activated) {
 				logAbandonedActivation(card);
 				continue;
 			}
-			step(resume);
+			step(!choosesLater ? resume : () -> {
+				mw.aiAimedTarget = null;
+				resume.run();
+			});
 			return true;
 		}
 		return false;
@@ -6663,6 +6727,10 @@ class ComputerPlayer implements OpponentController {
 		if (AbilityTiming.forcesABlock(text, card.name())) aim = beatenIfItBlocks(ability, card);
 		if (AbilityTiming.MILLS_BY_THE_CHOSEN.matcher(text).find()) aim = sparesTheDeck(ability, card);
 		if (ActionResolverChoose.borrowsChosenSpecial(text)) aim = specialToBorrow(ability, card, state, playedTurn);
+		if (AbilityTiming.comesStraightBack(text, card.name()) != null) {
+			Comeback comeback = worthComingBack(ability, card);
+			aim = comeback == null ? null : comeback.aim();
+		}
 		return aim;
 	}
 
@@ -6699,6 +6767,8 @@ class ComputerPlayer implements OpponentController {
 		String placed = AbilityTiming.countersItPlacesOnItself(text, card.name());
 		if (offTheDeck > 0 && placed != null && mw.gameState.getCounters(card, placed) > 0) return true;
 		if (givesUpTheWinningAttack(own, card) || givesUpAFreeAttack(own, card)) return true;
+		// Coming straight back is worth what the card does as it arrives, weighed there against all it costs.
+		if (AbilityTiming.comesStraightBack(text, card.name()) != null) return worthComingBack(own, card) == null;
 		// Two Backups for one out of the Break Zone (11-089C Gadgeteer) leaves P2 a Backup short.
 		if (ActionResolver.playsForTotalCostRemoved(text)) return true;
 		// A menu is judged by its options, any of which may have something to do (21-027L Griever).
@@ -7775,7 +7845,7 @@ class ComputerPlayer implements OpponentController {
 	}
 
 	/**
-	 * Saves a Forward {@code entry} would break by taking it off the field with its own ability
+	 * Saves a Forward {@code entry} would take off the field ({@link #threatTo}) by having it leave first with its own ability
 	 * ({@link #p2SelfBounceSave}). Only the choices {@code entry} has already made are weighed, read
 	 * through {@link MainWindow#liveTargets} so a target that has since moved is still recognised.
 	 */
@@ -7785,8 +7855,7 @@ class ComputerPlayer implements OpponentController {
 		if (targets == null || text == null) return false;
 		for (ForwardTarget t : targets) {
 			if (t.isP1() || t.zone() != ForwardTarget.CardZone.FORWARD) continue;
-			if (!p2EffectWouldBreak(text, t)) continue;
-			if (p2SelfBounceSave(t)) return true;
+			if (threatTo(text, t, targets) != null && p2SelfBounceSave(t)) return true;
 		}
 		return false;
 	}
@@ -8081,8 +8150,8 @@ class ComputerPlayer implements OpponentController {
 	/**
 	 * What P1's entry, reading {@code text}, would do to P2 by the Character at {@code t}, one of the
 	 * {@code chosen} — break it, deal it lethal damage, remove it, take its power to 0 — or {@code null}
-	 * when it would leave P2's on the field. Read as {@link #p2EffectWouldBreak} reads it: narrowly,
-	 * so nothing is paid for on a guess. A break or damage aimed at a Forward that cannot be broken
+	 * when it would leave P2's on the field. Read narrowly: an effect it cannot read is taken to spare the
+	 * Character, so nothing is paid for on a guess. A break or damage aimed at a Forward that cannot be broken
 	 * threatens nothing. Damage is judged on the P2 Forward that takes it ({@link #takerOf}), with all
 	 * the {@code chosen} deal it — which one of P1's own, covered by 22-037R Alexander, can too.
 	 */
@@ -8847,17 +8916,6 @@ class ComputerPlayer implements OpponentController {
 	private static final Pattern DAMAGES_CHOSEN = Pattern.compile("(?i)\\bdeal\\s+(?:it|them)\\s+(\\d+)\\s+damage\\b");
 
 	/**
-	 * Whether an effect reading {@code text} breaks P2's Forward at {@code t}, or the one that takes its
-	 * damage: it breaks what it chose, or deals it at least the damage it has left. Deliberately narrow — an effect it cannot
-	 * read is taken to spare the Forward, so a response is never paid for on a guess.
-	 */
-	private boolean p2EffectWouldBreak(String text, ForwardTarget t) {
-		if (BREAKS_CHOSEN.matcher(text).find()) return true;
-		Matcher m = DAMAGES_CHOSEN.matcher(text);
-		return m.find() && mw.damageResolver.breaksTaker(t, Integer.parseInt(m.group(1)));
-	}
-
-	/**
 	 * Whether the damage {@code text} deals each of {@code chosen} breaks the P2 Forward that takes what is
 	 * dealt to {@code t}, one of them.
 	 */
@@ -8875,7 +8933,7 @@ class ComputerPlayer implements OpponentController {
 	 * Saves P2's Forward at {@code t} from an effect about to break it by using an ability of its own that takes it off
 	 * the field: one whose cost returns it to hand — Onion Knight 1-181H, the other half of what
 	 * {@link #p2ShouldHoldSelfBounceSwap} holds it for — or one that has it step out of the game until the end of the turn
-	 * (21-117R Rhus, 28-081L Kain) or for a turn or two (24-041C Onion Knight). Whatever such an ability plays, that card itself included, is a new card the waiting
+	 * (21-117R Rhus, 28-081L Kain), for a turn or two (24-041C Onion Knight), or only to come straight back (4-115L Lightning). Whatever such an ability plays, that card itself included, is a new card the waiting
 	 * effect never chose. Bound by the ability's own timing ("only during your turn"), as any activation is.
 	 */
 	boolean p2SelfBounceSave(ForwardTarget t) {
@@ -8892,7 +8950,8 @@ class ComputerPlayer implements OpponentController {
 		CardData card = mw.p2ForwardCards.get(i);
 		if (mw.lostAbilitiesCards.contains(card)) return false;
 		for (ActionAbility ability : card.actionAbilities()) {
-			boolean stepsOut = AbilityTiming.stepsOut(ability.effectText(), card.name()) || AbilityTiming.warpsItselfOut(ability.effectText(), card.name());
+			boolean stepsOut = AbilityTiming.stepsOut(ability.effectText(), card.name()) || AbilityTiming.warpsItselfOut(ability.effectText(), card.name())
+					|| AbilityTiming.comesStraightBack(ability.effectText(), card.name()) != null;
 			if (!stepsOut && !returnsSourceToHand(ability, card) || !of.test(ability.effectText(), card.name())) continue;
 			if (!mw.canActivateAbility(ability, mw.p2ForwardFrozen.get(i), mw.p2ForwardStates.get(i),
 					mw.p2ForwardPlayedOnTurn.get(i), card, false)) continue;
