@@ -106,75 +106,75 @@ public class ActionResolverCharacterizationTest {
 
 	/** One line per ability, plus a leading header so a truncated file is obvious. */
 	private static List<String> record(List<CardCorpus.Entry> corpus) {
+		// Each card is read independently of the rest, so they are spread over the cores; toList()
+		// keeps them in serial order.
+		List<String> body = corpus.parallelStream()
+				.map(ActionResolverCharacterizationTest::recordCard).flatMap(List::stream).toList();
 		List<String> out = new ArrayList<>();
-		int abilities = 0;
-		List<String> body = new ArrayList<>();
-
-		for (CardCorpus.Entry entry : corpus) {
-			CardData card = entry.card();
-			String type = card.type();
-
-			List<ActionAbility> actions = card.actionAbilities();
-			for (int i = 0; i < actions.size(); i++) {
-				final String text = actions.get(i).effectText();
-				body.add(line(entry.serial(), "action", i,
-						call(() -> ActionResolver.parse(text, card) != null ? "parsed" : "unparsed"),
-						call(() -> ActionResolver.matchedPatternName(text, card)),
-						call(() -> ActionResolver.fullDescription(text, card))));
-				abilities++;
-			}
-
-			List<AutoAbility> autos = card.autoAbilities();
-			for (int i = 0; i < autos.size(); i++) {
-				final AutoAbility auto = autos.get(i);
-				final String text = auto.effectText();
-				// Recognition, not parseability: some auto abilities are dispatched by
-				// AutoAbilityTriggers ahead of its ActionResolver.parse check, and asking parse()
-				// alone pinned them as unimplemented while they worked. The name and description
-				// columns still come from the resolver, so a self-dispatched ability shows as
-				// parsed with no name — which is what it is.
-				body.add(line(entry.serial(), "auto", i,
-						call(() -> AutoAbilityParsingTest.isAutoAbilityRecognized(auto, card)
-								? "parsed" : "unparsed"),
-						call(() -> ActionResolver.matchedPatternName(text, card)),
-						call(() -> ActionResolver.fullDescription(text, card))));
-				abilities++;
-			}
-
-			List<FieldAbility> fields = card.fieldAbilities();
-			for (int i = 0; i < fields.size(); i++) {
-				FieldAbility fa = fields.get(i);
-				body.add(line(entry.serial(), "field", i,
-						call(() -> FieldAbilityParsingTest.isFieldAbilityRecognized(fa, card, type)
-								? "parsed" : "unparsed"),
-						"-",
-						call(() -> FieldAbilityParsingTest.describeFieldAbility(fa, card, type))));
-				abilities++;
-			}
-
-			// Summons carry their whole effect in one unnamed block rather than in the ability
-			// lists above, so without this row the file covered every card type but this one.
-			//
-			// Gated on the card type, as SummonParsingTest's query is: CardData.summonEffect()
-			// only cleans markup off the card text and does not check what it is cleaning, so on
-			// a Forward it happily returns the card's entire text. Recording that would add
-			// thousands of rows whose "summon effect" is not one.
-			if ("Summon".equalsIgnoreCase(type)) {
-				final String summonText = card.summonEffect();
-				if (summonText != null && !summonText.isBlank()) {
-					body.add(line(entry.serial(), "summon", 0,
-							call(() -> ActionResolver.parse(summonText, card) != null ? "parsed" : "unparsed"),
-							call(() -> ActionResolver.matchedPatternName(summonText, card)),
-							call(() -> ActionResolver.fullDescription(summonText, card))));
-					abilities++;
-				}
-			}
-		}
-
 		out.add("# ActionResolver characterization: " + corpus.size()
-				+ " cards, " + abilities + " abilities");
+				+ " cards, " + body.size() + " abilities");
 		out.addAll(body);
 		return out;
+	}
+
+	/** The lines for one card's abilities. */
+	private static List<String> recordCard(CardCorpus.Entry entry) {
+		List<String> body = new ArrayList<>();
+		CardData card = entry.card();
+		String type = card.type();
+
+		List<ActionAbility> actions = card.actionAbilities();
+		for (int i = 0; i < actions.size(); i++) {
+			final String text = actions.get(i).effectText();
+			body.add(line(entry.serial(), "action", i,
+					call(() -> ActionResolver.parse(text, card) != null ? "parsed" : "unparsed"),
+					call(() -> ActionResolver.matchedPatternName(text, card)),
+					call(() -> ActionResolver.fullDescription(text, card))));
+		}
+
+		List<AutoAbility> autos = card.autoAbilities();
+		for (int i = 0; i < autos.size(); i++) {
+			final AutoAbility auto = autos.get(i);
+			final String text = auto.effectText();
+			// Recognition, not parseability: some auto abilities are dispatched by
+			// AutoAbilityTriggers ahead of its ActionResolver.parse check, and asking parse()
+			// alone pinned them as unimplemented while they worked. The name and description
+			// columns still come from the resolver, so a self-dispatched ability shows as
+			// parsed with no name — which is what it is.
+			body.add(line(entry.serial(), "auto", i,
+					call(() -> AutoAbilityParsingTest.isAutoAbilityRecognized(auto, card)
+							? "parsed" : "unparsed"),
+					call(() -> ActionResolver.matchedPatternName(text, card)),
+					call(() -> ActionResolver.fullDescription(text, card))));
+		}
+
+		List<FieldAbility> fields = card.fieldAbilities();
+		for (int i = 0; i < fields.size(); i++) {
+			FieldAbility fa = fields.get(i);
+			body.add(line(entry.serial(), "field", i,
+					call(() -> FieldAbilityParsingTest.isFieldAbilityRecognized(fa, card, type)
+							? "parsed" : "unparsed"),
+					"-",
+					call(() -> FieldAbilityParsingTest.describeFieldAbility(fa, card, type))));
+		}
+
+		// Summons carry their whole effect in one unnamed block rather than in the ability
+		// lists above, so without this row the file covered every card type but this one.
+		//
+		// Gated on the card type, as SummonParsingTest's query is: CardData.summonEffect()
+		// only cleans markup off the card text and does not check what it is cleaning, so on
+		// a Forward it happily returns the card's entire text. Recording that would add
+		// thousands of rows whose "summon effect" is not one.
+		if ("Summon".equalsIgnoreCase(type)) {
+			final String summonText = card.summonEffect();
+			if (summonText != null && !summonText.isBlank()) {
+				body.add(line(entry.serial(), "summon", 0,
+						call(() -> ActionResolver.parse(summonText, card) != null ? "parsed" : "unparsed"),
+						call(() -> ActionResolver.matchedPatternName(summonText, card)),
+						call(() -> ActionResolver.fullDescription(summonText, card))));
+			}
+		}
+		return body;
 	}
 
 	private static String line(String serial, String kind, int idx,

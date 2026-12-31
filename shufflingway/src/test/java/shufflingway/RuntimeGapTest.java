@@ -118,40 +118,51 @@ public class RuntimeGapTest {
 
 	/** Every parsed ability in {@code corpus}, run under both boolean answers. */
 	static Sweep sweep(List<CardCorpus.Entry> corpus) {
+		// Each card runs against recording contexts of its own, so they are spread over the cores;
+		// toList() keeps them in serial order.
+		List<Sweep> perCard = corpus.parallelStream().map(RuntimeGapTest::sweepCard).toList();
 		int run = 0;
 		Map<String, Gap> gaps = new LinkedHashMap<>();
-		for (CardCorpus.Entry e : corpus) {
-			CardData source = e.card();
-			Map<String, String> texts = new LinkedHashMap<>();
-			for (int i = 0; i < source.autoAbilities().size(); i++)
-				texts.put("auto#" + i, source.autoAbilities().get(i).effectText());
-			for (int i = 0; i < source.actionAbilities().size(); i++)
-				texts.put("action#" + i, source.actionAbilities().get(i).effectText());
-			// Gated on type: summonEffect() returns a non-Summon's whole text. An extra-cost clause
-			// is run both ways, as the cast path resolves it.
-			if ("Summon".equalsIgnoreCase(source.type()) && source.summonEffect() != null
-					&& !source.summonEffect().isBlank()) {
-				String raw  = source.summonEffect();
-				String paid = ActionResolver.applyExtraCostPaid(raw);
-				if (paid.equals(raw)) texts.put("summon", raw);
-				else {
-					texts.put("summon(unpaid)", ActionResolver.stripExtraCostClause(raw));
-					texts.put("summon(paid)", paid);
-				}
+		for (Sweep s : perCard) {
+			run += s.abilitiesRun();
+			gaps.putAll(s.gaps());
+		}
+		return new Sweep(run, gaps);
+	}
+
+	private static Sweep sweepCard(CardCorpus.Entry e) {
+		int run = 0;
+		Map<String, Gap> gaps = new LinkedHashMap<>();
+		CardData source = e.card();
+		Map<String, String> texts = new LinkedHashMap<>();
+		for (int i = 0; i < source.autoAbilities().size(); i++)
+			texts.put("auto#" + i, source.autoAbilities().get(i).effectText());
+		for (int i = 0; i < source.actionAbilities().size(); i++)
+			texts.put("action#" + i, source.actionAbilities().get(i).effectText());
+		// Gated on type: summonEffect() returns a non-Summon's whole text. An extra-cost clause
+		// is run both ways, as the cast path resolves it.
+		if ("Summon".equalsIgnoreCase(source.type()) && source.summonEffect() != null
+				&& !source.summonEffect().isBlank()) {
+			String raw  = source.summonEffect();
+			String paid = ActionResolver.applyExtraCostPaid(raw);
+			if (paid.equals(raw)) texts.put("summon", raw);
+			else {
+				texts.put("summon(unpaid)", ActionResolver.stripExtraCostClause(raw));
+				texts.put("summon(paid)", paid);
 			}
-			for (Map.Entry<String, String> t : texts.entrySet()) {
-				Consumer<GameContext> fn;
-				try { fn = ActionResolver.parse(t.getValue(), source); } catch (Exception ex) { fn = null; }
-				if (fn == null) continue;
-				run++;
-				Set<String> messages = new LinkedHashSet<>();
-				for (boolean b : new boolean[]{false, true})
-					for (String c : RecordingContext.record(fn, b))
-						if (GAP.matcher(c).find()) messages.add(c);
-				if (messages.isEmpty()) continue;
-				String key = e.serial() + '\t' + t.getKey();
-				gaps.put(key, new Gap(key, source.name(), t.getValue(), List.copyOf(messages)));
-			}
+		}
+		for (Map.Entry<String, String> t : texts.entrySet()) {
+			Consumer<GameContext> fn;
+			try { fn = ActionResolver.parse(t.getValue(), source); } catch (Exception ex) { fn = null; }
+			if (fn == null) continue;
+			run++;
+			Set<String> messages = new LinkedHashSet<>();
+			for (boolean b : new boolean[]{false, true})
+				for (String c : RecordingContext.record(fn, b))
+					if (GAP.matcher(c).find()) messages.add(c);
+			if (messages.isEmpty()) continue;
+			String key = e.serial() + '\t' + t.getKey();
+			gaps.put(key, new Gap(key, source.name(), t.getValue(), List.copyOf(messages)));
 		}
 		return new Sweep(run, gaps);
 	}

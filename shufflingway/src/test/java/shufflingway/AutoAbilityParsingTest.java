@@ -7,6 +7,7 @@ import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
 
 import org.junit.jupiter.api.Test;
 
@@ -41,6 +42,7 @@ public class AutoAbilityParsingTest {
         List<String> examplesPartial = new ArrayList<>();
         List<String> examplesNone    = new ArrayList<>();
         java.util.Random rng         = new java.util.Random();
+        List<Card> cards             = new ArrayList<>();
 
         try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + dbFile.getAbsolutePath());
              Statement  stmt = conn.createStatement();
@@ -57,23 +59,28 @@ public class AutoAbilityParsingTest {
                 List<AutoAbility> abilities = CardData.parseAutoAbilities(textEn);
                 if (abilities.isEmpty()) { noAbilities++; continue; }
 
-                CardData source = buildSource(rs, textEn);
+                cards.add(new Card(rs.getString("serial"), abilities, buildSource(rs, textEn)));
+            }
+        }
 
-                int parsed = 0;
-                for (AutoAbility fa : abilities)
-                    if ("OK".equals(abilityStatus(fa, source))) parsed++;
-
-                String example = formatCardExample(rs.getString("serial"), abilities, source);
-                if (parsed == abilities.size()) {
-                    fullyParsed++;
-                    reservoirAdd(examplesFully, example, fullyParsed, rng);
-                } else if (parsed > 0) {
-                    partiallyParsed++;
-                    reservoirAdd(examplesPartial, example, partiallyParsed, rng);
-                } else {
-                    noneParsed++;
-                    reservoirAdd(examplesNone, example, noneParsed, rng);
-                }
+        // Reading the abilities is nearly all of the work and each card's is independent of the
+        // rest, so it is spread over the cores; the tally and the sampling stay in serial order.
+        List<Integer> parsedCounts = cards.parallelStream()
+                .map(c -> (int) c.abilities().stream().filter(fa -> "OK".equals(abilityStatus(fa, c.source()))).count())
+                .toList();
+        for (int i = 0; i < cards.size(); i++) {
+            Card card  = cards.get(i);
+            int parsed = parsedCounts.get(i);
+            Supplier<String> example = () -> formatCardExample(card.serial(), card.abilities(), card.source());
+            if (parsed == card.abilities().size()) {
+                fullyParsed++;
+                reservoirAdd(examplesFully, example, fullyParsed, rng);
+            } else if (parsed > 0) {
+                partiallyParsed++;
+                reservoirAdd(examplesPartial, example, partiallyParsed, rng);
+            } else {
+                noneParsed++;
+                reservoirAdd(examplesNone, example, noneParsed, rng);
             }
         }
 
@@ -94,6 +101,9 @@ public class AutoAbilityParsingTest {
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
+
+    /** A card that prints auto abilities, as read from the database. */
+    private record Card(String serial, List<AutoAbility> abilities, CardData source) {}
 
     private static CardData buildSource(ResultSet rs, String textEn) throws Exception {
         return new CardData(
@@ -313,12 +323,13 @@ public class AutoAbilityParsingTest {
         return threshold > 0 ? "  [Damage ≥" + threshold + "]" : "";
     }
 
-    private static void reservoirAdd(List<String> reservoir, String item, int seen, java.util.Random rng) {
+    /** {@code item} is only built when it is kept: formatting one describes the whole card over again. */
+    private static void reservoirAdd(List<String> reservoir, Supplier<String> item, int seen, java.util.Random rng) {
         if (reservoir.size() < SAMPLE_SIZE) {
-            reservoir.add(item);
+            reservoir.add(item.get());
         } else {
             int j = rng.nextInt(seen);
-            if (j < SAMPLE_SIZE) reservoir.set(j, item);
+            if (j < SAMPLE_SIZE) reservoir.set(j, item.get());
         }
     }
 

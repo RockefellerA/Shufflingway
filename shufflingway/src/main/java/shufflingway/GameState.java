@@ -981,15 +981,9 @@ public class GameState {
 
     public List<CardData> getP2LbDeck() { return p2LbDeck; }
 
-    /** Shuffles {@code mainCards}, loads them as P2's main deck, and draws P2's 5-card opening hand. */
-    public void initializeP2Deck(List<CardData> mainCards) {
-        initializeP2MainDeck(mainCards, new Random());
-        drawP2OpeningHand();
-    }
-
     /**
      * Shuffles {@code mainCards} from {@code rng} and loads them as P2's main deck, without
-     * drawing. Split from {@link #initializeP2Deck(List)} so multiplayer can compare both decks'
+     * drawing. {@link #drawP2OpeningHand()} is separate so multiplayer can compare both decks'
      * shuffled order across clients before any card leaves a deck.
      */
     public void initializeP2MainDeck(List<CardData> mainCards, Random rng) {

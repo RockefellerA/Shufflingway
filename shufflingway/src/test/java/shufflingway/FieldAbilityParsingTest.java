@@ -7,6 +7,7 @@ import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 
 import org.junit.jupiter.api.Test;
@@ -35,6 +36,9 @@ public class FieldAbilityParsingTest {
     // Per-card coverage
     // -------------------------------------------------------------------------
 
+    /** A card that prints field abilities, as read from the database. */
+    private record Card(String serial, String type, List<FieldAbility> abilities, CardData source) {}
+
     @Test
     void reportFieldAbilityParsingCoverage() throws Exception {
         File dbFile = new File("shufflingway.db");
@@ -53,6 +57,7 @@ public class FieldAbilityParsingTest {
         List<String> examplesPartial = new ArrayList<>();
         List<String> examplesNone    = new ArrayList<>();
         java.util.Random rng         = new java.util.Random();
+        List<Card> cards             = new ArrayList<>();
 
         try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + dbFile.getAbsolutePath());
              Statement  stmt = conn.createStatement();
@@ -72,23 +77,28 @@ public class FieldAbilityParsingTest {
                         .toList();
                 if (abilities.isEmpty()) { noAbilities++; continue; }
 
-                CardData source = buildSource(rs, textEn);
+                cards.add(new Card(rs.getString("serial"), typeEn, abilities, buildSource(rs, textEn)));
+            }
+        }
 
-                int parsed = 0;
-                for (FieldAbility fa : abilities)
-                    if (isFieldAbilityRecognized(fa, source, typeEn)) parsed++;
-
-                String example = formatCardExample(rs.getString("serial"), abilities, source);
-                if (parsed == abilities.size()) {
-                    fullyParsed++;
-                    reservoirAdd(examplesFully, example, fullyParsed, rng, SAMPLE_SIZE);
-                } else if (parsed > 0) {
-                    partiallyParsed++;
-                    reservoirAdd(examplesPartial, example, partiallyParsed, rng, SAMPLE_SIZE);
-                } else {
-                    noneParsed++;
-                    reservoirAdd(examplesNone, example, noneParsed, rng, SAMPLE_SIZE);
-                }
+        // Reading the abilities is nearly all of the work and each card's is independent of the
+        // rest, so it is spread over the cores; the tally and the sampling stay in serial order.
+        List<Integer> parsedCounts = cards.parallelStream()
+                .map(c -> (int) c.abilities().stream().filter(fa -> isFieldAbilityRecognized(fa, c.source(), c.type())).count())
+                .toList();
+        for (int i = 0; i < cards.size(); i++) {
+            Card card  = cards.get(i);
+            int parsed = parsedCounts.get(i);
+            Supplier<String> example = () -> formatCardExample(card.serial(), card.abilities(), card.source());
+            if (parsed == card.abilities().size()) {
+                fullyParsed++;
+                reservoirAdd(examplesFully, example, fullyParsed, rng, SAMPLE_SIZE);
+            } else if (parsed > 0) {
+                partiallyParsed++;
+                reservoirAdd(examplesPartial, example, partiallyParsed, rng, SAMPLE_SIZE);
+            } else {
+                noneParsed++;
+                reservoirAdd(examplesNone, example, noneParsed, rng, SAMPLE_SIZE);
             }
         }
 
@@ -1166,15 +1176,16 @@ public class FieldAbilityParsingTest {
 
     /**
      * Reservoir-samples {@code item} into {@code reservoir}, keeping at most {@code capacity}
-     * examples uniformly over the {@code seen} candidates offered so far.
+     * examples uniformly over the {@code seen} candidates offered so far. The item is only built
+     * when it is kept: formatting one describes the whole card over again.
      */
-    private static void reservoirAdd(List<String> reservoir, String item, int seen,
+    private static void reservoirAdd(List<String> reservoir, Supplier<String> item, int seen,
             java.util.Random rng, int capacity) {
         if (reservoir.size() < capacity) {
-            reservoir.add(item);
+            reservoir.add(item.get());
         } else {
             int j = rng.nextInt(seen);
-            if (j < capacity) reservoir.set(j, item);
+            if (j < capacity) reservoir.set(j, item.get());
         }
     }
 

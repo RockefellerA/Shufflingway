@@ -7,6 +7,7 @@ import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
 
 import org.junit.jupiter.api.Test;
 
@@ -33,6 +34,7 @@ public class ActionAbilityParsingTest {
         List<String> examplesPartial = new ArrayList<>();
         List<String> examplesNone    = new ArrayList<>();
         java.util.Random rng         = new java.util.Random();
+        List<Card> cards             = new ArrayList<>();
 
         try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + dbFile.getAbsolutePath());
              Statement  stmt = conn.createStatement();
@@ -93,24 +95,26 @@ public class ActionAbilityParsingTest {
                         rs.getString("job_en"),
                         rs.getString("category_1"), rs.getString("category_2"), textEn);
 
-                int parsed = 0;
-                boolean hasPartialDesc = false;
-                for (ActionAbility ab : abilities) {
-                    if (ActionResolver.parse(ab.effectText(), source) != null) parsed++;
-                    String desc = ActionResolver.fullDescription(ab.effectText(), source);
-                    if (desc != null && desc.contains("?")) hasPartialDesc = true;
-                }
+                cards.add(new Card(rs.getString("serial"), abilities, source));
+            }
+        }
 
-                if (parsed == abilities.size() && !hasPartialDesc) {
-                    fullyParsed++;
-                    reservoirAdd(examplesFully, formatExample(rs.getString("serial"), abilities, source), fullyParsed, rng);
-                } else if (parsed > 0 || hasPartialDesc) {
-                    partiallyParsed++;
-                    reservoirAdd(examplesPartial, formatExample(rs.getString("serial"), abilities, source), partiallyParsed, rng);
-                } else {
-                    noneParsed++;
-                    reservoirAdd(examplesNone, formatExample(rs.getString("serial"), abilities, source), noneParsed, rng);
-                }
+        // Reading the abilities is nearly all of the work and each card's is independent of the
+        // rest, so it is spread over the cores; the tally and the sampling stay in serial order.
+        List<Reading> readings = cards.parallelStream().map(ActionAbilityParsingTest::read).toList();
+        for (int i = 0; i < cards.size(); i++) {
+            Card card = cards.get(i);
+            Reading r = readings.get(i);
+            Supplier<String> example = () -> formatExample(card.serial(), card.abilities(), card.source());
+            if (r.parsed() == card.abilities().size() && !r.hasPartialDesc()) {
+                fullyParsed++;
+                reservoirAdd(examplesFully, example, fullyParsed, rng);
+            } else if (r.parsed() > 0 || r.hasPartialDesc()) {
+                partiallyParsed++;
+                reservoirAdd(examplesPartial, example, partiallyParsed, rng);
+            } else {
+                noneParsed++;
+                reservoirAdd(examplesNone, example, noneParsed, rng);
             }
         }
 
@@ -126,6 +130,23 @@ public class ActionAbilityParsingTest {
         printExamples("Fully parsed",    examplesFully);
         printExamples("Partially parsed", examplesPartial);
         printExamples("Unrecognized",     examplesNone);
+    }
+
+    /** A card that prints action abilities, as read from the database. */
+    private record Card(String serial, List<ActionAbility> abilities, CardData source) {}
+
+    /** How many of a card's abilities parse, and whether any description still carries a {@code ?}. */
+    private record Reading(int parsed, boolean hasPartialDesc) {}
+
+    private static Reading read(Card card) {
+        int parsed = 0;
+        boolean hasPartialDesc = false;
+        for (ActionAbility ab : card.abilities()) {
+            if (ActionResolver.parse(ab.effectText(), card.source()) != null) parsed++;
+            String desc = ActionResolver.fullDescription(ab.effectText(), card.source());
+            if (desc != null && desc.contains("?")) hasPartialDesc = true;
+        }
+        return new Reading(parsed, hasPartialDesc);
     }
 
     /** One card's abilities as the report prints them, led by its serial — see AutoAbilityParsingTest. */
@@ -201,14 +222,15 @@ public class ActionAbilityParsingTest {
     /**
      * Reservoir sampling: keeps up to {@link #EXAMPLES_PER_CATEGORY} uniformly random items of the
      * {@code seen} seen so far, so each category's sample is drawn evenly across the whole corpus
-     * rather than from wherever the scan happened to stop.
+     * rather than from wherever the scan happened to stop. {@code item} is only built when it is
+     * kept: formatting one describes the whole card over again.
      */
-    private static void reservoirAdd(List<String> reservoir, String item, int seen, java.util.Random rng) {
+    private static void reservoirAdd(List<String> reservoir, Supplier<String> item, int seen, java.util.Random rng) {
         if (reservoir.size() < EXAMPLES_PER_CATEGORY) {
-            reservoir.add(item);
+            reservoir.add(item.get());
         } else {
             int j = rng.nextInt(seen);
-            if (j < EXAMPLES_PER_CATEGORY) reservoir.set(j, item);
+            if (j < EXAMPLES_PER_CATEGORY) reservoir.set(j, item.get());
         }
     }
 

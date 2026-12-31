@@ -179,6 +179,7 @@ import shufflingway.graphics.GrayscaleLabel;
 import shufflingway.graphics.HandFanOverlapLayout;
 import shufflingway.graphics.HandFanPanel;
 import shufflingway.graphics.HiDpiCanvas;
+import shufflingway.graphics.CoinFlipOverlay;
 import shufflingway.graphics.GameOverOverlay;
 import shufflingway.graphics.PlayerHandFanPanel;
 import shufflingway.graphics.ShieldIcon;
@@ -315,6 +316,8 @@ public class MainWindow {
 	 * number ({@link #uniquenessClash}); every other format plays by the ordinary ones.
 	 */
 	private DeckFormat gameFormat = DeckFormat.STANDARD;
+	/** Whether P1 won the opening coin flip, and so takes turn 1; set by {@link #flipForFirstTurn}. */
+	private boolean p1GoesFirst;
 	// Turn 1 waits for both players to settle an opening hand.
 	private boolean localHandKept;
 	private boolean remoteHandKept;
@@ -360,6 +363,8 @@ public class MainWindow {
 	NotReadyGaugeOverlay      notReadyGauges;
 	/** "WINNER" / "GAME OVER" over the two halves of the board once a player loses; cleared by {@link #resetForNewGame}. */
 	private GameOverOverlay   gameOverOverlay;
+	/** The opening coin flip, shown before the opening hands; see {@link #flipForFirstTurn}. */
+	private CoinFlipOverlay   coinFlipOverlay;
 	/** How far a selected or attacking/blocking P1 Character rises out of its row, and P2's blocker drops out of its own. */
 	private static final int  COMBAT_LIFT = CARD_H / 12;
 	/** Non-null when the next startBreakAnim call should slide to the break zone instead of slashing. */
@@ -3204,6 +3209,7 @@ public class MainWindow {
 		deckShuffleAnimator = DeckShuffleAnimator.install(frame);
 		damageNumbers     = DamageNumberOverlay.install(frame);
 		gameOverOverlay   = GameOverOverlay.install(frame, mainArea, fieldDivider);
+		coinFlipOverlay   = CoinFlipOverlay.install(frame);
 	}
 
 	/**
@@ -3565,6 +3571,7 @@ public class MainWindow {
 		closeStackWindow();
 		if (openingHandPopup     != null) { openingHandPopup.dispose();     openingHandPopup     = null; }
 		if (gameOverOverlay      != null) gameOverOverlay.clear();
+		if (coinFlipOverlay      != null) coinFlipOverlay.cancel();
 		closePlayAgain();
 		// Reset stack-resolution flags so new abilities can reach the stack window.
 		isResolvingStack         = false;
@@ -3766,7 +3773,6 @@ public class MainWindow {
 				gameState.initializeDeck(main, lb);
 				refreshP1DeckLabel();
 				refreshP1LimitLabel();
-				drawOpeningHand();
 
 				List<CardData> p2Main = new ArrayList<>();
 				List<CardData> p2Lb   = new ArrayList<>();
@@ -3775,12 +3781,12 @@ public class MainWindow {
 					if (card.isLb()) p2Lb.add(cd);
 					else             p2Main.add(cd);
 				}
-				gameState.initializeP2Deck(p2Main);
+				gameState.initializeP2MainDeck(p2Main, new Random());
 				gameState.initializeP2LbDeck(p2Lb);
 				refreshP2DeckLabel();
-				refreshP2HandCountLabel();
 				refreshP2LimitButton();
 				logEntry("P2's deck: " + p2DeckName);
+				flipForFirstTurn();
 			}
 		}.execute();
 	}
@@ -3852,15 +3858,12 @@ public class MainWindow {
 				// compared card-for-card. Do it before anything draws.
 				sendOpeningDealChecksum();
 
-				gameState.drawP2OpeningHand();
-
 				refreshP1DeckLabel();
 				refreshP1LimitLabel();
 				refreshP2DeckLabel();
-				refreshP2HandCountLabel();
 				refreshP2LimitButton();
 				logEntry("Opponent's deck: " + setup.remoteDeckName());
-				drawOpeningHand();
+				flipForFirstTurn();
 			}
 		}.execute();
 	}
@@ -4034,19 +4037,21 @@ public class MainWindow {
 	 */
 	private void beginFirstTurnWhenBothKept() {
 		if (!localHandKept || !remoteHandKept || gameState.getCurrentPhase() != null) return;
-		boolean p1GoesFirst = matchSetup.localGoesFirst();
+		beginFirstTurn();
+	}
+
+	/** Begins turn 1 for the winner of the coin flip, the opening hands being settled. */
+	private void beginFirstTurn() {
 		gameState.startFirstTurn(p1GoesFirst ? GameState.Player.P1 : GameState.Player.P2);
 		startMainPhaseAutoAdvance();
 		startSlotButtonSync();
 		refreshPhaseTracker();
 		refreshP1HandLabel();
 		if (p1GoesFirst) {
-			logEntry("Coin flip: You go first!");
 			logEntry("Turn 1 — Active Phase");
 			if (nextPhaseButton != null) nextPhaseButton.setEnabled(true);
 			onNextPhase();
 		} else {
-			logEntry("Coin flip: Opponent goes first!");
 			if (nextPhaseButton != null) nextPhaseButton.setEnabled(false);
 			opponent.runTurn();
 		}
@@ -4112,9 +4117,34 @@ public class MainWindow {
 	private void onP1DeckClicked() {
 	}
 
-	private void drawOpeningHand() {
-		// "TURN 0" while the hands are decided; the coin flip's first turn brings turn 1 and the pill.
+	/**
+	 * With both decks loaded, flips the coin for the first turn and then deals the opening hands, so
+	 * that a player keeps or mulligans knowing who goes first. In a networked game the lobby has
+	 * already agreed on the result, and both clients show it, each from its own seat.
+	 *
+	 * <p>P2's hand is drawn before the coin is tossed, because a remote opponent may settle theirs
+	 * while it is still in the air here, but it is shown only when P1's is.
+	 */
+	void flipForFirstTurn() {
+		// "TURN 0" until the hands are settled, when the first turn brings turn 1 and the pill.
 		if (phaseTracker != null) phaseTracker.beginDeal();
+		p1GoesFirst = matchSetup != null ? matchSetup.localGoesFirst()
+				: AppSettings.isDebugAlwaysWinCoinFlip() || Math.random() < 0.5;
+		gameState.drawP2OpeningHand();
+		coinFlipOverlay.play(p1GoesFirst, () -> {
+			logEntry("Coin flip: " + coinFlipResult());
+			refreshP2DeckLabel();
+			refreshP2HandCountLabel();
+			drawOpeningHand();
+		});
+	}
+
+	/** Who goes first, as the game log and the Opening Hand window say it. */
+	private String coinFlipResult() {
+		return p1GoesFirst ? "You go first!" : "Opponent goes first!";
+	}
+
+	private void drawOpeningHand() {
 		List<CardData> drawn = gameState.drawOpeningHand();
 		refreshP1DeckLabel();
 		logEntry("Drew opening hand (" + drawn.size() + " cards)");
@@ -4183,24 +4213,7 @@ public class MainWindow {
 				beginFirstTurnWhenBothKept();
 				return;
 			}
-			boolean p1GoesFirst = AppSettings.isDebugAlwaysWinCoinFlip() || Math.random() < 0.5;
-			GameState.Player firstPlayer = p1GoesFirst
-					? GameState.Player.P1 : GameState.Player.P2;
-			gameState.startFirstTurn(firstPlayer);
-			startMainPhaseAutoAdvance();
-			startSlotButtonSync();
-			refreshPhaseTracker();
-			refreshP1HandLabel();
-			if (p1GoesFirst) {
-				logEntry("Coin flip: You go first!");
-				logEntry("Turn 1 — Active Phase");
-				if (nextPhaseButton != null) nextPhaseButton.setEnabled(true);
-				onNextPhase();
-			} else {
-				logEntry("Coin flip: Opponent goes first!");
-				if (nextPhaseButton != null) nextPhaseButton.setEnabled(false);
-				opponent.runTurn();
-			}
+			beginFirstTurn();
 		});
 
 		JButton mulliganBtn = new JButton("Mulligan");
@@ -4231,6 +4244,13 @@ public class MainWindow {
 		JLabel titleLabel = new JLabel("Opening Hand", SwingConstants.CENTER);
 		titleLabel.setFont(FontLoader.loadPixelFont(14));
 
+		JLabel firstPlayerLabel = new JLabel(coinFlipResult(), SwingConstants.CENTER);
+		firstPlayerLabel.setFont(FontLoader.loadPixelFont(12));
+
+		JPanel topPanel = new JPanel(new BorderLayout(0, 4));
+		topPanel.add(titleLabel,       BorderLayout.NORTH);
+		topPanel.add(firstPlayerLabel, BorderLayout.SOUTH);
+
 		JPanel bottomPanel = new JPanel(new BorderLayout(0, 2));
 		bottomPanel.add(instructions, BorderLayout.NORTH);
 		bottomPanel.add(buttonsPanel,  BorderLayout.SOUTH);
@@ -4239,7 +4259,7 @@ public class MainWindow {
 		mainPanel.setBorder(BorderFactory.createCompoundBorder(
 				BorderFactory.createRaisedBevelBorder(),
 				BorderFactory.createEmptyBorder(8, 8, 8, 8)));
-		mainPanel.add(titleLabel,  BorderLayout.NORTH);
+		mainPanel.add(topPanel,    BorderLayout.NORTH);
 		mainPanel.add(cardsRow,    BorderLayout.CENTER);
 		mainPanel.add(bottomPanel, BorderLayout.SOUTH);
 
@@ -5166,7 +5186,7 @@ public class MainWindow {
 		if (p1CrystalDisplay != null) p1CrystalDisplay.hardReset();
 		if (p2CrystalDisplay != null) p2CrystalDisplay.hardReset();
 		setCornerButtonsShown(false);
-		// The phase track blank until the new game's hands are dealt (drawOpeningHand)
+		// The phase track blank until the new game's coin flip (flipForFirstTurn)
 		if (phaseTracker != null) phaseTracker.clearGame();
 
 		// P2 backup slots

@@ -30,10 +30,10 @@ import javax.swing.Timer;
  * red otherwise. On phase change the old diamond's halo fades out as the new
  * one's fades in over ~240ms.
  *
- * Until a game's first player is decided the track is idle: no phase lit or passed, and no turn
- * pill, as it is nobody's turn. Before a game it shows no turn number either ({@link
- * #clearGame()}); while the players decide on their opening hands it reads "TURN 0" ({@link
- * #beginDeal()}). The first {@link #setPhase} then fades its phase in from nothing.
+ * Until a game's first turn begins the track is idle: no phase lit or passed, and no turn pill,
+ * as it is nobody's turn. Before a game it shows no turn number either ({@link #clearGame()});
+ * from the coin flip until the players have settled their opening hands it reads "TURN 0"
+ * ({@link #beginDeal()}). The first {@link #setPhase} then fades its phase in from nothing.
  *
  * The Attack phase is shown as a cluster of four small sub-steps connected by a
  * thinner inner line, representing the four internal sub-steps of the Attack
@@ -269,7 +269,7 @@ public class PhaseTracker extends JPanel {
     private int     attackStep     = 0;   // 0..3; only meaningful in Attack phase
     private int     prevAttackStep = 0;
     private int     turn           = 0;
-    /** Whether an idle track reads "TURN 0": set while the opening hands are being decided. */
+    /** Whether an idle track reads "TURN 0": set from the coin flip until the first turn begins. */
     private boolean dealing        = false;
     private boolean isMyTurn       = true;  // whose turn it is (controls the banner)
     private boolean hasPriority    = true;  // who currently holds priority (controls diamond color)
@@ -346,8 +346,8 @@ public class PhaseTracker extends JPanel {
     }
 
     /**
-     * The idle track shown while the players decide on their opening hands: "TURN 0", but still no
-     * turn pill and no phase lit, as nobody's turn has begun until the first player is decided.
+     * The idle track shown from the coin flip until the players have settled their opening hands:
+     * "TURN 0", but still no turn pill and no phase lit, as nobody's turn has begun.
      */
     public void beginDeal() {
         clearGame();
@@ -519,8 +519,8 @@ public class PhaseTracker extends JPanel {
     }
 
     /**
-     * "TURN N"  |  [ YOUR TURN ] row. {@linkplain #isIdle Idle}, only "TURN 0" while the opening
-     * hands are decided, and nothing before that.
+     * "TURN N"  |  [ YOUR TURN ] row. {@linkplain #isIdle Idle}, only "TURN 0" from the coin
+     * flip until the first turn begins, and nothing before that.
      */
     private void drawTopStrip(Graphics2D g, int w, Color pillBg, Palette p) {
         if (isIdle() && !dealing) return;

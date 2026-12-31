@@ -15531,9 +15531,7 @@ public class CardBehaviorTest {
 	/**
 	 * A board with <em>both</em> main decks stocked. Player damage draws the top card of the damaged
 	 * player's deck into their damage zone and no-ops on an empty one, so P2 needs a real deck —
-	 * and two of the ways to give it one do not leave cards in it. {@code initializeDeck}'s second
-	 * argument is P1's Limit Break deck rather than P2's anything, and {@code initializeP2Deck}
-	 * draws a five-card opening hand off the top of what it loads.
+	 * which {@code initializeDeck} does not give it, its second argument being P1's Limit Break deck.
 	 */
 	private static MainWindow chosenByBoard() {
 		MainWindow mw = new MainWindow();

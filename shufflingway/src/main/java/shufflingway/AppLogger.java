@@ -30,6 +30,14 @@ public final class AppLogger {
         }
     }
 
+    /**
+     * Leaves the log file unopened, so entries go to the console alone. For tests, which would
+     * otherwise write to the log of the app installed on the same machine. Call before {@link #init}.
+     */
+    static synchronized void logToConsole() {
+        initialized = true;
+    }
+
     public static void log(String context, Throwable t) {
         init();
         LOGGER.log(Level.SEVERE, context, t);
