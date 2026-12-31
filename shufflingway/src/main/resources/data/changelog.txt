@@ -1,0 +1,96 @@
+# Shufflingway changelog
+
+[1.2.415]
+- Cards targeted by something on the Stack now show a red bead.
+- The Stack window now shows the targets and choices of the opponent's effects.
+- Fixed the Limit Break payment window for reduced costs and any-Element payments.
+- Required choose/select windows can no longer be closed with the X button.
+- Delita and Lulu now choose their targets when their abilities go on the Stack.
+- Fixed "remove this card from the game" abilities removing the opponent's copy of the same name.
+- A card broken in response to its own ability now stays in the Break Zone.
+- Fixed Leviathan's cast ban lasting too long.
+- Extra turns now play out correctly online and for the CPU.
+- Fixed a large set of multiplayer desyncs.
+- Improved CPU logic involving self-sacrifice and attack triggers.
+
+[1.2.412]
+- Fixed a multiplayer desync when an attack arrived before the previous battle had finished.
+- The next attack is now offered only after battle triggers resolve.
+- Cards in hand are now highlighted for Warp and hand abilities.
+- Reveal windows now word their counts the way the card prints them.
+- Improved CPU targeting against cards that cancel or dodge what chooses them.
+- Fixed the phase buttons crowding the row on Mac.
+
+[1.2.410]
+- Auto abilities now check their conditions on trigger and again on resolution (Rule 11.8.13).
+- Targets are now checked again when an effect resolves.
+- Fixed the End Phase order for end-of-turn abilities, expiring effects and discarding.
+- Monsters and Backups acting as Forwards are now treated as Forwards everywhere.
+- Gained or changed Elements now count in place of printed ones.
+- The Stack window and game log now show how divided damage is split.
+- Added a preview of the custom card back in Preferences.
+- Added Multi-Element cards to the Tutorial.
+- Lobby and user names can no longer contain @, < or >.
+- Fixed a multiplayer desync at the opponent's End Phase.
+- Improved CPU logic involving cancels and Characters acting as Forwards.
+
+[1.2.406]
+- Added Characters and Multicards to the tutorial.
+
+[1.2.405]
+- Added an interactive Tutorial under Help, with 16 topics from paying CP to Priming.
+- Getting Started now points new players to the Tutorial.
+- Renamed Help > Guides to Official Guides.
+- Starting a new game no longer carries any leftover choices or effects over from the last one.
+- Monsters that aren't Forwards can now use Dull abilities on the turn they enter.
+- The payment window now names the Element of an extra cost.
+
+[1.2.400]
+- Re-checked card text for Opus 19 through 30 and fixed what turned up.
+- "This turn" conditions and next-card discounts now reset with the turn.
+- Leave-the-field abilities now count Monsters and Backups acting as Forwards.
+- Summons cast free from the Break Zone by an ability are now cast as it resolves.
+- Improved CPU logic involving optional costs, CP payment, targeting and combat tricks.
+- Fixed a bright flash in the main window at startup.
+- Removed the Classic theme from Preferences.
+- Made Getting Started, the error log and About easier to read.
+
+[1.2.395]
+- Checked and fixed card text for Opus 1 through 13 and re-checked Opus 28 through 30.
+- The CPU can now Prime its Forwards.
+- Fixed Frozen cards so they only skip their next Active Phase.
+- Fixed "can't be chosen" protection and effects whose only target can't be chosen.
+- Fixed triggers for cards leaving the field at the same time.
+- Abilities that mill your own deck as a cost now need that many cards in the deck.
+- Cards cast from the Break Zone or other zones can now pay extra costs.
+- Hand and Break Zone abilities can now be used whenever you have priority in the Attack Phase.
+- Card selection windows are now a scrolling grid, with a tab for each player's cards.
+- Reveal-and-play effects now let both players see both cards before choosing.
+- Fixed a multiplayer desync when casting Summons.
+- Improved CPU logic involving combat tricks, protection, cost payment and targeting.
+- The CPU now uses abilities from its hand and avoids running out of cards.
+- Added a splash screen at startup.
+
+[1.2.390]
+- Checked and fixed card text for Opus 14.
+- Fixed a multiplayer desync involving blocks and party attacks.
+- The Remote Multiplayer lobby now shows games on another version or card database, greyed out.
+- Fixed return-to-hand-by-name abilities for the CPU and remote opponent.
+- Improved CPU logic involving counters and discard costs.
+
+[1.2.387]
+- Checked and fixed card text for Opus 15 through 22.
+- With Auto on, the Stack now passes by itself when you have no possible response.
+- Targets are now chosen when a Summon or ability goes on the Stack, not when it resolves.
+- Declining an optional search no longer skips the rest of the ability.
+- Warp counters can now be removed from the opponent's cards.
+- Fixed Breaktouch, First Strike and damage boosts in party attacks.
+- Fixed damage redirection and reflection in combat.
+- Backups that make CP of any Element now work in every payment window.
+- Improved CPU logic involving combat, X costs and free Summons.
+
+[1.2.383]
+- Checked and fixed card text for Opus 23 through 25.
+- Fixed abilities that trigger when a Forward or party deals damage to the opponent, such as Lyse.
+- Conditional power losses aimed at the opponent's Forwards now apply.
+- Crystals paid are now counted per player and reset each turn.
