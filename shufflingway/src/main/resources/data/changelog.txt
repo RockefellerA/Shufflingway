@@ -1,5 +1,18 @@
 # Shufflingway changelog
 
+[1.2.418]
+- Both players now get priority after battle damage, before the battle ends (Rule 10.1.4.4).
+- A card that leaves the field and returns mid-battle is no longer attacking or blocking.
+- Added a coin flip animation, shown before you choose to keep or mulligan your hand.
+- The Spacebar now presses the Next button.
+- Added Changelog to the Help Menu.
+- Reworked the window for dividing Forwards into groups, used by Kefka.
+- Long card names now wrap onto a second line in card windows instead of being cut off.
+- Windows that need an answer no longer show an X button.
+- The chat bar now keeps the cursor after sending, and releases it when you click elsewhere.
+- Fixed Lightning (30-108R) not triggering when it enters the field itself other than from hand.
+- Improved CPU logic involving Forwards that leave the game and come straight back.
+
 [1.2.415]
 - Cards targeted by something on the Stack now show a red bead.
 - The Stack window now shows the targets and choices of the opponent's effects.
