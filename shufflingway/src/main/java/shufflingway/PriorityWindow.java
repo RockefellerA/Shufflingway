@@ -22,6 +22,12 @@ enum PriorityWindow {
 	/** The block (or no block) is declared: the battle is fixed, and damage is next. */
 	BLOCK_DECLARED,
 
+	/**
+	 * The battle's damage is dealt (rule 10.1.4.4), and its Forwards are still attacking and blocking: the next attack,
+	 * or the end of the Attack Phase, is next.
+	 */
+	DAMAGE_DEALT,
+
 	/** P1 has passed at the end of Main Phase 2; the End Phase is next. */
 	MAIN_2_END,
 

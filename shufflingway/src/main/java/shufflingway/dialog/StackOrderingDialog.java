@@ -28,10 +28,10 @@ import javax.swing.TransferHandler;
 
 import shufflingway.AutoAbility;
 import shufflingway.CardData;
-import shufflingway.FontLoader;
 import shufflingway.ImageCache;
 import shufflingway.UiScale;
 import shufflingway.graphics.CardAnimation;
+import shufflingway.graphics.CardCaption;
 
 /**
  * Modal dialog that asks the player to order simultaneous auto-ability triggers
@@ -93,12 +93,14 @@ public final class StackOrderingDialog {
 	 */
 	public static List<Item> show(java.awt.Frame owner, String header, List<Item> items) {
 		JDialog dialog = new JDialog(owner, "Stack Ordering", true);
-		dialog.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
+		CloseButton.remove(dialog);
 
 		DefaultListModel<Item> cardModel = new DefaultListModel<>();
 		for (Item it : items) cardModel.addElement(it);
 
-		JList<Item> cardList = buildCardList(cardModel);
+		// Every cell is as tall as the one with the longest name needs, so that the cards line up.
+		int captionExtra = items.stream().mapToInt(it -> new CardCaption(it.source().name()).extraHeight()).max().orElse(0);
+		JList<Item> cardList = buildCardList(cardModel, captionExtra);
 		int contentWidth = Math.min(900, (CardAnimation.CARD_W + 12) * Math.max(items.size(), 1) + 24);
 
 		javax.swing.JTextPane effectArea = new javax.swing.JTextPane();
@@ -147,7 +149,7 @@ public final class StackOrderingDialog {
 				JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
 		cardScroll.setPreferredSize(new Dimension(
 				Math.min(900, (CardAnimation.CARD_W + 12) * Math.max(items.size(), 1) + 24),
-				CardAnimation.CARD_H + 40));
+				CardAnimation.CARD_H + 40 + captionExtra));
 
 		JScrollPane effectScroll = new JScrollPane(effectArea,
 				JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED,
@@ -182,13 +184,14 @@ public final class StackOrderingDialog {
 
 	// -------------------------------------------------------------------------
 
-	private static JList<Item> buildCardList(DefaultListModel<Item> model) {
+	/** @param captionExtra how much taller than a single line the names under the cards need */
+	private static JList<Item> buildCardList(DefaultListModel<Item> model, int captionExtra) {
 		JList<Item> list = new JList<>(model);
 		list.setLayoutOrientation(JList.HORIZONTAL_WRAP);
 		list.setVisibleRowCount(1);
 		list.setFixedCellWidth(CardAnimation.CARD_W + 12);
-		list.setFixedCellHeight(CardAnimation.CARD_H + 32);
-		list.setCellRenderer(new CardCellRenderer());
+		list.setFixedCellHeight(CardAnimation.CARD_H + 32 + captionExtra);
+		list.setCellRenderer(new CardCellRenderer(captionExtra));
 		list.setSelectionMode(javax.swing.ListSelectionModel.SINGLE_SELECTION);
 		list.setDragEnabled(true);
 		list.setDropMode(DropMode.INSERT);
@@ -226,13 +229,14 @@ public final class StackOrderingDialog {
 	private static final class CardCellRenderer extends javax.swing.JPanel
 			implements javax.swing.ListCellRenderer<Item> {
 
-		private final JLabel imgLbl  = new JLabel("", SwingConstants.CENTER);
-		private final JLabel nameLbl = new JLabel("", SwingConstants.CENTER);
+		private final JLabel      imgLbl  = new JLabel("", SwingConstants.CENTER);
+		private final CardCaption nameLbl = new CardCaption("");
+		private final int         captionExtra;
 
-		CardCellRenderer() {
+		CardCellRenderer(int captionExtra) {
 			super(new BorderLayout(0, 2));
+			this.captionExtra = captionExtra;
 			imgLbl.setPreferredSize(new Dimension(CardAnimation.CARD_W, CardAnimation.CARD_H));
-			nameLbl.setFont(FontLoader.loadPixelFont(9));
 			nameLbl.setForeground(Color.WHITE);
 			add(imgLbl,  BorderLayout.CENTER);
 			add(nameLbl, BorderLayout.SOUTH);
@@ -242,6 +246,7 @@ public final class StackOrderingDialog {
 		@Override public Component getListCellRendererComponent(JList<? extends Item> list, Item value,
 				int index, boolean isSelected, boolean cellHasFocus) {
 			nameLbl.setText(value.source().name());
+			nameLbl.padTo(captionExtra);
 			setBackground(isSelected ? new Color(80, 60, 130) : new Color(28, 24, 40));
 			setBorder(BorderFactory.createCompoundBorder(
 					BorderFactory.createEmptyBorder(4, 4, 4, 4),

@@ -2,6 +2,7 @@ package shufflingway.dialog;
 
 import shufflingway.*;
 import shufflingway.graphics.CardAnimation;
+import shufflingway.graphics.CardCaption;
 import java.awt.*;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
@@ -44,14 +45,13 @@ public class OverflowDamageDialog {
             JLabel point = new JLabel("Damage " + (FIRST_OVERFLOW_POINT + i), SwingConstants.CENTER);
             point.setFont(FontLoader.loadPixelFont(11));
             point.setPreferredSize(new Dimension(CARD_W, 18));
-            JLabel name = new JLabel(card.name() + (card.exBurst() ? "  [EX]" : ""), SwingConstants.CENTER);
-            name.setFont(FontLoader.loadPixelFont(9));
-            name.setPreferredSize(new Dimension(CARD_W, 18));
+            JLabel name = new CardCaption(card.name() + (card.exBurst() ? "  [EX]" : ""));
             wrapper.add(point, BorderLayout.NORTH);
             wrapper.add(makeCardLabel(card.imageUrl(), onZoom, onZoomHide), BorderLayout.CENTER);
             wrapper.add(name, BorderLayout.SOUTH);
             cardsPanel.add(wrapper);
         }
+        CardCaption.level(cardsPanel);
 
         dlg.getContentPane().add(new JScrollPane(cardsPanel));
         dlg.pack();

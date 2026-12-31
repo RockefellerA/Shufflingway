@@ -12,6 +12,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
 import javax.swing.*;
 import shufflingway.graphics.CardAnimation;
+import shufflingway.graphics.CardCaption;
 import shufflingway.graphics.HiDpiCanvas;
 import static shufflingway.graphics.CardAnimation.*;
 
@@ -73,7 +74,7 @@ public class HandPickDialog {
                 JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
         scrollPane.setPreferredSize(new Dimension(
                 Math.min(hand.size() * (CARD_W + 16) + 16, 900),
-                CARD_H + 60));
+                CARD_H + 60 + CardCaption.level(cardsPanel)));
 
         JLabel titleLabel = new JLabel("End Phase — Discard to 5", SwingConstants.CENTER);
         titleLabel.setFont(FontLoader.loadPixelFont(14));
@@ -122,7 +123,7 @@ public class HandPickDialog {
         JDialog dlg = new JDialog(owner,
                 "Discard " + (upTo ? "up to " : "") + mustDiscard + " Card(s)", true);
         dlg.setResizable(false);
-        dlg.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
+        CloseButton.remove(dlg);
 
         Set<Integer> selected = new HashSet<>();
 
@@ -165,7 +166,7 @@ public class HandPickDialog {
                 JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
         scrollPane.setPreferredSize(new Dimension(
                 Math.min(hand.size() * (CARD_W + 16) + 16, 900),
-                CARD_H + 60));
+                CARD_H + 60 + CardCaption.level(cardsPanel)));
 
         JPanel south = new JPanel(new BorderLayout());
         south.add(statusLabel, BorderLayout.CENTER);
@@ -205,7 +206,7 @@ public class HandPickDialog {
                                              Consumer<Integer> onConfirm, boolean cancellable) {
         JDialog dlg = new JDialog(owner, "Discard 1 " + cardType, true);
         dlg.setResizable(false);
-        dlg.setDefaultCloseOperation(cancellable ? JDialog.DISPOSE_ON_CLOSE : JDialog.DO_NOTHING_ON_CLOSE);
+        CloseButton.keepIf(dlg, cancellable);
 
         boolean[] result = { false };
         int[] selectedIdx = { -1 };
@@ -251,9 +252,7 @@ public class HandPickDialog {
 
             loadCardImage(lbl, cd.imageUrl());
 
-            JLabel nameLabel = new JLabel(cd.name(), SwingConstants.CENTER);
-            nameLabel.setFont(FontLoader.loadPixelFont(9));
-            nameLabel.setPreferredSize(new Dimension(CARD_W, 18));
+            JLabel nameLabel = new CardCaption(cd.name());
 
             wrapper.add(lbl,       BorderLayout.CENTER);
             wrapper.add(nameLabel, BorderLayout.SOUTH);
@@ -271,7 +270,7 @@ public class HandPickDialog {
         });
 
         JScrollPane scroll = new JScrollPane(cardsPanel);
-        scroll.setPreferredSize(new Dimension(Math.min(eligible.size() * (CARD_W + 16) + 20, 600), CARD_H + 60));
+        scroll.setPreferredSize(new Dimension(Math.min(eligible.size() * (CARD_W + 16) + 20, 600), CARD_H + 60 + CardCaption.level(cardsPanel)));
 
         JPanel btnPanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 10, 4));
         btnPanel.add(confirmBtn);
@@ -304,7 +303,7 @@ public class HandPickDialog {
                                           Consumer<String> onZoom, Runnable onZoomHide) {
         JDialog dlg = new JDialog(owner, "Reveal 1 " + element + " Card", true);
         dlg.setResizable(false);
-        dlg.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
+        CloseButton.remove(dlg);
 
         int[] result = { -1 };
         int[] selectedIdx = { -1 };
@@ -353,9 +352,7 @@ public class HandPickDialog {
 
             loadCardImage(lbl, cd.imageUrl());
 
-            JLabel nameLabel = new JLabel(cd.name(), SwingConstants.CENTER);
-            nameLabel.setFont(FontLoader.loadPixelFont(9));
-            nameLabel.setPreferredSize(new Dimension(CARD_W, 18));
+            JLabel nameLabel = new CardCaption(cd.name());
 
             wrapper.add(lbl,       BorderLayout.CENTER);
             wrapper.add(nameLabel, BorderLayout.SOUTH);
@@ -370,7 +367,7 @@ public class HandPickDialog {
         passBtn.addActionListener(ae -> { onZoomHide.run(); dlg.dispose(); });
 
         JScrollPane scroll = new JScrollPane(cardsPanel);
-        scroll.setPreferredSize(new Dimension(Math.min(eligible.size() * (CARD_W + 16) + 20, 600), CARD_H + 60));
+        scroll.setPreferredSize(new Dimension(Math.min(eligible.size() * (CARD_W + 16) + 20, 600), CARD_H + 60 + CardCaption.level(cardsPanel)));
 
         JPanel btnPanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 10, 4));
         btnPanel.add(confirmBtn);
@@ -403,7 +400,7 @@ public class HandPickDialog {
         JDialog dlg = new JDialog(owner,
                 "Place " + (upTo ? "up to " : "") + mustPlace + " Card(s) at Bottom of Deck", true);
         dlg.setResizable(false);
-        dlg.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
+        CloseButton.remove(dlg);
 
         Set<Integer> selected = new HashSet<>();
 
@@ -445,7 +442,7 @@ public class HandPickDialog {
                 JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
         scrollPane.setPreferredSize(new Dimension(
                 Math.min(hand.size() * (CARD_W + 16) + 16, 900),
-                CARD_H + 60));
+                CARD_H + 60 + CardCaption.level(cardsPanel)));
 
         JPanel south = new JPanel(new BorderLayout());
         south.add(statusLabel, BorderLayout.CENTER);
@@ -478,7 +475,7 @@ public class HandPickDialog {
                                                     Consumer<String> onZoom, Runnable onZoomHide) {
         JDialog dlg = new JDialog(owner, "Reveal Any Number of Cards", true);
         dlg.setResizable(false);
-        dlg.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
+        CloseButton.remove(dlg);
 
         Set<Integer> selected = new HashSet<>();
 
@@ -515,7 +512,7 @@ public class HandPickDialog {
                 JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
         scrollPane.setPreferredSize(new Dimension(
                 Math.min(hand.size() * (CARD_W + 16) + 16, 900),
-                CARD_H + 60));
+                CARD_H + 60 + CardCaption.level(cardsPanel)));
 
         JPanel south = new JPanel(new BorderLayout());
         south.add(statusLabel, BorderLayout.CENTER);
@@ -569,7 +566,7 @@ public class HandPickDialog {
                                        Consumer<List<Integer>> onConfirm, boolean cancellable) {
         JDialog dlg = new JDialog(owner, buttonLabel + " — " + mustSelect + " Card(s)", true);
         dlg.setResizable(false);
-        dlg.setDefaultCloseOperation(cancellable ? JDialog.DISPOSE_ON_CLOSE : JDialog.DO_NOTHING_ON_CLOSE);
+        CloseButton.keepIf(dlg, cancellable);
 
         Set<Integer> selected = new HashSet<>();
 
@@ -611,7 +608,7 @@ public class HandPickDialog {
                 JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
         scrollPane.setPreferredSize(new Dimension(
                 Math.min(targetHand.size() * (CARD_W + 16) + 16, 900),
-                CARD_H + 60));
+                CARD_H + 60 + CardCaption.level(cardsPanel)));
 
         JPanel south = new JPanel(new BorderLayout(4, 4));
         south.add(statusLabel, BorderLayout.NORTH);
@@ -677,9 +674,7 @@ public class HandPickDialog {
 
             loadCardImage(lbl, cd.imageUrl());
 
-            JLabel nameLabel = new JLabel(cd.name(), SwingConstants.CENTER);
-            nameLabel.setFont(FontLoader.loadPixelFont(9));
-            nameLabel.setPreferredSize(new Dimension(CARD_W, 18));
+            JLabel nameLabel = new CardCaption(cd.name());
 
             wrapper.add(lbl,       BorderLayout.CENTER);
             wrapper.add(nameLabel, BorderLayout.SOUTH);

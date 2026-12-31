@@ -51,10 +51,12 @@ import javax.swing.JScrollPane;
 import javax.swing.SwingConstants;
 import javax.swing.SwingWorker;
 
+import shufflingway.dialog.CloseButton;
 import shufflingway.dialog.StackOrderingDialog;
 import shufflingway.audio.Sound;
 import shufflingway.audio.SoundEffects;
 import shufflingway.graphics.CardAnimation;
+import shufflingway.graphics.CardCaption;
 import static shufflingway.graphics.CardAnimation.CARD_H;
 import static shufflingway.graphics.CardAnimation.CARD_W;
 import static shufflingway.CardFilters.matchesDiscardType;
@@ -6369,7 +6371,7 @@ final class AutoAbilityTriggers {
 	private boolean askExBurst(CardData card, String effect) {
 		JDialog dlg = new JDialog(mw.frame, "EX Burst — " + card.name(), true);
 		dlg.setResizable(false);
-		dlg.setDefaultCloseOperation(mw.tutorial != null ? JDialog.DO_NOTHING_ON_CLOSE : JDialog.DISPOSE_ON_CLOSE);
+		CloseButton.keepIf(dlg, mw.tutorial == null);
 
 		JLabel cardLabel = new JLabel("...", SwingConstants.CENTER);
 		cardLabel.setPreferredSize(new Dimension(CARD_W, CARD_H));
@@ -6392,9 +6394,7 @@ final class AutoAbilityTriggers {
 			}
 		}.execute();
 
-		JLabel nameLabel = new JLabel(card.name(), SwingConstants.CENTER);
-		nameLabel.setFont(FontLoader.loadPixelFont(9));
-		nameLabel.setPreferredSize(new Dimension(CARD_W, 18));
+		JLabel nameLabel = new CardCaption(card.name());
 
 		JLabel effectLabel = new JLabel(
 				"<html><div style='text-align:center;width:" + CARD_W + "px'>"
@@ -8824,7 +8824,7 @@ final class AutoAbilityTriggers {
 
 		JDialog dlg = new JDialog(mw.frame, title, true);
 		dlg.setResizable(false);
-		dlg.setDefaultCloseOperation(upTo ? JDialog.DISPOSE_ON_CLOSE : JDialog.DO_NOTHING_ON_CLOSE);
+		CloseButton.keepIf(dlg, upTo);
 
 		List<String> result = new ArrayList<>();
 

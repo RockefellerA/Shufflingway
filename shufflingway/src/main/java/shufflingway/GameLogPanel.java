@@ -1,9 +1,18 @@
 package shufflingway;
 
+import java.awt.AWTEvent;
 import java.awt.BorderLayout;
 import java.awt.Color;
+import java.awt.Component;
 import java.awt.Font;
 import java.awt.Insets;
+import java.awt.Toolkit;
+import java.awt.event.AWTEventListener;
+import java.awt.event.ActionEvent;
+import java.awt.event.FocusEvent;
+import java.awt.event.FocusListener;
+import java.awt.event.KeyEvent;
+import java.awt.event.MouseEvent;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Map;
@@ -12,12 +21,15 @@ import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextField;
 import javax.swing.JTextPane;
+import javax.swing.KeyStroke;
+import javax.swing.SwingUtilities;
 import javax.swing.text.BadLocationException;
 import javax.swing.text.SimpleAttributeSet;
 import javax.swing.text.Style;
@@ -86,6 +98,9 @@ final class GameLogPanel extends JPanel {
 		chatSendBtn = new JButton("Send");
 		chatSendBtn.setFont(new Font("Serif", Font.PLAIN, 11));
 		chatSendBtn.setEnabled(false);
+		chatSendBtn.setFocusable(false);   // so the cursor stays in the chat bar for the next message
+		keepSpaceForTyping();
+		leaveChatOnClickElsewhere();
 
 		Runnable send = () -> {
 			// Cleaned as the receiver will clean it, so both logs show the same line.
@@ -114,6 +129,37 @@ final class GameLogPanel extends JPanel {
 
 		add(logScrollPane, BorderLayout.CENTER);
 		add(chatPanel,     BorderLayout.SOUTH);
+	}
+
+	/** The characters are typed by an event of their own; without this the key itself would go on to {@link NextOnSpace}. */
+	private void keepSpaceForTyping() {
+		for (boolean onRelease : new boolean[] { false, true }) {
+			KeyStroke space = KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, 0, onRelease);
+			chatInput.getInputMap().put(space, space);
+			chatInput.getActionMap().put(space, new AbstractAction() {
+				@Override public void actionPerformed(ActionEvent e) { }
+			});
+		}
+	}
+
+	/**
+	 * Takes the cursor out of the chat bar when the player clicks anything else. A card on the board takes no focus,
+	 * so the keyboard would otherwise go on typing here.
+	 */
+	private void leaveChatOnClickElsewhere() {
+		AWTEventListener clicks = e -> {
+			if (e.getID() != MouseEvent.MOUSE_PRESSED || !(e.getSource() instanceof Component on)) return;
+			if (on == chatInput || on == chatSendBtn || SwingUtilities.getRootPane(on) != getRootPane()) return;
+			getRootPane().requestFocusInWindow();
+		};
+		chatInput.addFocusListener(new FocusListener() {
+			@Override public void focusGained(FocusEvent e) {
+				Toolkit.getDefaultToolkit().addAWTEventListener(clicks, AWTEvent.MOUSE_EVENT_MASK);
+			}
+			@Override public void focusLost(FocusEvent e) {
+				Toolkit.getDefaultToolkit().removeAWTEventListener(clicks);
+			}
+		});
 	}
 
 	/** Enables the chat bar while a multiplayer connection is open, and disables it when it closes. */

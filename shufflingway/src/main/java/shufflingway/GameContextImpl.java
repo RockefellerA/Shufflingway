@@ -76,6 +76,7 @@ import static shufflingway.CardFilters.meetsElementFilter;
 import static shufflingway.CardFilters.meetsPowerConstraint;
 import static shufflingway.CardFilters.isFormingPartyCondition;
 import shufflingway.graphics.CardAnimation;
+import shufflingway.graphics.CardCaption;
 import static shufflingway.graphics.CardAnimation.CARD_H;
 import static shufflingway.graphics.CardAnimation.CARD_W;
 
@@ -5415,9 +5416,7 @@ final class GameContextImpl implements GameContext {
 
 					JPanel wrapper = new JPanel(new BorderLayout(0, 4));
 					wrapper.setBackground(cardsPanel.getBackground());
-					JLabel nameLabel = new JLabel(cd.name(), SwingConstants.CENTER);
-					nameLabel.setFont(FontLoader.loadPixelFont(9));
-					nameLabel.setPreferredSize(new Dimension(CARD_W, 18));
+					JLabel nameLabel = new CardCaption(cd.name());
 					wrapper.add(lbl,       BorderLayout.CENTER);
 					wrapper.add(nameLabel, BorderLayout.SOUTH);
 					cardsPanel.add(wrapper);
@@ -5427,7 +5426,7 @@ final class GameContextImpl implements GameContext {
 						JScrollPane.VERTICAL_SCROLLBAR_NEVER,
 						JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
 				scrollPane.setPreferredSize(new Dimension(
-						Math.min(hand.size() * (CARD_W + 16) + 16, 900), CARD_H + 60));
+						Math.min(hand.size() * (CARD_W + 16) + 16, 900), CARD_H + 60 + CardCaption.level(cardsPanel)));
 
 				int[] countdown = { 10 };
 				boolean vsCpu = mw.isP2Cpu();
@@ -5517,9 +5516,7 @@ final class GameContextImpl implements GameContext {
 
 					JPanel wrapper = new JPanel(new BorderLayout(0, 4));
 					wrapper.setBorder(BorderFactory.createEmptyBorder(8, 8, 0, 8));
-					JLabel nameLabel = new JLabel(card.name(), SwingConstants.CENTER);
-					nameLabel.setFont(FontLoader.loadPixelFont(9));
-					nameLabel.setPreferredSize(new Dimension(CARD_W, 18));
+					JLabel nameLabel = new CardCaption(card.name());
 					wrapper.add(cardLabel,  BorderLayout.CENTER);
 					wrapper.add(nameLabel,  BorderLayout.SOUTH);
 
@@ -5740,9 +5737,7 @@ final class GameContextImpl implements GameContext {
 
 					JPanel wrapper = new JPanel(new BorderLayout(0, 4));
 					wrapper.setBorder(BorderFactory.createEmptyBorder(8, 8, 0, 8));
-					JLabel nameLabel = new JLabel(card.name(), SwingConstants.CENTER);
-					nameLabel.setFont(FontLoader.loadPixelFont(9));
-					nameLabel.setPreferredSize(new Dimension(CARD_W, 18));
+					JLabel nameLabel = new CardCaption(card.name());
 					wrapper.add(cardLabel,  BorderLayout.CENTER);
 					wrapper.add(nameLabel,  BorderLayout.SOUTH);
 
@@ -5928,7 +5923,7 @@ final class GameContextImpl implements GameContext {
 				okBtn.setFont(FontLoader.loadPixelFont(11));
 				okBtn.addActionListener(ae -> { mw.hideZoom(); dlg.dispose(); });
 				south.add(okBtn);
-				showRevealCardDialog(dlg, card, card.name() + (played ? " → field" : " → deck"), south);
+				showRevealCardDialog(dlg, card, card.name() + (played ? " to field" : " to deck"), south);
 			}
 
 			/** The card art, its caption and the caller's buttons, shown modally. */
@@ -5955,11 +5950,8 @@ final class GameContextImpl implements GameContext {
 
 				JPanel wrapper = new JPanel(new BorderLayout(0, 4));
 				wrapper.setBorder(BorderFactory.createEmptyBorder(8, 8, 0, 8));
-				JLabel nameLabel = new JLabel(caption, SwingConstants.CENTER);
-				nameLabel.setFont(FontLoader.loadPixelFont(9));
-				nameLabel.setPreferredSize(new Dimension(CARD_W, 18));
 				wrapper.add(cardLabel, BorderLayout.CENTER);
-				wrapper.add(nameLabel, BorderLayout.SOUTH);
+				wrapper.add(new CardCaption(caption), BorderLayout.SOUTH);
 
 				dlg.getContentPane().setLayout(new BorderLayout(0, 4));
 				dlg.getContentPane().add(wrapper, BorderLayout.CENTER);
@@ -6006,9 +5998,7 @@ final class GameContextImpl implements GameContext {
 					}.execute();
 					JPanel wrapper = new JPanel(new BorderLayout(0, 4));
 					wrapper.setBorder(BorderFactory.createEmptyBorder(8, 8, 0, 8));
-					JLabel nameLabel = new JLabel(card.name() + " (cost " + card.cost() + ")", SwingConstants.CENTER);
-					nameLabel.setFont(FontLoader.loadPixelFont(9));
-					nameLabel.setPreferredSize(new Dimension(CARD_W, 18));
+					JLabel nameLabel = new CardCaption(card.name() + " (cost " + card.cost() + ")");
 					wrapper.add(cardLabel, BorderLayout.CENTER);
 					wrapper.add(nameLabel, BorderLayout.SOUTH);
 					JPanel south = new JPanel(new FlowLayout(FlowLayout.CENTER, 12, 6));

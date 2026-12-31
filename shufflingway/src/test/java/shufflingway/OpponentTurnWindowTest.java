@@ -221,8 +221,7 @@ class OpponentTurnWindowTest {
 		onEdt(() -> mw.executeP1Attack(List.of(0)));
 		playOut(mw, mw.p1DeclaredAttackers::isEmpty, "the battle to end");
 
-		assertEquals(List.of(PriorityWindow.ATTACK_DECLARED, PriorityWindow.BLOCK_DECLARED),
-				cpu.held.stream().distinct().toList(), "asked at both checkpoints, in order");
+		assertEquals(EVERY_WINDOW, cpu.held.stream().distinct().toList(), "asked at every checkpoint, in order");
 		assertTrue(mw.gameState.getP1BreakZone().contains(attacker));
 		assertTrue(mw.gameState.getP2DamageZone().isEmpty(), "broken before damage, so none is dealt");
 	}
@@ -2347,7 +2346,7 @@ class OpponentTurnWindowTest {
 		mw.attackSubStep = 2;
 		assertEquals(PriorityWindow.BLOCK_DECLARED, mw.cpuPriorityWindow());
 		mw.attackSubStep = 3;
-		assertEquals(PriorityWindow.OTHER, mw.cpuPriorityWindow());
+		assertEquals(PriorityWindow.DAMAGE_DEALT, mw.cpuPriorityWindow());
 		mw.gameState.advancePhase();
 		assertEquals(PriorityWindow.MAIN_2_END, mw.cpuPriorityWindow());
 	}
@@ -2363,7 +2362,7 @@ class OpponentTurnWindowTest {
 		onEdt(() -> mw.executeP1Attack(List.of(0)));
 		playOut(mw, mw.p1DeclaredAttackers::isEmpty, "the battle to end");
 
-		assertEquals(List.of(PriorityWindow.ATTACK_DECLARED, PriorityWindow.BLOCK_DECLARED), cpu.held);
+		assertEquals(EVERY_WINDOW, cpu.held);
 		assertEquals(1, mw.gameState.getP2DamageZone().size(), "unblocked, the attacker's point lands");
 	}
 
@@ -3789,5 +3788,156 @@ class OpponentTurnWindowTest {
 
 		assertTrue(mw.gameLogText().contains("Returner — pushed to stack"), mw.gameLogText());
 		assertEquals(7000, mw.effectiveP2ForwardPower(0), "the boost does not carry into the next turn");
+	}
+
+	// ---- The priority round after damage (rule 10.1.4.4) ------------------------------------
+
+	/** Gives P1 an ability to use in any window, and a deck to take damage from. */
+	private static void p1CanActAnyTime(MainWindow mw) {
+		p1Deck(mw);
+		placeP1Backup(mw, makeTextCard("Coach", "Water", "Backup", 2, 0, null,
+				"《0》: Choose 1 Forward. It gains +1000 power until the end of the turn."));
+	}
+
+	/** Passes every window P1 is given until {@code done}, having run {@code afterDamage} in the one after damage; returns what each was. */
+	private static List<PriorityWindow> p1PassesUntil(MainWindow mw, Runnable afterDamage, BooleanSupplier done) throws Exception {
+		List<PriorityWindow> given = new ArrayList<>();
+		playOut(mw, () -> {
+			if (mw.p1IsHoldingCombatPriority()) {
+				PriorityWindow window = mw.cpuPriorityWindow();
+				given.add(window);
+				if (window == PriorityWindow.DAMAGE_DEALT) afterDamage.run();
+				mw.onNextPhase();
+			}
+			return done.getAsBoolean();
+		}, "the attack to end");
+		return given;
+	}
+
+	private static final List<PriorityWindow> EVERY_WINDOW =
+			List.of(PriorityWindow.ATTACK_DECLARED, PriorityWindow.BLOCK_DECLARED, PriorityWindow.DAMAGE_DEALT);
+
+	/** Whether the Forward {@code card} of {@code isP1}'s is lit as, and can be chosen as, {@code "attacking"} or {@code "blocking"}. */
+	private static boolean is(MainWindow mw, boolean isP1, CardData card, String condition) {
+		int idx = (isP1 ? mw.p1ForwardCards : mw.p2ForwardCards).indexOf(card);
+		boolean choosable = mw.slotIsInState(new ForwardTarget(isP1, idx, ForwardTarget.CardZone.FORWARD), condition);
+		boolean lit = mw.combatGlowFor(card, isP1) == ("attacking".equals(condition) ? CardAnimation.GLOW_ATTACKING : CardAnimation.GLOW_BLOCKING);
+		assertEquals(lit, choosable, card.name() + " is lit just when it can be chosen as " + condition);
+		return choosable;
+	}
+
+	@Test
+	void youHavePriorityAfterTheDamageOfTheCpusAttack() throws Exception {
+		MainWindow mw = p2sAttackPhase();
+		CardData striker = p2Forward(mw, "Striker", 7000);
+		p1CanActAnyTime(mw);
+		boolean[] over = { false };
+		onEdt(() -> mw.initP1BlockDeclaration(striker, 0, () -> over[0] = true));
+
+		assertEquals(EVERY_WINDOW, p1PassesUntil(mw, () -> {
+			assertEquals(1, mw.gameState.getP1DamageZone().size(), "the damage is dealt by then");
+			assertTrue(is(mw, false, striker, "attacking"));
+		}, () -> over[0]));
+		assertFalse(is(mw, false, striker, "attacking"));
+	}
+
+	@Test
+	void bothPlayersHavePriorityAfterTheDamageOfYourAttack() throws Exception {
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.ATTACK);
+		mw.attackSubStep = 1;
+		CardData attacker = p1Attacker(mw, 8000);
+		p1CanActAnyTime(mw);
+		ScriptedCpu cpu = new ScriptedCpu(mw);
+		mw.opponent = cpu;
+		onEdt(() -> mw.executeP1Attack(List.of(0)));
+
+		assertEquals(EVERY_WINDOW, p1PassesUntil(mw, () -> {
+			assertEquals(1, mw.gameState.getP2DamageZone().size(), "the damage is dealt by then");
+			assertTrue(is(mw, true, attacker, "attacking"));
+		}, () -> mw.gameState.getCurrentPhase() != GameState.GamePhase.ATTACK));
+		assertTrue(cpu.held.contains(PriorityWindow.DAMAGE_DEALT), "the CPU second, before the phase moves on");
+		assertFalse(is(mw, true, attacker, "attacking"));
+	}
+
+	@Test
+	void theCpusPartyDisbandsOnlyAfterThePriorityThatFollowsDamage() throws Exception {
+		MainWindow mw = p2sAttackPhase();
+		List<CardData> party = List.of(p2Forward(mw, "Left", 7000), p2Forward(mw, "Right", 7000));
+		p1CanActAnyTime(mw);
+		boolean[] over = { false };
+		onEdt(() -> mw.initP1BlockDeclarationVsParty(List.of(0, 1), 14000, () -> over[0] = true));
+
+		assertEquals(EVERY_WINDOW, p1PassesUntil(mw, () -> {
+			for (int i = 0; i < 2; i++) {
+				assertTrue(mw.isFormingParty(false, i));
+				assertTrue(is(mw, false, party.get(i), "attacking"));
+			}
+		}, () -> over[0]));
+		for (int i = 0; i < 2; i++) assertFalse(mw.isFormingParty(false, i));
+	}
+
+	@Test
+	void yourBlockerIsStillBlockingAfterTheDamage() throws Exception {
+		MainWindow mw = p2sAttackPhase();
+		CardData striker = p2Forward(mw, "Striker", 5000);
+		CardData wall = p1Blocker(mw, "Wall", 9000);
+		p1CanActAnyTime(mw);
+		boolean[] over = { false };
+		onEdt(() -> mw.initP1BlockDeclaration(striker, 0, () -> over[0] = true));
+
+		assertEquals(EVERY_WINDOW, p1PassesUntil(mw, () -> assertTrue(is(mw, true, wall, "blocking")), () -> {
+			if (mw.pendingP2Attacker != null) {
+				mw.p1BlockerSelection = 0;
+				mw.handleP1BlockAction();
+			}
+			return over[0];
+		}));
+		assertFalse(is(mw, true, wall, "blocking"));
+	}
+
+	@Test
+	void yourPartyDisbandsOnlyAfterThePriorityThatFollowsDamage() throws Exception {
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.ATTACK);
+		mw.attackSubStep = 1;
+		CardData first = p1Attacker(mw, 8000), second = p1Blocker(mw, "Partner", 8000);
+		mw.p1ForwardPlayedOnTurn.set(1, 0);
+		p1CanActAnyTime(mw);
+		mw.opponent = new ScriptedCpu(mw);
+		onEdt(() -> mw.executeP1Attack(List.of(0, 1)));
+
+		assertEquals(EVERY_WINDOW, p1PassesUntil(mw, () -> {
+			for (int i = 0; i < 2; i++) assertTrue(mw.isFormingParty(true, i));
+			assertTrue(is(mw, true, first, "attacking") && is(mw, true, second, "attacking"));
+		}, () -> mw.gameState.getCurrentPhase() != GameState.GamePhase.ATTACK));
+		for (int i = 0; i < 2; i++) assertFalse(mw.isFormingParty(true, i));
+	}
+
+	@Test
+	void theCpusBlockerIsStillBlockingAfterTheDamage() throws Exception {
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.ATTACK);
+		mw.attackSubStep = 1;
+		p1Attacker(mw, 5000);
+		CardData guard = p2Forward(mw, "Guard", 9000);
+		p1CanActAnyTime(mw);
+		mw.opponent = new ScriptedCpu(mw);
+		onEdt(() -> mw.executeP1Attack(List.of(0)));
+
+		assertEquals(EVERY_WINDOW, p1PassesUntil(mw, () -> assertTrue(is(mw, false, guard, "blocking")),
+				() -> mw.gameState.getCurrentPhase() != GameState.GamePhase.ATTACK));
+		assertFalse(is(mw, false, guard, "blocking"));
+	}
+
+	@Test
+	void anAttackerThatLeavesAndComesBackIsNotAttacking() throws Exception {
+		MainWindow mw = p2sAttackPhase();
+		CardData striker = p2Forward(mw, "Striker", 7000);
+		p1CanActAnyTime(mw);
+		boolean[] over = { false };
+		onEdt(() -> mw.initP1BlockDeclaration(striker, 0, () -> over[0] = true));
+
+		p1PassesUntil(mw, () -> {
+			mw.noteSeatedOnField(striker);
+			assertFalse(is(mw, false, striker, "attacking"), "a new card by rule 7.4");
+		}, () -> over[0]);
 	}
 }

@@ -489,6 +489,14 @@ class ComputerPlayer implements OpponentController {
 		doAttackPhaseInner(onDone);
 	}
 
+	/**
+	 * Has a Forward of P2's leave the game and come straight back where that is worth it ({@link #worthComingBack}),
+	 * as one that has attacked may to clear the way for the next attack, and returns whether one did.
+	 */
+	private boolean comeStraightBack(Runnable resume) {
+		return useOwnAbility((ability, card) -> AbilityTiming.comesStraightBack(ability.effectText(), card.name()) != null, resume);
+	}
+
 	private void doAttackPhaseInner(Runnable onDone) {
 		if (mw.gameState.isP1GameOver()) return;
 		Runnable next = () -> { if (!mw.gameState.isP1GameOver()) step(() -> doAttackPhase(onDone)); };
@@ -502,10 +510,7 @@ class ComputerPlayer implements OpponentController {
 			return;
 		}
 
-		// The damage of the last attack is dealt and P2 has priority again (rule 10.1.4.4): a Forward that has
-		// attacked may come back to clear the way for the next one.
-		if (useOwnAbility((ability, card) -> AbilityTiming.comesStraightBack(ability.effectText(), card.name()) != null,
-				() -> doAttackPhase(onDone))) return;
+		if (comeStraightBack(() -> doAttackPhase(onDone))) return;
 
 		// Why each Character that could attack is not, logged once, as the phase ends: the loop is
 		// re-entered after every attack, and asks again of the board that attack left.
@@ -2745,7 +2750,8 @@ class ComputerPlayer implements OpponentController {
 	 * attacks ({@link #barP1Attacks}), Back Attack, combat tricks, removal, a shield of its own against an
 	 * attack that has got through ({@link #shieldItself}), and a borrowed Summon about to lapse
 	 * ({@link #castExpiringSummon}). On P2's own turn: combat tricks after P1 blocks its attacker
-	 * ({@link #playOwnCombatTrick}). In a battle on either: a Forward that takes its foe with it
+	 * ({@link #playOwnCombatTrick}), and after damage a Forward that comes straight back ({@link #comeStraightBack}).
+	 * In a battle on either: a Forward that takes its foe with it
 	 * ({@link #breakWithItsFoe}). On a Stack entry: the self-bounce save
 	 * ({@link #saveFromStackEntry}), the answers of decision 7, and the answer to P1's trick in a
 	 * battle on P2's turn ({@link #answerBattleTrick}). A play that leaves nothing on the Stack — a
@@ -2763,6 +2769,9 @@ class ComputerPlayer implements OpponentController {
 				answeringStack = false;
 			}
 		}
+		// The battle's damage is dealt, so nothing that weighs one is asked. With lethal on the board the next attack comes first.
+		if (window == PriorityWindow.DAMAGE_DEALT)
+			return mw.gameState.getCurrentPlayer() == GameState.Player.P2 && lethalOpener() == null && comeStraightBack(() -> {});
 		if (mw.gameState.getCurrentPlayer() == GameState.Player.P2)
 			return playOwnCombatTrick(window) || breakWithItsFoe(window) || useWhileAttacking(window) || stepOutOfBattle(window);
 		return activateReactiveShield() || barP1Attacks(window) || playBackAttack(window) || playCombatTrick(window)
@@ -3590,9 +3599,9 @@ class ComputerPlayer implements OpponentController {
 		return b != null && decide(b);
 	}
 
-	/** The battle in progress on P1's turn, once P2's Forward has blocked, or {@code null}. */
+	/** The battle in progress on P1's turn, once P2's Forward has blocked and until its damage is dealt, or {@code null}. */
 	private Duel blockingDuel() {
-		if (mw.p2BlockingIdx < 0 || mw.p2BlockedByAttacker == null) return null;
+		if (mw.attackSubStep == 3 || mw.p2BlockingIdx < 0 || mw.p2BlockedByAttacker == null) return null;
 		ForwardTarget attacker = mw.findFieldSlot(mw.p2BlockedByAttacker, true);
 		if (attacker == null || mw.p2BlockingIdx >= mw.p2ForwardCards.size()) return null;
 		return new Duel(new ForwardTarget(false, mw.p2BlockingIdx, ForwardTarget.CardZone.FORWARD),

@@ -309,7 +309,7 @@ class InboundOrderTest {
 			seat(false, forward("Reserve"));
 			theirHand(response);
 			// The second attack and what was done in it are here before the first has been fought.
-			arrives(attackWith(0), pass(ChoiceKind.PRIORITY_PASS), pass(ChoiceKind.PRIORITY_PASS),
+			arrives(attackWith(0), pass(ChoiceKind.PRIORITY_PASS), pass(ChoiceKind.PRIORITY_PASS), pass(ChoiceKind.PRIORITY_PASS),
 					attackWith(1), play(response), pass(ChoiceKind.PRIORITY_PASS));
 		});
 
@@ -340,7 +340,7 @@ class InboundOrderTest {
 		onEdt(() -> {
 			assertEquals(CardState.ACTIVE, mw.p2ForwardStates.get(1), "nothing else is going on, but the battle is not over");
 			SwingUtilities.invokeLater(mw::handleP1BlockAction);
-			arrives(pass(ChoiceKind.PRIORITY_PASS));
+			arrives(pass(ChoiceKind.PRIORITY_PASS), pass(ChoiceKind.PRIORITY_PASS));
 		});
 
 		awaitUntil(() -> mw.p2ForwardStates.get(1) == CardState.DULL, "then the reserve attacks");

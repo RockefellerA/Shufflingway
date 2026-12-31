@@ -10,6 +10,7 @@ import java.awt.GraphicsEnvironment;
 import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.Window;
+import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.awt.event.WindowEvent;
 import java.util.ArrayList;
@@ -261,6 +262,41 @@ class TutorialTest {
 		assertEquals(GameState.GamePhase.MAIN_1, onEdt(() -> window.game().state().getCurrentPhase()));
 		onEdt(() -> { TutorialPlayer.clickTarget(on.inHand("Squire").get()); return null; });
 		assertNotEquals(0, onEdt(() -> MenuSelectionManager.defaultManager().getSelectedPath().length), "Squire");
+	}
+
+	@Test
+	void spaceClicksNextOnlyOnAStepThatAsksForIt() throws Exception {
+		Tutorial t = open();
+		int attacking = topic("Attacking");
+		onEdt(() -> { t.play(attacking); return null; });
+		await("the topic", () -> t.step() != null);
+		JButton next = window.game().nextButton();
+		int[] clicks = { 0 };
+		onEdt(() -> { next.addActionListener(e -> clicks[0]++); return null; });
+
+		while (onEdt(() -> t.step() == null || !"Click Next or press the Spacebar twice".equals(t.step().prompt))) {
+			if (onEdt(() -> {
+				if (t.step() == null) return false;
+				pressSpace();
+				return true;
+			})) assertEquals(0, clicks[0], "a step that asks for something else");
+			player.doStep(t);
+			Thread.sleep(80);
+		}
+		TutorialStep asked = onEdt(t::step);
+		await("Space to have done the step", () -> {
+			if (t.step() != asked || asked.isDone()) return true;
+			if (next.isEnabled()) pressSpace();
+			return false;
+		});
+		assertEquals(2, clicks[0]);
+	}
+
+	/** Presses and lets go of the space bar, with nothing on the board focused but the window. */
+	private void pressSpace() {
+		Component on = window.frame().getRootPane();
+		for (int id : new int[] { KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED })
+			on.dispatchEvent(new KeyEvent(on, id, System.currentTimeMillis(), 0, KeyEvent.VK_SPACE, ' '));
 	}
 
 	@Test

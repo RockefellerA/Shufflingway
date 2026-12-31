@@ -34,6 +34,7 @@ import shufflingway.CardData;
 import shufflingway.FontLoader;
 import shufflingway.ImageCache;
 import shufflingway.graphics.CardAnimation;
+import shufflingway.graphics.CardCaption;
 import shufflingway.graphics.HiDpiCanvas;
 import static shufflingway.graphics.CardAnimation.CARD_H;
 import static shufflingway.graphics.CardAnimation.CARD_W;
@@ -235,6 +236,7 @@ public class LbDialog {
             cardWrapper.add(nameLabel, BorderLayout.SOUTH);
             cardsPanel.add(cardWrapper);
         }
+        CardCaption.level(cardsPanel);
 
         refreshLabels.run();
 
@@ -334,6 +336,7 @@ public class LbDialog {
             cardWrapper.add(nameLabel, BorderLayout.SOUTH);
             cardsPanel.add(cardWrapper);
         }
+        CardCaption.level(cardsPanel);
 
         JLabel hint = new JLabel("Click a card to turn it face up", SwingConstants.CENTER);
         hint.setFont(FontLoader.loadPixelFont(10));

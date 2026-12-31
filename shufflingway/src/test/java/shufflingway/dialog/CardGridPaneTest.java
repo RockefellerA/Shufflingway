@@ -3,6 +3,7 @@ package shufflingway.dialog;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
@@ -15,6 +16,9 @@ import javax.swing.JScrollPane;
 import javax.swing.JTabbedPane;
 
 import org.junit.jupiter.api.Test;
+
+import shufflingway.graphics.CardAnimation;
+import shufflingway.graphics.CardCaption;
 
 /** How the shared card area of the choose dialogs sizes itself. Nothing here is shown on screen. */
 class CardGridPaneTest {
@@ -58,6 +62,31 @@ class CardGridPaneTest {
         assertEquals(new Dimension(W, H), one.get(0).getSize());
         int left = one.get(0).getParent().getX();
         assertTrue(Math.abs(left - (600 - W) / 2) <= 4, "centred, not at " + left);
+    }
+
+    /** A name on two lines makes room for itself without pushing its card out of line with the next one. */
+    @Test
+    void aNameOnTwoLinesLeavesTheCardsInLine() {
+        List<Component> cells = new ArrayList<>();
+        List<JPanel> arts = new ArrayList<>();
+        for (String name : List.of("Rydia", "Springserpent General Mihli Aliapoh")) {
+            JPanel art = new JPanel(), cell = new JPanel(new BorderLayout(0, 4));
+            art.setPreferredSize(new Dimension(CardAnimation.CARD_W, H));
+            cell.add(art, BorderLayout.CENTER);
+            cell.add(CardGridPane.caption(name), BorderLayout.SOUTH);
+            arts.add(art);
+            cells.add(cell);
+        }
+        JScrollPane pane = CardGridPane.of(cells);
+        layOut(pane, pane.getPreferredSize());
+        for (JPanel art : arts) {
+            assertEquals(new Dimension(CardAnimation.CARD_W, H), art.getSize());
+            assertEquals(0, art.getY());
+        }
+        int cell = cells.get(0).getHeight();
+        assertTrue(cell > H + 4 + CardCaption.STRIP, "the second line has room");
+        assertEquals(cell, cells.get(1).getHeight());
+        assertEquals(across(1, cell), viewport(pane).height, "and nothing has to be scrolled to");
     }
 
     @Test

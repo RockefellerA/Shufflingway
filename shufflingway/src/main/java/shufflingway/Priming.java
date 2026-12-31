@@ -37,8 +37,10 @@ import static shufflingway.CpPaymentUtils.contributingElement;
 import static shufflingway.CpPaymentUtils.matchesAnyElement;
 import shufflingway.dialog.BreakForCpEntries;
 import shufflingway.dialog.CardGridPane;
+import shufflingway.dialog.CloseButton;
 import shufflingway.dialog.StandardPaymentDialog;
 import shufflingway.graphics.CardAnimation;
+import shufflingway.graphics.CardCaption;
 import static shufflingway.graphics.CardAnimation.CARD_H;
 import static shufflingway.graphics.CardAnimation.CARD_W;
 
@@ -621,16 +623,16 @@ class Priming {
 	/**
 	 * Shows a modal dialog letting the player pick which version of the priming
 	 * target to pull from the deck when multiple printings are present.
-	 * Closing without a choice auto-selects the first match.
+	 * Clicking one is the only way out of it.
 	 */
 	private void showPrimingVersionSelectDialog(List<CardData> matches, CardData primingCard, int slotIdx,
 			LocalPriming sent) {
 		JDialog dlg = new JDialog(mw.frame,
 				"Choose version: " + primingCard.primingTarget() + " (" + matches.size() + " found)", true);
 		dlg.setResizable(false);
-		dlg.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
+		CloseButton.remove(dlg);
 
-		// Holds the picked version; defaults to first match so closing without a click auto-picks.
+		// Holds the picked version.
 		CardData[] picked = { matches.get(0) };
 
 		List<Component> cells = new ArrayList<>(matches.size());
@@ -673,9 +675,7 @@ class Priming {
 				}
 			}.execute();
 
-			JLabel nameLabel = new JLabel(candidate.name(), SwingConstants.CENTER);
-			nameLabel.setFont(FontLoader.loadPixelFont(9));
-			nameLabel.setPreferredSize(new Dimension(CARD_W, 18));
+			JLabel nameLabel = new CardCaption(candidate.name());
 
 			wrapper.add(lbl, BorderLayout.CENTER);
 			wrapper.add(nameLabel, BorderLayout.SOUTH);

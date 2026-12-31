@@ -131,6 +131,7 @@ import shufflingway.dialog.AltCostPaymentDialog;
 import shufflingway.dialog.BreakZoneDialog;
 import shufflingway.dialog.CardGridPane;
 import shufflingway.dialog.CardPickerDialog;
+import shufflingway.dialog.CloseButton;
 import shufflingway.dialog.DeckSelectDialog;
 import shufflingway.dialog.DivideIntoGroupsDialog;
 import shufflingway.dialog.ExtraCostBzSelectDialog;
@@ -149,6 +150,7 @@ import shufflingway.graphics.BezelButton;
 import shufflingway.graphics.BoardEdgeFadePanel;
 import shufflingway.graphics.BoardTexture;
 import shufflingway.graphics.CardAnimation;
+import shufflingway.graphics.CardCaption;
 import static shufflingway.graphics.CardAnimation.CARD_H;
 import static shufflingway.graphics.CardAnimation.CARD_W;
 import shufflingway.graphics.CardActionMenu;
@@ -816,6 +818,7 @@ public class MainWindow {
 
 	// Next-phase button and its glow animation
 	JButton              nextPhaseButton;
+	private NextOnSpace  nextOnSpace;
 	private Timer    glowTimer;
 	private final float[]        glowAngle = { 0f };
 
@@ -943,7 +946,7 @@ public class MainWindow {
 	int                   p1BlockerBackupIdx      = -1;   // P1 backup acting as Forward chosen to block
 	/**
 	 * The P1 Character blocking in the combat in progress, by identity — the slot's base card, as
-	 * {@link #slotLift} keys it — from block declaration until combat resolves. Unlike
+	 * {@link #slotLift} keys it — from block declaration until {@link #endBattle}. Unlike
 	 * {@link #p1BlockingIdx} it covers Monsters and Backups.
 	 */
 	CardData              p1DeclaredBlocker       = null;
@@ -956,7 +959,7 @@ public class MainWindow {
 	CardData p2BlockedByAttacker  = null; // P1 attacker that p2BlockingIdx is blocking
 	/**
 	 * The P2 Character blocking in the combat in progress, by identity — the slot's base card, as
-	 * {@link #slotLift} keys it — from block declaration until {@link #continueAttackPhase} ends the
+	 * {@link #slotLift} keys it — from block declaration until {@link #endBattle} ends the
 	 * battle. The mirror of {@link #p1DeclaredBlocker}: unlike {@link #p2BlockingIdx} it covers
 	 * Monsters and Backups acting as Forwards. Set by {@link #recordP2Block}.
 	 */
@@ -2902,7 +2905,7 @@ public class MainWindow {
 		nextPhaseButton.setIconTextGap(UiScale.scale(3));
 		nextPhaseButton.setEnabled(false);
 		nextPhaseButton.setFocusPainted(false);
-		nextPhaseButton.addActionListener(e -> turnClick(() -> { if (!p1BattleSettling) onNextPhase(); }));
+		nextPhaseButton.addActionListener(e -> turnClick(() -> { if (!p1BattleSettling || p1IsHoldingCombatPriority()) onNextPhase(); }));
 
 		// Pulsing glow. Runs only while the button is on screen and enabled, the one time it
 		// paints, so a window that is never shown — every one the test suite builds — never starts
@@ -3103,6 +3106,8 @@ public class MainWindow {
 			AppSettings.save();
 			SoundEffects.play(Sound.TICK);
 		});
+		nextOnSpace = NextOnSpace.install(frame, nextPhaseButton, attackButton, skipAttackButton, autoBtn, waitBtn,
+				p1LimitButton, p1RemoveButton, p2LimitButton, p2RemoveButton);
 		autoAdvanceStack = new JPanel(new GridLayout(2, 1, 0, 2));
 		autoAdvanceStack.add(autoBtn);
 		autoAdvanceStack.add(waitBtn);
@@ -4263,7 +4268,7 @@ public class MainWindow {
 				JOptionPane.DEFAULT_OPTION, null, options, options[0]);
 		JDialog dlg = pane.createDialog(frame, title);
 		dlg.setName(EFFECT_PROMPT);
-		if (tutorial != null) dlg.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
+		if (tutorial != null) CloseButton.remove(dlg);
 		positionAtFieldDivider(dlg);
 		dlg.setVisible(true);
 		dlg.dispose();
@@ -4620,10 +4625,8 @@ public class MainWindow {
 			}.execute();
 
 			String tag = !legal ? reason : pe.freeCast() ? "Free" : pe.anyElement() ? "Any Element" : null;
-			JLabel info = new JLabel(cd.name() + (tag != null ? "  [" + tag + "]" : ""), SwingConstants.CENTER);
-			info.setFont(FontLoader.loadPixelFont(9));
+			JLabel info = new CardCaption(cd.name() + (tag != null ? "  [" + tag + "]" : ""));
 			if (!legal) info.setForeground(ThemeColors.text(new Color(180, 60, 60)));
-			info.setPreferredSize(new Dimension(CARD_W, 18));
 
 			JPanel wrapper = new JPanel(new BorderLayout(0, 4));
 			wrapper.add(lbl,  BorderLayout.CENTER);
@@ -5343,13 +5346,12 @@ public class MainWindow {
 
 			JPanel wrapper = new JPanel(new BorderLayout(0, 4));
 			wrapper.setBackground(cardsPanel.getBackground());
-			JLabel nameLabel = new JLabel(spent ? cd.name() : "???", SwingConstants.CENTER);
-			nameLabel.setFont(FontLoader.loadPixelFont(9));
-			nameLabel.setPreferredSize(new Dimension(CARD_W, 18));
+			JLabel nameLabel = new CardCaption(spent ? cd.name() : "???");
 			wrapper.add(lbl,       BorderLayout.CENTER);
 			wrapper.add(nameLabel, BorderLayout.SOUTH);
 			cardsPanel.add(wrapper);
 		}
+		CardCaption.level(cardsPanel);
 
 		JButton closeBtn = new JButton("Close");
 		closeBtn.setFont(FontLoader.loadPixelFont(11));
@@ -7115,6 +7117,15 @@ public class MainWindow {
 		}
 		p1Turn.forgetPreviousStay(card);
 		p2Turn.forgetPreviousStay(card);
+		leaveCombat(card);
+	}
+
+	/** Takes {@code card} out of the attack or block it left the field in: seated again, it is in no battle. */
+	private void leaveCombat(CardData card) {
+		p1DeclaredAttackers.removeIf(c -> c == card);
+		p2DeclaredAttackers.removeIf(c -> c == card);
+		if (p1DeclaredBlocker == card) p1DeclaredBlocker = null;
+		if (p2DeclaredBlocker == card) p2DeclaredBlocker = null;
 	}
 
 	/**
@@ -9589,15 +9600,9 @@ public class MainWindow {
 		p2DeclaredAttackers.clear();
 		p2DeclaredAttackers.add(attacker);
 		refreshCombatGlows();   // the attacker turns red before P1 is asked for a blocker
-		// Every exit path below runs finish, which makes it this side's single combat boundary —
-		// the counterpart to continueAttackPhase on the client that declared the attack.
-		Runnable finish = () -> {
-			p2DeclaredAttackers.clear();
-			refreshCombatGlows();
-			resolvePostCombatBreaks();
-			sendCombatChecksum();
-			onDone.run();
-		};
+		// Every path below that deals damage runs finish — the counterpart to continueAttackPhase on the
+		// client that declared the attack.
+		Runnable finish = () -> p2DamageDealtRound(onDone);
 
 		int displayPow = (pendingP2AttackerIsMonster || pendingP2AttackerIsBackup)
 				? pendingP2AttackerPower : effectiveP2ForwardPower(attackerIdx);
@@ -9614,8 +9619,8 @@ public class MainWindow {
 		combatPriorityRound(false, announce, () -> {
 			if (survivingDeclaredAttackers(false).isEmpty()) {
 				logEntry("No attackers remain — Declare Blockers skipped.");
-				setAttackSubStep(-1);
-				finish.run();
+				endP2Battle();
+				onDone.run();
 				return;
 			}
 			// A Forward that joined the attack (26-098L Lightning) makes it a party from here on.
@@ -9635,10 +9640,7 @@ public class MainWindow {
 				sendToOpponent(RemoteOpponent.blockAction(null, -1));
 				combatPriorityRound(false, null, () -> {
 					setAttackSubStep(3);
-					unblockedAttackerHits(attacker, false, () -> {
-						setAttackSubStep(-1);
-						finish.run();
-					});
+					unblockedAttackerHits(attacker, false, finish);
 				});
 				return;
 			}
@@ -9847,15 +9849,9 @@ public class MainWindow {
 			if (attacker != null) p2DeclaredAttackers.add(attacker);
 		}
 		refreshCombatGlows();   // the whole party turns red, so the blocker choice reads at a glance
-		// Every exit path below runs finish, which makes it this side's single combat boundary —
-		// the counterpart to continueAttackPhase on the client that declared the attack.
-		Runnable finish = () -> {
-			p2DeclaredAttackers.clear();
-			refreshCombatGlows();
-			resolvePostCombatBreaks();
-			sendCombatChecksum();
-			onDone.run();
-		};
+		// Every path below that deals damage runs finish — the counterpart to continueAttackPhase on the
+		// client that declared the attack.
+		Runnable finish = () -> p2DamageDealtRound(onDone);
 
 		String names = partyMemberNames(false, attackerIndices);
 		setAttackSubStep(1);
@@ -9864,8 +9860,8 @@ public class MainWindow {
 		combatPriorityRound(false, "[P2] Party Attack: " + names + " (" + combinedPower + " combined)!", () -> {
 			if (survivingDeclaredAttackers(false).isEmpty()) {
 				logEntry("No attackers remain — Declare Blockers skipped.");
-				setAttackSubStep(-1);
-				finish.run();
+				endP2Battle();
+				onDone.run();
 				return;
 			}
 			List<Integer> now    = partyCodesNow(false, members);
@@ -9890,10 +9886,7 @@ public class MainWindow {
 			List<CardData> members = partyMemberBaseCards(false, attackerIndices);
 			combatPriorityRound(false, null, () -> {
 				setAttackSubStep(3);
-				unblockedPartyHits(false, members, () -> {
-					setAttackSubStep(-1);
-					finish.run();
-				});
+				unblockedPartyHits(false, members, finish);
 			});
 			return;
 		}
@@ -10993,7 +10986,7 @@ public class MainWindow {
 	private boolean    opponentWaitBlocked;
 
 	/**
-	 * The keyboard half of the block: a focused button fires on Space, and Esc is Exit's
+	 * The keyboard half of the block: Space presses Next ({@link NextOnSpace}), and Esc is Exit's
 	 * accelerator. Only keys bound for the frame — a dialog this player is answering keeps its own.
 	 */
 	private final KeyEventDispatcher opponentWaitKeyBlocker =
@@ -11022,6 +11015,7 @@ public class MainWindow {
 			frame.setGlassPane(opponentWaitBlocker);
 		}
 		opponentWaitBlocker.setVisible(blocked);
+		if (blocked) nextOnSpace.letGo();   // the block keeps the key coming up from it
 		KeyboardFocusManager keys = KeyboardFocusManager.getCurrentKeyboardFocusManager();
 		if (blocked) keys.addKeyEventDispatcher(opponentWaitKeyBlocker);
 		else         keys.removeKeyEventDispatcher(opponentWaitKeyBlocker);
@@ -18347,7 +18341,8 @@ public class MainWindow {
 	 * The cards currently attacking on {@code isP1}'s side.
 	 *
 	 * <p>Either side's list is held for the whole combat — declaration, the priority checkpoints on
-	 * both sides of block declaration, and damage — and emptied once that combat resolves. While P1
+	 * both sides of block declaration, damage, and the priority round after it — and emptied by
+	 * {@link #endBattle}. While P1
 	 * is still picking attackers (sub-step 1) the P1 list falls back to the in-progress selection,
 	 * so "while [card] is attacking" abilities can be lined up before pressing Attack as they
 	 * always could.
@@ -18430,7 +18425,7 @@ public class MainWindow {
 	 * it goes down out of its row and glows orange. Call it before the block triggers: a "when this
 	 * blocks" ability may ask what it is in Battle with (17-068R Duke Snakeheart breaks it), and
 	 * {@code combatBattlePartnersOf} reads {@link #blockerSlot} and {@link #p2BlockedByAttacker}.
-	 * {@link #continueAttackPhase} clears it once the battle has dealt its damage.
+	 * {@link #endBattle} clears it once both players have passed on the battle's damage.
 	 */
 	private void recordP2Block(ForwardTarget blk, CardData attacker) {
 		if (blk.zone() == ForwardTarget.CardZone.FORWARD) { p2BlockingIdx = blk.idx(); p2BlockedByAttacker = attacker; }
@@ -24689,9 +24684,8 @@ public class MainWindow {
 	/**
 	 * Raises a P1 attacker or blocker out of its row, or settles it back. Read from the slot's own
 	 * refresh, so a Character goes up when it is chosen, stays up while it is dulled and through
-	 * combat, and comes down once the combat it is in has dealt its damage — for attackers when
-	 * {@link #continueAttackPhase} clears the declared attackers, for a blocker when the block
-	 * handler clears {@link #p1DeclaredBlocker}.
+	 * combat, and comes down once both players have passed on that combat's damage, when
+	 * {@link #endBattle} clears the declared attackers and {@link #p1DeclaredBlocker}.
 	 */
 	private void syncCombatLift(CardData card, JLabel slot, boolean inCombat) {
 		if (slotLift != null && card != null && slot != null) slotLift.setLifted(card, slot, inCombat);
@@ -24700,7 +24694,7 @@ public class MainWindow {
 	/**
 	 * Lowers P2's blocker out of its row towards the centre of the board, or settles it back — the
 	 * mirror of {@link #syncCombatLift}, read from each P2 slot's refresh. It goes down when
-	 * {@link #recordP2Block} declares the block and comes back up once {@link #continueAttackPhase}
+	 * {@link #recordP2Block} declares the block and comes back up once {@link #endBattle}
 	 * clears {@link #p2DeclaredBlocker}; a blocker that was broken has left its slot by then.
 	 */
 	private void syncP2BlockerLift(CardData card, JLabel slot) {
@@ -25200,10 +25194,6 @@ public class MainWindow {
 					resolveCombat(attacker, false, attackerIdx, blocker, true, fBlkIdx);
 				else
 					resolveActingCombat(attacker, false, blocker, true);
-				p1BlockingIdx       = -1;
-				p1BlockedByAttacker = null;
-				p1DeclaredBlocker   = null;
-				setAttackSubStep(-1);
 				refreshAllForwardSlots();
 				for (int i = 0; i < p1BackupCards.length; i++) refreshP1BackupSlot(i);
 				onDone.run();
@@ -25211,10 +25201,7 @@ public class MainWindow {
 		} else {
 			combatPriorityRound(false, "No blocker declared — taking the damage.", () -> {
 				setAttackSubStep(3);
-				unblockedAttackerHits(attacker, false, () -> {
-					setAttackSubStep(-1);
-					onDone.run();
-				});
+				unblockedAttackerHits(attacker, false, onDone);
 			});
 		}
 	}
@@ -25267,10 +25254,6 @@ public class MainWindow {
 			combatPriorityRound(false, blocker.name() + " blocks the party!", () -> {
 				setAttackSubStep(3);
 				resolveP1BlockVsP2Party(blocker, members);
-				p1BlockingIdx       = -1;
-				p1BlockedByAttacker = null;
-				p1DeclaredBlocker   = null;
-				setAttackSubStep(-1);
 				refreshAllForwardSlots();
 				for (int i = 0; i < p1BackupCards.length; i++) refreshP1BackupSlot(i);
 				onDone.run();
@@ -25279,10 +25262,7 @@ public class MainWindow {
 			sendToOpponent(RemoteOpponent.blockAction(null, -1));
 			combatPriorityRound(false, "No blocker declared — taking the party's damage.", () -> {
 				setAttackSubStep(3);
-				unblockedPartyHits(false, members, () -> {
-					setAttackSubStep(-1);
-					onDone.run();
-				});
+				unblockedPartyHits(false, members, onDone);
 			});
 		}
 	}
@@ -25612,6 +25592,7 @@ public class MainWindow {
 				case -1, 0 -> PriorityWindow.ATTACK_PREPARATION;
 				case 1     -> PriorityWindow.ATTACK_DECLARED;
 				case 2     -> PriorityWindow.BLOCK_DECLARED;
+				case 3     -> PriorityWindow.DAMAGE_DEALT;
 				default    -> PriorityWindow.OTHER;
 			};
 			default -> PriorityWindow.OTHER;
@@ -25866,7 +25847,7 @@ public class MainWindow {
 	}
 
 	/**
-	 * True from the moment P1 declares an attack until {@link #continueAttackPhase()} clears it.
+	 * True from the moment P1 declares an attack until {@link #endBattle()} clears it.
 	 * Combat deliberately stays on Declare Attackers for the whole declaration priority round, so
 	 * {@code attackSubStep == 1} alone cannot tell a fresh Declare step from one whose attack is
 	 * already resolving — and P1 no longer holds priority once they have passed it to P2. Skipping
@@ -25903,7 +25884,7 @@ public class MainWindow {
 		logEntry("No attackers remain — Declare Blockers skipped.");
 		if (opponent instanceof RemoteOpponent remote) remote.onBlockStepSkipped();
 		setAttackSubStep(3);
-		continueAttackPhase();
+		endP1Battle();
 	}
 
 	/**
@@ -26065,33 +26046,72 @@ public class MainWindow {
 		}
 	}
 
-	/** True while P1's battle is over but what it set off is still to resolve. */
+	/** True from the damage of P1's attack until its next can be declared. Next only passes priority meanwhile. */
 	private boolean p1BattleSettling = false;
 
 	/**
-	 * After combat damage resolves, checks whether P1 has more eligible attackers.
-	 * If yes, returns to sub-step 1 (Declare). If no, ends the attack phase. Either waits for the
-	 * abilities the battle triggered (25-105L Vegnagun's search, as it is broken) to resolve.
+	 * Goes on from the damage of P1's attack. Once the abilities it triggered (25-105L Vegnagun's search, as it is
+	 * broken) have resolved, both players have priority again (rule 10.1.4.4), with the battle still standing: its
+	 * attackers are attacking, in their party if they formed one, and its blocker is blocking.
 	 */
 	private void continueAttackPhase() {
-		resolvePostCombatBreaks();
-		p1AttackSelection.clear();
-		p1DeclaredAttackers.clear();
-		p2DeclaredBlocker = null;
-		// Every battle P1 declares ends here — both branches of all three single-attacker paths, and
-		// the party path's onDone — which makes this the one place to digest the result. The
-		// opponent's mirror of it is the finish runnable in initP1BlockDeclaration.
-		sendCombatChecksum();
-		// Combat is over: red and orange come off, the attackers and a surviving blocker settle back
-		// into their rows, and gray goes on for whatever has now spent its last declaration. Both
-		// rows, since the opponent's screen is showing the same board.
-		refreshCombatGlows();
-		for (int i = 0; i < p1BackupCards.length; i++) refreshP1BackupSlot(i);
 		p1BattleSettling = true;
+		refreshCombatGlows();
+		runWhenBoardSettled(() -> {
+			if (gameState.isP1GameOver()) endP1Battle();
+			else combatPriorityRound(true, "Damage dealt.", this::endP1Battle);
+		});
+	}
+
+	/** Ends P1's battle, then returns to Declare for its next attack or, with none to make, ends the Attack Phase. */
+	private void endP1Battle() {
+		p1BattleSettling = true;
+		endBattle();
 		runWhenBoardSettled(() -> {
 			p1BattleSettling = false;
 			if (!gameState.isP1GameOver()) offerNextAttack();
 		});
+	}
+
+	/**
+	 * Goes on from the damage of P2's attack: the counterpart of {@link #continueAttackPhase()}. {@code onDone} goes on
+	 * to P2's next attack.
+	 */
+	private void p2DamageDealtRound(Runnable onDone) {
+		Runnable end = () -> { endP2Battle(); onDone.run(); };
+		runWhenBoardSettled(() -> {
+			if (gameState.isP1GameOver()) end.run();
+			else combatPriorityRound(false, "Damage dealt.", end);
+		});
+	}
+
+	private void endP2Battle() {
+		setAttackSubStep(-1);
+		endBattle();
+	}
+
+	/**
+	 * Ends the battle under way, whoever attacked: a party disbands (rule 10.1.4.5), and nothing is attacking or
+	 * blocking any more. Every attack ends here, on both clients of a networked game, which makes it the one place to
+	 * digest the result.
+	 */
+	private void endBattle() {
+		resolvePostCombatBreaks();
+		p1AttackSelection.clear();
+		p1DeclaredAttackers.clear();
+		p2DeclaredAttackers.clear();
+		p1DeclaredBlocker   = null;
+		p2DeclaredBlocker   = null;
+		p1BlockingIdx       = -1;
+		p1BlockedByAttacker = null;
+		p2BlockingIdx       = -1;
+		p2BlockedByAttacker = null;
+		sendCombatChecksum();
+		// Red and orange come off, the attackers and a surviving blocker settle back into their rows, and
+		// gray goes on for whatever has now spent its last declaration. Both rows, since the opponent's
+		// screen is showing the same board.
+		refreshCombatGlows();
+		for (int i = 0; i < p1BackupCards.length; i++) refreshP1BackupSlot(i);
 	}
 
 	/** Reopens the Declare step for P1's next attack, or ends the phase when there is none to make. */
@@ -26211,8 +26231,6 @@ public class MainWindow {
 					combatPriorityRound(true, null, () -> {
 						setAttackSubStep(3);
 						resolveActingCombat(attacker, true, blocker, false);
-						p2BlockingIdx       = -1;
-						p2BlockedByAttacker = null;
 						continueAttackPhase();
 					});
 				} else {
@@ -26597,8 +26615,6 @@ public class MainWindow {
 					combatPriorityRound(true, null, () -> {
 						setAttackSubStep(3);
 						resolveActingCombat(attacker, true, blocker, false);
-						p2BlockingIdx       = -1;
-						p2BlockedByAttacker = null;
 						continueAttackPhase();
 					});
 				} else {
@@ -26807,8 +26823,6 @@ public class MainWindow {
 								resolveCombat(attacker, true, idx, blocker, false, blk.idx());
 							else
 								resolveActingCombat(attacker, true, blocker, false);
-							p2BlockingIdx       = -1;
-							p2BlockedByAttacker = null;
 							continueAttackPhase();
 						});
 					} else {
@@ -26874,10 +26888,7 @@ public class MainWindow {
 					setAttackSubStep(3);
 					// How the blocker spreads its damage is the opponent's call.
 					resolvePartyBlockDamage(true, members, blocker, opponent::requestPartyBlockerDamage,
-							spread -> {
-								p2BlockingIdx = -1;
-								if (onDone != null) onDone.run();
-							});
+							spread -> { if (onDone != null) onDone.run(); });
 				});
 			} else {
 				logEntry("[P2] declares no blocker.");

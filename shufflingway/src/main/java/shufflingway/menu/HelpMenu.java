@@ -45,7 +45,7 @@ import shufflingway.dialog.WelcomeDialog;
 
 /**
  * Help menu for the main window.
- * Owns Getting Started, the tutorial, all guide links, the update checker, and the About item.
+ * Owns Getting Started, the tutorial, all guide links, the update checker, the changelog, and the About item.
  */
 public class HelpMenu extends JMenu {
 
@@ -125,6 +125,10 @@ public class HelpMenu extends JMenu {
                 }
             }.execute();
         });
+
+        JMenuItem changelog = new JMenuItem("Changelog");
+        add(changelog);
+        changelog.addActionListener((ActionEvent e) -> new ChangelogDialog(owner).setVisible(true));
 
         addSeparator();
 

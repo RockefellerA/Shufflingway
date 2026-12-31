@@ -817,8 +817,8 @@ class SeatMirrorTest {
 			(hostIsP1 ? mw.p1ForwardPlayedOnTurn : mw.p2ForwardPlayedOnTurn).set(0, -1);
 		});
 		host.attackSubStep = 1;
-		host.theyPass(2);
-		joiner.theyPass(2);
+		host.theyPass(3);
+		joiner.theyPass(3);
 
 		host.executeP1Attack(List.of(0));
 		// Each point of damage is turned over before the battle it came from is finished with.
@@ -849,8 +849,8 @@ class SeatMirrorTest {
 			(hostIsP1 ? mw.p2ForwardStates : mw.p1ForwardStates).set(0, CardState.DULL);
 		});
 		host.attackSubStep = 1;
-		host.theyPass(2);
-		joiner.theyPass(2);
+		host.theyPass(3);
+		joiner.theyPass(3);
 		joiner.ownPick = 2;
 		blocksKeptBack = new ArrayList<>();
 

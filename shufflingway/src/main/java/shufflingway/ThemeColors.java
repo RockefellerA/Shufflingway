@@ -51,6 +51,17 @@ public final class ThemeColors {
 		return isFlat() ? mix(table.getBackground(), table.getForeground(), 0.14f) : Color.LIGHT_GRAY;
 	}
 
+	/**
+	 * The theme's panel background tinted {@code strength} of the way, 0 to 1, toward {@code c}: a
+	 * solid colour, so that it can be a component's background. A see-through one cannot: Swing takes
+	 * an opaque component to cover all that was there, and what it leaves uncovered is whatever the
+	 * last thing drawn had left in the buffer.
+	 */
+	public static Color tint(Color c, float strength) {
+		Color panel = UIManager.getColor("Panel.background");
+		return mix(panel != null ? panel : Color.LIGHT_GRAY, c, strength);
+	}
+
 	/** A boxed value drawn white in Classic; the theme's text-field background under FlatLaf. */
 	public static Color valueBox() {
 		return uiColor("TextField.background", Color.WHITE);

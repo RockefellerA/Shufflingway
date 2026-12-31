@@ -150,19 +150,22 @@ public final class WrappedTextLabel extends JComponent {
 		return lm.getAscent() + lm.getDescent() + lm.getLeading();
 	}
 
-	/**
-	 * How the screen this is on draws text: its scale, and the desktop's antialiasing, as
-	 * {@link #paintComponent} sets it. Before the label is on a screen, at 1x.
-	 */
 	private FontRenderContext layoutContext() {
-		GraphicsConfiguration gc = getGraphicsConfiguration();
+		return layoutContext(getGraphicsConfiguration());
+	}
+
+	/**
+	 * How the screen {@code gc} draws text: its scale, and the desktop's antialiasing, as
+	 * {@link #applyTextHints} sets it. For no screen, {@code null}, at 1x.
+	 */
+	static FontRenderContext layoutContext(GraphicsConfiguration gc) {
 		AffineTransform tx = gc != null ? gc.getDefaultTransform() : new AffineTransform();
 		Object aa = desktopTextHints().get(RenderingHints.KEY_TEXT_ANTIALIASING);
 		return new FontRenderContext(tx, aa != null ? aa : RenderingHints.VALUE_TEXT_ANTIALIAS_ON,
 				RenderingHints.VALUE_FRACTIONALMETRICS_OFF);
 	}
 
-	private static void applyTextHints(Graphics2D g2) {
+	static void applyTextHints(Graphics2D g2) {
 		Map<?, ?> hints = desktopTextHints();
 		if (hints.isEmpty()) g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
 		else g2.addRenderingHints(hints);

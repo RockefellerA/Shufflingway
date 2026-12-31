@@ -26,6 +26,8 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import scraper.DeckDatabase.DeckCardDetail;
+import shufflingway.graphics.CardAnimation;
+import shufflingway.graphics.CardCaption;
 
 /**
  * Ultimecia 9-102H's enters-the-field effect driven through its windows against the CPU: "each
@@ -64,7 +66,7 @@ class RevealMayPlayDialogTest {
         assertTrue(mw.gameState.isKnownInDeck(theirs), "both cards are turned up before anyone decides");
         click(reveal, "Play onto field");
         JDialog spectator = await("Opponent Reveal");
-        assertTrue(texts(spectator).contains("Theirs → field"), () -> "" + texts(spectator));
+        assertTrue(texts(spectator).contains("Theirs to field"), () -> "" + texts(spectator));
         click(spectator, "OK");
         finish(done);
 
@@ -95,7 +97,7 @@ class RevealMayPlayDialogTest {
         decks(List.of(mine), List.of(theirs));
         List<Boolean> done = run(false);
         JDialog spectator = await("Opponent Reveal");
-        assertTrue(texts(spectator).contains("Theirs → deck"), () -> "" + texts(spectator));
+        assertTrue(texts(spectator).contains("Theirs to deck"), () -> "" + texts(spectator));
         click(spectator, "OK");
         JDialog reveal = await("Reveal");
         assertEquals(List.of("OK"), buttons(reveal));
@@ -141,6 +143,29 @@ class RevealMayPlayDialogTest {
             mw.placeP2CardInForwardZone(card("Light Two", "Light", "Forward"));
         });
         neitherMayEnter(mine, theirs);
+    }
+
+    /** A name wider than the card art goes onto a second line rather than being cut short. */
+    @Test
+    void aLongNameIsShownInFull() throws Exception {
+        String longest = "Springserpent General Mihli Aliapoh";
+        decks(List.of(card(longest, "Fire", "Forward")), List.of(card(longest, "Ice", "Forward")));
+        List<Boolean> done = run(true);
+        JDialog reveal = await("Reveal");
+        assertShownInFull(reveal, longest);
+        click(reveal, "Decline");
+        JDialog spectator = await("Opponent Reveal");
+        assertShownInFull(spectator, longest + " to field");
+        click(spectator, "OK");
+        finish(done);
+    }
+
+    private static void assertShownInFull(JDialog d, String caption) throws Exception {
+        CardCaption label = onEdt(() -> all(d, CardCaption.class).stream()
+                .filter(l -> caption.equals(l.getText())).findFirst().orElseThrow());
+        assertTrue(onEdt(label::extraHeight) > 0, "the name takes a second line");
+        assertEquals(onEdt(label::getPreferredSize).height, label.getHeight(), "and has the room for it");
+        assertTrue(label.getWidth() >= CardAnimation.CARD_W);
     }
 
     private void neitherMayEnter(CardData mine, CardData theirs) throws Exception {

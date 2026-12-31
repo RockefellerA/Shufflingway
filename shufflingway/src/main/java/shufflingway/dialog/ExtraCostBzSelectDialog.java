@@ -11,6 +11,7 @@ import java.util.Set;
 import java.util.function.Consumer;
 import javax.swing.*;
 import shufflingway.graphics.CardAnimation;
+import shufflingway.graphics.CardCaption;
 import static shufflingway.graphics.CardAnimation.*;
 
 /**
@@ -96,9 +97,7 @@ public class ExtraCostBzSelectDialog {
 
             HandPickDialog.loadCardImage(lbl, cd.imageUrl());
 
-            JLabel nameLabel = new JLabel(cd.name(), SwingConstants.CENTER);
-            nameLabel.setFont(FontLoader.loadPixelFont(9));
-            nameLabel.setPreferredSize(new Dimension(CARD_W, 18));
+            JLabel nameLabel = new CardCaption(cd.name());
 
             wrapper.add(lbl,       BorderLayout.CENTER);
             wrapper.add(nameLabel, BorderLayout.SOUTH);

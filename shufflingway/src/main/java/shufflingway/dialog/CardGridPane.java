@@ -5,7 +5,6 @@ import static shufflingway.graphics.CardAnimation.CARD_W;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
-import java.awt.Font;
 import java.awt.GridLayout;
 import java.util.List;
 
@@ -19,6 +18,7 @@ import javax.swing.SwingConstants;
 
 import shufflingway.FontLoader;
 import shufflingway.UiScale;
+import shufflingway.graphics.CardCaption;
 
 /**
  * The card area of a dialog that shows or picks from a zone or a deck: a grid up to
@@ -57,8 +57,10 @@ public final class CardGridPane {
     /**
      * Lays {@code cells} out in the grid. Every cell takes the size of the largest. The grid keeps
      * its own width, centred, when a prompt or a row of buttons makes the dialog wider than it.
+     * Captions are levelled, so a name on two lines leaves the cards beside it in line.
      */
     static JScrollPane of(List<? extends Component> cells, int columns, int visibleRows) {
+        CardCaption.level(cells);
         int cols = Math.max(1, Math.min(columns, cells.size()));
         int rows = (cells.size() + cols - 1) / cols;
 
@@ -115,37 +117,21 @@ public final class CardGridPane {
         return stack;
     }
 
-    /** Height of the caption strip under a card. */
-    private static final int CAPTION_H = 18;
-
     /** Caption font size on macOS, where 9 reads too small; see {@link UiScale#macSize}. */
     private static final float MAC_CAPTION_SIZE = 12f;
 
-    /** The smallest a Mac caption shrinks to for a long name: the size every other platform uses. */
-    private static final float CAPTION_SIZE = 9f;
-
     /**
-     * Room left beside a fitted caption. It is measured before the label is on screen, where the
-     * metrics can come out a pixel or two narrower than the ones it is drawn with.
-     */
-    private static final int CAPTION_SLACK = 4;
-
-    /**
-     * The one-line caption under a card in a zone viewer: its name, and whatever the zone adds.
-     * On macOS it starts at {@link #MAC_CAPTION_SIZE} and shrinks a half point at a time, no
-     * smaller than {@link #CAPTION_SIZE}, until it fits the card's width.
+     * The caption under a card in a zone viewer: its name, and whatever the zone adds. On macOS it
+     * starts at {@link #MAC_CAPTION_SIZE} and shrinks a half point at a time, no smaller than
+     * {@link CardCaption#SIZE}, until it fits on one line; one still too long then takes a second.
      */
     static JLabel caption(String text) {
-        JLabel label = new JLabel(text, SwingConstants.CENTER);
-        float size = UiScale.macSize(CAPTION_SIZE, MAC_CAPTION_SIZE);
-        Font font = FontLoader.loadPixelFont(size);
-        while (size > CAPTION_SIZE
-                && label.getFontMetrics(font).stringWidth(text) > CARD_W - CAPTION_SLACK) {
+        float size = UiScale.macSize(CardCaption.SIZE, MAC_CAPTION_SIZE);
+        CardCaption caption = new CardCaption(text, size, CARD_W, CardCaption.STRIP);
+        while (size > CardCaption.SIZE && caption.extraHeight() > 0) {
             size -= 0.5f;
-            font = FontLoader.loadPixelFont(size);
+            caption = new CardCaption(text, size, CARD_W, CardCaption.STRIP);
         }
-        label.setFont(font);
-        label.setPreferredSize(new Dimension(CARD_W, CAPTION_H));
-        return label;
+        return caption;
     }
 }

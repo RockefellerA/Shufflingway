@@ -291,7 +291,7 @@ public class NameSelectionDialogs {
         String[] result = {null};
         JDialog dialog = new JDialog(frame, "Name an Element", true);
         dialog.setResizable(false);
-        dialog.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
+        CloseButton.remove(dialog);
 
         DefaultListModel<String> listModel = new DefaultListModel<>();
         for (String e : Elements.ALL)
@@ -334,7 +334,7 @@ public class NameSelectionDialogs {
     private static String showJobDialog(JFrame frame, List<String> jobs) {
         String[] result = {null};
         JDialog dialog = new JDialog(frame, "Name a Job", true);
-        dialog.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
+        CloseButton.remove(dialog);
 
         JTextField searchField = new JTextField();
 
@@ -425,7 +425,7 @@ public class NameSelectionDialogs {
 
         String[] result = {null, null};
         JDialog dialog = new JDialog(frame, "Name Element and Job", true);
-        dialog.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
+        CloseButton.remove(dialog);
 
         okBtn.addActionListener(e -> {
             String job = jobList.getSelectedValue();
@@ -472,7 +472,7 @@ public class NameSelectionDialogs {
     private static String[] showJobOrElementDialog(JFrame frame, String prompt, List<String> jobs) {
         String[] result = {null, null}; // [0] = "job"/"element", [1] = value
         JDialog dialog = new JDialog(frame, "Name a Job or Element", true);
-        dialog.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
+        CloseButton.remove(dialog);
 
         // --- Job panel (left) ---
         JTextField searchField = new JTextField();
@@ -590,7 +590,7 @@ public class NameSelectionDialogs {
                                                     List<String> jobs, List<String> categories) {
         String[] result = {null, null}; // [0] = "job"/"category", [1] = value
         JDialog dialog = new JDialog(frame, "Name a Job or Category", true);
-        dialog.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
+        CloseButton.remove(dialog);
 
         // --- Job panel (left) ---
         JTextField jobSearch = new JTextField();

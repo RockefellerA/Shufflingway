@@ -238,7 +238,7 @@ final class TutorialTopics {
 				tell("Backups enter the field dull, so Black Mage can't make CP yet. It will be ready when your "
 						+ "next turn starts. You can have up to 5 Backups.")
 						.at(on.yours("Black Mage")),
-				ask("Click Next until your turn ends",
+				ask("Click Next or press the Spacebar until your turn ends",
 						"That is all for this turn. Next moves the game to the next phase. With no Forward able to "
 						+ "attack yet, it goes straight to Main Phase 2, and then to the end of your turn.")
 						.at(on.nextButton()).until(on.cpusTurn()),
@@ -271,8 +271,8 @@ final class TutorialTopics {
 				tell("A few turns have gone by. Squire and Samurai were on your field when this turn began, "
 						+ "so both can attack. Attacks happen in the Attack Phase, after Main Phase 1.")
 						.at(on.phaseTracker()),
-				ask("Click Next twice",
-						"The first click ends Main Phase 1. The second passes your chance to act before attackers "
+				ask("Click Next or press the Spacebar twice",
+						"The first press ends Main Phase 1. The second passes your chance to act before attackers "
 						+ "are chosen.")
 						.at(on.nextButton()).until(on.choosingAttacker()),
 				ask("Click Samurai",
@@ -394,7 +394,7 @@ final class TutorialTopics {
 				tell("Summons cost CP like your other cards. Evoker is still active, so it can pay for Ifrit on your "
 						+ "opponent's turn.")
 						.at(on.yours("Evoker")),
-				ask("Click Next",
+				ask("Click Next or press the Spacebar",
 						"End your turn with Ifrit still in your hand.")
 						.at(on.nextButton()).until(on.cpusTurn()),
 				watch("Your opponent is taking their turn.")
@@ -558,7 +558,7 @@ final class TutorialTopics {
 				tell("Some cards have an ability marked EX BURST. When you take damage and the card that goes to your "
 						+ "Damage Zone is one of them, you can use that ability right away for free.")
 						.at(on.yourDamageZone()),
-				ask("Click Next twice",
+				ask("Click Next or press the Spacebar twice",
 						"Your opponent's cards can have EX Bursts too. Go to the Declare Attackers step of your "
 						+ "Attack Phase.")
 						.at(on.nextButton()).until(on.choosingAttacker()),
@@ -579,7 +579,7 @@ final class TutorialTopics {
 				ask("Click Skip",
 						"You don't have to attack with every Forward. Skip ends your Attack Phase.")
 						.at(on.skipButton()).until(on.yourPhase(GameState.GamePhase.MAIN_2)),
-				ask("Click Next",
+				ask("Click Next or press the Spacebar",
 						"You have nothing left to play, so end your turn.")
 						.at(on.nextButton()).until(on.cpusTurn()),
 				watch("Your opponent is taking their turn.")
@@ -717,7 +717,7 @@ final class TutorialTopics {
 				tell("Forwards that share an Element can attack together as a party, and their power is added together. All "
 						+ "of your Forwards are Fire.")
 						.at(on.yourForwardZone()),
-				ask("Click Next twice",
+				ask("Click Next or press the Spacebar twice",
 						"Go to the Declare Attackers step of your Attack Phase.")
 						.at(on.nextButton()).until(on.choosingAttacker()),
 				ask("Click Squire",
@@ -781,7 +781,7 @@ final class TutorialTopics {
 				pay("Click Confirm",
 						"Both cards are Fire like Kain, so the cost is paid.")
 						.at(on.confirmButton()).until(on.played("Kain")),
-				ask("Click Next twice",
+				ask("Click Next or press the Spacebar twice",
 						"Go to the Declare Attackers step of your Attack Phase.")
 						.at(on.nextButton()).until(on.choosingAttacker()),
 				ask("Click Kain",
@@ -863,7 +863,7 @@ final class TutorialTopics {
 				ask("Click Bartz",
 						"Choose Bartz. It will turn blue to show that it is frozen.")
 						.at(on.cpus("Bartz")).until(on.targetChosen()),
-				ask("Click Next",
+				ask("Click Next or press the Spacebar",
 						"End your turn, and keep Evoker and Red Mage active. You can use their CP on your opponent's turn.")
 						.at(on.nextButton()).until(on.cpusTurn()),
 				watch("Your opponent is taking their turn.")
@@ -1051,7 +1051,7 @@ final class TutorialTopics {
 				tell("Kiros was removed from play with 1 Warp Counter on it, the number after Warp. One counter comes off "
 						+ "at the start of your Main Phase 1 each turn, and Kiros enters the field when the last one is gone.")
 						.at(on.yourRemovedCards()),
-				ask("Click Next until your turn ends",
+				ask("Click Next or press the Spacebar until your turn ends",
 						"Kiros has only 1 counter, so it will enter the field on your next turn. End this one.")
 						.at(on.nextButton()).until(on.cpusTurn()),
 				watch("Your opponent is taking their turn.")
@@ -1123,7 +1123,7 @@ final class TutorialTopics {
 				tell("You can still use 6 of your LB cards. Zack and Machina are both face up now, so playing Zack cost you "
 						+ "2 of your 8.")
 						.at(on.yourLimitDeck()).when(on.broken("Knight")),
-				ask("Click Next",
+				ask("Click Next or press the Spacebar",
 						"Black Belt is dull because it attacked this turn. Zack can't attack on the turn you play it, but it "
 						+ "can block on your opponent's turn. End your turn.")
 						.at(on.nextButton()).until(on.cpusTurn()),

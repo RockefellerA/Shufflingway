@@ -538,7 +538,8 @@ class WireProtocolTest {
         mw.gameState.advancePhase();   // MAIN_1
         mw.gameState.advancePhase();   // ATTACK
         RemoteOpponent remote = (RemoteOpponent) mw.opponent;
-        for (int i = 0; i < 2; i++)
+        // One battle's passes: on the declaration, on the block, and after the damage.
+        for (int i = 0; i < 3; i++)
             remote.onActionReceived(RemoteOpponent.choiceAction(ChoiceKind.PRIORITY_PASS, List.of()));
         return mw;
     }
@@ -611,8 +612,9 @@ class WireProtocolTest {
             remote.onActionReceived(RemoteOpponent.blockAction(null, -1));
             assertEquals(0, mw.gameState.getP2DamageZone().size(), "the block step has not opened yet");
 
-            // Their half of the round that follows the block, as they send it after ours.
-            remote.onActionReceived(RemoteOpponent.choiceAction(ChoiceKind.PRIORITY_PASS, List.of()));
+            // Their half of the rounds that follow the block and the damage, as they send it after ours.
+            for (int i = 0; i < 2; i++)
+                remote.onActionReceived(RemoteOpponent.choiceAction(ChoiceKind.PRIORITY_PASS, List.of()));
             mw.turnFlowGate.endPendingTrigger();
         });
 
@@ -693,6 +695,7 @@ class WireProtocolTest {
         GameAction damage = next();
         assertEquals(ChoiceKind.PARTY_DAMAGE.name(), damage.payload().getString("kind"));
         assertEquals(List.of(1, 4000, 0, 3000), indicesOf(damage), "in the order the player's client deals it");
+        assertEquals(ChoiceKind.PRIORITY_PASS.name(), next().payload().getString("kind"), "after the damage");
         assertTrue(over[0]);
     }
 
@@ -716,6 +719,7 @@ class WireProtocolTest {
             remote.onActionReceived(RemoteOpponent.choiceAction(ChoiceKind.PRIORITY_PASS, List.of()));
             remote.onActionReceived(RemoteOpponent.choiceAction(ChoiceKind.PRIORITY_PASS, List.of()));
             remote.onActionReceived(RemoteOpponent.partyDamageAction(Map.of(2, 7000)));
+            remote.onActionReceived(RemoteOpponent.choiceAction(ChoiceKind.PRIORITY_PASS, List.of()));
             mw.executeP1Attack(List.of(0, 2));
             remote.onActionReceived(RemoteOpponent.blockAction(ForwardTarget.CardZone.FORWARD, 0));
         });
@@ -818,9 +822,9 @@ class WireProtocolTest {
         SwingUtilities.invokeAndWait(() -> {
             MainWindow mw = window[0] = defendingAgainstTwo();
             RemoteOpponent remote = (RemoteOpponent) mw.opponent;
-            // The window has the first battle's two passes. These are the second's, here with the attack
+            // The window has the first battle's three passes. These are the second's, here with the attack
             // itself before the first point of damage has been revealed on this board.
-            for (int i = 0; i < 2; i++) remote.onActionReceived(pass());
+            for (int i = 0; i < 3; i++) remote.onActionReceived(pass());
             remote.onActionReceived(attackWith(0));
             assertEquals(1, mw.gameState.getP1DamageZone().size(), "the first attack is dealing its damage");
             remote.onActionReceived(attackWith(1));
@@ -838,7 +842,7 @@ class WireProtocolTest {
         SwingUtilities.invokeAndWait(() -> {
             MainWindow mw = window[0] = defendingAgainstTwo();
             RemoteOpponent remote = (RemoteOpponent) mw.opponent;
-            for (int i = 0; i < 2; i++) remote.onActionReceived(pass());
+            for (int i = 0; i < 3; i++) remote.onActionReceived(pass());
             remote.onActionReceived(attackWith(0));
             remote.onActionReceived(attackWith(1));
             remote.onActionReceived(RemoteOpponent.phaseAdvanceAction(GameState.GamePhase.MAIN_2,
@@ -860,7 +864,7 @@ class WireProtocolTest {
             mw.gameState.getIdentity().put(inHand, false);
             mw.gameState.getP2Hand().add(inHand);
             RemoteOpponent remote = (RemoteOpponent) mw.opponent;
-            // The window has the first battle's two passes; the second is left waiting on its own.
+            // The window has the first battle's three passes; the second is left waiting on its own.
             remote.onActionReceived(attackWith(0));
             remote.onActionReceived(attackWith(1));
             // Any action that is not itself the start of something new stands for the response.
@@ -885,8 +889,7 @@ class WireProtocolTest {
             seatP2Forward(mw, triggered("Vegnagun", VEGNAGUN_25_105L));
             for (CardData mine : mw.p1ForwardCards) mw.gameState.getIdentity().put(mine, true);
             RemoteOpponent remote = (RemoteOpponent) mw.opponent;
-            remote.onActionReceived(pass());
-            remote.onActionReceived(pass());
+            for (int i = 0; i < 3; i++) remote.onActionReceived(pass());
             remote.onActionReceived(RemoteOpponent.choiceAction(ChoiceKind.MAY, List.of(1)));
             remote.onActionReceived(RemoteOpponent.choiceAction(ChoiceKind.DECK_SEARCH, List.of(0)));
             mw.executeP1Attack(List.of(0));

@@ -49,6 +49,7 @@ import shufflingway.PickGate;
 import shufflingway.ThemeColors;
 import shufflingway.UiScale;
 import shufflingway.graphics.CardAnimation;
+import shufflingway.graphics.CardCaption;
 import shufflingway.graphics.HiDpiCanvas;
 import shufflingway.graphics.TriangleIcon;
 import static shufflingway.graphics.CardAnimation.CARD_H;
@@ -81,7 +82,7 @@ public class CardPickerDialog {
         if (matches.size() == 1) return matches.get(0);
         JDialog dlg = new JDialog(owner, "Search — choose a card (" + matches.size() + " found)", true);
         dlg.setResizable(false);
-        dlg.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
+        CloseButton.remove(dlg);
 
         CardData[] picked = { matches.get(0) };
 
@@ -125,9 +126,7 @@ public class CardPickerDialog {
                 }
             }.execute();
 
-            JLabel nameLabel = new JLabel(candidate.name(), SwingConstants.CENTER);
-            nameLabel.setFont(FontLoader.loadPixelFont(9));
-            nameLabel.setPreferredSize(new Dimension(CARD_W, 18));
+            JLabel nameLabel = new CardCaption(candidate.name());
 
             wrapper.add(lbl, BorderLayout.CENTER);
             wrapper.add(nameLabel, BorderLayout.SOUTH);
@@ -194,7 +193,7 @@ public class CardPickerDialog {
         JDialog dlg = new JDialog(owner,
                 "Search — choose up to " + maxCount + " cards (" + matches.size() + " found)", true);
         dlg.setResizable(false);
-        dlg.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
+        CloseButton.remove(dlg);
 
         List<Integer> selected   = new ArrayList<>();
         List<JLabel>  cardLabels = new ArrayList<>(matches.size());
@@ -279,9 +278,7 @@ public class CardPickerDialog {
                 }
             }.execute();
 
-            JLabel nameLabel = new JLabel(candidate.name(), SwingConstants.CENTER);
-            nameLabel.setFont(FontLoader.loadPixelFont(9));
-            nameLabel.setPreferredSize(new Dimension(CARD_W, 18));
+            JLabel nameLabel = new CardCaption(candidate.name());
             wrapper.add(lbl,       BorderLayout.CENTER);
             wrapper.add(nameLabel, BorderLayout.SOUTH);
             cells.add(wrapper);
@@ -357,7 +354,7 @@ public class CardPickerDialog {
         JDialog dlg = new JDialog(owner,
                 "Search — choose up to 2 cards (" + matches.size() + " found)", true);
         dlg.setResizable(false);
-        dlg.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
+        CloseButton.remove(dlg);
 
         List<Integer> selected   = new ArrayList<>();
         List<JLabel>  cardLabels = new ArrayList<>(matches.size());
@@ -381,7 +378,7 @@ public class CardPickerDialog {
             } else if (n == 1) {
                 hint.setText("Select 1 or 2 cards (1/2)");
             } else if (costsOk) {
-                hint.setText("2 cards selected — different costs ✓");
+                hint.setText("2 cards selected of different costs");
             } else {
                 hint.setText("Selected cards must have different costs");
             }
@@ -442,10 +439,7 @@ public class CardPickerDialog {
                 }
             }.execute();
 
-            JLabel nameLabel = new JLabel(
-                    candidate.name() + " (cost " + candidate.cost() + ")", SwingConstants.CENTER);
-            nameLabel.setFont(FontLoader.loadPixelFont(9));
-            nameLabel.setPreferredSize(new Dimension(CARD_W, 18));
+            JLabel nameLabel = new CardCaption(candidate.name() + " (cost " + candidate.cost() + ")");
             wrapper.add(lbl,       BorderLayout.CENTER);
             wrapper.add(nameLabel, BorderLayout.SOUTH);
             cells.add(wrapper);
@@ -483,7 +477,7 @@ public class CardPickerDialog {
         CardData[] sel = { null, null };
 
         JDialog dlg = new JDialog(owner, "Search — " + label1 + " / " + label2, true);
-        dlg.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
+        CloseButton.remove(dlg);
         dlg.setResizable(false);
 
         JLabel hintLabel = new JLabel(" ", SwingConstants.CENTER);
@@ -589,9 +583,7 @@ public class CardPickerDialog {
                 }
             }.execute();
 
-            JLabel nameLabel = new JLabel(candidate.name(), SwingConstants.CENTER);
-            nameLabel.setFont(FontLoader.loadPixelFont(9));
-            nameLabel.setPreferredSize(new Dimension(CARD_W, 18));
+            JLabel nameLabel = new CardCaption(candidate.name());
             wrapper.add(lbl, BorderLayout.CENTER);
             wrapper.add(nameLabel, BorderLayout.SOUTH);
             cells.add(wrapper);
@@ -624,7 +616,7 @@ public class CardPickerDialog {
         if (cards.isEmpty()) return -1;
         JDialog dlg = new JDialog(owner, "Choose a Card", true);
         dlg.setResizable(false);
-        dlg.setDefaultCloseOperation(allowCancel ? JDialog.DISPOSE_ON_CLOSE : JDialog.DO_NOTHING_ON_CLOSE);
+        CloseButton.keepIf(dlg, allowCancel);
 
         int[] selection = { -1 };
         int captionLines = captionLineCount(cards, costFn);
@@ -905,7 +897,7 @@ public class CardPickerDialog {
     public CardData pickExBurst(List<CardData> eligible) {
         JDialog dlg = new JDialog(owner, "EX Burst — Choose 1 Card", true);
         dlg.setResizable(false);
-        dlg.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
+        CloseButton.remove(dlg);
 
         CardData[] result = {null};
         int[] selectedIdx = {-1};
@@ -968,9 +960,7 @@ public class CardPickerDialog {
                 }
             }.execute();
 
-            JLabel nameLabel = new JLabel(cd.name(), SwingConstants.CENTER);
-            nameLabel.setFont(FontLoader.loadPixelFont(9));
-            nameLabel.setPreferredSize(new Dimension(CARD_W, 18));
+            JLabel nameLabel = new CardCaption(cd.name());
 
             wrapper.add(lbl,       BorderLayout.CENTER);
             wrapper.add(nameLabel, BorderLayout.SOUTH);
@@ -985,7 +975,7 @@ public class CardPickerDialog {
         passBtn.addActionListener(ae -> { onZoomHide.run(); dlg.dispose(); });
 
         JScrollPane scroll = new JScrollPane(cardsPanel);
-        scroll.setPreferredSize(new Dimension(Math.min(eligible.size() * (CARD_W + 16) + 20, 600), CARD_H + 60));
+        scroll.setPreferredSize(new Dimension(Math.min(eligible.size() * (CARD_W + 16) + 20, 600), CARD_H + 60 + CardCaption.level(cardsPanel)));
 
         JPanel btnPanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 10, 4));
         btnPanel.add(triggerBtn);
@@ -1013,7 +1003,7 @@ public class CardPickerDialog {
         if (cards.isEmpty()) return -1;
         JDialog dlg = new JDialog(owner, title, true);
         dlg.setResizable(false);
-        dlg.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
+        CloseButton.remove(dlg);
 
         int[] selectedIdx = {-1};
         int[] result      = {-1};
@@ -1074,9 +1064,7 @@ public class CardPickerDialog {
                 }
             }.execute();
 
-            JLabel nameLabel = new JLabel(cd.name() + (cd.exBurst() ? " EX" : ""), SwingConstants.CENTER);
-            nameLabel.setFont(FontLoader.loadPixelFont(9));
-            nameLabel.setPreferredSize(new Dimension(CARD_W, 18));
+            JLabel nameLabel = new CardCaption(cd.name() + (cd.exBurst() ? " EX" : ""));
 
             wrapper.add(lbl,       BorderLayout.CENTER);
             wrapper.add(nameLabel, BorderLayout.SOUTH);
@@ -1092,7 +1080,7 @@ public class CardPickerDialog {
         JScrollPane scroll = new JScrollPane(cardsPanel,
                 JScrollPane.VERTICAL_SCROLLBAR_NEVER,
                 JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
-        scroll.setPreferredSize(new Dimension(Math.min(cards.size() * (CARD_W + 16) + 20, 900), CARD_H + 60));
+        scroll.setPreferredSize(new Dimension(Math.min(cards.size() * (CARD_W + 16) + 20, 900), CARD_H + 60 + CardCaption.level(cardsPanel)));
 
         JPanel btnPanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 10, 4));
         btnPanel.add(confirmBtn);
@@ -1395,7 +1383,7 @@ public class CardPickerDialog {
     public List<Integer> selectDamageAmount(int damage, String prompt, List<CardData> cards) {
         JDialog dlg = new JDialog(owner, "Divide Damage", true);
         dlg.setResizable(false);
-        dlg.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
+        CloseButton.remove(dlg);
 
         JPanel header = new JPanel();
         header.setLayout(new BoxLayout(header, BoxLayout.Y_AXIS));
@@ -1563,7 +1551,7 @@ public class CardPickerDialog {
             int maxCount, boolean upTo, String title, PickGate gate, Sides sides) {
         JDialog dlg = new JDialog(owner, title, true);
         dlg.setResizable(false);
-        dlg.setDefaultCloseOperation(upTo ? JDialog.DISPOSE_ON_CLOSE : JDialog.DO_NOTHING_ON_CLOSE);
+        CloseButton.keepIf(dlg, upTo);
 
         List<ForwardTarget> chosen = new ArrayList<>();
         Set<Integer> sel = new LinkedHashSet<>();
@@ -1729,9 +1717,7 @@ public class CardPickerDialog {
         };
         imgLbl.addMouseListener(cardListener);
 
-        JLabel nameLbl = new JLabel(card.name(), SwingConstants.CENTER);
-        nameLbl.setFont(FontLoader.loadPixelFont(9));
-        nameLbl.setPreferredSize(new Dimension(CARD_W, 18));
+        JLabel nameLbl = new CardCaption(card.name());
         nameLbl.addMouseListener(cardListener);
 
         JPanel wrapper = new JPanel(new BorderLayout(0, 2));
@@ -1750,7 +1736,7 @@ public class CardPickerDialog {
     public CardData pickOptional(List<CardData> hand) {
         JDialog dlg = new JDialog(owner, "Opponent's Hand — select 1 to remove from game (optional)", true);
         dlg.setResizable(false);
-        dlg.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
+        CloseButton.remove(dlg);
 
         int[] selectedIdx = { -1 };
         CardData[] result = { null };
@@ -1799,9 +1785,7 @@ public class CardPickerDialog {
 
             HandPickDialog.loadCardImage(lbl, cd.imageUrl());
 
-            JLabel nameLabel = new JLabel(cd.name(), SwingConstants.CENTER);
-            nameLabel.setFont(FontLoader.loadPixelFont(9));
-            nameLabel.setPreferredSize(new Dimension(CARD_W, 18));
+            JLabel nameLabel = new CardCaption(cd.name());
             wrapper.add(lbl,       BorderLayout.CENTER);
             wrapper.add(nameLabel, BorderLayout.SOUTH);
             cardsPanel.add(wrapper);
@@ -1820,7 +1804,7 @@ public class CardPickerDialog {
                 JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
         scrollPane.setPreferredSize(new Dimension(
                 Math.min(hand.size() * (CARD_W + 16) + 16, 900),
-                CARD_H + 60));
+                CARD_H + 60 + CardCaption.level(cardsPanel)));
 
         JPanel btnRow = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 4));
         btnRow.add(confirmBtn);
@@ -1856,7 +1840,7 @@ public class CardPickerDialog {
 
         JDialog dlg = new JDialog(owner, sourceName + " — Reveal Summons", true);
         dlg.setResizable(false);
-        dlg.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
+        CloseButton.remove(dlg);
 
         JLabel statusLabel = new JLabel(hint, SwingConstants.CENTER);
         statusLabel.setFont(FontLoader.loadPixelFont(9));
@@ -1900,9 +1884,7 @@ public class CardPickerDialog {
 
             HandPickDialog.loadCardImage(lbl, cd.imageUrl());
 
-            JLabel nameLabel = new JLabel(cd.name(), SwingConstants.CENTER);
-            nameLabel.setFont(FontLoader.loadPixelFont(9));
-            nameLabel.setPreferredSize(new Dimension(CARD_W, 18));
+            JLabel nameLabel = new CardCaption(cd.name());
 
             wrapper.add(lbl,       BorderLayout.CENTER);
             wrapper.add(nameLabel, BorderLayout.SOUTH);
@@ -1915,6 +1897,7 @@ public class CardPickerDialog {
             dlg.dispose();
         });
 
+        CardCaption.level(cardsPanel);
         JScrollPane scrollPane = new JScrollPane(cardsPanel,
                 JScrollPane.VERTICAL_SCROLLBAR_NEVER, JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
 

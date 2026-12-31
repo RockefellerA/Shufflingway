@@ -3,6 +3,7 @@ package shufflingway.menu;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -31,6 +32,13 @@ class HelpMenuTest {
 		open(help);
 		assertTrue(tutorial.isEnabled(), "fetched since the menu was last open");
 		assertNull(tutorial.getToolTipText());
+	}
+
+	@Test
+	void theChangelogComesRightAfterCheckForUpdates() {
+		HelpMenu help = new HelpMenu(null, () -> {}, () -> true);
+		int updates = help.getPopupMenu().getComponentIndex(item(help, "Check for Updates..."));
+		assertSame(item(help, "Changelog"), help.getItem(updates + 1));
 	}
 
 	private static void open(HelpMenu menu) {
