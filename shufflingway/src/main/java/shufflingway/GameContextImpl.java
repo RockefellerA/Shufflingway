@@ -727,6 +727,10 @@ final class GameContextImpl implements GameContext {
 				while (!stackChoices.poll().isOptionStart()) { }
 			}
 
+			@Override public void focusOnMenuOption(CardData source, String option) {
+				mw.focusOnMenuOption(source, option);
+			}
+
 			@Override public StackChoice chooseOnly(String name, Runnable primitive) {
 				choosingOnly = true;
 				chosenOnly   = List.of();
@@ -751,7 +755,10 @@ final class GameContextImpl implements GameContext {
 					ForwardTarget t = next.targets().get(i);
 					CardRef chosen  = stackChoiceCards.get(t);
 					ForwardTarget now = chosen == null ? t : mw.targetNow(t, chosen);
-					if (now == null) continue;
+					if (now == null) {
+						logEntry(chosen.card().name() + " is no longer there — no longer a target");
+						continue;
+					}
 					targets.add(now);
 					if (amounts != null) amounts.add(next.amounts().get(i));
 				}

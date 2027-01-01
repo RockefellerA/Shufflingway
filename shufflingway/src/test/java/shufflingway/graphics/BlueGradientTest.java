@@ -17,10 +17,12 @@ import javax.swing.JRootPane;
 import javax.swing.SwingUtilities;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /**
- * The classic blue: smooth from light to dark with no bands in it, one gradient to a window however
- * many components paint it, and the field that is made of it.
+ * The two blues: smooth from light to dark with no bands in them, one gradient to a window however
+ * many components paint it, and the fields that are made of them.
  */
 class BlueGradientTest {
 
@@ -28,11 +30,12 @@ class BlueGradientTest {
 	private static final int[] HEIGHTS = { 711, 1071, 1392, 2160 };
 
 	/** A band is two or more rows alike. Drawn without the noise, a window has runs of eleven. */
-	@Test
-	void noRowRepeatsTheOneAboveIt() throws Exception {
+	@ParameterizedTest
+	@EnumSource
+	void noRowRepeatsTheOneAboveIt(BlueShade shade) throws Exception {
 		onEdt(() -> {
 			for (int h : HEIGHTS) {
-				BufferedImage gradient = painted(128, h, false), well = painted(128, h, true);
+				BufferedImage gradient = painted(128, h, shade, false), well = painted(128, h, shade, true);
 				for (int y = 1; y < h; y++) {
 					assertFalse(Arrays.equals(row(gradient, y - 1), row(gradient, y)), "rows alike at " + y + " of " + h);
 					assertFalse(Arrays.equals(row(well, y - 1), row(well, y)), "well rows alike at " + y + " of " + h);
@@ -42,12 +45,13 @@ class BlueGradientTest {
 	}
 
 	/** The noise hides the steps between shades without moving the colour: a row's average is its own. */
-	@Test
-	void eachRowAveragesOutToItsExactColour() throws Exception {
+	@ParameterizedTest
+	@EnumSource
+	void eachRowAveragesOutToItsExactColour(BlueShade shade) throws Exception {
 		onEdt(() -> {
 			for (int h : HEIGHTS) {
 				for (boolean well : new boolean[] { false, true }) {
-					BufferedImage img = painted(128, h, well);
+					BufferedImage img = painted(128, h, shade, well);
 					for (int y = 0; y < h; y++) {
 						double[] sum = new double[3];
 						for (int rgb : row(img, y)) {
@@ -55,7 +59,7 @@ class BlueGradientTest {
 							sum[1] += rgb >> 8 & 255;
 							sum[2] += rgb & 255;
 						}
-						double[] exact = BlueGradient.at((y + 0.5) / h, well);
+						double[] exact = shade.at((y + 0.5) / h, well);
 						assertEquals(exact[0], sum[0] / 128, 0.35, "red, row " + y + " of " + h);
 						assertEquals(exact[1], sum[1] / 128, 0.35, "green, row " + y + " of " + h);
 						assertEquals(exact[2], sum[2] / 128, 0.35, "blue, row " + y + " of " + h);
@@ -65,14 +69,15 @@ class BlueGradientTest {
 		});
 	}
 
-	@Test
-	void itRunsFromLightToDarkDownTheWindow() {
+	@ParameterizedTest
+	@EnumSource
+	void itRunsFromLightToDarkDownTheWindow(BlueShade shade) {
 		for (boolean well : new boolean[] { false, true }) {
 			for (int i = 1; i <= 200; i++) {
-				double[] above = BlueGradient.at((i - 1) / 200.0, well), here = BlueGradient.at(i / 200.0, well);
+				double[] above = shade.at((i - 1) / 200.0, well), here = shade.at(i / 200.0, well);
 				for (int k = 0; k < 3; k++) assertTrue(here[k] <= above[k], "lighter again at " + i);
 			}
-			for (int k = 1; k < 3; k++) assertTrue(BlueGradient.at(0, well)[k] > 2 * BlueGradient.at(1, well)[k]);
+			for (int k = 1; k < 3; k++) assertTrue(shade.at(0, well)[k] > 2 * shade.at(1, well)[k]);
 		}
 	}
 
@@ -100,40 +105,46 @@ class BlueGradientTest {
 	@Test
 	void onlyAFewTilesAreKept() throws Exception {
 		onEdt(() -> {
-			for (int h = 300; h < 340; h++) painted(10, h, false);
+			for (int h = 300; h < 340; h++) painted(10, h, BlueShade.MODERN, false);
 			assertEquals(BlueGradient.MAX_TILES, BlueGradient.tilesHeld());
 		});
 	}
 
+	/** Each blue field is its own blue, whatever the theme. */
 	@Test
-	void aClassicBlueFieldIsTheGradientAndNotItsColour() throws Exception {
+	void aBlueFieldIsItsGradientAndNotItsColour() throws Exception {
 		onEdt(() -> {
 			BoardEdgeFadePanel field = new BoardEdgeFadePanel(true, 20);
 			field.setSize(60, 200);
 			field.setBackground(Color.ORANGE);
 			BufferedImage coloured = image(60, 200, field::paint);
-			field.setTexture(BoardTexture.BLUE, 0);
-			BufferedImage blue = image(60, 200, field::paint);
+			field.setTexture(BoardTexture.CLASSIC_BLUE, 0);
+			BufferedImage classic = image(60, 200, field::paint);
+			field.setTexture(BoardTexture.MODERN_BLUE, 0);
+			BufferedImage modern = image(60, 200, field::paint);
 			field.setTexture(BoardTexture.NONE, 0);
 			BufferedImage after = image(60, 200, field::paint);
 
-			BufferedImage gradient = image(60, 200, g -> BlueGradient.paint(g, field));
+			BufferedImage classicGradient = painted(60, 200, BlueShade.CLASSIC, false);
+			BufferedImage modernGradient  = painted(60, 200, BlueShade.MODERN, false);
 			for (int y = 0; y < 200; y++) {
-				assertArrayEquals(row(gradient, y), row(blue, y), "row " + y);
+				assertArrayEquals(row(classicGradient, y), row(classic, y), "classic, row " + y);
+				assertArrayEquals(row(modernGradient, y), row(modern, y), "modern, row " + y);
 				assertArrayEquals(row(coloured, y), row(after, y), "its colour back, row " + y);
 			}
 		});
 	}
 
-	@Test
-	void theStripBesideAClassicBlueFieldIsPartOfIt() throws Exception {
+	@ParameterizedTest
+	@EnumSource
+	void theStripBesideABlueFieldIsPartOfIt(BlueShade shade) throws Exception {
 		onEdt(() -> {
 			GradientPanel strip = new GradientPanel(true);
 			strip.setSize(40, 90);
 			strip.setGradientColor(Color.ORANGE);
-			strip.setBlue(true);
+			strip.setBlue(shade);
 			BufferedImage blue = image(40, 90, strip::paint);
-			BufferedImage gradient = image(40, 90, g -> BlueGradient.paint(g, strip));
+			BufferedImage gradient = painted(40, 90, shade, false);
 			for (int y = 0; y < 90; y++) assertArrayEquals(row(gradient, y), row(blue, y), "row " + y);
 		});
 	}
@@ -141,13 +152,10 @@ class BlueGradientTest {
 	// =============================================================================================
 
 	/** A component of its own {@code w} by {@code h}, filled. */
-	private static BufferedImage painted(int w, int h, boolean well) {
+	private static BufferedImage painted(int w, int h, BlueShade shade, boolean well) {
 		Component c = new JPanel();
 		c.setSize(w, h);
-		return image(w, h, g -> {
-			if (well) BlueGradient.paintWell(g, c);
-			else      BlueGradient.paint(g, c);
-		});
+		return image(w, h, g -> BlueGradient.paint(g, c, shade, well));
 	}
 
 	private static BufferedImage image(int w, int h, Consumer<Graphics2D> painter) {

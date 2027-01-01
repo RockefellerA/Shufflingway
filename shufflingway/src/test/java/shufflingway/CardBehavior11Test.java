@@ -8342,6 +8342,7 @@ public class CardBehavior11Test extends CardBehaviorSupport {
 
 	@Test
 	void bartzGainsAJobHisForwardsHaveAndAnElementToHideFrom() {
+		needsJobNames();
 		MainWindow mw = new MainWindow();
 		placeP1Forward(mw, makeForward("Foe", "Water", 2, 5000));
 		placeP2Forward(mw, dealt("Knight 1", "Fire", "Forward", 5, 5000, "Knight", null, ""));

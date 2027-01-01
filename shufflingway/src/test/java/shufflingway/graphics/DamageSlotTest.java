@@ -115,22 +115,24 @@ class DamageSlotTest {
 		});
 	}
 
-	/** A Classic Blue field's tiles are blue while empty, and red like any other once filled. */
+	/** A blue field's tiles are blue while empty, and red like any other once filled. */
 	@Test
 	void anEmptyTileTakesTheFaceItsFieldGivesIt() throws Exception {
 		onEdt(() -> {
-			DamageSlot s = onScreen();
-			int grey = face(s);
-			s.setEmptyFace(BlueGradient.TILE_FACE);
-			int blue = face(s);
-			assertTrue((blue & 255) > (blue >> 16 & 255) + 40, "blue: " + Integer.toHexString(blue));
-			s.setCard(CARD);
-			ticks(s, DamageSlot.POP_FRAMES);
-			int red = face(s);
-			assertTrue((red >> 16 & 255) > (red & 255) + 100, "red: " + Integer.toHexString(red));
-			s.reset();
-			s.setEmptyFace(null);
-			assertEquals(grey, face(s), "the usual grey again");
+			for (BlueShade shade : BlueShade.values()) {
+				DamageSlot s = onScreen();
+				int grey = face(s);
+				s.setEmptyFace(shade.tileFace());
+				int blue = face(s);
+				assertTrue((blue & 255) > (blue >> 16 & 255) + 40, shade + ": " + Integer.toHexString(blue));
+				s.setCard(CARD);
+				ticks(s, DamageSlot.POP_FRAMES);
+				int red = face(s);
+				assertTrue((red >> 16 & 255) > (red & 255) + 100, "red: " + Integer.toHexString(red));
+				s.reset();
+				s.setEmptyFace(null);
+				assertEquals(grey, face(s), "the usual grey again");
+			}
 		});
 	}
 

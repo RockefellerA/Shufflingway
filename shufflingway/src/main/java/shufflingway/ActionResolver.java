@@ -9830,8 +9830,10 @@ public class ActionResolver {
         String own = targetTextAfterDeclaring(effectText, declared, source);
         if (own == null) return new StackChoices(declared, null, effectText);
         // The AI took the option for what it would remove, and aims it there.
-        if (declared != null)
+        if (declared != null) {
+            ctx.focusOnMenuOption(source, own);
             aiMenuAims(declared, source, ctx).stream().filter(Objects::nonNull).findFirst().ifPresent(ctx::setAiMenuAim);
+        }
         try {
             if (choosesByRehearsal(own, source)) {
                 List<StackChoice> selections = rehearseChoices(own, source, xValue, ctx);
@@ -9895,6 +9897,7 @@ public class ActionResolver {
             made.add(StackChoice.optionStart());
             String own = beforeDelayedChoice(declared.get(i));
             if (!choosesNow(own, source)) continue;
+            ctx.focusOnMenuOption(source, own);
             ctx.setAiAlreadyRemoving(removing);
             ctx.setAiMenuAim(i < aims.size() ? aims.get(i) : null);
             List<StackChoice> selections = rehearseChoices(own, source, xValue, ctx);

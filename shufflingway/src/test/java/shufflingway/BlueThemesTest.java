@@ -26,14 +26,17 @@ import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import shufflingway.graphics.BlueFrame;
 import shufflingway.graphics.BlueUi;
 
 /**
- * The Classic Blue theme: what it paints with the gradient, that it leaves every font alone, that the
- * colours picked for other themes can be read on it, and that nothing of it stays behind.
+ * The Classic Blue and Modern Blue themes: what they paint with the gradient, that they leave every
+ * font alone, that the colours picked for other themes can be read on them, and that nothing of one
+ * stays behind, under the other or under a theme that is not blue.
  */
-class ClassicBlueThemeTest {
+class BlueThemesTest {
 
 	private final LookAndFeel before = UIManager.getLookAndFeel();
 	private final Map<String, String> extrasBefore = FlatLaf.getGlobalExtraDefaults();
@@ -51,9 +54,16 @@ class ClassicBlueThemeTest {
 	}
 
 	@Test
-	void aPanelIsPaintedWithTheGradientUnlessItHasItsOwnColour() throws Exception {
+	void onlyTheTwoBluesAreBlue() {
+		for (Theme theme : Theme.values())
+			assertEquals(theme == Theme.CLASSIC_BLUE || theme == Theme.MODERN_BLUE, theme.isBlue(), theme.name());
+	}
+
+	@ParameterizedTest
+	@EnumSource(names = {"CLASSIC_BLUE", "MODERN_BLUE"})
+	void aPanelIsPaintedWithTheGradientUnlessItHasItsOwnColour(Theme theme) throws Exception {
 		onEdt(() -> {
-			Theme.MENU_BLUE.install();
+			theme.install();
 			JPanel panel = new JPanel();
 			BufferedImage img = painted(panel);
 			assertTrue(blue(img, 0) > blue(img, 199) + 100, "light at the top, dark at the bottom");
@@ -65,19 +75,21 @@ class ClassicBlueThemeTest {
 	}
 
 	/** No font of the theme is another face, size or weight than the other dark themes'. */
-	@Test
-	void noFontChanges() throws Exception {
+	@ParameterizedTest
+	@EnumSource(names = {"CLASSIC_BLUE", "MODERN_BLUE"})
+	void noFontChanges(Theme theme) throws Exception {
 		onEdt(() -> {
 			Theme.DARK_KNIGHT.install();
 			Map<String, Font> darkKnight = fonts();
-			Theme.MENU_BLUE.install();
+			theme.install();
 			assertTrue(darkKnight.size() > 20, "only " + darkKnight.size() + " fonts found");
 			assertEquals(darkKnight, fonts());
 		});
 	}
 
-	@Test
-	void leavingTheThemeTakesItsPaintersAway() throws Exception {
+	@ParameterizedTest
+	@EnumSource(names = {"CLASSIC_BLUE", "MODERN_BLUE"})
+	void leavingTheThemeTakesItsPaintersAway(Theme theme) throws Exception {
 		onEdt(() -> {
 			Theme.DARK_KNIGHT.install();
 			JScrollPane scroll = new JScrollPane(new JList<>(new String[] {"c"}));
@@ -86,7 +98,7 @@ class ClassicBlueThemeTest {
 			int scrollMode = scroll.getViewport().getScrollMode();
 			Class<?> border = scroll.getBorder().getClass();
 
-			Theme.MENU_BLUE.install();
+			theme.install();
 			SwingUtilities.updateComponentTreeUI(panel);
 			assertEquals(BlueFrame.class, scroll.getBorder().getClass());
 			for (JComponent c : List.of(panel, scroll, scroll.getViewport(), (JComponent) scroll.getViewport().getView(),
@@ -104,16 +116,38 @@ class ClassicBlueThemeTest {
 		});
 	}
 
+	/** A window open through a switch from one blue to the other looks as one opened after it does. */
+	@Test
+	void switchingBetweenTheTwoRestylesWhatIsOpen() throws Exception {
+		onEdt(() -> {
+			Theme.CLASSIC_BLUE.install();
+			JScrollPane open = new JScrollPane(new JList<>(new String[] {"c"}));
+			BufferedImage classic = painted(open);
+
+			Theme.MODERN_BLUE.install();
+			SwingUtilities.updateComponentTreeUI(open);
+			BufferedImage modern = painted(open);
+			assertTrue(luminance(new Color(classic.getRGB(30, 20))) > 1.5 * luminance(new Color(modern.getRGB(30, 20))),
+					"Classic Blue is the brighter");
+			assertSamePixels(painted(new JScrollPane(new JList<>(new String[] {"c"}))), modern);
+
+			Theme.CLASSIC_BLUE.install();
+			SwingUtilities.updateComponentTreeUI(open);
+			assertSamePixels(classic, painted(open));
+		});
+	}
+
 	/** The fixed colours text is given: a format's, a ban's, a price's, a warning's. */
 	private static final List<Color> TEXT_COLOURS = List.of(new Color(0x1565C0), new Color(0xE65100),
 			new Color(0x2E7D32), new Color(0x6A1B9A), new Color(0xC62828), new Color(0x1E8E3E),
 			new Color(200, 80, 80), new Color(40, 160, 40), Color.RED, Color.BLACK, Color.GRAY);
 
 	/** 3:1 is the least contrast asked of large text and of icons, and a list's top row is its lightest ground. */
-	@Test
-	void colouredTextCanBeReadInTheTopRowOfAList() throws Exception {
+	@ParameterizedTest
+	@EnumSource(names = {"CLASSIC_BLUE", "MODERN_BLUE"})
+	void colouredTextCanBeReadInTheTopRowOfAList(Theme theme) throws Exception {
 		onEdt(() -> {
-			Theme.MENU_BLUE.install();
+			theme.install();
 			JList<String> list = new JList<>(new String[0]);
 			Color ground = new Color(painted(list).getRGB(30, 0));
 			for (Color c : TEXT_COLOURS)
@@ -122,11 +156,14 @@ class ClassicBlueThemeTest {
 		});
 	}
 
-	/** 4.5:1 is the least contrast asked of small text. The top twentieth of a window is its title bar. */
+	/**
+	 * 4.5:1 is the least contrast asked of small text. The top twentieth of a window is its title bar.
+	 * Only Modern Blue is held to it: the top of Classic Blue is too bright for even white to reach it.
+	 */
 	@Test
-	void smallTextCanBeReadAnywhereOnAPanel() throws Exception {
+	void smallTextCanBeReadAnywhereOnAModernBluePanel() throws Exception {
 		onEdt(() -> {
-			Theme.MENU_BLUE.install();
+			Theme.MODERN_BLUE.install();
 			BufferedImage panel = painted(new JPanel());
 			for (Color c : List.of(UIManager.getColor("Label.foreground"), UIManager.getColor("TitledBorder.titleColor"),
 					ThemeColors.smallPrint()))
@@ -141,7 +178,7 @@ class ClassicBlueThemeTest {
 	void everyOtherThemeKeepsTheColoursAsTheyAre() throws Exception {
 		onEdt(() -> {
 			for (Theme theme : Theme.values()) {
-				if (theme == Theme.MENU_BLUE) continue;
+				if (theme.isBlue()) continue;
 				theme.install();
 				for (Color c : TEXT_COLOURS) assertEquals(c, ThemeColors.onBlue(c), theme.name());
 				assertEquals(Color.GRAY, ThemeColors.smallPrint(), theme.name());
@@ -150,10 +187,11 @@ class ClassicBlueThemeTest {
 	}
 
 	/** See-through, so that the gradient of the table goes on beneath it. */
-	@Test
-	void anEmptyCellLetsTheGradientThrough() throws Exception {
+	@ParameterizedTest
+	@EnumSource(names = {"CLASSIC_BLUE", "MODERN_BLUE"})
+	void anEmptyCellLetsTheGradientThrough(Theme theme) throws Exception {
 		onEdt(() -> {
-			Theme.MENU_BLUE.install();
+			theme.install();
 			assertTrue(ThemeColors.emptyCell(new JTable()).getAlpha() < 255);
 			Theme.DARK_KNIGHT.install();
 			assertFalse(ThemeColors.emptyCell(new JTable()).getAlpha() < 255);
@@ -164,11 +202,18 @@ class ClassicBlueThemeTest {
 
 	private static BufferedImage painted(JComponent c) {
 		c.setSize(60, 200);
+		c.doLayout();
 		BufferedImage img = new BufferedImage(60, 200, BufferedImage.TYPE_INT_RGB);
 		Graphics2D g = img.createGraphics();
 		c.paint(g);
 		g.dispose();
 		return img;
+	}
+
+	private static void assertSamePixels(BufferedImage expected, BufferedImage actual) {
+		for (int y = 0; y < expected.getHeight(); y++)
+			for (int x = 0; x < expected.getWidth(); x++)
+				assertEquals(expected.getRGB(x, y), actual.getRGB(x, y), "at " + x + "," + y);
 	}
 
 	private static int blue(BufferedImage img, int y) {

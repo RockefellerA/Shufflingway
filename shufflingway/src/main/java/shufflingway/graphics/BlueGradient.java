@@ -1,6 +1,5 @@
 package shufflingway.graphics;
 
-import java.awt.Color;
 import java.awt.Component;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
@@ -16,10 +15,9 @@ import javax.swing.JRootPane;
 import javax.swing.SwingUtilities;
 
 /**
- * The blue of a classic Final Fantasy menu, softened to a navy that is easy to look at for long: a
- * little azure along the top of the window, going down to nearly black. The Classic Blue theme fills
- * its panels with it ({@link BlueUi}), and the Classic Blue field ({@link BoardTexture#BLUE}) its
- * half of the board.
+ * The blue of a Final Fantasy menu, in either {@link BlueShade}, light at the top of the window and
+ * dark at the bottom. The Classic Blue and Modern Blue themes fill their panels with it
+ * ({@link BlueUi}), and a field of either blue ({@link BoardTexture#blue}) its half of the board.
  *
  * <p>There is one gradient to a window. Each component paints the slice of it that it lies over, so
  * panels side by side or one inside another join without a seam.
@@ -35,45 +33,25 @@ public final class BlueGradient {
 
 	private BlueGradient() {}
 
-	/** An empty Damage Zone tile on a Classic Blue field. */
-	public static final Color TILE_FACE = new Color(0x27, 0x47, 0x7c);
-
-	// Red, green and blue each run straight from TOP to BOTTOM over the whole height, with GLOW added
-	// along the top edge, which falls to about a third every GLOW_REACH of the height.
-	private static final double[] TOP    = { 0x21, 0x44, 0x7f };
-	private static final double[] BOTTOM = { 0x10, 0x1d, 0x43 };
-	private static final double[] GLOW   = { 0x00, 0x14, 0x30 };
-	private static final double GLOW_REACH = 0.08;
-
-	// A well is the gradient drawn WELL of the way toward WELL_BLUE.
-	private static final double WELL = 0.42;
-	private static final double[] WELL_BLUE = { 0x0a, 0x14, 0x33 };
-
-	/** Red, green and blue at {@code t} of the way down, 0 to 1, unrounded. */
-	static double[] at(double t, boolean well) {
-		double glow = Math.exp(-t / GLOW_REACH);
-		double[] c = new double[3];
-		for (int i = 0; i < 3; i++) {
-			c[i] = TOP[i] + (BOTTOM[i] - TOP[i]) * t + GLOW[i] * glow;
-			if (well) c[i] += (WELL_BLUE[i] - c[i]) * WELL;
-		}
-		return c;
+	/** Fills {@code c} with the slice of its window's gradient that it lies over, in the theme's blue. */
+	public static void paint(Graphics g, Component c) {
+		paint(g, c, BlueShade.ofTheme());
 	}
 
-	/** Fills {@code c} with the slice of its window's gradient that it lies over. */
-	public static void paint(Graphics g, Component c) {
-		paint(g, c, false);
+	/** As {@link #paint(Graphics, Component)}, in {@code shade} whatever the theme. */
+	public static void paint(Graphics g, Component c, BlueShade shade) {
+		paint(g, c, shade, false);
 	}
 
 	/**
-	 * As {@link #paint}, in the deeper blue that a list, a table or the log is written on: small text
-	 * is hard to read on the light end of the gradient itself.
+	 * As {@link #paint(Graphics, Component)}, in the deeper blue that a list, a table or the log is
+	 * written on: small text is hard to read on the light end of the gradient itself.
 	 */
 	public static void paintWell(Graphics g, Component c) {
-		paint(g, c, true);
+		paint(g, c, BlueShade.ofTheme(), true);
 	}
 
-	private static void paint(Graphics g, Component c, boolean well) {
+	static void paint(Graphics g, Component c, BlueShade shade, boolean well) {
 		JRootPane root = SwingUtilities.getRootPane(c);
 		int height = root == null ? c.getHeight() : root.getHeight();
 		if (height <= 0) return;
@@ -81,7 +59,7 @@ public final class BlueGradient {
 		Graphics2D g2 = (Graphics2D) g.create();
 		double device = Math.max(0.25, g2.getTransform().getScaleX());
 		BufferedImage tile = TILES.computeIfAbsent(
-				new Key(Math.max(1, (int) Math.round(height * device)), well), BlueGradient::build);
+				new Key(Math.max(1, (int) Math.round(height * device)), shade, well), BlueGradient::build);
 		g2.setPaint(new TexturePaint(tile, new Rectangle2D.Double(
 				-at.x, -at.y, tile.getWidth() / device, tile.getHeight() / device)));
 		g2.fillRect(0, 0, c.getWidth(), c.getHeight());
@@ -97,7 +75,7 @@ public final class BlueGradient {
 	/** Tiles kept, the least lately used dropped first: dragging a window taller asks for one a row. */
 	static final int MAX_TILES = 8;
 
-	private record Key(int rows, boolean well) {}
+	private record Key(int rows, BlueShade shade, boolean well) {}
 
 	private static final Map<Key, BufferedImage> TILES = new LinkedHashMap<>(16, 0.75f, true) {
 		@Override protected boolean removeEldestEntry(Map.Entry<Key, BufferedImage> eldest) {
@@ -115,7 +93,7 @@ public final class BlueGradient {
 		SplittableRandom random = new SplittableRandom(rows);
 		int[] rgb = new int[TILE_W * rows];
 		for (int y = 0, i = 0; y < rows; y++) {
-			double[] c = at((y + 0.5) / rows, key.well());
+			double[] c = key.shade().at((y + 0.5) / rows, key.well());
 			for (int x = 0; x < TILE_W; x++)
 				rgb[i++] = dithered(c[0], random) << 16 | dithered(c[1], random) << 8 | dithered(c[2], random);
 		}

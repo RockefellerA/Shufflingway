@@ -47,6 +47,12 @@ public class SidePanelResizeTest {
 		return f.getInt(mw);
 	}
 
+	private static int maxWidth(MainWindow mw) throws Exception {
+		Method m = MainWindow.class.getDeclaredMethod("maxSidePanelW");
+		m.setAccessible(true);
+		return (int) m.invoke(mw);
+	}
+
 	private static JPanel panelField(MainWindow mw, String name) throws Exception {
 		Field f = MainWindow.class.getDeclaredField(name);
 		f.setAccessible(true);
@@ -80,7 +86,7 @@ public class SidePanelResizeTest {
 		MainWindow mw = new MainWindow();
 		assertEquals(0, intField(mw, "nativeImgW"), "no card has been previewed yet");
 		int min = intField(mw, "minSidePanelW");
-		int max = intField(mw, "maxSidePanelW");
+		int max = maxWidth(mw);
 		assertTrue(min > 0, "a zero minimum is what disabled the divider until the first hover");
 		assertTrue(max > min, "the clamp range has to be non-empty for a drag to move anything");
 	}
@@ -89,7 +95,7 @@ public class SidePanelResizeTest {
 	void theLimitsAreTheSameBeforeAndAfterTheFirstCardLoads() throws Exception {
 		MainWindow mw = new MainWindow();
 		int minBefore = intField(mw, "minSidePanelW");
-		int maxBefore = intField(mw, "maxSidePanelW");
+		int maxBefore = maxWidth(mw);
 
 		// What happens when a game starts and the first card image finishes loading.
 		invoke(mw, "sizePreviewPanel", new Class<?>[]{int.class, int.class},
@@ -97,7 +103,7 @@ public class SidePanelResizeTest {
 
 		assertEquals(minBefore, intField(mw, "minSidePanelW"),
 				"the minimum must not change when a card is finally measured");
-		assertEquals(maxBefore, intField(mw, "maxSidePanelW"),
+		assertEquals(maxBefore, maxWidth(mw),
 				"the maximum must not change either; guessing it from a UI-scaled board measurement "
 				+ "let the panel go half again wider before a game than after one");
 	}
@@ -111,7 +117,7 @@ public class SidePanelResizeTest {
 		// width past its own maximum and leaving it undraggable back.
 		MainWindow mw = new MainWindow();
 		int minBefore = intField(mw, "minSidePanelW");
-		int maxBefore = intField(mw, "maxSidePanelW");
+		int maxBefore = maxWidth(mw);
 		int widthBefore = intField(mw, "sidePanelW");
 
 		invoke(mw, "sizePreviewPanel", new Class<?>[]{int.class, int.class},
@@ -119,7 +125,7 @@ public class SidePanelResizeTest {
 
 		assertEquals(minBefore, intField(mw, "minSidePanelW"),
 				"a 2x scan must not raise the minimum");
-		assertEquals(maxBefore, intField(mw, "maxSidePanelW"),
+		assertEquals(maxBefore, maxWidth(mw),
 				"nor the maximum: the limit belongs to the standard printing, not to the draw order");
 		assertEquals(widthBefore, intField(mw, "sidePanelW"),
 				"and the panel stays where the player left it");
@@ -131,7 +137,7 @@ public class SidePanelResizeTest {
 	void startingAGameDoesNotResizeThePanel() throws Exception {
 		MainWindow mw = new MainWindow();
 		// The player drags the divider all the way out before starting anything.
-		invoke(mw, "setSidePanelWidth", new Class<?>[]{int.class}, intField(mw, "maxSidePanelW"));
+		invoke(mw, "setSidePanelWidth", new Class<?>[]{int.class}, maxWidth(mw));
 		int chosen = intField(mw, "sidePanelW");
 
 		invoke(mw, "sizePreviewPanel", new Class<?>[]{int.class, int.class},
@@ -153,7 +159,7 @@ public class SidePanelResizeTest {
 		}
 
 		int min = intField(mw, "minSidePanelW");
-		int max = intField(mw, "maxSidePanelW");
+		int max = maxWidth(mw);
 		assertTrue(max > min, "the two ends have to differ for the assertions below to mean anything");
 		boolean dockedRight = "right".equals(AppSettings.getSidePanelSide());
 
@@ -189,21 +195,42 @@ public class SidePanelResizeTest {
 			SwingUtilities.invokeAndWait(() -> { frame.addNotify(); frame.validate(); });
 			assertTrue(side.getWidth() > 0, "the panel should have a width once the frame is laid out");
 
+			// To each end in turn: the panel opens at the width saved on this machine, which may
+			// already be either one, and a drag to where it stands shows nothing.
 			boolean dockedRight = "right".equals(AppSettings.getSidePanelSide());
-			SwingUtilities.invokeAndWait(() -> {
-				try {
-					dragTo(mw, handle, dockedRight ? -10_000 : 10_000);
-				} catch (Exception e) {
-					throw new IllegalStateException(e);
-				}
-			});
-			SwingUtilities.invokeAndWait(() -> { });   // let the queued validation run
-
-			assertEquals(intField(mw, "maxSidePanelW"), side.getWidth(),
+			dragAndLayOut(mw, frame, handle, dockedRight ? 10_000 : -10_000);
+			assertEquals(intField(mw, "minSidePanelW"), side.getWidth(),
+					"the panel on screen has to follow the drag in, not just its preferred size");
+			dragAndLayOut(mw, frame, handle, dockedRight ? -10_000 : 10_000);
+			assertEquals(maxWidth(mw), side.getWidth(),
 					"the panel on screen has to follow the drag, not just its preferred size");
 		} finally {
 			SwingUtilities.invokeAndWait(frame::dispose);
 		}
+	}
+
+	/**
+	 * {@link #dragTo}, then the layout a window on screen would run for it. Swing queues none for a
+	 * frame that is not showing, so this validates it instead, which lays out only what the drag
+	 * marked invalid: a drag that sets the preferred sizes and no more leaves the panel where it was.
+	 */
+	private static void dragAndLayOut(MainWindow mw, JFrame frame, JPanel handle, int travel) throws Exception {
+		// The log's scroll pane answers a layout by asking for another. One still to be done would
+		// move the panel whatever the drag did, so the drag starts from a frame that has none.
+		for (int i = 0; i < 10; i++) {
+			SwingUtilities.invokeAndWait(frame::validate);
+			SwingUtilities.invokeAndWait(() -> { });   // what that layout asked for arrives here
+			if (frame.isValid()) break;
+		}
+		SwingUtilities.invokeAndWait(() -> {
+			assertTrue(frame.isValid(), "nothing should be waiting for a layout before the drag");
+			try {
+				dragTo(mw, handle, travel);
+			} catch (Exception e) {
+				throw new IllegalStateException(e);
+			}
+			frame.validate();
+		});
 	}
 
 	@Test

@@ -142,6 +142,17 @@ class AutoAbilityStackTargetsTest {
     }
 
     @Test
+    void aTargetAnEarlierOptionTookIsSaidToBeGone() {
+        MainWindow mw = p2Arrives("Hexer", "When Hexer enters the field, select up to 2 of the 2 following actions. "
+                + "\"Choose 1 Forward opponent controls. Break it.\" "
+                + "\"Choose 1 Forward opponent controls. Dull it and Freeze it.\"", 0);
+        mw.resolveTopOfStack();
+        String log = mw.gameLogText();
+        assertTrue(mw.p1ForwardCards.isEmpty(), log);
+        assertTrue(log.contains("Viking is no longer there — no longer a target"), log);
+    }
+
+    @Test
     void eachOptionThatChoosesIsFollowedByItsOwnTarget() {
         MainWindow mw = p2Arrives("Twofold", "When Twofold enters the field, select 2 of the 2 following actions. "
                 + "\"Choose 1 Forward opponent controls. Deal it 1000 damage.\" "

@@ -658,19 +658,19 @@ public class PreferencesDialog extends JDialog {
 	}
 
 	/**
-	 * An etched line, in the theme's own border colour on Classic Blue: Swing etches one in shades of
+	 * An etched line, in the theme's own border colour on a blue theme: Swing etches one in shades of
 	 * the panel's colour, and shades of blue are lost on the gradient.
 	 */
 	private static final class GroupEdge extends EtchedBorder {
 		@Override
 		public Color getHighlightColor(Component c) {
-			return Theme.current() == Theme.MENU_BLUE
+			return Theme.current().isBlue()
 					? UIManager.getColor("Component.borderColor") : super.getHighlightColor(c);
 		}
 
 		@Override
 		public Color getShadowColor(Component c) {
-			return Theme.current() == Theme.MENU_BLUE ? new Color(0, 0, 20, 150) : super.getShadowColor(c);
+			return Theme.current().isBlue() ? new Color(0, 0, 20, 150) : super.getShadowColor(c);
 		}
 	}
 

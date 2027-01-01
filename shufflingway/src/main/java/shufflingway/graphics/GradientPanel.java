@@ -20,10 +20,10 @@ public class GradientPanel extends JPanel {
 		repaint();
 	}
 
-	private boolean blue;
+	private BlueShade blue;
 
-	/** Whether this is part of a Classic Blue field, and so a slice of {@link BlueGradient}. */
-	public void setBlue(boolean blue) {
+	/** The blue of the field this is part of, making it a slice of {@link BlueGradient}, or {@code null} for none. */
+	public void setBlue(BlueShade blue) {
 		if (blue == this.blue) return;
 		this.blue = blue;
 		repaint();
@@ -40,8 +40,8 @@ public class GradientPanel extends JPanel {
 	@Override
 	protected void paintComponent(Graphics g) {
 		super.paintComponent(g);
-		if (blue) {
-			BlueGradient.paint(g, this);
+		if (blue != null) {
+			BlueGradient.paint(g, this, blue);
 			if (glow != null) glow.paint(this, g);
 			return;
 		}

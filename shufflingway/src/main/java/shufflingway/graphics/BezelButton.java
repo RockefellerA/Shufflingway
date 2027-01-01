@@ -51,14 +51,14 @@ public class BezelButton extends JButton {
 		boolean down = isDown();
 		int w = getWidth(), h = getHeight();
 		int bevel = Math.max(2, UiScale.scale(2));
-		double arc = h * 2 / 3.0;   // corner radius a third of the height
+		double arc = arc();
 
 		Color base = getBackground();
 		if (getModel().isRollover() && !down) base = Bezel.mix(base, Color.WHITE, 0.10);
 
 		Graphics2D g = (Graphics2D) g0.create();
 		g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-		Shape outer   = shape(0, 0, w, h, arc);
+		Shape outer   = silhouette();
 		Shape outline = shape(0.5, 0.5, w - 1, h - 1, arc - 1);
 		if (!isEnabled()) {
 			g.setColor(Bezel.mix(base, Color.GRAY, 0.5));
@@ -78,6 +78,16 @@ public class BezelButton extends JButton {
 		if (down) label.translate(1, 1);
 		super.paintComponent(label);
 		label.dispose();
+	}
+
+	/** The corners' diameter: each has a radius a third of the button's height. */
+	private double arc() {
+		return getHeight() * 2 / 3.0;
+	}
+
+	/** The button's own shape, its corners rounded at the {@link #round} end. */
+	final Shape silhouette() {
+		return shape(0, 0, getWidth(), getHeight(), arc());
 	}
 
 	/** A {@code w × h} rectangle at {@code (x, y)}, its corners at the {@link #round} end rounded. */

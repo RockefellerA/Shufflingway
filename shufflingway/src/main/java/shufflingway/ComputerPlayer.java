@@ -565,48 +565,15 @@ class ComputerPlayer implements OpponentController {
 	 * runs once the battle is over.
 	 */
 	void declareAttack(ForwardTarget slot, CardData aim, Runnable next) {
-		int i = slot.idx();
-		CardData attacker = attackingCard(slot);
+		int power = mw.fieldForwardPower(false, slot.zone(), slot.idx());
 		mw.p2Turn.attackDeclarationsThisTurn++;
-		switch (slot.zone()) {
-			case MONSTER -> {
-				int power = mw.p2MonsterForwardPower(i);
-				if (!mw.effectiveMonsterHasTrait(false, i, CardData.Trait.BRAVE)) {
-					mw.p2MonsterStates.set(i, CardState.DULL);
-					mw.animateDullP2Monster(i);
-				}
-				fireAttackTriggers(attacker, aim);
-				mw.pendingP2AttackerIsMonster = true;
-				mw.pendingP2AttackerPower     = power;
-			}
-			case BACKUP -> {
-				int power = mw.p2BackupForwardPower(i);
-				if (!mw.effectiveBackupHasTrait(false, i, CardData.Trait.BRAVE)) {
-					mw.p2BackupStates[i] = CardState.DULL;
-					mw.animateDullP2Backup(i, true);
-				}
-				fireAttackTriggers(attacker, aim);
-				mw.pendingP2AttackerIsBackup = true;
-				mw.pendingP2AttackerPower    = power;
-			}
-			default -> {
-				CardState before = mw.p2ForwardStates.get(i);
-				if (!mw.effectiveP2HasTrait(i, CardData.Trait.BRAVE)) {
-					mw.p2ForwardStates.set(i, CardState.DULL);
-					mw.animateDullP2Forward(i, null);
-					if (before == CardState.ACTIVE)
-						mw.autoAbilityTriggers.triggerAutoAbilitiesForBecomesDull(mw.p2ForwardCards.get(i), false);
-				}
-				fireAttackTriggers(attacker, aim);
-			}
+		CardData attacker = mw.declareAttackers(false, List.of(slot.slotCode()), aim).get(0);
+		if (slot.zone() != ForwardTarget.CardZone.FORWARD) {
+			mw.pendingP2AttackerIsMonster = slot.zone() == ForwardTarget.CardZone.MONSTER;
+			mw.pendingP2AttackerIsBackup  = slot.zone() == ForwardTarget.CardZone.BACKUP;
+			mw.pendingP2AttackerPower     = power;
 		}
-		mw.initP1BlockDeclaration(attacker, i, next);
-	}
-
-	private void fireAttackTriggers(CardData attacker, CardData aim) {
-		mw.recordAttackDeclared(attacker);
-		if (aim != null) mw.aiAimedTarget = aim;
-		mw.autoAbilityTriggers.triggerAutoAbilitiesForAttack(attacker, false);
+		mw.initP1BlockDeclaration(attacker, slot.idx(), next);
 	}
 
 	/**

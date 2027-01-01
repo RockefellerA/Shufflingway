@@ -174,8 +174,8 @@ public class PhaseTracker extends JPanel {
 
     /**
      * The track's neutral colours: everything but the blue and red that say whose turn it is and
-     * who holds priority. Those stay the same in every theme but Classic Blue, where your blue, lost
-     * on a blue strip, is {@link #CYAN}.
+     * who holds priority. Those stay the same in every theme but the two blue ones, where your blue,
+     * lost on a blue strip, is {@link #CYAN}.
      */
     private record Palette(Color background, Color rule, Color text, Color stroke, Color pastFill,
                            Color connectorLo, Color connectorMid, Color connectorHi,
@@ -248,10 +248,23 @@ public class PhaseTracker extends JPanel {
         new Color(0x5d586c));
 
     /**
-     * Ivory and pale blue under Classic Blue. Its background is only the theme's ground: the strip is
+     * White and pale blue under Classic Blue. Its background is only the theme's ground: the strip is
      * filled with the gradient, inside a frame, as the panels above and below it are.
      */
-    private static final Palette MENU_BLUE = new Palette(
+    private static final Palette CLASSIC_BLUE = new Palette(
+        new Color(0x2a2a88),
+        new Color(0xc6dede),
+        new Color(0xffffff),
+        new Color(0xdfe6ff),
+        new Color(0x8f9bea),
+        new Color(0x05052e),
+        new Color(0x5a59b6),
+        new Color(0xa9b0ee),
+        new Color(0xd4d9ff),
+        new Color(0x8b93dc));
+
+    /** Ivory and pale blue under Modern Blue, whose background is as {@link #CLASSIC_BLUE}'s. */
+    private static final Palette MODERN_BLUE = new Palette(
         new Color(0x1a3466),
         new Color(0xa9bbd2),
         new Color(0xece8dc),
@@ -269,7 +282,8 @@ public class PhaseTracker extends JPanel {
             case PALADIN -> SILVER;
             case DARK_KNIGHT -> OBSIDIAN;
             case LIGHT, DARK -> ROAST;
-            case MENU_BLUE -> MENU_BLUE;
+            case CLASSIC_BLUE -> CLASSIC_BLUE;
+            case MODERN_BLUE -> MODERN_BLUE;
         };
     }
 
@@ -342,7 +356,7 @@ public class PhaseTracker extends JPanel {
     public void updateUI() {
         super.updateUI();
         Palette p = palette();
-        if (p == MENU_BLUE) {
+        if (Theme.current().isBlue()) {
             // the look's own colour, which is what its delegate fills with the gradient
             setBackground(UIManager.getColor("Panel.background"));
             setBorder(new BlueFrame());
@@ -497,7 +511,7 @@ public class PhaseTracker extends JPanel {
         int w = getWidth();
         Palette p = palette();
 
-        boolean onBlue = p == MENU_BLUE;
+        boolean onBlue = Theme.current().isBlue();
         Color glow     = !hasPriority ? RED         : onBlue ? CYAN         : BLUE;
         Color glowFill = !hasPriority ? RED_FILL    : onBlue ? CYAN_FILL    : BLUE_FILL;
         Color pillBg   = !isMyTurn    ? RED_PILL_BG : onBlue ? CYAN_PILL_BG : BLUE_PILL_BG;
@@ -693,9 +707,9 @@ public class PhaseTracker extends JPanel {
         drawText(g, label, labelX, labelY, color);
     }
 
-    /** {@code text} in {@code color}, over the drop shadow the rest of Classic Blue's text has. */
+    /** {@code text} in {@code color}, over the drop shadow the rest of a blue theme's text has. */
     private static void drawText(Graphics2D g, String text, int x, int y, Color color) {
-        if (palette() == MENU_BLUE) {
+        if (Theme.current().isBlue()) {
             g.setColor(Color.BLACK);
             g.drawString(text, x + 1, y + 1);
         }

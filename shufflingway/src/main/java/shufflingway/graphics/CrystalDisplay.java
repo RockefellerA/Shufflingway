@@ -3,15 +3,19 @@ package shufflingway.graphics;
 import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Dimension;
-import java.awt.FontMetrics;
+import java.awt.Font;
+import java.awt.GradientPaint;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.MultipleGradientPaint.ColorSpaceType;
 import java.awt.MultipleGradientPaint.CycleMethod;
 import java.awt.RadialGradientPaint;
 import java.awt.RenderingHints;
+import java.awt.Shape;
 import java.awt.geom.AffineTransform;
+import java.awt.geom.Path2D;
 import java.awt.geom.Point2D;
+import java.awt.geom.Rectangle2D;
 import java.util.ArrayDeque;
 
 import javax.swing.DefaultButtonModel;
@@ -21,8 +25,10 @@ import shufflingway.FontLoader;
 
 /**
  * A player's Crystal count: an elongated upright hexagon (point-top, flat left/right sides) in the
- * player's colour, the count centred inside it, on a raised face like the bar's buttons beside it.
- * It is not a button to click: it never lights up, sinks or fires.
+ * player's colour, cut like a gem, with the count centred on the flat of it, on a raised face like the
+ * bar's buttons beside it.
+ * It is not a button to click: it never lights up, sinks or fires. Like theirs, its corners may be
+ * rounded at one end, where it closes off the bar.
  *
  * <p>A change of count is shown with a soft flash, white for a Crystal gained and yellow for one
  * spent. The flash brightens and fades over {@link #FLASH_FRAMES}, and the number changes at its
@@ -50,6 +56,20 @@ public class CrystalDisplay extends BezelButton {
 	/** How opaque the glow around the hexagon is at the flash's brightest. */
 	private static final float GLOW_ALPHA = 0.45f;
 
+	/** The clear space above the hexagon, and again below it, as a part of the badge's height. */
+	private static final double GAP = 0.11;
+	/** The hexagon's width to its height. */
+	private static final double PROPORTION = 0.72;
+	/** How wide the shaded edges are, as a part of the hexagon's width. */
+	private static final double EDGE = 0.10;
+	/** The least a wide count is shrunk to, to fit between the edges. Any smaller and it is hard to read. */
+	private static final double SMALLEST_COUNT = 0.85;
+	/**
+	 * The point size below which the count is neither shrunk nor given a shadow, either of which would
+	 * smudge it. In a badge that small it may lie over the shaded edges instead.
+	 */
+	private static final float SMALL_PRINT = 8f;
+
 	/** The count drawn. While a flash is rising, it is still the count before the change. */
 	private int shown;
 	/** Counts set but not yet flashed in, oldest first. Each differs from the one before it. */
@@ -63,8 +83,8 @@ public class CrystalDisplay extends BezelButton {
 	/** The hexagon's colour. Fixed, so the white count always reads against it. */
 	private final Color color;
 
-	public CrystalDisplay(int initial, Color color) {
-		super("", Round.NONE);
+	public CrystalDisplay(int initial, Color color, Round round) {
+		super("", round);
 		this.shown = initial;
 		this.color = color;
 		// Left enabled, so it is drawn raised rather than dimmed, but with a model the mouse and
@@ -176,47 +196,108 @@ public class CrystalDisplay extends BezelButton {
 
 		int cw = getWidth(), ch = getHeight();
 
-		// Elongated upright hexagon, 11 wide to 16 tall, filling the height less 2px top and bottom,
-		// centered: 22 x 32 in a 36px row.
-		int hxH = Math.max(8, ch - 4);
-		int hxW = Math.round(hxH * 11 / 16f);
-		int hxX = (cw - hxW) / 2;
-		int hxY = (ch - hxH) / 2;
-
-		int shoulder = hxH / 5;
-		int[] xp = { hxX + hxW/2, hxX + hxW, hxX + hxW, hxX + hxW/2, hxX,                   hxX           };
-		int[] yp = { hxY,          hxY + shoulder, hxY + hxH - shoulder, hxY + hxH, hxY + hxH - shoulder, hxY + shoulder };
+		// A whole number of pixels clear on either side, so the hexagon is centred and its sides are sharp:
+		// 20 x 28 in a 36px badge.
+		double hxH = ch - 2 * Math.round(ch * GAP);
+		double hxW = cw - 2 * Math.round((cw - hxH * PROPORTION) / 2);
+		double edge = Math.max(1, Math.round(hxW * EDGE * 2) / 2.0);
+		Rectangle2D bounds = new Rectangle2D.Double((cw - hxW) / 2, (ch - hxH) / 2, hxW, hxH);
+		Point2D[] rim = hexagon(bounds, 0);
 
 		double level = flashLevel();
 		if (level > 0) paintGlow(g, cw / 2.0, ch / 2.0, hxW * 1.6, ch / 2.0, level);
 
-		g.setColor(new Color(color.getRed(), color.getGreen(), color.getBlue(), 210));
-		g.fillPolygon(xp, yp, 6);
+		Color base = Bezel.mix(color, Color.BLACK, 0.15);
+		paintGem(g, rim, hexagon(bounds, edge), base);
 		if (level > 0) {
 			float wash = flashColor == SPEND_FLASH ? SPEND_WASH_ALPHA : GAIN_WASH_ALPHA;
 			g.setColor(withAlpha(flashColor, wash * level));
-			g.fillPolygon(xp, yp, 6);
+			g.fill(path(rim));
 		}
-		g.setColor(color.darker());
-		g.setStroke(new BasicStroke(1.5f));
-		g.drawPolygon(xp, yp, 6);
-
-		// Count number centered inside the hexagon (no colon)
-		g.setFont(FontLoader.loadOverlayFont(10));
-		g.setColor(Color.WHITE);
-		String text = String.valueOf(shown);
-		FontMetrics fm = g.getFontMetrics();
-		int tx = (cw - fm.stringWidth(text)) / 2;
-		int ty = hxY + hxH / 2 + fm.getAscent() / 2 - 1;
-		g.drawString(text, tx, ty);
+		g.setColor(Bezel.mix(base, Color.BLACK, 0.45));
+		g.setStroke(new BasicStroke(1f));
+		g.draw(path(rim));
+		paintCount(g, cw / 2.0, ch / 2.0, hxW - 2 * edge);
 
 		g.dispose();
 	}
 
 	/**
+	 * The hexagon as a cut gem: its flat face, {@code face}, and the six edges that slope from it to
+	 * {@code rim}, each lit or shaded by how far it is turned to the light, which comes from the upper
+	 * left as it does on a {@link Bezel}.
+	 */
+	private static void paintGem(Graphics2D g, Point2D[] rim, Point2D[] face, Color base) {
+		g.setColor(base);
+		g.fill(path(rim));   // under the edges, whose antialiased joins would let the badge show between them
+		for (int i = 0; i < rim.length; i++) {
+			int next = (i + 1) % rim.length;
+			double dx = rim[next].getX() - rim[i].getX(), dy = rim[next].getY() - rim[i].getY();
+			// The side faces (dy, -dx), and the light is at (-0.6, -0.8): 1 is turned full to it, -1 full away.
+			double lit = (-0.6 * dy + 0.8 * dx) / Math.hypot(dx, dy);
+			g.setColor(lit > 0 ? Bezel.mix(base, Color.WHITE, 0.55 * lit) : Bezel.mix(base, Color.BLACK, -0.45 * lit));
+			g.fill(path(rim[i], rim[next], face[next], face[i]));
+		}
+		g.setPaint(new GradientPaint(0, (float) face[0].getY(), Bezel.mix(base, Color.WHITE, 0.06),
+				0, (float) face[3].getY(), Bezel.mix(base, Color.BLACK, 0.12)));
+		g.fill(path(face));
+	}
+
+	/**
+	 * The count, its ink centred on {@code (cx, cy)}, shrunk a little if it is wider than {@code room},
+	 * over a faint shadow that keeps it readable at the white flash's brightest.
+	 */
+	private void paintCount(Graphics2D g, double cx, double cy, double room) {
+		String text = String.valueOf(shown);
+		Font font = FontLoader.loadOverlayFont(10);
+		boolean small = font.getSize2D() < SMALL_PRINT;
+		Rectangle2D ink = font.createGlyphVector(g.getFontRenderContext(), text).getVisualBounds();
+		if (!small && ink.getWidth() > room) {
+			font = font.deriveFont((float) (font.getSize2D() * Math.max(SMALLEST_COUNT, room / ink.getWidth())));
+			ink = font.createGlyphVector(g.getFontRenderContext(), text).getVisualBounds();
+		}
+		g.setFont(font);
+		int x = (int) Math.round(cx - ink.getCenterX()), y = (int) Math.round(cy - ink.getCenterY());
+		if (!small) {
+			g.setColor(new Color(0, 0, 0, 110));
+			g.drawString(text, x + 1, y + 1);
+		}
+		g.setColor(Color.WHITE);
+		g.drawString(text, x, y);
+	}
+
+	/**
+	 * The corners of an upright hexagon filling {@code b}, clockwise from its top point, each side moved
+	 * in by {@code in}.
+	 */
+	private static Point2D[] hexagon(Rectangle2D b, double in) {
+		double half = b.getWidth() / 2, shoulder = b.getHeight() / 5;
+		double slope = Math.hypot(half, shoulder);
+		double left = b.getMinX() + in, right = b.getMaxX() - in, cx = b.getCenterX();
+		// Moving a sloping side in by a distance lowers it by more than that, the steeper the more.
+		double tip  = in * slope / half;
+		double side = shoulder + in * (slope - shoulder) / half;
+		return new Point2D[] {
+				new Point2D.Double(cx,    b.getMinY() + tip),
+				new Point2D.Double(right, b.getMinY() + side),
+				new Point2D.Double(right, b.getMaxY() - side),
+				new Point2D.Double(cx,    b.getMaxY() - tip),
+				new Point2D.Double(left,  b.getMaxY() - side),
+				new Point2D.Double(left,  b.getMinY() + side) };
+	}
+
+	private static Shape path(Point2D... corners) {
+		Path2D.Double p = new Path2D.Double();
+		p.moveTo(corners[0].getX(), corners[0].getY());
+		for (int i = 1; i < corners.length; i++) p.lineTo(corners[i].getX(), corners[i].getY());
+		p.closePath();
+		return p;
+	}
+
+	/**
 	 * The flash's light around the hexagon: an elliptical glow centred on it, {@code rx} by
 	 * {@code ry}, fading to nothing at its rim. Its height is the badge's own, so it is never cut
-	 * off by the badge's edge.
+	 * off by the badge's edge, and it stays within the badge's rounded corners.
 	 */
 	private void paintGlow(Graphics2D g, double cx, double cy, double rx, double ry, double level) {
 		AffineTransform toEllipse = new AffineTransform(rx, 0, 0, ry, cx, cy);
@@ -225,7 +306,7 @@ public class CrystalDisplay extends BezelButton {
 				new float[] { 0f, 0.45f, 1f },
 				new Color[] { withAlpha(flashColor, a), withAlpha(flashColor, a * 0.45f), withAlpha(flashColor, 0f) },
 				CycleMethod.NO_CYCLE, ColorSpaceType.SRGB, toEllipse));
-		g.fillRect(0, 0, getWidth(), getHeight());
+		g.fill(silhouette());
 	}
 
 	private static Color withAlpha(Color c, double alpha) {

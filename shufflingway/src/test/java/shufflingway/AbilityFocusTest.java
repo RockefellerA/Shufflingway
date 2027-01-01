@@ -2,7 +2,12 @@ package shufflingway;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.spy;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
@@ -59,6 +64,55 @@ class AbilityFocusTest {
 					"the outer ability is back in focus once the inner one is done");
 		});
 		assertNull(mw.abilityFocusCaption());
+	}
+
+	/** 27-028H Seymour's menu, its first two options. */
+	private static final String SEYMOUR_MENU = "select up to 2 of the 4 following actions. \"Choose 1 dull Forward. Break it.\" "
+			+ "\"Choose up to 2 Characters. Dull them and Freeze them.\"";
+
+	@Test
+	void theCaptionNarrowsToTheMenuOptionThatIsChoosing() {
+		MainWindow mw = new MainWindow();
+		CardData seymour = forward("Seymour", 5, 9000);
+		mw.focusOnMenuOption(seymour, "Draw 1 card.");
+		assertNull(mw.abilityFocusCaption(), "no ability in focus to narrow");
+
+		mw.runWithAbilityFocus(seymour, SEYMOUR_MENU, () -> {
+			mw.focusOnMenuOption(seymour, "Choose 1 dull Forward. Break it.");
+			assertEquals("Seymour: Break it.", mw.abilityFocusCaption());
+			mw.focusOnMenuOption(seymour, "Choose up to 2 Characters. Dull them and Freeze them.");
+			assertEquals("Seymour: Dull them and Freeze them.", mw.abilityFocusCaption());
+			mw.focusOnMenuOption(forward("Glauca", 4, 8000), "Draw 1 card.");
+			assertEquals("Seymour: Dull them and Freeze them.", mw.abilityFocusCaption(), "another card's option");
+		});
+		assertNull(mw.abilityFocusCaption());
+	}
+
+	@Test
+	void eachDeclaredOptionIsNamedWhileItChooses() {
+		// Every choice here has one answer, so each makes itself and nothing waits on a click.
+		MainWindow mw = new MainWindow();
+		CardData seymour = forward("Seymour", 5, 9000), viking = forward("Viking", 3, 7000);
+		TestCards.placeP1Forward(mw, seymour);
+		TestCards.placeP2Forward(mw, viking);
+		mw.p1ForwardStates.set(0, CardState.DULL);
+		List<String> captions = new ArrayList<>();
+		GameContext ctx = spy(mw.buildGameContext(true));
+		doAnswer(call -> {
+			call.callRealMethod();
+			captions.add(mw.abilityFocusCaption());
+			return null;
+		}).when(ctx).focusOnMenuOption(any(), any());
+
+		List<String> both = List.of("Choose 1 dull Forward. Break it.", "Choose 1 Forward opponent controls. Dull it and Freeze it.");
+		mw.runWithAbilityFocus(seymour, SEYMOUR_MENU, () -> {
+			ActionResolver.chooseTargetsAfterDeclaring(SEYMOUR_MENU, both, seymour, 0, ctx);
+			ActionResolver.chooseTargetsAfterDeclaring(SEYMOUR_MENU, both.subList(1, 2), seymour, 0, ctx);
+		});
+
+		assertEquals(List.of("Seymour: Break it.", "Seymour: Dull it and Freeze it.", "Seymour: Dull it and Freeze it."), captions);
+		String log = mw.gameLogText();
+		assertTrue(log.contains("Seymour — nothing else to choose") && log.contains("Viking — nothing else to choose"), log);
 	}
 
 	@Test

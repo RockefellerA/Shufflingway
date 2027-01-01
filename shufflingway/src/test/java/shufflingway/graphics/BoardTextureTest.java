@@ -96,8 +96,9 @@ class BoardTextureTest {
 	}
 
 	@Test
-	void onlyClassicBlueHidesTheColour() {
-		for (BoardTexture t : BoardTexture.values()) assertEquals(t == BoardTexture.BLUE, t.hidesColour(), t.name());
+	void onlyTheTwoBluesHideTheColour() {
+		for (BoardTexture t : BoardTexture.values())
+			assertEquals(t == BoardTexture.CLASSIC_BLUE || t == BoardTexture.MODERN_BLUE, t.hidesColour(), t.name());
 	}
 
 	private static BufferedImage filled(Color c) {

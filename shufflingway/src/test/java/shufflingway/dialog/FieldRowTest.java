@@ -27,7 +27,8 @@ class FieldRowTest {
 				List<JComboBox<?>> combos = new ArrayList<>();
 				for (Component c : row.getComponents()) if (c instanceof JComboBox<?> combo) combos.add(combo);
 				assertEquals(2, combos.size());
-				assertEquals(t != BoardTexture.BLUE, combos.get(0).isEnabled(), "the colour, with " + t);
+				assertEquals(t != BoardTexture.CLASSIC_BLUE && t != BoardTexture.MODERN_BLUE, combos.get(0).isEnabled(),
+						"the colour, with " + t);
 				assertEquals(t, combos.get(1).getSelectedItem());
 				assertEquals(true, combos.get(1).isEnabled(), "the texture, with " + t);
 			}

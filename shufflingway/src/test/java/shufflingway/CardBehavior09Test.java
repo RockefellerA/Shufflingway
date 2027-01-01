@@ -6110,6 +6110,7 @@ public class CardBehavior09Test extends CardBehaviorSupport {
 
 	@Test
 	void xandeSilencesOnlyTheOpposingForwardsOfTheNamedJob() {
+		needsJobNames();
 		MainWindow mw = new MainWindow();
 		CardData xande = makeForward("Xande", "Fire", 5, 9000);
 		CardData knight = makeJobCard("Knight One", "Water", "Forward", "Knight");

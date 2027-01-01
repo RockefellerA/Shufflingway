@@ -17,6 +17,7 @@ import javax.swing.UIManager;
 import javax.swing.UnsupportedLookAndFeelException;
 import javax.swing.plaf.metal.MetalLookAndFeel;
 import shufflingway.graphics.BlueGradient;
+import shufflingway.graphics.BlueShade;
 import shufflingway.graphics.BlueUi;
 import shufflingway.graphics.ToolTipStyle;
 
@@ -25,7 +26,7 @@ import static java.util.Map.entry;
 /**
  * The look chosen in File → Preferences: Paladin or Dark Knight, FlatLaf's light and dark themes
  * dressed as Cecil's two forms; Latte or Espresso, the same two recoloured in roasted browns; or
- * Classic Blue, the dark one as the menu of a classic Final Fantasy.
+ * Classic Blue or Modern Blue, the dark one as the menu of an early or a late Final Fantasy.
  *
  * <p>Only the Swing chrome follows it — menus, dialogs, the title bar, scroll bars, text fields —
  * and the phase tracker, which carries a strip to match each. The board is painted in its own
@@ -52,8 +53,10 @@ public enum Theme {
 	LIGHT("Latte (Light)"),
 	/** Espresso, {@link #ESPRESSO_COLOURS}. */
 	DARK("Espresso (Dark)"),
-	/** The blue and white menu of a classic Final Fantasy, {@link #MENU_BLUE_COLOURS}. */
-	MENU_BLUE("Classic Blue (Dark)");
+	/** The blue and white menu of the early Final Fantasies, {@link #CLASSIC_BLUE_COLOURS}. */
+	CLASSIC_BLUE("Classic Blue (Dark)", BlueShade.CLASSIC),
+	/** The softer navy and ivory of Final Fantasy XIV's, {@link #MODERN_BLUE_COLOURS}. */
+	MODERN_BLUE("Modern Blue (Dark)", BlueShade.MODERN);
 
 	/*
 	 * FlatLaf derives every other colour of a theme — borders, hovers, grid lines, the title bar,
@@ -149,14 +152,75 @@ public enum Theme {
 			"TabbedPane.focusColor", "#4a3a2e");
 
 	/**
-	 * Pale text on blue, as a classic Final Fantasy draws its menu, in the softer shades Final Fantasy
-	 * XIV gives its own: navy rather than a bright blue, text in ivory rather than white, and headings
-	 * in gold, with a mid blue under a selection. The ground is the middle of {@link BlueGradient}, which {@link BlueUi}
+	 * White text on blue, as Final Fantasy VI draws its menu, with its cyan for headings and a deeper
+	 * cyan under a selection. The ground is the middle of {@link BlueGradient}, which {@link BlueUi}
 	 * fills the panels with; it is seen itself only where FlatLaf paints a part in one flat colour.
 	 * Anything typed or chosen in is a well of near-black blue, and buttons are small blue windows,
-	 * edged in silver going to steel.
+	 * edged in white going to steel.
 	 */
-	private static final Map<String, String> MENU_BLUE_COLOURS = Map.ofEntries(
+	private static final Map<String, String> CLASSIC_BLUE_COLOURS = Map.ofEntries(
+			entry("@background", "#2a2a88"),
+			entry("@foreground", "#ffffff"),
+			entry("@disabledForeground", "#a3a8e6"),
+			entry("@accentBaseColor", "#3f6fe0"),
+			entry("@accentColor", "null"),
+			entry("@accentUnderlineColor", "#00dfde"),
+			entry("@selectionBackground", "#08789a"),
+			entry("@selectionForeground", "#ffffff"),
+			entry("@selectionInactiveBackground", "#08789a"),
+			entry("@selectionInactiveForeground", "#ffffff"),
+			entry("Component.borderColor", "#9aa6dc"),
+			entry("Component.arc", "6"),
+			entry("MenuBar.borderColor", "#c6dede"),
+			entry("PopupMenu.background", "#1c1c74"),
+			entry("PopupMenu.borderColor", "#c6dede"),
+			entry("TitlePane.borderColor", "#c6dede"),
+			entry("TitlePane.unifiedBackground", "false"),
+			entry("TitlePane.background", "#07073a"),
+			entry("TitlePane.inactiveBackground", "#12124a"),
+			entry("TitlePane.foreground", "#ffffff"),
+			entry("TitlePane.inactiveForeground", "#9aa0dc"),
+			entry("TitlePane.buttonHoverBackground", "#2a2a88"),
+			entry("TitlePane.buttonPressedBackground", "#1c1c74"),
+			entry("Button.arc", "8"),
+			entry("Button.startBackground", "#4a49a6"),
+			entry("Button.endBackground", "#10106a"),
+			entry("Button.hoverBackground", "#5a59b6"),
+			entry("Button.pressedBackground", "#10106a"),
+			entry("Button.disabledBackground", "#25257c"),
+			entry("Button.startBorderColor", "#ffffff"),
+			entry("Button.endBorderColor", "#9fb8c0"),
+			entry("Button.disabledBorderColor", "#6a69c6"),
+			entry("Button.default.startBackground", "#3f6fe0"),
+			entry("Button.default.endBackground", "#1b2f9c"),
+			entry("Button.default.startBorderColor", "#ffffff"),
+			entry("Button.default.endBorderColor", "#00dfde"),
+			entry("TextField.background", "#0e0e52"),
+			entry("TextField.disabledBackground", "#1c1c6c"),
+			entry("TextArea.background", "#0e0e52"),
+			entry("ComboBox.background", "#0e0e52"),
+			entry("ComboBox.buttonBackground", "#25257c"),
+			entry("Spinner.background", "#0e0e52"),
+			entry("CheckBox.icon.background", "#0e0e52"),
+			entry("ScrollBar.track", "#14145c"),
+			entry("ScrollBar.thumb", "#7a79d6"),
+			entry("Table.background", "#26267f"),
+			entry("Table.gridColor", "#5a59b6"),
+			entry("TableHeader.foreground", "#00dfde"),
+			entry("TableHeader.separatorColor", "#8f9bea"),
+			entry("TableHeader.bottomSeparatorColor", "#c6dede"),
+			// paler than the other headings: a title can lie on the light end of the gradient
+			entry("TitledBorder.titleColor", "#8ffcf8"),
+			entry("TabbedPane.selectedBackground", "#4a49a6"),
+			entry("TabbedPane.focusColor", "#5251ae"),
+			entry("TabbedPane.contentAreaColor", "#9fb8c0"));
+
+	/**
+	 * {@link #CLASSIC_BLUE_COLOURS} in the softer shades Final Fantasy XIV gives its menu: navy rather
+	 * than a bright blue, text in ivory rather than white, headings in gold, frames in silver, and a
+	 * mid blue under a selection.
+	 */
+	private static final Map<String, String> MODERN_BLUE_COLOURS = Map.ofEntries(
 			entry("@background", "#1a3466"),
 			entry("@foreground", "#ece8dc"),
 			entry("@disabledForeground", "#9dadd0"),
@@ -216,9 +280,25 @@ public enum Theme {
 	private static Theme current = CLASSIC;
 
 	private final String label;
+	private final BlueShade blue;
 
 	Theme(String label) {
+		this(label, null);
+	}
+
+	Theme(String label, BlueShade blue) {
 		this.label = label;
+		this.blue = blue;
+	}
+
+	/** The blue this theme fills its panels with, or {@code null} for one that is not {@link #isBlue blue}. */
+	public BlueShade blue() {
+		return blue;
+	}
+
+	/** Whether this is Classic Blue or Modern Blue, which {@link BlueUi} dresses as a Final Fantasy menu. */
+	public boolean isBlue() {
+		return blue != null;
 	}
 
 	/**
@@ -280,7 +360,7 @@ public enum Theme {
 	public boolean isDark() {
 		return switch (this) {
 			case CLASSIC, PALADIN, LIGHT -> false;
-			case DARK_KNIGHT, DARK, MENU_BLUE -> true;
+			case DARK_KNIGHT, DARK, CLASSIC_BLUE, MODERN_BLUE -> true;
 			// case SYSTEM -> systemIsDark();
 		};
 	}
@@ -293,12 +373,15 @@ public enum Theme {
 			case DARK_KNIGHT -> DARK_KNIGHT_COLOURS;
 			case LIGHT -> LATTE_COLOURS;
 			case DARK -> ESPRESSO_COLOURS;
-			case MENU_BLUE -> {
-				Map<String, String> all = new HashMap<>(MENU_BLUE_COLOURS);
-				all.putAll(BlueUi.DEFAULTS);
-				yield all;
-			}
+			case CLASSIC_BLUE -> withBlueUi(CLASSIC_BLUE_COLOURS);
+			case MODERN_BLUE -> withBlueUi(MODERN_BLUE_COLOURS);
 		};
+	}
+
+	private static Map<String, String> withBlueUi(Map<String, String> colours) {
+		Map<String, String> all = new HashMap<>(colours);
+		all.putAll(BlueUi.DEFAULTS);
+		return all;
 	}
 
 	/** Installs this theme and restyles every open window. */

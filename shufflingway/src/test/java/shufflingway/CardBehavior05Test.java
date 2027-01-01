@@ -834,6 +834,7 @@ public class CardBehavior05Test extends CardBehaviorSupport {
 
 	@Test
 	void theJobJackGarlandNamesIsRememberedAgainstHim() {
+		needsJobNames();
 		MainWindow mw = new MainWindow();
 		CardData jg = makeJobForwardWithAutos("Jack Garland", "Dark", 9000, "Stranger",
 				JACK_GARLAND_TEXT);
@@ -848,6 +849,7 @@ public class CardBehavior05Test extends CardBehaviorSupport {
 
 	@Test
 	void theAiNamesAJobFromAcrossTheTable() {
+		needsJobNames();
 		// The default shortlist is the naming player's own field — right for Bartz, who gains the
 		// named Job, and exactly backwards here: it had Jack Garland naming a Job he controlled
 		// and removing one of his own Forwards at the end of every turn.
@@ -867,6 +869,7 @@ public class CardBehavior05Test extends CardBehaviorSupport {
 
 	@Test
 	void withAnEmptyBoardAcrossTheTableTheAiNamesFromTheOpponentsBreakZone() {
+		needsJobNames();
 		MainWindow mw = new MainWindow();
 		CardData jg = makeJobForwardWithAutos("Jack Garland", "Dark", 9000, "Stranger",
 				JACK_GARLAND_TEXT);

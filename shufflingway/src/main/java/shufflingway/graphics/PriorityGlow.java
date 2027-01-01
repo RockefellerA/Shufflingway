@@ -28,20 +28,27 @@ import shufflingway.Theme;
  * <p>A change of priority fades over {@link #FADE_MS} rather than switching, so a hand-off that
  * comes straight back — the CPU passing — reads as a flicker of colour, not a flash.
  *
- * <p>A faint blue is lost on a blue board, so on one your glow is sky blue, and both are stronger. The
- * ground at the line is blue beside a Classic Blue field, and under the Classic Blue theme, whose
- * blue every other field fades into there.
+ * <p>A faint blue is lost on a blue board, so on one your glow is cyan or sky blue, and both are
+ * stronger. The ground at the line is blue beside a field of either {@link BlueShade}, and under the
+ * themes of those blues, which every other field fades into there.
  */
 public final class PriorityGlow {
 
-	private static final Color OPPONENT = new Color(225, 55, 55);
-	private static final Color YOU      = new Color(60, 125, 235);
+	/** The two sides' colours on one kind of ground, and their opacity at the line itself, fading to nothing {@link #depth} away. */
+	private record Glow(Color opponent, Color you, float peak) {}
 
-	private static final Color OPPONENT_ON_BLUE = new Color(255, 60, 70);
-	private static final Color YOU_ON_BLUE      = new Color(40, 180, 240);
+	private static final Glow PLAIN           = new Glow(new Color(225, 55, 55), new Color(60, 125, 235), 0.20f);
+	private static final Glow ON_CLASSIC_BLUE = new Glow(new Color(255, 60, 70), new Color(0, 223, 222),  0.38f);
+	private static final Glow ON_MODERN_BLUE  = new Glow(new Color(255, 60, 70), new Color(40, 180, 240), 0.34f);
 
-	/** The glow's opacity at the line itself, fading to nothing {@link #depth} away. */
-	private static final float PEAK_ALPHA = 0.20f, PEAK_ALPHA_ON_BLUE = 0.34f;
+	/** The glow beside a field of {@code field}'s blue, or for {@code null} one of no blue, which fades into the theme's. */
+	private static Glow beside(BlueShade field) {
+		return switch (field != null ? field : Theme.current().blue()) {
+			case null    -> PLAIN;
+			case CLASSIC -> ON_CLASSIC_BLUE;
+			case MODERN  -> ON_MODERN_BLUE;
+		};
+	}
 
 	/** Where the fade stands, as a fraction of the peak, a third of the way out: a glow, not a stripe. */
 	private static final float[] FALLOFF_AT = { 0f, 0.33f, 1f };
@@ -67,10 +74,10 @@ public final class PriorityGlow {
 		fader = new Timer(15, e -> step());
 	}
 
-	private boolean yourFieldBlue, theirFieldBlue;
+	private BlueShade yourFieldBlue, theirFieldBlue;
 
-	/** Whether one side's field, yours or the opponent's, is Classic Blue. */
-	public void setFieldBlue(boolean yours, boolean blue) {
+	/** The blue of one side's field, yours or the opponent's, or {@code null} for a field of no blue. */
+	public void setFieldBlue(boolean yours, BlueShade blue) {
 		if (yours) yourFieldBlue = blue; else theirFieldBlue = blue;
 		repaintBand();
 	}
@@ -129,12 +136,9 @@ public final class PriorityGlow {
 		int above = top.y, below = top.y + line.getHeight();
 		if (below + depth < 0 || above - depth > panel.getHeight()) return;
 		Graphics2D g2 = (Graphics2D) g.create();
-		boolean themeBlue = Theme.current() == Theme.MENU_BLUE;
-		boolean aboveBlue = themeBlue || theirFieldBlue, belowBlue = themeBlue || yourFieldBlue;
-		band(g2, panel.getWidth(), above, above - depth, aboveBlue ? OPPONENT_ON_BLUE : OPPONENT,
-				theirs * (aboveBlue ? PEAK_ALPHA_ON_BLUE : PEAK_ALPHA));
-		band(g2, panel.getWidth(), below, below + depth, belowBlue ? YOU_ON_BLUE : YOU,
-				yours * (belowBlue ? PEAK_ALPHA_ON_BLUE : PEAK_ALPHA));
+		Glow their = beside(theirFieldBlue), your = beside(yourFieldBlue);
+		band(g2, panel.getWidth(), above, above - depth, their.opponent(), theirs * their.peak());
+		band(g2, panel.getWidth(), below, below + depth, your.you(), yours * your.peak());
 		g2.dispose();
 	}
 

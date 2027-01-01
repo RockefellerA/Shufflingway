@@ -148,7 +148,7 @@ import shufflingway.graphics.AbilityToolTip;
 import shufflingway.graphics.ActionButton;
 import shufflingway.graphics.BezelButton;
 import shufflingway.graphics.BlueFrame;
-import shufflingway.graphics.BlueGradient;
+import shufflingway.graphics.BlueShade;
 import shufflingway.graphics.BoardEdgeFadePanel;
 import shufflingway.graphics.BoardTexture;
 import shufflingway.graphics.CardAnimation;
@@ -239,9 +239,9 @@ public class MainWindow {
 	final FieldEntryAnimator  fieldEntryAnimator  = new FieldEntryAnimator(this);
 
 	// Side info panel dimensions.
-	private static final int    SIDE_MARGIN    = 4;                   // px between card and panel edge
+	private static final int    SIDE_MARGIN    = 4;                   // px of the panel's width beside the card
 	private static final double PREVIEW_SCALE  = 0.8;
-	private static final int    RESIZE_HANDLE_W = 5;                 // draggable sidebar divider width
+	private static final int    RESIZE_HANDLE_W = 5;                 // draggable sidebar divider width: a bevel's 2 + 2 px and its face
 	/**
 	 * The pixel size every card image is stored at. Every one of the images cached in the card
 	 * database is 429x600, so the panel's sizing does not have to wait to find out.
@@ -256,21 +256,19 @@ public class MainWindow {
 	private static final int NATIVE_CARD_W = 429;
 	private static final int NATIVE_CARD_H = 600;
 	private int sidePanelW = defaultSidePanelW();
-	private int previewH   = (int)((sidePanelW - SIDE_MARGIN) * (double) NATIVE_CARD_H / NATIVE_CARD_W);
 	private boolean previewSized = false;
 	private int nativeImgW   = 0;   // native card image dimensions (set on first hover)
 	private int nativeImgH   = 0;
 	/**
-	 * Clamp bounds for dragging the divider. Seeded from the same {@code 3 * CARD_W} estimate of
-	 * the native image width that {@link #sidePanelW} above uses, so the divider is draggable from
-	 * the moment the window opens; {@link #sizePreviewPanel} replaces them with the real card's
+	 * The least the divider can be dragged to; {@link #maxSidePanelW()} is the most. Both start from
+	 * {@link #NATIVE_CARD_W}, as {@link #sidePanelW} above does, so the divider is draggable from
+	 * the moment the window opens; {@link #sizePreviewPanel} replaces it with the real card's
 	 * measurements once one has been previewed.
 	 *
 	 * <p>They used to start at 0 and be set only on that first hover, which meant the divider did
 	 * nothing at all until a game was under way and a card had been hovered.
 	 */
 	private int minSidePanelW = (int)(NATIVE_CARD_W * 0.75) + SIDE_MARGIN;
-	private int maxSidePanelW = NATIVE_CARD_W + SIDE_MARGIN;
 
 	/**
 	 * The resolution this session is running at, read once at construction: the one chosen in
@@ -2661,13 +2659,16 @@ public class MainWindow {
 		// --- P2 Zones (top of screen) ---
 		p2RemoveLabel = new GrayscaleLabel("");
 
-		// The bar is LIMIT, RFP and the crystal badge, the badge at the end nearest the screen edge.
+		// The bar is LIMIT, RFP and the crystal badge, the badge at the end nearest the edge of the play
+		// area. It stands off that edge by ZONE_EDGE_MARGIN, and its far end is level with the edge of the
+		// piles beside it, which are PILE_SLOT_MARGIN in from their slots': LIMIT gives up the room for
+		// both. Both ends are rounded.
 		int CORNER_BAR_H = UiScale.scale(28);
-		int CRYSTAL_W    = CORNER_BAR_H;                           // a square cell
-		int LIMIT_W      = ((slotSize.width - CRYSTAL_W) * 2) / 3;  // 2/3 of the rest
-		int REMOVE_W     = slotSize.width - CRYSTAL_W - LIMIT_W;    // 1/3 of the rest (RFP button)
+		int CRYSTAL_W    = CORNER_BAR_H;                       // a square cell
+		int REMOVE_W     = (slotSize.width - CRYSTAL_W + 2) / 3;  // a third of the rest of the corner
+		int BAR_W        = slotSize.width - ZONE_EDGE_MARGIN - PILE_SLOT_MARGIN;
+		int LIMIT_W      = BAR_W - CRYSTAL_W - REMOVE_W;
 
-		// Rounded at the bar's outer end, mirroring P1's
 		p2LimitButton = new BezelButton("LIMIT", BezelButton.Round.RIGHT);
 		p2LimitButton.setToolTipText("Player 2 LB Deck");
 		p2LimitButton.setFont(FontLoader.loadPixelFont(10));
@@ -2715,14 +2716,15 @@ public class MainWindow {
 			showRemovedFromPlayDialog("P2");
 		});
 
-		p2CrystalDisplay = crystalButton(new Dimension(CRYSTAL_W, CORNER_BAR_H), ElementColor.FIRE.color);
+		p2CrystalDisplay = crystalButton(new Dimension(CRYSTAL_W, CORNER_BAR_H), ElementColor.FIRE.color,
+				BezelButton.Round.LEFT);
 
-		// Transparent so the board shows past LIMIT's rounded corners, and through the whole bar while
-		// its buttons are hidden before a game (see setCornerButtonsShown).
+		// Transparent so the board shows past the rounded corners at its ends, and through the whole bar
+		// while its buttons are hidden before a game (see setCornerButtonsShown).
 		JPanel p2BottomBar = new JPanel(new GridBagLayout());
 		p2BottomBar.setOpaque(false);
-		p2BottomBar.setPreferredSize(new Dimension(slotSize.width, CORNER_BAR_H));
-		p2BottomBar.setMinimumSize(new Dimension(slotSize.width, CORNER_BAR_H));
+		p2BottomBar.setPreferredSize(new Dimension(BAR_W, CORNER_BAR_H));
+		p2BottomBar.setMinimumSize(new Dimension(BAR_W, CORNER_BAR_H));
 		{
 			GridBagConstraints bbc = new GridBagConstraints();
 			bbc.fill = GridBagConstraints.BOTH; bbc.weighty = 1.0; bbc.gridy = 0;
@@ -2736,7 +2738,7 @@ public class MainWindow {
 		p2CornerPanel.setOpaque(false);
 		p2CornerPanel.add(p2BreakLabel, BorderLayout.NORTH);
 		p2CornerPanel.add(p2DeckLabel,  BorderLayout.CENTER);
-		p2CornerPanel.add(p2BottomBar,  BorderLayout.SOUTH);
+		p2CornerPanel.add(offTheEdge(p2BottomBar, false), BorderLayout.SOUTH);
 
 		JPanel p2DamagePanel = buildDamageZonePanel("P2");
 
@@ -2820,7 +2822,7 @@ public class MainWindow {
 			}
 		});
 
-		// P1 limit button — gold, 2/3 of the bar beside the crystal badge, rounded at the bar's outer end
+		// P1 limit button — gold, the widest of the bar, rounded at the end that reaches into the board
 		p1LimitButton = new BezelButton("LIMIT", BezelButton.Round.LEFT);
 		p1LimitButton.setToolTipText("Player 1 LB Deck");
 		p1LimitButton.setFont(FontLoader.loadPixelFont(10));
@@ -2854,7 +2856,8 @@ public class MainWindow {
 			showRemovedFromPlayDialog("P1");
 		});
 
-		p1CrystalDisplay = crystalButton(new Dimension(CRYSTAL_W, CORNER_BAR_H), ElementColor.ICE.color);
+		p1CrystalDisplay = crystalButton(new Dimension(CRYSTAL_W, CORNER_BAR_H), ElementColor.ICE.color,
+				BezelButton.Round.RIGHT);
 
 		// Restore the limit button's original height constraint
 		p1LimitButton.setMaximumSize(new Dimension(LIMIT_W, CORNER_BAR_H));
@@ -2862,8 +2865,8 @@ public class MainWindow {
 		// The mirror of P2's bar, the crystal badge at the right-hand end.
 		JPanel p1TopBar = new JPanel(new GridBagLayout());
 		p1TopBar.setOpaque(false);
-		p1TopBar.setPreferredSize(new Dimension(slotSize.width, CORNER_BAR_H));
-		p1TopBar.setMinimumSize(new Dimension(slotSize.width, CORNER_BAR_H));
+		p1TopBar.setPreferredSize(new Dimension(BAR_W, CORNER_BAR_H));
+		p1TopBar.setMinimumSize(new Dimension(BAR_W, CORNER_BAR_H));
 		{
 			GridBagConstraints tbc = new GridBagConstraints();
 			tbc.fill = GridBagConstraints.BOTH; tbc.weighty = 1.0; tbc.gridy = 0;
@@ -2876,7 +2879,7 @@ public class MainWindow {
 		// Transparent, like the slots in it, so the zone's own background and fade show around the piles.
 		JPanel p1CornerPanel = new JPanel(new BorderLayout(0, 0));
 		p1CornerPanel.setOpaque(false);
-		p1CornerPanel.add(p1TopBar,     BorderLayout.NORTH);
+		p1CornerPanel.add(offTheEdge(p1TopBar, true), BorderLayout.NORTH);
 		p1CornerPanel.add(p1DeckLabel,  BorderLayout.CENTER);
 		p1CornerPanel.add(p1BreakLabel, BorderLayout.SOUTH);
 
@@ -2979,14 +2982,6 @@ public class MainWindow {
 		p1MainArea.add(p1ForwardZone,  BorderLayout.NORTH);
 		p1MainArea.add(p1BottomRow,    BorderLayout.SOUTH);
 
-		// Damage panel on the left, hand slot flush against its right edge at the bottom
-		JPanel p1LeftGroup = new JPanel(new GridBagLayout());
-		GridBagConstraints lgbc = new GridBagConstraints();
-		lgbc.gridx = 0; lgbc.gridy = 0;
-		lgbc.fill = GridBagConstraints.BOTH;
-		lgbc.weighty = 1.0;
-		p1LeftGroup.add(p1DamagePanel, lgbc);
-
 		// Mirror of P2: the board gradient begins inside P1's own zone, fading up from the element
 		// colour to the neutral tone at the centre-facing (top) edge.
 		p1ZonesPanel = new BoardEdgeFadePanel(false, BOARD_FADE_H);
@@ -2994,7 +2989,7 @@ public class MainWindow {
 		{
 			GridBagConstraints z = new GridBagConstraints();
 			z.gridy = 0; z.fill = GridBagConstraints.NONE; z.anchor = GridBagConstraints.SOUTH; z.weightx = 0;
-			z.gridx = 0; p1ZonesPanel.add(p1LeftGroup,   z);
+			z.gridx = 0; p1ZonesPanel.add(p1DamagePanel, z);
 			z.gridx = 2; p1ZonesPanel.add(p1CornerPanel, z);
 			z.gridx = 1; z.fill = GridBagConstraints.BOTH; z.weightx = 1.0; z.weighty = 1.0;
 			p1ZonesPanel.add(p1MainArea, z);
@@ -3053,9 +3048,9 @@ public class MainWindow {
 					g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
 							RenderingHints.VALUE_INTERPOLATION_BILINEAR);
 					g2.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, previewAlpha));
-					int m = SIDE_MARGIN / 2;
+					Insets m = previewMargin();
 					g2.drawImage(previewImage,
-							m, m, getWidth() - m, getHeight() - m,
+							m.left, m.top, getWidth() - m.right, getHeight() - m.bottom,
 							0, 0, previewImage.getWidth(), previewImage.getHeight(), null);
 					g2.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 1f));
 				}
@@ -3063,14 +3058,14 @@ public class MainWindow {
 			@Override
 			public void updateUI() {
 				super.updateUI();
-				boolean blue = Theme.current() == Theme.MENU_BLUE;
+				boolean blue = Theme.current().isBlue();
 				setBackground(blue ? UIManager.getColor("Panel.background") : Color.DARK_GRAY);
 				setBorder(blue ? new BlueFrame() : BorderFactory.createMatteBorder(0, 0, 1, 0, Color.GRAY));
 			}
+			@Override public Dimension getPreferredSize() { return previewSize(); }
+			@Override public Dimension getMinimumSize()   { return previewSize(); }
+			@Override public Dimension getMaximumSize()   { return previewSize(); }
 		};
-		cardPreviewPanel.setPreferredSize(new Dimension(sidePanelW, previewH));
-		cardPreviewPanel.setMinimumSize (new Dimension(sidePanelW, previewH));
-		cardPreviewPanel.setMaximumSize (new Dimension(sidePanelW, previewH));
 
 		// Attack button (enabled only during P1's Attack Phase with a selection)
 		attackButton = new MatchNextHeightButton("Attack");
@@ -3146,7 +3141,7 @@ public class MainWindow {
 			@Override
 			public void updateUI() {
 				super.updateUI();
-				setBorder(Theme.current() == Theme.MENU_BLUE ? new BlueFrame() : null);
+				setBorder(Theme.current().isBlue() ? new BlueFrame() : null);
 			}
 		};
 		nextBtnRow.add(nextBtnPanel, BorderLayout.CENTER);
@@ -3167,7 +3162,13 @@ public class MainWindow {
 
 		// No hand zone here any more: P1's hand is on the board, fanned along the bottom edge. The
 		// strip this used to occupy goes to the log, which is what the space was always competing with.
-		sidePanel = new JPanel(new BorderLayout());
+		sidePanel = new JPanel(new BorderLayout()) {
+			@Override
+			public void updateUI() {
+				super.updateUI();
+				setBorder(SidePanelBezel.isShown() ? SidePanelBezel.border() : null);
+			}
+		};
 		sidePanel.setPreferredSize(new Dimension(sidePanelW, 0));
 		sidePanel.add(sideNorth,    BorderLayout.NORTH);
 		sidePanel.add(gameLog,      BorderLayout.CENTER);
@@ -3179,8 +3180,9 @@ public class MainWindow {
 			@Override
 			public void updateUI() {
 				super.updateUI();
-				setBackground(Theme.current() == Theme.MENU_BLUE
-						? UIManager.getColor("TitlePane.background") : Color.LIGHT_GRAY);
+				// the theme's own colour object, which a blue theme paints its gradient in place of
+				setBackground(ThemeColors.isFlat() ? UIManager.getColor("Panel.background") : Color.LIGHT_GRAY);
+				setBorder(SidePanelBezel.dividerEdges());
 			}
 		};
 		resizeHandle.setPreferredSize(new Dimension(RESIZE_HANDLE_W, 0));
@@ -3275,13 +3277,6 @@ public class MainWindow {
 	// -------------------------------------------------------------------------
 
 	/**
-	 * Docks the side info panel to the left or right of the frame.
-	 * Safe to call at any time after {@code initialize()} — removes the panel
-	 * from its current position, flips its separator border, then re-adds it.
-	 *
-	 * @param side {@code "left"} or {@code "right"}
-	 */
-	/**
 	 * Puts the Auto/Wait stack on the side panel's outer edge: the left with the panel on the left
 	 * of the board, the right with it on the right. The vertical padding matches the phase
 	 * buttons' row gap, so the stack spans the same height as the Next button beside it.
@@ -3295,12 +3290,18 @@ public class MainWindow {
 		nextBtnRow.repaint();
 	}
 
+	/**
+	 * Docks the side info panel to the left or right of the frame.
+	 * Safe to call at any time after {@code initialize()} — removes the panel
+	 * from its current position, then re-adds it.
+	 *
+	 * @param side {@code "left"} or {@code "right"}
+	 */
 	private void applySidePanelSide(String side) {
 		if (sidePanel == null) return;
 		if (sideWrapper != null) frame.getContentPane().remove(sideWrapper);
 		boolean right = "right".equals(side);
 		placeAutoAdvanceStack(right);
-		sidePanel.setBorder(null);
 		resizeHandle.setCursor(Cursor.getPredefinedCursor(
 				UiScale.factor < 1.0 ? Cursor.DEFAULT_CURSOR
 				                     : (right ? Cursor.W_RESIZE_CURSOR : Cursor.E_RESIZE_CURSOR)));
@@ -9678,16 +9679,18 @@ public class MainWindow {
 	 */
 	void initP1BlockDeclaration(CardData attacker, int attackerIdx, Runnable onDone) {
 		// P2's attacker stays "attacking" for the whole combat — including the blocker-declared
-		// priority checkpoint — so it is cleared by finish, which every exit path below runs.
+		// priority checkpoint — so it is cleared by finish, which every exit path below runs. One that has left
+		// the field as its triggers chose (3-088L Delita breaks the card that chose him) is not attacking.
+		ForwardTarget atkNow = fighterNow(attacker, false, attackerIdx);
 		p2DeclaredAttackers.clear();
-		p2DeclaredAttackers.add(attacker);
+		if (atkNow != null) p2DeclaredAttackers.add(attacker);
 		refreshCombatGlows();   // the attacker turns red before P1 is asked for a blocker
 		// Every path below that deals damage runs finish — the counterpart to continueAttackPhase on the
 		// client that declared the attack.
 		Runnable finish = () -> p2DamageDealtRound(onDone);
 
-		int displayPow = (pendingP2AttackerIsMonster || pendingP2AttackerIsBackup)
-				? pendingP2AttackerPower : effectiveP2ForwardPower(attackerIdx);
+		int displayPow = (pendingP2AttackerIsMonster || pendingP2AttackerIsBackup) ? pendingP2AttackerPower
+				: atkNow == null ? attacker.power() : effectiveP2ForwardPower(atkNow.idx());
 
 		// Combat holds on Declare Attackers while both players pass on the declaration; only then
 		// does the block step open and P1 get to choose a blocker.
@@ -9804,43 +9807,9 @@ public class MainWindow {
 			declareP2PartyAttack(indices, onDone);
 			return;
 		}
-		int idx = indices.get(0);
-
-		switch (zone) {
-			case MONSTER -> {
-				CardData attacker = p2MonsterCards.get(idx);
-				if (!effectiveMonsterHasTrait(false, idx, CardData.Trait.BRAVE)) {
-					p2MonsterStates.set(idx, CardState.DULL);
-					animateDullP2Monster(idx);
-				}
-				recordAttackDeclared(attacker);
-				autoAbilityTriggers.triggerAutoAbilitiesForAttack(attacker, false);
-				initP1BlockDeclaration(attacker, idx, onDone);
-			}
-			case BACKUP -> {
-				CardData attacker = p2BackupCards[idx];
-				if (!effectiveBackupHasTrait(false, idx, CardData.Trait.BRAVE)) {
-					p2BackupStates[idx] = CardState.DULL;
-					animateDullP2Backup(idx, true);
-				}
-				recordAttackDeclared(attacker);
-				autoAbilityTriggers.triggerAutoAbilitiesForAttack(attacker, false);
-				initP1BlockDeclaration(attacker, idx, onDone);
-			}
-			default -> {
-				CardData attacker = p2ForwardCards.get(idx);
-				CardState before = p2ForwardStates.get(idx);
-				if (!effectiveP2HasTrait(idx, CardData.Trait.BRAVE)) {
-					p2ForwardStates.set(idx, CardState.DULL);
-					animateDullP2Forward(idx, null);
-					if (before == CardState.ACTIVE)
-						autoAbilityTriggers.triggerAutoAbilitiesForBecomesDull(attacker, false);
-				}
-				recordAttackDeclared(attacker);
-				autoAbilityTriggers.triggerAutoAbilitiesForAttack(attacker, false);
-				initP1BlockDeclaration(attacker, idx, onDone);
-			}
-		}
+		int      idx      = indices.get(0);
+		CardData attacker = declareAttackers(false, List.of(ForwardTarget.slotCode(zone, idx)), null).get(0);
+		initP1BlockDeclaration(attacker, idx, onDone);
 	}
 
 	/**
@@ -11223,25 +11192,46 @@ public class MainWindow {
 		nativeImgW    = Math.min(imgW, NATIVE_CARD_W);
 		nativeImgH    = (int) Math.round(imgH * (double) nativeImgW / imgW);
 		minSidePanelW = (int)(nativeImgW * 0.75) + SIDE_MARGIN;
-		maxSidePanelW = nativeImgW + SIDE_MARGIN;
-		// Re-run regardless of whether the clamp moves it: previewH is derived from nativeImgH,
-		// which was an estimate until a moment ago.
+		// Re-run regardless of whether the clamp moves it: the preview's height is derived from
+		// nativeImgH, which was an estimate until a moment ago.
 		setSidePanelWidth(clampSidePanelW(sidePanelW));
+	}
+
+	/**
+	 * What the preview leaves clear around its card. Inside the side panel's bezel the card runs right up
+	 * to it, and to the rule below; with no bezel it keeps half of {@link #SIDE_MARGIN} on every side.
+	 */
+	private Insets previewMargin() {
+		int m = SIDE_MARGIN / 2;
+		return SidePanelBezel.isShown() ? cardPreviewPanel.getInsets() : new Insets(m, m, m, m);
+	}
+
+	/** How much of the side panel's width is not the previewed card's: the bezel, or {@link #SIDE_MARGIN}. */
+	private static int widthBesideCard() {
+		return SidePanelBezel.isShown() ? 2 * SidePanelBezel.THICKNESS : SIDE_MARGIN;
+	}
+
+	/** The preview's size: as wide as the side panel leaves it, and as tall as a card of that width. */
+	private Dimension previewSize() {
+		double aspect = nativeImgH > 0 ? (double) nativeImgH / nativeImgW : (double) NATIVE_CARD_H / NATIVE_CARD_W;
+		int cardH = (int) ((sidePanelW - widthBesideCard()) * aspect);
+		return SidePanelBezel.isShown()
+				? new Dimension(sidePanelW - widthBesideCard(), cardH + previewMargin().bottom)
+				: new Dimension(sidePanelW, cardH);
+	}
+
+	/** The most the divider can be dragged to: where the previewed card is as large as its image. */
+	private int maxSidePanelW() {
+		return (nativeImgW > 0 ? nativeImgW : NATIVE_CARD_W) + widthBesideCard();
 	}
 
 	/** {@code w} brought inside the current resize bounds. */
 	private int clampSidePanelW(int w) {
-		return Math.max(minSidePanelW, Math.min(maxSidePanelW, w));
+		return Math.max(minSidePanelW, Math.min(maxSidePanelW(), w));
 	}
 
 	private void setSidePanelWidth(int w) {
 		sidePanelW = w;
-		previewH = (int)((w - SIDE_MARGIN) * (nativeImgH > 0
-				? (double) nativeImgH / nativeImgW
-				: (double) NATIVE_CARD_H / NATIVE_CARD_W));
-		cardPreviewPanel.setPreferredSize(new Dimension(w, previewH));
-		cardPreviewPanel.setMinimumSize  (new Dimension(w, previewH));
-		cardPreviewPanel.setMaximumSize  (new Dimension(w, previewH));
 		sidePanel.setPreferredSize(new Dimension(w, 0));
 		if (sideWrapper != null)
 			sideWrapper.setPreferredSize(new Dimension(w + RESIZE_HANDLE_W, 0));
@@ -16866,6 +16856,18 @@ public class MainWindow {
 			abilityFocus.pop();
 			refreshAbilityGlows();
 		}
+	}
+
+	/**
+	 * Narrows the focus on {@code source}'s ability, a select menu, to the {@code option} whose choice comes
+	 * next, for as long as the ability stays in focus: with two options that each choose, the prompt has to
+	 * say which of them it is asking for (27-028H Seymour).
+	 */
+	void focusOnMenuOption(CardData source, String option) {
+		AbilityFocus focus = abilityFocus.peek();
+		if (focus == null || focus.source() != source) return;
+		abilityFocus.pop();
+		abilityFocus.push(new AbilityFocus(source, option));
 	}
 
 	/** {@link #withAbilityFocus} for a body with no result. */
@@ -22942,14 +22944,18 @@ public class MainWindow {
 
 	/**
 	 * Shows a modal dialog for P1 to pick targeted forwards from {@code eligible}.
-	 * Auto-selects all when the eligible count does not exceed {@code maxCount} and
-	 * {@code upTo} is false.  Returns immediately with an empty list when there are
-	 * no eligible targets.
+	 * Auto-selects all, and says so in the log, when the eligible count does not exceed
+	 * {@code maxCount} and {@code upTo} is false.  Returns immediately with an empty list when
+	 * there are no eligible targets.
 	 */
 	List<ForwardTarget> showForwardSelectDialog(
 			List<ForwardTarget> eligible, int maxCount, boolean upTo, String title) {
 		if (eligible.isEmpty()) { logEntry("Choose: no eligible targets"); return List.of(); }
-		if (!upTo && eligible.size() <= maxCount) return List.copyOf(eligible);
+		if (!upTo && eligible.size() <= maxCount) {
+			logEntry(title + ": " + eligible.stream().map(t -> fieldCardDataOrNull(t)).filter(Objects::nonNull)
+					.map(CardData::name).collect(Collectors.joining(", ")) + " — nothing else to choose");
+			return List.copyOf(eligible);
+		}
 		return selectFieldTargetsInPlace(eligible, maxCount, upTo, title);
 	}
 
@@ -24667,22 +24673,46 @@ public class MainWindow {
 	}
 
 	/**
-	 * P2 declares a party attack at slot codes {@code codes}: every member dulls, the attack and
-	 * party-attack triggers fire, and P1 is handed the block declaration. Shared by the AI's own
-	 * declaration and by the replay of a remote player's, so both clients resolve the same party.
+	 * Declares {@code isP1}'s Characters at slot codes {@code codes} as attackers, one or a party: they
+	 * dull, and what the declaration triggers goes on the Stack. Every attack is declared here, whoever
+	 * makes it. They are attacking before any of it triggers (rule 10.1.2.4).
+	 *
+	 * <p>The Stack opens once all of it is there. P1's abilities resolve as soon as it does, and one of them
+	 * may take an attacker off the field (27-028H Seymour breaking himself), which renumbers its row; so
+	 * the caller goes on with the cards returned here, not with {@code codes}.
+	 *
+	 * @param aim the card the CPU points its attack triggers at ({@link #aiAimedTarget}), or {@code null}
+	 * @return the attackers, in the order of {@code codes}, whether or not they are still on the field
+	 */
+	List<CardData> declareAttackers(boolean isP1, List<Integer> codes, CardData aim) {
+		List<CardData> attackers = partyMemberBaseCards(isP1, codes);
+		List<CardData> declared  = isP1 ? p1DeclaredAttackers : p2DeclaredAttackers;
+		declared.clear();
+		declared.addAll(attackers);
+		refreshCombatGlows();
+		if (isP1) refreshAttackButton();
+		withStackWindowShut(() -> {
+			for (int code : codes) dullAndRecordAttacker(isP1, code);
+			boolean isParty = codes.size() > 1;
+			if (isParty) turn(isP1).formedPartyThisTurn = true;
+			if (aim != null) aiAimedTarget = aim;
+			for (CardData attacker : attackers) autoAbilityTriggers.triggerAutoAbilitiesForAttack(attacker, isP1);
+			if (isParty) autoAbilityTriggers.triggerAutoAbilitiesForPartyAttack(isP1, attackers);
+			return null;
+		});
+		showStackWindowIfNeeded();
+		return attackers;
+	}
+
+	/**
+	 * P2 declares a party attack at slot codes {@code codes}, and P1 is handed the block declaration.
+	 * Shared by the AI's own declaration and by the replay of a remote player's, so both clients
+	 * resolve the same party.
 	 */
 	void declareP2PartyAttack(List<Integer> codes, Runnable onDone) {
 		int combinedPower = partyPower(false, codes);
-		// Held by card from here: a trigger fired below can move a member and renumber its row.
-		List<CardData> members = partyMemberBaseCards(false, codes);
-		for (int code : codes) dullAndRecordAttacker(false, code);
 		logEntry("[P2] Party Attack! " + partyMemberNames(false, codes) + " (" + combinedPower + " combined)");
-		p2Turn.formedPartyThisTurn = true;
-		for (int code : codes) {
-			CardData attacker = partyMemberCard(false, code);
-			if (attacker != null) autoAbilityTriggers.triggerAutoAbilitiesForAttack(attacker, false);
-		}
-		autoAbilityTriggers.triggerAutoAbilitiesForPartyAttack(false, members);
+		List<CardData> members = declareAttackers(false, codes, null);
 		initP1BlockDeclarationVsParty(partyCodesNow(false, members), combinedPower, onDone);
 	}
 
@@ -26390,27 +26420,16 @@ public class MainWindow {
 		CardData attacker = p1MonsterCards.get(monIdx);
 		int attackerPower = p1MonsterForwardPower(monIdx);
 		sendAttack(ForwardTarget.CardZone.MONSTER, List.of(monIdx), attackerPower);
-
-		if (!effectiveMonsterHasTrait(true, monIdx, CardData.Trait.BRAVE)) {
-			p1MonsterStates.set(monIdx, CardState.DULL);
-			animateDullMonster(monIdx);
-		}
-		recordAttackDeclared(attacker);
-		autoAbilityTriggers.triggerAutoAbilitiesForAttack(attacker, true);
-
-		p1DeclaredAttackers.clear();
-		p1DeclaredAttackers.add(attacker);
-		refreshCombatGlows();
+		logEntry(attacker.name() + " attacks! (Forward — " + attackerPower + ")");
+		declareAttackers(true, List.of(ForwardTarget.slotCode(ForwardTarget.CardZone.MONSTER, monIdx)), null);
 
 		// Combat stays on Declare Attackers until both players have passed on the declaration.
-		refreshAttackButton();
-
-		combatPriorityRound(true, attacker.name() + " attacks! (Forward — " + attackerPower + ")", () -> {
-			if (survivingDeclaredAttackers(true).isEmpty()) { skipBlockStepNoAttackers(); return; }
+		combatPriorityRound(true, null, () -> {
+			ForwardTarget atkNow = fighterNow(attacker, true, -1);
+			if (atkNow == null) { skipBlockStepNoAttackers(); return; }
 			setAttackSubStep(2);
 			refreshAttackButton();
-			requestP2Blocker(attackerPower,
-					new ForwardTarget(true, monIdx, ForwardTarget.CardZone.MONSTER),
+			requestP2Blocker(attackerPower, atkNow,
 					blockIsCompelled(attacker, false), blk -> {
 				if (blk != null) {
 					CardData blocker = autoAbilityTriggers.fieldCardData(blk);
@@ -26774,27 +26793,16 @@ public class MainWindow {
 		if (attacker == null) return;
 		int attackerPower = p1BackupForwardPower(bIdx);
 		sendAttack(ForwardTarget.CardZone.BACKUP, List.of(bIdx), attackerPower);
-
-		if (!effectiveBackupHasTrait(true, bIdx, CardData.Trait.BRAVE)) {
-			p1BackupStates[bIdx] = CardState.DULL;
-			animateDullBackup(bIdx, true);
-		}
-		recordAttackDeclared(attacker);
-		autoAbilityTriggers.triggerAutoAbilitiesForAttack(attacker, true);
-
-		p1DeclaredAttackers.clear();
-		p1DeclaredAttackers.add(attacker);
-		refreshCombatGlows();
+		logEntry(attacker.name() + " attacks! (Forward — " + attackerPower + ")");
+		declareAttackers(true, List.of(ForwardTarget.slotCode(ForwardTarget.CardZone.BACKUP, bIdx)), null);
 
 		// Combat stays on Declare Attackers until both players have passed on the declaration.
-		refreshAttackButton();
-
-		combatPriorityRound(true, attacker.name() + " attacks! (Forward — " + attackerPower + ")", () -> {
-			if (survivingDeclaredAttackers(true).isEmpty()) { skipBlockStepNoAttackers(); return; }
+		combatPriorityRound(true, null, () -> {
+			ForwardTarget atkNow = fighterNow(attacker, true, -1);
+			if (atkNow == null) { skipBlockStepNoAttackers(); return; }
 			setAttackSubStep(2);
 			refreshAttackButton();
-			requestP2Blocker(attackerPower,
-					new ForwardTarget(true, bIdx, ForwardTarget.CardZone.BACKUP),
+			requestP2Blocker(attackerPower, atkNow,
 					blockIsCompelled(attacker, false), blk -> {
 				if (blk != null) {
 					CardData blocker = autoAbilityTriggers.fieldCardData(blk);
@@ -26956,35 +26964,21 @@ public class MainWindow {
 			if (only.zone() == ForwardTarget.CardZone.MONSTER) { executeP1MonsterAttack(only.idx()); return; }
 			if (only.zone() == ForwardTarget.CardZone.BACKUP)  { executeP1BackupAttack(only.idx());  return; }
 		}
+		boolean isParty = selection.size() > 1;
+		int     power   = partyPower(true, selection);
 		p1Turn.attackDeclarationsThisTurn++;
 		p1AttackJoiners.clear();
 		// A party travels as slot codes under FORWARD, which for an all-Forward party are its indices.
-		sendAttack(ForwardTarget.CardZone.FORWARD, selection, partyPower(true, selection));
+		sendAttack(ForwardTarget.CardZone.FORWARD, selection, power);
+		logEntry(isParty ? "Party Attack! " + partyMemberNames(true, selection) + " (" + power + " combined)"
+				: partyMemberNames(true, selection) + " attacks!");
+		List<CardData> members = declareAttackers(true, selection, null);
 
-		// Dull the attackers (Brave ones stay active) and trigger their attack auto-abilities
-		for (int code : selection) dullAndRecordAttacker(true, code);
-		for (int code : selection) {
-			CardData attacker = partyMemberCard(true, code);
-			if (attacker != null) autoAbilityTriggers.triggerAutoAbilitiesForAttack(attacker, true);
-		}
-
-		// The button emptied p1AttackSelection when it fired the declaration; record who is actually
-		// attacking so attack-conditional abilities stay usable while P1 holds priority.
-		p1DeclaredAttackers.clear();
-		for (int code : selection) {
-			CardData attacker = partyMemberCard(true, code);
-			if (attacker != null) p1DeclaredAttackers.add(attacker);
-		}
-		refreshCombatGlows();
-
-		// Combat stays on Declare Attackers until both players have passed on the declaration.
-		refreshAttackButton();
-
-		if (selection.size() == 1) {
+		// P1 holds priority first; combat stays on Declare Attackers until both pass.
+		if (!isParty) {
 			int idx = selection.get(0);
-			CardData attacker = p1ForwardCards.get(idx);
-			// P1 attacks → P1 holds priority first; combat stays on Declare Attackers until both pass.
-			combatPriorityRound(true, attacker.name() + " attacks!", () -> {
+			CardData attacker = members.get(0);
+			combatPriorityRound(true, null, () -> {
 				if (survivingDeclaredAttackers(true).isEmpty()) { skipBlockStepNoAttackers(); return; }
 				setAttackSubStep(2);
 				refreshAttackButton();
@@ -27028,13 +27022,7 @@ public class MainWindow {
 				});
 			});
 		} else {
-			int combinedPower = partyPower(true, selection);
-			// Held by card across the priority round below, which can move or remove a member.
-			List<CardData> members = partyMemberBaseCards(true, selection);
-			p1Turn.formedPartyThisTurn = true;
-			autoAbilityTriggers.triggerAutoAbilitiesForPartyAttack(true, members);
-			combatPriorityRound(true, "Party Attack! " + partyMemberNames(true, selection)
-					+ " (" + combinedPower + " combined)", () -> {
+			combatPriorityRound(true, null, () -> {
 				if (survivingDeclaredAttackers(true).isEmpty()) { skipBlockStepNoAttackers(); return; }
 				setAttackSubStep(2);
 				refreshAttackButton();
@@ -28262,6 +28250,26 @@ public class MainWindow {
 		return slotsPanel;
 	}
 
+	/** How far the Damage Zones and the corners' button bars stand off the edges of the play area. */
+	private static final int ZONE_EDGE_MARGIN = UiScale.scale(4);
+
+	/** The gap between two tiles of a Damage Zone. */
+	private static final int DAMAGE_TILE_GAP = 2;
+
+	/**
+	 * A corner's button bar held {@link #ZONE_EDGE_MARGIN} off the side of the play area it is on — the
+	 * right for P1's, the left for P2's — and {@link #PILE_SLOT_MARGIN} in at its other end, where the
+	 * piles beside it stop. In a panel of its own, so that the bar's bounds are its buttons' alone.
+	 */
+	private static JPanel offTheEdge(JPanel bar, boolean isP1) {
+		JPanel p = new JPanel(new BorderLayout());
+		p.setOpaque(false);
+		p.setBorder(BorderFactory.createEmptyBorder(0, isP1 ? PILE_SLOT_MARGIN : ZONE_EDGE_MARGIN,
+				0, isP1 ? ZONE_EDGE_MARGIN : PILE_SLOT_MARGIN));
+		p.add(bar, BorderLayout.CENTER);
+		return p;
+	}
+
 	private JPanel buildDamageZonePanel(String playerLabel) {
 		boolean isP1 = "P1".equals(playerLabel);
 
@@ -28271,7 +28279,7 @@ public class MainWindow {
 		JPanel slotsPanel;
 
 		if (isP1) {
-			slotsPanel = new JPanel(new GridLayout(7, 1, 2, 2)) {
+			slotsPanel = new JPanel(new GridLayout(7, 1, 0, DAMAGE_TILE_GAP)) {
 				@Override public void setBackground(Color c) { /* paintComponent owns background */ }
 				@Override protected void paintComponent(Graphics g) {
 					g.setColor(Color.DARK_GRAY);
@@ -28313,7 +28321,7 @@ public class MainWindow {
 		} else {
 			// P2: mirrored damage slots — card on right, letter centered, EX in upper-left
 			String[] letters = { "D", "A", "M", "A", "G", "E", playerLabel };
-			slotsPanel = new JPanel(new GridLayout(7, 1, 2, 2)) {
+			slotsPanel = new JPanel(new GridLayout(7, 1, 0, DAMAGE_TILE_GAP)) {
 				@Override public void setBackground(Color c) { /* paintComponent owns background */ }
 				@Override protected void paintComponent(Graphics g) {
 					g.setColor(Color.DARK_GRAY);
@@ -28385,8 +28393,16 @@ public class MainWindow {
 		if (isP1) layered.add(p1ExBurstGlow, JLayeredPane.PALETTE_LAYER);
 		layered.add(overflowButton, JLayeredPane.MODAL_LAYER);
 
-		JPanel panel = new JPanel(new BorderLayout(0, 4));
-		panel.setPreferredSize(new Dimension(CARD_W, CARD_H * 2));
+		// A card wide and two tall with the margin that holds it off the edges of the play area, which
+		// the tiles give up, so the stack reaches no further into the board for having one. The height
+		// is a whole number of pixels a tile, so none of the ground between them shows at the ends.
+		int tileH = (CARD_H * 2 - ZONE_EDGE_MARGIN - 6 * DAMAGE_TILE_GAP) / 7;
+		JPanel panel = new JPanel(new BorderLayout());
+		panel.setOpaque(false);   // the board shows in the margin
+		panel.setBorder(BorderFactory.createEmptyBorder(
+				isP1 ? 0 : ZONE_EDGE_MARGIN, isP1 ? ZONE_EDGE_MARGIN : 0,
+				isP1 ? ZONE_EDGE_MARGIN : 0, isP1 ? 0 : ZONE_EDGE_MARGIN));
+		panel.setPreferredSize(new Dimension(CARD_W, 7 * tileH + 6 * DAMAGE_TILE_GAP + ZONE_EDGE_MARGIN));
 		panel.add(layered, BorderLayout.CENTER);
 		return panel;
 	}
@@ -28588,10 +28604,10 @@ public class MainWindow {
 
 	/**
 	 * A crystal badge for a corner's button bar, styled like the RFP button beside it, its hexagon
-	 * in {@code color}: blue for P1 and red for P2.
+	 * in {@code color}: blue for P1 and red for P2. {@code round} is the end that closes off the bar.
 	 */
-	private static CrystalDisplay crystalButton(Dimension size, Color color) {
-		CrystalDisplay b = new CrystalDisplay(0, color);
+	private static CrystalDisplay crystalButton(Dimension size, Color color, BezelButton.Round round) {
+		CrystalDisplay b = new CrystalDisplay(0, color, round);
 		b.setMargin(new Insets(0, 0, 0, 0));
 		b.setBackground(new Color(30, 30, 30));
 		b.setPreferredSize(size);
@@ -28636,18 +28652,18 @@ public class MainWindow {
 
 	/**
 	 * Lays a texture over one player's field color. Visual only, like {@link #applyBoardColor};
-	 * the caller persists the choice. A Classic Blue field takes in the board strip beside the
-	 * centre line and the Damage Zone's empty tiles too, and the priority glow is told of it.
+	 * the caller persists the choice. A blue field takes in the board strip beside the centre line
+	 * and the Damage Zone's empty tiles too, and the priority glow is told of it.
 	 */
 	void applyBoardTexture(boolean isP1, BoardTexture texture) {
 		BoardEdgeFadePanel zones = isP1 ? p1ZonesPanel : p2ZonesPanel;
 		if (zones != null) zones.setTexture(texture, isP1 ? 0 : 1);
-		boolean blue = texture == BoardTexture.BLUE;
+		BlueShade blue = texture.blue();
 		GradientPanel strip = isP1 ? p1Board : p2Board;
 		if (strip != null) strip.setBlue(blue);
 		if (priorityGlow != null) priorityGlow.setFieldBlue(isP1, blue);
 		for (DamageSlot slot : isP1 ? p1DamageSlots : p2DamageSlots)
-			if (slot != null) slot.setEmptyFace(blue ? BlueGradient.TILE_FACE : null);
+			if (slot != null) slot.setEmptyFace(blue != null ? blue.tileFace() : null);
 	}
 
 	private void applyElementColor(String selection, JPanel... panels) {

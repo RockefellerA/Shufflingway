@@ -26,8 +26,8 @@ import javax.swing.UIManager;
  * <p>{@code fadeAtBottom} names the centre-facing edge: true for the top seat (P2, centre is below
  * it), false for the bottom seat (P1).
  *
- * <p>A Classic Blue field ({@link BoardTexture#BLUE}) has no colour to fade: it is its half of the
- * window's {@link BlueGradient}, right up to the centre line, where the other half carries it on.
+ * <p>A blue field ({@link BoardTexture#blue}) has no colour to fade: it is its half of the window's
+ * {@link BlueGradient}, right up to the centre line, where a field of the same blue carries it on.
  */
 public class BoardEdgeFadePanel extends JPanel {
 
@@ -82,8 +82,8 @@ public class BoardEdgeFadePanel extends JPanel {
 	protected void paintComponent(Graphics g) {
 		int w = getWidth(), h = getHeight();
 		if (w <= 0 || h <= 0) return;
-		if (texture == BoardTexture.BLUE) {
-			BlueGradient.paint(g, this);
+		if (texture.blue() != null) {
+			BlueGradient.paint(g, this, texture.blue());
 			if (glow != null) glow.paint(this, g);
 			return;
 		}

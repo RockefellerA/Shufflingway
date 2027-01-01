@@ -30,9 +30,9 @@ import com.formdev.flatlaf.ui.FlatUIUtils;
 import com.formdev.flatlaf.ui.FlatViewportUI;
 
 /**
- * What the Classic Blue theme adds to FlatLaf, which can only fill a component with one colour:
- * FlatLaf's own delegates, filling a component with {@link BlueGradient} where they would have used
- * the theme's background, and the drop shadow a classic Final Fantasy menu gives its text.
+ * What the Classic Blue and Modern Blue themes add to FlatLaf, which can only fill a component with
+ * one colour: FlatLaf's own delegates, filling a component with {@link BlueGradient} where they would
+ * have used the theme's background, and the drop shadow a Final Fantasy menu gives its text.
  *
  * <p>A component given a background of its own keeps it. {@link #DEFAULTS} are look-and-feel
  * defaults, so they leave with the theme.

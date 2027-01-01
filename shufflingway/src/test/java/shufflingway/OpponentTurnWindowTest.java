@@ -4467,4 +4467,156 @@ class OpponentTurnWindowTest {
 			assertEquals(0, mw.gameState.getP1DamageZone().size() + mw.gameState.getP2DamageZone().size(), "blocked all the same: " + log);
 		}
 	}
+
+	// ---- An attacker that leaves the field as its own attack triggers resolve -------------------
+
+	private static final String BREAKS_A_DULL_FORWARD = "choose 1 dull Forward. Break it.";
+
+	/** P1's Forward {@code name}, cost 5, able to attack, with "When {@code name} attacks, {@code effect}". */
+	private static CardData p1Striker(MainWindow mw, String name, String effect) {
+		CardData card = makeTextCard(name, "Ice", "Forward", 5, 7000, null, "When " + name + " attacks, " + effect);
+		placeP1Forward(mw, card);
+		mw.p1ForwardPlayedOnTurn.set(mw.p1ForwardCards.indexOf(card), 0);
+		return card;
+	}
+
+	/** P1's turn at Declare Attackers. */
+	private static MainWindow p1DeclaresAttackers() {
+		MainWindow mw = p1sTurnAt(GameState.GamePhase.ATTACK);
+		mw.attackSubStep = 1;
+		mw.opponent = new ScriptedCpu(mw);
+		return mw;
+	}
+
+	private static boolean p1MayDeclareAgain(MainWindow mw) {
+		return mw.attackSubStep == 1 && mw.p1DeclaredAttackers.isEmpty() && mw.isBoardSettled();
+	}
+
+	@Test
+	void yourOnlyAttackerBreakingItselfMovesYouOnToMainPhase2() throws Exception {
+		// The playtest: 27-028H Seymour, the only dull Forward there was, broken by his own ability.
+		MainWindow mw = p1DeclaresAttackers();
+		CardData martyr = p1Striker(mw, "Martyr", BREAKS_A_DULL_FORWARD);
+		boolean[] lit = { false };
+		mw.opponent = new ScriptedCpu(mw).playing(PriorityWindow.STACK_RESPONSE, () -> {
+			lit[0] = is(mw, true, martyr, "attacking");
+			return false;
+		});
+
+		onEdt(() -> mw.executeP1Attack(List.of(0)));
+		playOut(mw, () -> mw.gameState.getCurrentPhase() == GameState.GamePhase.MAIN_2, "Main Phase 2");
+
+		String log = mw.gameLogText();
+		assertTrue(lit[0], "attacking from the moment it is declared, its ability still on the Stack\n" + log);
+		assertTrue(mw.gameState.getP1BreakZone().contains(martyr), log);
+		assertTrue(mw.gameState.getP2DamageZone().isEmpty(), log);
+		assertTrue(log.contains("Martyr — nothing else to choose"), "a pick that makes itself is said: " + log);
+		assertTrue(mw.p1DeclaredAttackers.isEmpty(), log);
+		assertEquals(-1, mw.attackSubStep);
+	}
+
+	@Test
+	void youHavePriorityOnceBeforeMainPhase2WhenYouHaveSomethingToUse() throws Exception {
+		// Rule 10.1.2.6: the triggers over, the turn player gains priority, attacker or none.
+		MainWindow mw = p1DeclaresAttackers();
+		p1Striker(mw, "Martyr", BREAKS_A_DULL_FORWARD);
+		p1CanActAnyTime(mw);
+		p2Forward(mw, "Guard", 7000);   // one left for P1's ability to choose
+		onEdt(() -> mw.executeP1Attack(List.of(0)));
+
+		assertEquals(List.of(PriorityWindow.ATTACK_DECLARED), p1PassesUntil(mw, () -> { },
+				() -> mw.gameState.getCurrentPhase() == GameState.GamePhase.MAIN_2), "no block, and no damage, to respond to");
+	}
+
+	@Test
+	void withAnotherForwardToAttackWithYouMayDeclareAgain() throws Exception {
+		MainWindow mw = p1DeclaresAttackers();
+		CardData martyr = p1Striker(mw, "Martyr", BREAKS_A_DULL_FORWARD);
+		CardData other = p1Attacker(mw, 7000);
+
+		onEdt(() -> mw.executeP1Attack(List.of(0)));
+		playOut(mw, () -> mw.gameState.getP1BreakZone().contains(martyr) && p1MayDeclareAgain(mw), "another declaration");
+
+		assertEquals(GameState.GamePhase.ATTACK, mw.gameState.getCurrentPhase());
+		assertEquals(CardState.ACTIVE, mw.p1ForwardStates.get(mw.p1ForwardCards.indexOf(other)), "it did not attack in Martyr's slot");
+		assertTrue(mw.gameState.getP2DamageZone().isEmpty(), mw.gameLogText());
+	}
+
+	@Test
+	void aMonsterAttackingAsAForwardMayBreakItselfToo() throws Exception {
+		MainWindow mw = p1DeclaresAttackers();
+		CardData imp = makeTextCard("Imp", "Ice", "Monster", 2, 0, null, "When Imp attacks, " + BREAKS_A_DULL_FORWARD);
+		placeP1Monster(mw, imp);
+		mw.p1MonsterTempForwardPower.put(imp, 5000);
+
+		onEdt(() -> mw.executeP1Attack(List.of(ForwardTarget.slotCode(ForwardTarget.CardZone.MONSTER, 0))));
+		playOut(mw, () -> mw.gameState.getCurrentPhase() == GameState.GamePhase.MAIN_2, "Main Phase 2");
+
+		assertTrue(mw.gameState.getP1BreakZone().contains(imp), mw.gameLogText());
+		assertTrue(mw.gameState.getP2DamageZone().isEmpty(), mw.gameLogText());
+	}
+
+	@Test
+	void yourPartyGoesOnWithoutTheMemberThatBreaksItself() throws Exception {
+		MainWindow mw = p1DeclaresAttackers();
+		CardData martyr = p1Striker(mw, "Martyr", "choose 1 Forward of cost 5 or more. Break it.");
+		CardData partner = makeForward("Partner", "Ice", 3, 4000);
+		placeP1Forward(mw, partner);
+		mw.p1ForwardPlayedOnTurn.set(1, 0);
+		// The two together, 11000, would break it.
+		CardData guard = p2Forward(mw, "Guard", 9000);
+
+		onEdt(() -> mw.executeP1Attack(List.of(0, 1)));
+		playOut(mw, () -> mw.gameState.getCurrentPhase() == GameState.GamePhase.MAIN_2, "Main Phase 2");
+
+		String log = mw.gameLogText();
+		assertTrue(mw.gameState.getP1BreakZone().containsAll(List.of(martyr, partner)), log);
+		assertEquals(4000, damageOn(mw, false, guard), "the Partner's blow alone: " + log);
+	}
+
+	@Test
+	void aForwardMayJoinYourAttackAsItsTriggersResolve() throws Exception {
+		// 26-098L Lightning: "… onto the field dull, forming a party with Lightning and attacking".
+		MainWindow mw = p1DeclaresAttackers();
+		p1Striker(mw, "Leader", "draw 1 card.");
+		p1Deck(mw);
+		CardData joiner = makeForward("Joiner", "Ice", 3, 7000);
+		placeP1Forward(mw, joiner);
+		boolean[] joined = { false };
+		mw.opponent = new ScriptedCpu(mw).playing(PriorityWindow.STACK_RESPONSE, () -> {
+			joined[0] = mw.joinAttackAsParty(joiner, mw.p1ForwardCards.get(0), true);
+			return false;
+		});
+
+		onEdt(() -> mw.executeP1Attack(List.of(0)));
+		playOut(mw, () -> !mw.gameState.getP2DamageZone().isEmpty(), "the party's damage");
+
+		assertTrue(joined[0], mw.gameLogText());
+		assertTrue(mw.turn(true).formedPartyThisTurn);
+	}
+
+	@Test
+	void aCpuAttackerBrokenAsItsTriggerChoosesEndsThatAttackAlone() throws Exception {
+		MainWindow mw = p2sAttackPhase();
+		ScriptedCpu cpu = (ScriptedCpu) mw.opponent;
+		CardData raider = makeTextCard("Raider", "Fire", "Forward", 3, 7000, null,
+				"When Raider attacks, choose 1 Forward opponent controls. Deal it 1000 damage.");
+		placeP2Forward(mw, raider);
+		p2Forward(mw, "Reserve", 7000);
+		p1Deck(mw);
+		// 3-088L
+		CardData delita = makeTextCard("Delita", "Earth", "Forward", 5, 9000, null,
+				"When Delita is chosen by an ability of a Character your opponent controls, break that Character.");
+		placeP1Forward(mw, delita);
+		boolean[] over = { false };
+
+		onEdt(() -> cpu.declareAttack(new ForwardTarget(false, 0, ForwardTarget.CardZone.FORWARD), delita, () -> over[0] = true));
+		playOut(mw, () -> over[0], "the attack to end");
+
+		String log = mw.gameLogText();
+		assertTrue(mw.gameState.getP2BreakZone().contains(raider), log);
+		assertEquals(CardState.ACTIVE, mw.p2ForwardStates.get(0), "the Reserve did not attack in its slot: " + log);
+		assertTrue(mw.gameState.getP1DamageZone().isEmpty(), log);
+		assertTrue(mw.p2DeclaredAttackers.isEmpty(), log);
+	}
 }

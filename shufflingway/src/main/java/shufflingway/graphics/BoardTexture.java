@@ -26,8 +26,8 @@ import shufflingway.UiScale;
  * ebony. It is generated rather than loaded: one seamless tile per texture and variant, built the
  * first time it is painted at a given scale and tiled from there.
  *
- * <p>{@link #BLUE} is the exception: it is a field of its own, {@link BlueGradient}, and hides the
- * zone's colour altogether (see {@link #hidesColour}).
+ * <p>{@link #CLASSIC_BLUE} and {@link #MODERN_BLUE} are the exception: each is a field of its own,
+ * {@link BlueGradient}, and hides the zone's colour altogether (see {@link #hidesColour}).
  *
  * <p>Each texture comes in variants, one per seat, grown from different seeds, so the two fields
  * are not copies of each other: the same ripples or the same planks facing each other across the
@@ -46,10 +46,13 @@ public enum BoardTexture {
 	SAND("Sand"),
 	STEEL("Steel"),
 	WOOD("Wood"),
-	/** The blue of a classic Final Fantasy menu, under any theme. */
-	BLUE("Classic Blue");
+	/** The blue of the Classic Blue theme, under any theme. */
+	CLASSIC_BLUE("Classic Blue", BlueShade.CLASSIC),
+	/** The blue of the Modern Blue theme, under any theme. */
+	MODERN_BLUE("Modern Blue", BlueShade.MODERN);
 
 	private final String label;
+	private final BlueShade blue;
 
 	/** The tiles built so far, by variant. */
 	private final Map<Integer, Tile> tiles = new HashMap<>();
@@ -58,7 +61,12 @@ public enum BoardTexture {
 	private record Tile(BufferedImage image, double unit) {}
 
 	BoardTexture(String label) {
+		this(label, null);
+	}
+
+	BoardTexture(String label, BlueShade blue) {
 		this.label = label;
+		this.blue = blue;
 	}
 
 	/** The name shown in Preferences. */
@@ -72,7 +80,10 @@ public enum BoardTexture {
 	 * Whether this is the whole look of the field, so that its colour does not show. Such a texture is
 	 * painted by {@link BoardEdgeFadePanel} and {@link GradientPanel} and has no overlay to paint.
 	 */
-	public boolean hidesColour() { return this == BLUE; }
+	public boolean hidesColour() { return blue != null; }
+
+	/** The blue a field of this is filled with, or {@code null} for a texture laid over the zone's colour. */
+	public BlueShade blue() { return blue; }
 
 	/** The name kept in settings; {@link #parse} reads it back. */
 	public String id() { return name(); }
@@ -184,7 +195,7 @@ public enum BoardTexture {
 			case SAND  -> sand(u, v, seed);
 			case STEEL -> steel(u, v, seed);
 			case WOOD  -> wood(u, v, seed);
-			case NONE, BLUE -> 0;
+			case NONE, CLASSIC_BLUE, MODERN_BLUE -> 0;
 		};
 	}
 

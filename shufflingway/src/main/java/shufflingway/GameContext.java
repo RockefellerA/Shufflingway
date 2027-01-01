@@ -3157,6 +3157,12 @@ public interface GameContext {
      */
     default void beginMenuOption() {}
 
+    /**
+     * {@code option} of {@code source}'s select menu chooses next, as the menu goes on the Stack: what a
+     * target prompt says it is asking for.
+     */
+    default void focusOnMenuOption(CardData source, String option) {}
+
     /** What a "choose …" effect does to a pick that is its controller's own card — see {@link #setAiOwnPick}. */
     enum AiOwnPick {
         /** Nothing the AI's pick among its own cards is steered by. */

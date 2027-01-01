@@ -1,6 +1,7 @@
 package shufflingway;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
@@ -21,6 +22,7 @@ import org.mockito.Answers;
 import org.mockito.ArgumentCaptor;
 
 import scraper.DeckDatabase.DeckCardDetail;
+import shufflingway.dialog.NameSelectionDialogs;
 
 /**
  * Consolidated behavioral tests for one-off card-specific action-ability logic — each section
@@ -195,6 +197,15 @@ abstract class CardBehaviorSupport {
                 List.of(), List.of(), List.of(), List.of(), List.of(),
                 false, false, null, false, false, false, false, false, 1,
                 null, null, null, text);
+    }
+
+    /**
+     * Skips a test that has a player name a Job on a machine without the app's own card database,
+     * the one in its data folder ({@link scraper.AppPaths}). A named Job is an index into the Jobs
+     * that database lists, so without it none can be named.
+     */
+    static void needsJobNames() {
+        assumeFalse(NameSelectionDialogs.jobNames(msg -> { }).isEmpty(), "needs the app's card database");
     }
 
     /** Builds a card of the given type/element carrying a single {@code job}. */
