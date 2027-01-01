@@ -29,7 +29,7 @@ import scraper.DeckDatabase.DeckCardDetail;
  * exception: it holds what is true of every LB card whatever its abilities.
  *
  * <p>Two kinds of LB test live elsewhere, on purpose. The LB deck's own rules — what may be cast
- * from it, when, and how the CPU plans a cast — are in {@link CardBehaviorTest}, beside the
+ * from it, when, and how the CPU plans a cast — are in the CardBehavior classes ({@link CardBehaviorSupport}), beside the
  * cast-limit gates they share with the hand. And an LB card that is one member of a family read by
  * a shared parser (23-130H Luso with Relm and Alisaie's choose-then-search, 25-111H The Emperor
  * among the search-trigger printings) is tested with its family, where a change to that parser is
@@ -1661,7 +1661,7 @@ class LimitBehaviorTest {
 	//
 	// The look clause says "reveal", not "look at", and carries a rider that acts on whichever
 	// card was taken. The readings either side of hers — a private look, a look with no rider, a
-	// rider the parser does not know — are in CardBehaviorTest with the look parser's other users.
+	// rider the parser does not know — are in the CardBehavior classes with the look parser's other users.
 	// =========================================================================================
 
 	private static final String LUNAFREYA_TEXT =
@@ -3088,7 +3088,7 @@ class LimitBehaviorTest {
 	// Forwards, draw 1 card.[[br]]《Dull》, discard 2 Category VII cards: Choose 1 Forward. Break it."
 	//
 	// Yuffie is Category VII, so one other Category VII Forward makes two. How the discard cost is
-	// read is tested in CardBehaviorTest, beside Folka's and Lumina's; these pay it.
+	// read is tested in the CardBehavior classes, beside Folka's and Lumina's; these pay it.
 	// =========================================================================================
 
 	private static final String YUFFIE_26_126R = "Limit Break -- 2[[br]]When Yuffie enters the field, if you control 2 "

@@ -213,6 +213,31 @@ class CPUOptionalTest {
 		assertTrue(CPUOptional.decide(cecil, damage(6)).accept());
 	}
 
+	/** The answer to an EX Burst that brings {@code b}, and does nothing for the reason {@code buysNothing}. */
+	private static CPUOptional.Decision burst(CPUOptional.Burst b, String buysNothing) {
+		return CPUOptional.decide(new CPUOptional.Offer(Cost.NONE, "Ifrit's EX Burst", 0, 0, 0, () -> true),
+				new CPUOptional.Board(40, 0, false, buysNothing, -1, null, b));
+	}
+
+	@Test
+	void anExBurstIsDeclinedWhereUsingItDoesMoreHarmThanGood() {
+		CPUOptional.acceptsEveryOffer = false;
+		assertTrue(burst(new CPUOptional.Burst(0, 0, 0, 3, -1, false), "nothing to choose").accept(), "nobody gains by it");
+		assertFalse(burst(new CPUOptional.Burst(3, 0, 0, 3, -1, false), null).accept(), "21-013H Feolthanos");
+		assertFalse(burst(new CPUOptional.Burst(0, 0, 0, 3, -1, true), null).accept());
+
+		assertFalse(burst(new CPUOptional.Burst(0, 0, 1, 3, -1, false), "nothing to choose").accept(), "21-119H Lenna");
+		assertTrue(burst(new CPUOptional.Burst(0, 0, 1, 3, -1, false), null).accept());
+
+		assertFalse(burst(new CPUOptional.Burst(0, 1, 0, 3, -1, false), "nothing to choose").accept(), "26-030C Cid (WOFF)");
+		assertTrue(burst(new CPUOptional.Burst(0, 1, 0, 0, -1, false), "nothing to choose").accept(), "no card to lose");
+		assertFalse(burst(new CPUOptional.Burst(0, 1, 0, 0, 1, false), null).accept(), "the one card it added");
+		assertTrue(burst(new CPUOptional.Burst(0, 1, 0, 0, 2, false), null).accept());
+
+		CPUOptional.acceptsEveryOffer = true;
+		assertTrue(burst(new CPUOptional.Burst(3, 0, 0, 3, -1, true), null).accept(), "the debug switch is a hard yes");
+	}
+
 	@Test
 	void theSelfDamageIsCountedOffTheText() {
 		assertEquals(1, CPUOptional.selfDamageIn(CECIL));

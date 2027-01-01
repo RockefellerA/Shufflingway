@@ -6,8 +6,8 @@ import java.util.Set;
 /**
  * Card builders and board placement shared across behaviour test classes.
  *
- * <p>{@link CardBehaviorTest} still carries private copies of these; new test classes use this one
- * so they do not have to reach into a 65,000-line file for a Forward.
+ * <p>{@link CardBehaviorSupport} still carries its own copies of these, for the classes that extend it;
+ * every other test class uses this one.
  */
 final class TestCards {
 

@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.IntStream;
@@ -12,6 +13,7 @@ import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 import scraper.DeckDatabase.DeckCardDetail;
+import shufflingway.net.ChoiceKind;
 
 /**
  * Cards of Opus 19 to 30, each ability on a board of its own. The card under test is P2's, whose choices
@@ -38,8 +40,9 @@ class LateOpusBehaviorTest {
 	private static CardData summon(String name) { return dealt(name, "Water", "Summon", 1, 0, null, null, "Draw 1 card."); }
 
 	/** P2's Main Phase 1, both hands empty and eight cards in each deck. */
-	private static MainWindow board() {
-		MainWindow mw = new MainWindow();
+	private static MainWindow board() { return board(new MainWindow()); }
+
+	private static MainWindow board(MainWindow mw) {
 		mw.gameState.startFirstTurn(GameState.Player.P1);
 		while (mw.gameState.getCurrentPlayer() != GameState.Player.P2 || mw.gameState.getCurrentPhase() != GameState.GamePhase.MAIN_1) mw.gameState.advancePhase();
 		mw.gameState.getP1Hand().clear();
@@ -970,7 +973,7 @@ class LateOpusBehaviorTest {
 
 	@Test
 	void cidAnswersTheExBurstThatRemovesHim() {
-		for (String burst : List.of("Choose 1 Forward. Deal it 1000 damage.", "Choose 1 Backup opponent controls. Break it.")) {
+		for (String burst : List.of("Choose 1 Forward. Deal it 9000 damage.", "Choose 1 Backup opponent controls. Break it.")) {
 			MainWindow mw = board();
 			p1(mw, dealt("Cid (WOFF)", "Ice", "Backup", 2, 0, "Mech", "WOFF", "When your opponent uses an EX Burst, your opponent randomly discards 1 card."), foe(9, 9000));
 			p2HandHolds(mw, fwd("A", "Fire", 1, 1000), fwd("B", "Fire", 1, 1000));
@@ -980,6 +983,118 @@ class LateOpusBehaviorTest {
 			resolve(mw);
 			assertEquals(1, mw.gameState.getP2Hand().size(), burst);
 		}
+	}
+
+	private static final String USES_AN_EX_BURST = "When your opponent uses an EX Burst, ";
+
+	private static CardData cidWoff() { return dealt("Cid (WOFF)", "Ice", "Backup", 2, 0, "Mech", "WOFF", USES_AN_EX_BURST + "your opponent randomly discards 1 card."); }
+
+	private static CardData feolthanos() {
+		return dealt("Feolthanos", "Fire", "Forward", 5, 9000, "Aegyl", "XII", USES_AN_EX_BURST + "Feolthanos deals your opponent 3 points of damage.[[br]]   "
+				+ "When Feolthanos is put from the field into the Break Zone, choose up to 2 Forwards. Deal them 9000 damage.");
+	}
+
+	private static CardData lenna() {
+		return dealt("Lenna", "Water", "Backup", 2, 0, "Princess", "V", "[[ex]]EX BURST[[/]] " + USES_AN_EX_BURST + "draw 1 card.[[br]]   [[s]]Raise[[/]] 《S》《Water》《Dull》: "
+				+ "Choose 1 Forward of cost 3 or less in your Break Zone. Play it onto the field dull.");
+	}
+
+	/** {@code isP1} takes a card with the EX Burst {@code burst} as a point of damage, and what comes of it resolves. */
+	private static void revealsBurst(MainWindow mw, boolean isP1, String type, String burst) {
+		CardData c = dealt("Burst", "Fire", type, 1, 0, null, null, "[[ex]]EX BURST[[/]] " + burst);
+		hold(mw, isP1, isP1 ? mw.gameState.getP1DamageZone() : mw.gameState.getP2DamageZone(), c);
+		mw.autoAbilityTriggers.triggerExBurst(c, isP1);
+		resolve(mw);
+	}
+
+	/** Whether the CPU, with {@code hand} cards, uses the EX Burst {@code burst} of a Summon on the board {@code setUp} makes. */
+	private static boolean cpuUses(String burst, int hand, Consumer<MainWindow> setUp) {
+		List<String> log = new ArrayList<>();
+		MainWindow mw = board(new MainWindow() { @Override void logEntry(String text) { log.add(text); } });
+		p2HandHolds(mw, many(hand));
+		setUp.accept(mw);
+		revealsBurst(mw, false, "Summon", burst);
+		return log.stream().noneMatch(l -> l.equals("[EX BURST] Burst — declined"));
+	}
+
+	@Test
+	void cidAnswersOnlyAnExBurstThatIsUsed() {
+		for (boolean uses : new boolean[] { true, false }) {
+			MainWindow mw = board(new MainWindow() {
+				@Override boolean decideYesNoAs(boolean chooserIsP1, ChoiceKind kind, String waitPrompt, BooleanSupplier localAsk, BooleanSupplier cpuAnswer) {
+					assertEquals(ChoiceKind.EX_BURST, kind);
+					assertTrue(chooserIsP1);
+					return uses;
+				}
+			});
+			p2(mw, cidWoff());
+			p1HandHolds(mw, fwd("A", "Fire", 1, 1000), fwd("B", "Fire", 1, 1000));
+			revealsBurst(mw, true, "Summon", "Draw 2 cards.");
+			assertEquals(uses ? 3 : 2, mw.gameState.getP1Hand().size(), uses ? "two drawn and one discarded" : "declined: nothing drawn, nothing discarded");
+			assertEquals(uses ? 1 : 0, mw.gameState.getP1BreakZone().size());
+		}
+	}
+
+	@Test
+	void theCpuDeclinesAnExBurstThatWouldOnlyFeedCid() {
+		Consumer<MainWindow> cid = mw -> p1(mw, cidWoff(), foe(5, 9000));
+		assertFalse(cpuUses("Draw 1 card.", 0, cid), "the card drawn is the one discarded");
+		assertFalse(cpuUses("Draw 2 cards, then discard 1 card.", 0, cid));
+		assertFalse(cpuUses("Draw 1 card. If your opponent has received 5 points of damage or more, draw 2 cards instead.", 0, cid));
+		assertFalse(cpuUses("Search for 1 Forward and add it to your hand.", 0, cid), "nor a card it searches for");
+		assertFalse(cpuUses("Choose 1 Forward in your Break Zone. Add it to your hand.", 0, cid.andThen(mw -> p2BreakZoneHolds(mw, fwd("Buried", "Fire", 3, 7000)))));
+		assertTrue(cpuUses("Draw 1 card.", 0, mw -> p1(mw, foe(5, 9000))), "no Cid");
+		assertTrue(cpuUses("Draw 1 card.", 2, cid), "the discard may take another card");
+		assertTrue(cpuUses("Draw 2 cards.", 0, cid), "one of the two stays");
+		assertTrue(cpuUses("Draw 1 card. If your opponent has received 5 points of damage or more, draw 2 cards instead.", 0,
+				cid.andThen(mw -> hold(mw, true, mw.gameState.getP1DamageZone(), many(5)))));
+		assertTrue(cpuUses("Choose 1 Forward. Deal it 9000 damage. Draw 1 card.", 0, cid), "it breaks a Forward besides");
+		assertTrue(cpuUses("Choose 1 Forward. Deal it 4000 damage.", 0, cid), "there is no card to lose");
+		assertFalse(cpuUses("Choose 1 Forward. Deal it 4000 damage.", 2, cid), "a card for damage that breaks nothing");
+	}
+
+	@Test
+	void theCpuDoesNotDiscardForAnExBurstWhoseCardCidWouldTake() {
+		for (int hand : new int[] { 1, 2 }) {
+			MainWindow mw = board();
+			p1(mw, cidWoff());
+			p2HandHolds(mw, many(hand));
+			revealsBurst(mw, false, "Backup", "When Burst enters the field, you may discard 1 card. If you do so, draw 1 card.");
+			assertEquals(hand == 1 ? 0 : 2, mw.gameState.getP2BreakZone().size(), "with " + hand + " in hand");
+			assertEquals(1, mw.gameState.getP2Hand().size());
+		}
+	}
+
+	@Test
+	void theCpuDeclinesAnyExBurstAgainstFeolthanos() {
+		for (String burst : List.of("Draw 1 card.", "Choose 1 Forward. Break it.")) {
+			MainWindow mw = board();
+			p1(mw, feolthanos());
+			revealsBurst(mw, false, "Summon", burst);
+			assertEquals(1, mw.gameState.getP2DamageZone().size(), burst);
+			assertEquals(List.of("Feolthanos"), names(mw.p1ForwardCards));
+		}
+	}
+
+	@Test
+	void theCpuDeclinesAnExBurstThatOnlyDrawsForLenna() {
+		Consumer<MainWindow> lenna = mw -> { p1(mw, lenna(), foe(5, 9000)); mw.p1ForwardStates.set(0, CardState.DULL); };
+		assertFalse(cpuUses("Choose 1 active Forward opponent controls. Break it.", 2, lenna), "nothing to choose");
+		assertFalse(cpuUses("Choose 1 Forward opponent controls. Dull it.", 2, lenna), "dull already");
+		assertFalse(cpuUses("Choose 1 Forward. Deal it 4000 damage.", 2, lenna), "it breaks nothing");
+		assertFalse(cpuUses("Choose 1 Forward. Deal it 3000 damage for each Backup you control.", 2, lenna), "it has no Backup");
+		assertTrue(cpuUses("Choose 1 Forward. Deal it 3000 damage for each Backup you control.", 2, lenna.andThen(mw -> payers(mw, "Fire", 3))));
+		assertTrue(cpuUses("Choose 1 Forward. Break it.", 2, lenna));
+		assertTrue(cpuUses("Draw 1 card.", 0, lenna), "a card each");
+		assertTrue(cpuUses("Choose 1 Forward opponent controls. Dull it.", 2, mw -> { p1(mw, foe(5, 9000)); mw.p1ForwardStates.set(0, CardState.DULL); }), "no Lenna");
+	}
+
+	@Test
+	void theCpuDeclinesAnExBurstThatCouldOnlyTakeItsOwnForward() {
+		Consumer<MainWindow> dullFoe = mw -> { p1(mw, foe(5, 9000)); mw.p1ForwardStates.set(0, CardState.DULL); p2(mw, fwd("Own", "Fire", 4, 8000)); };
+		assertFalse(cpuUses("Choose 1 active Forward. Break it.", 2, dullFoe));
+		assertTrue(cpuUses("Choose 1 active Forward. It gains +2000 power until the end of the turn.", 2, dullFoe), "a help to its own");
+		assertTrue(cpuUses("Choose 1 Forward. Break it.", 2, dullFoe), "P1's can be chosen");
 	}
 
 	@Test

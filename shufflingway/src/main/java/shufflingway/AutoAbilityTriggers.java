@@ -6308,11 +6308,12 @@ final class AutoAbilityTriggers {
 		// Heard from here for the same reason, on either side: a burst that does nothing is not one.
 		SoundEffects.play(Sound.EX_BURST);
 		if (isP1) mw.startExBurstGlow(exBurstDamageSlot(card));
-		// Asked of the damaged player, whoever holds that seat; the AI always activates, but for a
-		// discard it would not make for the same offer on the Stack.
+		// Asked of the damaged player, whoever holds that seat; the AI activates, but for a burst that would do it more
+		// harm than good, and for a discard it would not make for the same offer on the Stack.
 		String shownEffect = effect;
-		BooleanSupplier cpuPays = discardOffer == null ? () -> true
-				: weighedByCpu(discardOffer, isP1, card, card.name() + " — " + effect, () -> aiAccepts("EX Burst"));
+		BooleanSupplier cpuPays = discardOffer == null ? () -> cpuUsesBurst(card, shownEffect, 0, isP1)
+				: () -> cpuUsesBurst(card, CPUOptional.payoffOf(discardOffer.effectText()), ActionResolver.youMayDiscardCount(discardOffer.effectText()), isP1)
+						&& weighedByCpu(discardOffer, isP1, card, card.name() + " — " + shownEffect, () -> aiAccepts("EX Burst")).getAsBoolean();
 		boolean activate = mw.decideYesNoAs(isP1, shufflingway.net.ChoiceKind.EX_BURST,
 				"Waiting for your opponent to decide on " + card.name() + "'s EX Burst...",
 				() -> askExBurst(card, shownEffect),
@@ -6337,9 +6338,9 @@ final class AutoAbilityTriggers {
 		if (card.isSummon()) { mw.currentResolutionIsSummon = true; mw.currentSummonSource = card; }
 		try { fn.accept(ctx); } finally { mw.currentResolutionIsSummon = false; mw.currentSummonSource = null; }
 		withBatch(() -> {
-			collectEventTriggers("opponent uses ex burst", !isP1);
+			collectEventTriggers(OPPONENT_USES_EX_BURST, !isP1);
 			watchers.keySet().removeAll(fieldCards(!isP1));
-			watchers.forEach((c, abilities) -> abilities.stream().filter(fa -> fa.trigger().equals("opponent uses ex burst"))
+			watchers.forEach((c, abilities) -> abilities.stream().filter(fa -> fa.trigger().equals(OPPONENT_USES_EX_BURST))
 					.forEach(fa -> executeAutoAbility(fa, c, !isP1)));
 		});
 		mw.showStackWindowIfNeeded();
@@ -6356,6 +6357,95 @@ final class AutoAbilityTriggers {
 		for (AutoAbility fa : card.autoAbilities())
 			if (fa.youMay() && fa.effectText().trim().equalsIgnoreCase(taken)) return fa;
 		return null;
+	}
+
+	/** The trigger of "When your opponent uses an EX Burst, …": the burst was used, not merely revealed. */
+	private static final String OPPONENT_USES_EX_BURST = "opponent uses ex burst";
+
+	/** What those abilities do: Feolthanos's "deals your opponent 3 points of damage", Cid (WOFF)'s discard, Lenna's draw. */
+	private static final Pattern BURST_ANSWER = Pattern.compile("(?i)\\bdeals\\s+your\\s+opponent\\s+(?<damage>\\d+)\\s+points?\\s+of\\s+damage\\b"
+			+ "|^your\\s+opponent\\s+(?:randomly\\s+)?discards\\s+(?<discards>\\d+)\\s+cards?\\b|^draw\\s+(?<draws>\\d+)\\s+cards?\\b");
+
+	/**
+	 * Whether the CPU on {@code isP1}'s side uses {@code card}'s EX Burst, as {@link CPUOptional} weighs it.
+	 *
+	 * @param does what the burst does, once {@code paid} cards have been discarded for it (7-063C Rem)
+	 */
+	private boolean cpuUsesBurst(CardData card, String does, int paid, boolean isP1) {
+		String text = ActionResolver.resolveExBurstInstead(does.trim(), card, true).replaceFirst("(?i)^you\\s+may\\s+", "");
+		int damage = 0, discards = 0, draws = 0;
+		for (CardData c : fieldCards(!isP1))
+			for (AutoAbility fa : mw.effectiveAutoAbilities(c)) {
+				Matcher m = BURST_ANSWER.matcher(fa.effectText().trim());
+				if (!fa.trigger().equals(OPPONENT_USES_EX_BURST) || !m.find()) continue;
+				if (m.group("damage") != null) damage += Integer.parseInt(m.group("damage"));
+				else if (m.group("discards") != null) discards += Integer.parseInt(m.group("discards"));
+				else draws += Integer.parseInt(m.group("draws"));
+			}
+		int hand = mw.playerHand(isP1).size() - paid;
+		int added = addsToHand(text, card, isP1);
+		CPUOptional.Burst burst = new CPUOptional.Burst(damage, discards, draws, hand, added < 0 ? -1 : hand + added, takesOnlyItsOwn(text, card, isP1));
+		CPUOptional.Offer offer = new CPUOptional.Offer(CPUOptional.Cost.NONE, card.name() + "'s EX Burst",
+				CPUOptional.drawsIn(text), CPUOptional.millsIn(text), CPUOptional.selfDamageIn(text), () -> true);
+		CPUOptional.Decision d = CPUOptional.decide(offer, new CPUOptional.Board(
+				(isP1 ? mw.gameState.getP1MainDeck() : mw.gameState.getP2MainDeck()).size(),
+				(isP1 ? mw.gameState.getP1DamageZone() : mw.gameState.getP2DamageZone()).size(),
+				mw.cannotLoseTheGame(isP1), burstBuysNothing(text, card, isP1), -1, null, burst));
+		if (!d.accept()) mw.logEntry("[CPU] declines" + ComputerPlayer.reasoning(" (" + d.reason() + ")") + ": " + offer.what());
+		return d.accept();
+	}
+
+	/** Why {@code text}, an EX Burst's effect, would do nothing for {@code isP1}'s side now, or {@code null} when it would, or that cannot be told. */
+	private String burstBuysNothing(String text, CardData card, boolean isP1) {
+		if (payoffParts(text).size() == 1 && Boolean.FALSE.equals(triggerConditionHolds(text, card, isP1))) return "its condition is not met";
+		String idle = nothingToActOn(text, card, isP1);
+		if (idle != null) return idle;
+		return !isP1 && mw.cpuSeat().worthNothing(text, card) ? "it would change nothing that matters" : null;
+	}
+
+	/**
+	 * Whether {@code text} is one choice that has to be made and could only be made among {@code isP1}'s own cards, none of
+	 * which it does any good, with nothing drawn for it.
+	 */
+	private boolean takesOnlyItsOwn(String text, CardData card, boolean isP1) {
+		TargetSpec spec = PAYOFF_CHOICE.matcher(text).find() && payoffParts(text).size() == 1 && CPUOptional.drawsIn(text) == 0
+				? ActionResolver.targetSpec(text, card) : null;
+		if (spec == null || spec.upTo() || spec.zone() != null) return false;
+		List<ForwardTarget> eligible = mw.eligibleChoiceTargets(spec, card, isP1, false).stream()
+				.filter(t -> !mw.shieldedFromExBursts(fieldCardData(t), t.isP1())).toList();
+		return !eligible.isEmpty() && eligible.stream().allMatch(t -> t.isP1() == isP1) && eligible.stream().noneMatch(choiceServes(text, spec, isP1));
+	}
+
+	/** "draw 1 card.", "draw 2 cards, then discard 1 card.", after a condition or not. */
+	private static final Pattern PART_DRAWS = Pattern.compile("(?i)^(?:if\\s+(?<cond>[^,]+),\\s+)?draw\\s+(?<n>\\d+)\\s+cards?"
+			+ "(?:,?\\s+then\\s+(?:discard|put|place)\\s+(?<back>\\d+)\\s+cards?\\b[^.]*|\\s+(?<instead>instead))?\\.?$");
+	/** A part that puts one card into the hand and does nothing else, found in the deck or the Break Zone. */
+	private static final Pattern PART_ADDS_ONE = Pattern.compile("(?i)^(?:search\\s+for\\s+1\\s|choose\\s+1\\s[^.]*\\b(?:in|from)\\s+your\\s+Break\\s+Zone\\b|(?:reveal|look\\s+at)\\s+the\\s+top\\s)[^.]*"
+			+ "(?:\\.\\s+(?:If\\s+it\\s+is\\s+[^.,]+,\\s+)?)?\\badd\\s+(?:it|1\\s+[^.]+?)\\s+to\\s+your\\s+hand"
+			+ "(?:\\s+and\\s+return\\s+the\\s+other\\s+cards\\s+to\\s+the\\s+bottom\\s+of\\s+your\\s+deck(?:\\s+in\\s+any\\s+order)?)?\\.?$");
+
+	/** How many cards {@code text} leaves {@code isP1}'s side up in hand where that is all it does; {@code -1} for a text that does more, or adds none. */
+	private int addsToHand(String text, CardData card, boolean isP1) {
+		int added = 0;
+		boolean adds = false;
+		for (String part : payoffParts(text)) {
+			Matcher draws = PART_DRAWS.matcher(part);
+			if (draws.matches()) {
+				boolean instead = draws.group("instead") != null;
+				DamageInsteadCondition cond = instead ? ActionResolver.parseDamageInsteadCondition(draws.group("cond")) : null;
+				if (instead ? cond == null || !ActionResolver.insteadConditionMet(new GameContextImpl(mw, isP1, true), cond)
+						: Boolean.FALSE.equals(triggerConditionHolds(part, card, isP1))) continue;
+				int net = Integer.parseInt(draws.group("n")) - (draws.group("back") == null ? 0 : Integer.parseInt(draws.group("back")));
+				added = instead ? net : added + net;
+			} else if (PART_ADDS_ONE.matcher(part).matches()) {
+				added++;
+			} else {
+				if (nothingToActOn(part, card, isP1) == null) return -1;
+				continue;
+			}
+			adds = true;
+		}
+		return adds ? added : -1;
 	}
 
 	/** An EX Burst effect whose first words are "you may search". */

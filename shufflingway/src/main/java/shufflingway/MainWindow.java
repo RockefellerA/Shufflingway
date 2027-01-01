@@ -18961,7 +18961,7 @@ public class MainWindow {
 	 * (30-083H Ravana), one given to it (21-048L Princess Sarah), or one over every Forward (5-075L
 	 * Wol) or its own side's (21-061H Ursula) this turn.
 	 */
-	private boolean shieldedFromExBursts(CardData c, boolean sideIsP1) {
+	boolean shieldedFromExBursts(CardData c, boolean sideIsP1) {
 		if (cannotBeChosenByExBurstThisTurn.contains(c)) return true;
 		if (!lostAbilitiesCards.contains(c) && ActionResolver.hasCannotBeChosenByExBurstsFieldAbility(c)) return true;
 		return (forwardsCannotBeChosenByExBurstThisTurn || turn(sideIsP1).forwardsCannotBeChosenByExBurstThisTurn)

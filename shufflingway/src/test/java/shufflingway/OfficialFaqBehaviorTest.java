@@ -31,7 +31,7 @@ import scraper.DeckDatabase.DeckCardDetail;
  * casting-cost rulings.
  *
  * <p>What is left out: cards whose behaviour is already tested in another class
- * ({@link CardBehaviorTest}, {@link SummonBehaviorTest}, {@link LimitBehaviorTest} and the rest —
+ * (the CardBehavior classes, {@link SummonBehaviorTest}, {@link LimitBehaviorTest} and the rest —
  * by serial, or by their printed text where a test carries it without one); rulings that only
  * point at the general rules ("see the keywords explanations") or concern a translation; and
  * rulings with nothing observable to assert (when a choice is "made at resolution", say).

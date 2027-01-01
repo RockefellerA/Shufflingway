@@ -6886,7 +6886,7 @@ class SummonBehaviorTest {
 	// and/or Category X Characters in your Break Zone from the game to reduce the cost required to
 	// cast Bahamut by 5. Choose 1 Forward. Deal it 10000 damage. If it is put from the field into
 	// the Break Zone this turn, remove it from the game instead." The Break Zone reduction is
-	// CardBehaviorTest's (everyBreakZoneReductionReadsWhole).
+	// the CardBehavior classes' (everyBreakZoneReductionReadsWhole).
 	// =========================================================================================
 
 	private static final String BAHAMUT_16_132S = "Before paying the cost to cast Bahamut, you can remove 10 Fire "

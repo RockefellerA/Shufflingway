@@ -5620,6 +5620,25 @@ class ComputerPlayer implements OpponentController {
 		return worth == null ? null : worth.plus(tails);
 	}
 
+	/**
+	 * Whether {@code text}, resolving for P2 off {@code source}, is known to be worth nothing as the board stands: damage that
+	 * breaks no Forward, a dull of one that is dull. False for a wording {@link #effectWorth} does not read; for a menu, whose
+	 * options it counts as nothing where it cannot read them; and for a Freeze of all P1's Forwards, which it counts on the
+	 * dull ones alone, though an active one may attack yet.
+	 */
+	boolean worthNothing(String text, CardData source) {
+		if (WORTH_MENU.matcher(text.trim()).matches() || WORTH_FREEZES_ALL.matcher(text.trim()).matches()) return false;
+		if (AbilityTiming.onlyHitsItsChoice(text)) {
+			Consumer<GameContext> effect = ActionResolver.parse(text, source);
+			return effect != null && p1Combatants().stream().filter(t -> choiceReaches(text, source, t, false)).allMatch(t -> {
+				DamageForecast.Hit hit = DamageForecast.on(t, effect, new GameContextImpl(mw, false, true), null);
+				return hit != null && !breaks(hit, t, 1);
+			});
+		}
+		EffectWorth worth = effectWorth(text, source, null, null);
+		return worth != null && worth.most() <= 0;
+	}
+
 	/** The most {@code picks} of {@code options} from the {@code at}-th on come to, no two of them taking the same card. */
 	private static double bestPicks(List<EffectWorth> options, int at, int picks, Set<ForwardTarget> taken) {
 		if (picks <= 0 || at >= options.size()) return 0;

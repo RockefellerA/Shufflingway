@@ -25,6 +25,7 @@ import java.util.regex.Pattern;
  *       {@link #LOSING_DAMAGE} — unless a "can't lose the game" effect protects it;</li>
  *   <li>an offer that removes cards from the top of the deck is declined when the deck cannot
  *       spare them: what is left would not cover the next draw phase ({@link #DRAW_PHASE_CARDS});</li>
+ *   <li>an EX Burst is declined when using it would do the seat more harm than good ({@link Burst});</li>
  *   <li>an offer that costs nothing ({@link #FREE}) is taken;</li>
  *   <li>an offer with a price is declined when what it buys has nothing to act on
  *       ({@link Board#nothingToActOn}) — the price would be paid for nothing — or when it would have to
@@ -120,9 +121,15 @@ final class CPUOptional {
 	 *                       one the AI picks — or {@code -1} when the payoff is no such break
 	 * @param trade          what an offer paid in cards ({@link #CARD_PRICES}) trades, or {@code null}
 	 *                       for any other
+	 * @param burst          what using the EX Burst on offer brings with it, or {@code null} for any other offer
 	 */
 	record Board(int deckSize, int damage, boolean cannotLose, String nothingToActOn, int breakTargetCost,
-			CardTrade trade) {
+			CardTrade trade, Burst burst) {
+		/** A board for an offer that is not an EX Burst. */
+		Board(int deckSize, int damage, boolean cannotLose, String nothingToActOn, int breakTargetCost, CardTrade trade) {
+			this(deckSize, damage, cannotLose, nothingToActOn, breakTargetCost, trade, null);
+		}
+
 		/** A board whose payoff is not a break of an opposing card. */
 		Board(int deckSize, int damage, boolean cannotLose, String nothingToActOn) {
 			this(deckSize, damage, cannotLose, nothingToActOn, -1, null);
@@ -172,6 +179,20 @@ final class CPUOptional {
 			this(cards, thrownCost, boughtCost, damageBreaksNothing, noLandingCard, -1, -1);
 		}
 	}
+
+	/**
+	 * What using an EX Burst brings with it beyond its own effect: what the opponent's "When your opponent uses an EX Burst,
+	 * …" abilities do about it, and where the burst itself would land badly.
+	 *
+	 * @param damage        points of damage the opponent's cards deal the seat for it (21-013H Feolthanos)
+	 * @param discards      cards they have it discard at random (26-030C Cid (WOFF))
+	 * @param opponentDraws cards the opponent draws for it (21-119H Lenna)
+	 * @param hand          cards the seat holds
+	 * @param handAfter     cards it would hold as those abilities resolve, where all the burst does is put cards into its
+	 *                      hand; {@code -1} for any other burst
+	 * @param takesOwn      the burst is one choice that has to be made, and could only take a card of the seat's own, to no good
+	 */
+	record Burst(int damage, int discards, int opponentDraws, int hand, int handAfter, boolean takesOwn) {}
 
 	/** The damage that loses the game — the check {@link MainWindow} makes on every point received. */
 	static final int LOSING_DAMAGE = 7;
@@ -227,6 +248,8 @@ final class CPUOptional {
 		if (board != null && offer.mills() > 0 && board.deckSize() - offer.draws() - offer.mills() < DRAW_PHASE_CARDS)
 			return new Decision(false, "the deck cannot spare " + offer.mills() + " of its " + board.deckSize()
 					+ " cards and still cover the next draw phase");
+		Decision burst = board == null || board.burst() == null ? null : burst(board.burst(), board.nothingToActOn());
+		if (burst != null) return burst;
 		if (FREE.contains(offer.cost())) return new Decision(true, "it costs nothing");
 		if (board != null && board.nothingToActOn() != null) return new Decision(false, board.nothingToActOn());
 		if (board != null && offer.cost() == Cost.SACRIFICE_SELF && board.breakTargetCost() >= 0)
@@ -239,6 +262,23 @@ final class CPUOptional {
 			return new Decision(true, "a card from its Break Zone costs next to nothing");
 		if (offer.cost() == Cost.OTHER) return new Decision(false, "nothing tells what it costs");
 		return new Decision(offer.current().getAsBoolean(), null);
+	}
+
+	/**
+	 * The rules for an EX Burst, or {@code null} where nothing speaks against using it. Damage for using it is never worth
+	 * taking. A burst that buys nothing is not worth a card, whether the seat would discard it or the opponent draw it; and one
+	 * that only fills the hand is not worth using when the discard would take all it added.
+	 *
+	 * @param buysNothing why the burst would do nothing for the seat, or {@code null}
+	 */
+	private static Decision burst(Burst b, String buysNothing) {
+		if (b.damage() > 0)
+			return new Decision(false, "the opponent would deal it " + b.damage() + " damage for using it");
+		if (b.takesOwn()) return new Decision(false, "it could only take a card of its own");
+		if (buysNothing != null && b.opponentDraws() > 0) return new Decision(false, buysNothing + ", and the opponent would draw for it");
+		if (buysNothing != null && b.discards() > 0 && b.hand() > 0) return new Decision(false, buysNothing + ", and it would discard for it");
+		if (b.handAfter() > 0 && b.handAfter() <= b.discards()) return new Decision(false, "it would discard all that it added to its hand");
+		return null;
 	}
 
 	/**
