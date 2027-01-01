@@ -4732,7 +4732,8 @@ final class GameContextImpl implements GameContext {
 								: ActionResolver.chooseForStack(copied.effectText(), newSource, 0, selectCtx)));
 				List<ForwardTarget> preTargets = mw.autoAbilityTriggers.targetsJustChosen(choices, newSource, selectCtx);
 				StackEntry copyEntry = new StackEntry(newSource, null, copied, isP1, 0, false, preTargets,
-						false, false, 0, 0, chosen.triggerCard(), chosen.enteredCard());
+						false, false, 0, 0, chosen.triggerCard(), chosen.enteredCard())
+						.withCastSummonCost(chosen.castSummonCost());
 				mw.gameState.insertStack(mw.gameState.stackSize(), copyEntry);
 				mw.recordStackChoices(copyEntry, choices);
 				mw.settleChoiceFallout(copyEntry);

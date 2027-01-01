@@ -672,8 +672,24 @@ class TutorialTest {
 		playTopicUntil(t, "Summons and the Stack", "Respond", () -> t.step() != null && "Click Respond".equals(t.step().prompt));
 		onEdt(() -> { TutorialPlayer.clickTarget(on.letHappenButton().get()); return null; });
 		assertNotNull(onEdt(() -> window.game().stackWindow()), "OK worked while Respond was asked for");
-		assertEquals(1, onEdt(() -> window.game().state().getStack().size()));
+		for (int i = 0; i < 10; i++) {   // past the moment in which Space does nothing in a window that has just opened
+			Thread.sleep(150);
+			onEdt(() -> { pressSpace(); return null; });
+		}
+		assertEquals(1, onEdt(() -> window.game().state().getStack().size()), "nor does Space");
 		onEdt(() -> { TutorialPlayer.clickTarget(on.respondButton().get()); return null; });
 		assertTrue(onEdt(() -> window.game().isResponding()));
+	}
+
+	@Test
+	void spacePassesInTheStackWindowOnTheStepThatAsksForIt() throws Exception {
+		Tutorial t = open();
+		playTopicUntil(t, "Summons and the Stack", "OK", () -> t.step() != null && "Click OK or press the Spacebar".equals(t.step().prompt));
+		assertEquals(1, onEdt(() -> window.game().state().getStack().size()));
+		await("Space to have passed", () -> {
+			if (window.game().state().getStack().isEmpty()) return true;
+			pressSpace();
+			return false;
+		});
 	}
 }

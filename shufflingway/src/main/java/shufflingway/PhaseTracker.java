@@ -195,12 +195,11 @@ public class PhaseTracker extends JPanel {
         new Color(0xaaaaaa));  // label of a phase to come
 
     /**
-     * Beige and dark brown, under both Latte and Espresso: a strip that stands apart from the
-     * panels around it in either. Each brown keeps the lightness of the grey it replaces, so the
-     * bevelled track and the passed / still-to-come contrast read as they do in Classic; the
+     * Beige and dark brown, under Latte. Each brown keeps the lightness of the grey it replaces, so
+     * the bevelled track and the passed / still-to-come contrast read as they do in Classic; the
      * outlines and text are Latte's own text colour.
      */
-    private static final Palette ROAST = new Palette(
+    private static final Palette LATTE = new Palette(
         new Color(0xddcbb0),
         new Color(0xa08468),
         new Color(0x3a2a1f),
@@ -214,7 +213,7 @@ public class PhaseTracker extends JPanel {
 
     /**
      * Polished silver under Paladin, trimmed in gold along the bottom rule. Each colour keeps the
-     * lightness of the grey it replaces, as {@link #ROAST} does; the outlines and text are
+     * lightness of the grey it replaces, as {@link #LATTE} does; the outlines and text are
      * Paladin's navy.
      */
     private static final Palette SILVER = new Palette(
@@ -246,6 +245,23 @@ public class PhaseTracker extends JPanel {
         new Color(0x6a6480),
         new Color(0xaaa4bb),
         new Color(0x5d586c));
+
+    /**
+     * The darkest roast under Espresso, a shade darker than the panels around it, with Espresso's own
+     * crema for "TURN N" and its caramel for the bottom rule. The roles are mirrored for the dark
+     * ground as {@link #OBSIDIAN}'s are.
+     */
+    private static final Palette ESPRESSO = new Palette(
+        new Color(0x1f1a17),
+        new Color(0xa8693a),
+        new Color(0xe3d4c2),
+        new Color(0xd6c5b1),
+        new Color(0x7d6654),
+        new Color(0x0f0c0a),
+        new Color(0x463a32),
+        new Color(0x7c6757),
+        new Color(0xb9a590),
+        new Color(0x6d5b4d));
 
     /**
      * White and pale blue under Classic Blue. Its background is only the theme's ground: the strip is
@@ -281,7 +297,8 @@ public class PhaseTracker extends JPanel {
             case CLASSIC -> GREY;
             case PALADIN -> SILVER;
             case DARK_KNIGHT -> OBSIDIAN;
-            case LIGHT, DARK -> ROAST;
+            case LIGHT -> LATTE;
+            case DARK -> ESPRESSO;
             case CLASSIC_BLUE -> CLASSIC_BLUE;
             case MODERN_BLUE -> MODERN_BLUE;
         };

@@ -34,6 +34,9 @@ public final class TitleRules {
     public static final int MIN_CATEGORY_CARDS = 30;
     /** Copies allowed of each card that is in the deck by an exception rather than its category. */
     public static final int MAX_EXCEPTION_COPIES = 3;
+    /** What may be in a deck without being of its category, for a player whose card was refused for that. */
+    static final String EXCEPTIONS_NOTE =
+            "(Exceptions are Category: " + SPECIAL + " or Job: " + STANDARD_UNIT + ".)";
 
     private TitleRules() {}
 
@@ -60,13 +63,15 @@ public final class TitleRules {
 
     /**
      * The outcome of a check: the category the deck is legal under, or why it is not legal.
-     * Exactly one of the two is non-null.
+     * Exactly one of the two is non-null. {@code note} is a further line explaining the reason,
+     * or null when the reason says it all.
      */
-    public record Verdict(String category, String reason) {
+    public record Verdict(String category, String reason, String note) {
         public boolean legal() { return category != null; }
 
-        static Verdict legal(String category) { return new Verdict(category, null); }
-        static Verdict refused(String reason) { return new Verdict(null, reason); }
+        static Verdict legal(String category) { return new Verdict(category, null, null); }
+        static Verdict refused(String reason) { return new Verdict(null, reason, null); }
+        static Verdict refused(String reason, String note) { return new Verdict(null, reason, note); }
     }
 
     /**
@@ -91,27 +96,29 @@ public final class TitleRules {
         // Most cards first: that is the category a player building this deck meant.
         List<Map.Entry<String, Integer>> ranked = counts.entrySet().stream()
                 .sorted((a, b) -> b.getValue() - a.getValue()).toList();
-        String firstReason = null;
+        Verdict firstRefusal = null;
         for (Map.Entry<String, Integer> e : ranked) {
-            String reason = refusalUnder(deck, e.getKey(), e.getValue());
-            if (reason == null) return Verdict.legal(e.getKey());
-            if (firstReason == null) firstReason = reason;
+            Verdict v = checkUnder(deck, e.getKey(), e.getValue());
+            if (v.legal()) return v;
+            if (firstRefusal == null) firstRefusal = v;
         }
-        return Verdict.refused(firstReason);
+        return firstRefusal;
     }
 
-    /** Why {@code deck} is not legal with {@code category} as its category, or null if it is. */
-    private static String refusalUnder(List<Card> deck, String category, int inCategory) {
+    /** Whether {@code deck} is legal with {@code category} as its category. */
+    private static Verdict checkUnder(List<Card> deck, String category, int inCategory) {
         if (inCategory < MIN_CATEGORY_CARDS)
-            return "Needs " + MIN_CATEGORY_CARDS + " cards of one category (" + category + " has " + inCategory + ")";
+            return Verdict.refused("Needs " + MIN_CATEGORY_CARDS + " cards of one category ("
+                    + category + " has " + inCategory + ")");
         for (Card c : deck) {
             if (c.copies() <= 0 || c.inCategory(category)) continue;
             if (!c.allowedAnywhere())
-                return c.serial() + " is not in category " + category;
+                return Verdict.refused(c.serial() + " is not in category " + category, EXCEPTIONS_NOTE);
             if (c.copies() > MAX_EXCEPTION_COPIES)
-                return c.serial() + ": at most " + MAX_EXCEPTION_COPIES + " copies outside the deck's category";
+                return Verdict.refused(c.serial() + ": at most " + MAX_EXCEPTION_COPIES
+                        + " copies outside the deck's category");
         }
-        return null;
+        return Verdict.legal(category);
     }
 
     /**

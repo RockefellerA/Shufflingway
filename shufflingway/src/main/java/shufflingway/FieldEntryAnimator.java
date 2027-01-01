@@ -305,7 +305,8 @@ final class FieldEntryAnimator {
 				mw.currentSummonSourceIsP1   = sumSourceP1;
 				mw.currentResolutionIsSummon = isSummon;
 				try {
-					mw.autoAbilityTriggers.triggerAutoAbilitiesForEntersField(card, isP1, paidExtraCost);
+					mw.autoAbilityTriggers.aheadOfPayment(
+							() -> mw.autoAbilityTriggers.triggerAutoAbilitiesForEntersField(card, isP1, paidExtraCost));
 				} finally {
 					mw.lastCardWasCast        = prevCast;
 					mw.lastCardWarpedIn       = prevWarp;

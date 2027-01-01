@@ -53,6 +53,10 @@ import shufflingway.net.MatchSetup;
  * phase transition only the player whose turn it is has a window to walk into, so they offer it: a
  * PRIORITY_OFFER goes out ahead of the ADVANCE_PHASE, and the pass that answers it lets the phase move on.
  *
+ * <p><b>Whoever puts an entry on the Stack is done with it first.</b> They may add more above it, so the other
+ * player is asked only once a {@link ChoiceKind#STACK_YIELD} says they do not ({@link #yieldStack},
+ * {@link #waitsForYield}); the pass that lets it resolve comes after that.
+ *
  * <p><b>The opponent's actions are taken in turn.</b> The two clients reach one point in the game at
  * different times, so what arrives is kept in {@link #held} until this board has come to rest where
  * theirs was when they acted ({@link #isAtRest}). Answers are not: this client may be stopped until it has one.
@@ -92,6 +96,8 @@ class RemoteOpponent implements OpponentController {
 		held.clear();
 		heldPoll.stop();
 		mw.setAwaitingRemoteBlock(false);
+		yieldNotice.stop();
+		if (yieldDialog != null) mw.refreshOpponentWaitBlock();
 		for (StackWait w : stackWaits) w.released = true;
 		for (Parked p : parked) p.end();
 		if (block      != null) block.accept(null);
@@ -156,7 +162,7 @@ class RemoteOpponent implements OpponentController {
 	private long heldSince;
 
 	/**
-	 * Whether {@code action} waits behind what the opponent did before it. A pass does: it says they
+	 * Whether {@code action} waits behind what the opponent did before it. A pass or a yield does: it says they
 	 * are done, so what they did first comes first. An answer to a question never does, nor a BLOCK:
 	 * this client may be stopped until it has it. Nor does the opening hand, settled before there is a
 	 * board, or a goodbye.
@@ -170,11 +176,12 @@ class RemoteOpponent implements OpponentController {
 		};
 	}
 
-	/** Which pass {@code action} is, or {@code null} for anything else. */
+	/** Which pass {@code action} is, a yield among them, or {@code null} for anything else. */
 	private static ChoiceKind passKind(GameAction action) {
 		if (action.type() != ActionType.CHOICE) return null;
 		String kind = action.payload().optString("kind", "");
 		return kind.equals(ChoiceKind.STACK_PASS.name())    ? ChoiceKind.STACK_PASS
+			 : kind.equals(ChoiceKind.STACK_YIELD.name())   ? ChoiceKind.STACK_YIELD
 			 : kind.equals(ChoiceKind.PRIORITY_PASS.name()) ? ChoiceKind.PRIORITY_PASS
 			 : null;
 	}
@@ -210,42 +217,56 @@ class RemoteOpponent implements OpponentController {
 	}
 
 	/**
-	 * Whether this client has come to rest at a point where the opponent may act: waiting for their
-	 * pass with nothing begun since the wait did, or with no wait, nothing under way and the Stack
-	 * empty. Inside a battle of theirs only a wait counts, as they act there in priority windows alone.
+	 * Whether nothing is under way on this client: with a wait for their pass holding the EDT, nothing begun since it
+	 * did. Never while they have a question to answer, as they act only once they have.
 	 */
-	private boolean isAtRest() {
+	private boolean isQuiet() {
 		if (mw.isArriving()) return false;
 		Parked wait = innermostWait();
-		if (wait == null) return underWay() == 0 && !battleInProgress && mw.gameState.getStack().isEmpty();
-		if (wait.ended || underWay() > wait.underWay) return false;
-		return switch (wait.kind) {
-			case STACK_PASS    -> stackWaits.get(stackWaits.size() - 1).entry == mw.gameState.peekStack();
-			case PRIORITY_PASS -> mw.gameState.getStack().isEmpty();
-			default            -> false;   // they are answering a question, and act only once they have
-		};
+		if (wait == null) return underWay() == 0;
+		return !wait.ended && underWay() <= wait.underWay
+				&& (wait.kind == ChoiceKind.STACK_PASS || wait.kind == ChoiceKind.PRIORITY_PASS);
+	}
+
+	/**
+	 * Whether this client has come to rest at a point where the opponent may act: with an entry of theirs on top
+	 * of the Stack that they may still add to, waiting for their pass, or with neither, the Stack empty.
+	 * Inside a battle of theirs the last does not count, as they act there in priority windows alone.
+	 */
+	private boolean isAtRest() {
+		if (!isQuiet()) return false;
+		if (awaitsYield()) return true;
+		Parked wait = innermostWait();
+		if (wait == null) return !battleInProgress && mw.gameState.getStack().isEmpty();
+		return wait.kind == ChoiceKind.STACK_PASS
+				? stackWaits.get(stackWaits.size() - 1).entry == mw.gameState.peekStack()
+				: mw.gameState.getStack().isEmpty();
 	}
 
 	/** Whether {@code action} comes next here: the board is at rest, and it is one they take at that point. */
 	private boolean isReadyFor(GameAction action) {
 		if (!isAtRest()) return false;
+		ChoiceKind pass = passKind(action);
+		// Above an entry of theirs they add to the Stack, or yield.
+		if (awaitsYield()) return pass != null ? pass == ChoiceKind.STACK_YIELD : !movesTheTurnOn(action);
+		// A yield is for an entry that is not on top here yet.
+		if (pass == ChoiceKind.STACK_YIELD) return false;
 		Parked wait = innermostWait();
 		// With no wait, a pass is for a priority round this client is about to open, and is kept for it.
 		if (wait == null) return true;
-		ChoiceKind pass = passKind(action);
 		return pass != null ? pass == wait.kind : !movesTheTurnOn(action);
 	}
 
 	/**
 	 * The held action that comes next, or {@code null} while none does. That is the first — but at
-	 * rest in a wait, nothing on this client can go on until the opponent acts, so one that cannot
-	 * come in the wait lets the ones behind it through: it was sent ahead of its time.
+	 * rest in a wait, or while they may add to the Stack, nothing on this client can go on until the
+	 * opponent acts, so one that cannot come then lets the ones behind it through: it was sent ahead of its time.
 	 */
 	private GameAction nextHeld() {
 		if (!isAtRest()) return null;
 		for (GameAction action : held) {
 			if (isReadyFor(action)) return action;
-			if (innermostWait() == null) return null;
+			if (innermostWait() == null && !awaitsYield()) return null;
 		}
 		return null;
 	}
@@ -946,6 +967,7 @@ class RemoteOpponent implements OpponentController {
 			mw.reportDesync("opponent sent a choice of unknown kind \"" + raw + "\"");
 			return;
 		}
+		if (kind == ChoiceKind.STACK_YIELD) { applyYield(); return; }
 		deliveredChoices.computeIfAbsent(kind, k -> new ArrayDeque<>()).addLast(indices(payload, "indices"));
 		Parked innermost = parked.isEmpty() ? null : parked.get(parked.size() - 1);
 		if (innermost != null && innermost.kind == kind) innermost.end();
@@ -1001,7 +1023,7 @@ class RemoteOpponent implements OpponentController {
 	 * <p>Waits nest: an inbound action inside one starts another, and the inner one returns first.
 	 * An answer the outer wait wants may land while the inner one held the field, which ended
 	 * nothing; it is checked for on the way out, so the outer wait ends as soon as control returns
-	 * to it.
+	 * to it. The inner one's own answer, still to be taken, is not that one.
 	 */
 	private void parkUntilAnswered(Parked wait) {
 		// A loop told to exit before it is entered blocks anyway, so an ended wait never enters.
@@ -1016,7 +1038,7 @@ class RemoteOpponent implements OpponentController {
 			parked.remove(wait);
 			wait.dialog.dispose();
 			for (Parked outer : parked)
-				if (cancelled || hasDelivered(outer.kind)) outer.end();
+				if (cancelled || delivered(outer.kind) > (outer.kind == wait.kind ? 1 : 0)) outer.end();
 			mw.refreshOpponentWaitBlock();
 			if (!held.isEmpty()) SwingUtilities.invokeLater(this::applyNextHeld);
 		}
@@ -1029,19 +1051,34 @@ class RemoteOpponent implements OpponentController {
 
 	/**
 	 * Shows the innermost wait's dialog when {@code show}, and hides every one otherwise — outer
-	 * waits are stood behind the inner one, which says what is awaited right now.
+	 * waits are stood behind the inner one, which says what is awaited right now. With none holding the
+	 * EDT, what is awaited is the opponent's yield.
 	 */
 	void showWaitDialog(boolean show) {
 		for (int i = 0; i < parked.size(); i++) {
 			Parked p = parked.get(i);
 			p.dialog.setVisible(show && !p.ended && i == parked.size() - 1);
 		}
+		boolean theyMayAdd = show && parked.isEmpty() && awaitsYield();
+		if (!theyMayAdd && yieldDialog != null) {
+			yieldDialog.dispose();
+			yieldDialog = null;
+		} else if (theyMayAdd && yieldDialog == null) {
+			yieldDialog = mw.buildWaitingForOpponentDialog("Your opponent may add to the Stack above "
+					+ mw.gameState.peekStack().source().name() + "...");
+			yieldDialog.setVisible(true);
+		}
 	}
 
 	/** Whether an answer of {@code kind} is queued and not yet taken. */
 	private boolean hasDelivered(ChoiceKind kind) {
+		return delivered(kind) > 0;
+	}
+
+	/** How many answers of {@code kind} are queued and not yet taken. */
+	private int delivered(ChoiceKind kind) {
 		ArrayDeque<List<Integer>> queue = deliveredChoices.get(kind);
-		return queue != null && !queue.isEmpty();
+		return queue == null ? 0 : queue.size();
 	}
 
 	/** The Stack entries this client is waiting on a pass for, innermost last. */
@@ -1049,15 +1086,16 @@ class RemoteOpponent implements OpponentController {
 
 	/** One wait for the opponent's pass on {@code entry}; {@code released} when it ended without one. */
 	private static final class StackWait {
-		final StackEntry entry;
-		final Parked     parked;
-		boolean          released;
+		StackEntry   entry;
+		final Parked parked;
+		boolean      released;
 		StackWait(StackEntry entry, Parked parked) { this.entry = entry; this.parked = parked; }
 	}
 
 	/**
 	 * Waits for the opponent to pass on {@code entry}, this player's own entry at the top of the
-	 * Stack; {@code true} when they did. {@code false} when the wait was released instead — the
+	 * Stack, and returns the entry they passed on: this one, or the copy that stands in its place since a
+	 * response redirected it ({@link #stackEntryReplaced}). {@code null} when the wait was released instead — the
 	 * entry left the Stack some other way while it was open (see {@link #releaseStackWait}) — or the
 	 * game ended under it.
 	 *
@@ -1065,9 +1103,9 @@ class RemoteOpponent implements OpponentController {
 	 * pushed, windowed and resolved from here. Priority then returns to {@code entry}, and it is the
 	 * pass for it that ends the wait.
 	 */
-	boolean awaitStackPass(StackEntry entry) {
-		if (cancelled) return false;
-		if (takeDelivered(ChoiceKind.STACK_PASS) != null || takeHeldPass(ChoiceKind.STACK_PASS) != null) return true;
+	StackEntry awaitStackPass(StackEntry entry) {
+		if (cancelled) return null;
+		if (takeDelivered(ChoiceKind.STACK_PASS) != null || takeHeldPass(ChoiceKind.STACK_PASS) != null) return entry;
 		StackWait wait = new StackWait(entry, new Parked(ChoiceKind.STACK_PASS,
 				mw.buildWaitingForOpponentDialog(
 						"Waiting for your opponent to respond to " + entry.source().name() + "...")));
@@ -1077,14 +1115,128 @@ class RemoteOpponent implements OpponentController {
 		} finally {
 			stackWaits.remove(wait);
 		}
-		if (wait.released || cancelled) return false;
-		return takeDelivered(ChoiceKind.STACK_PASS) != null;
+		if (wait.released || cancelled) return null;
+		return takeDelivered(ChoiceKind.STACK_PASS) != null ? wait.entry : null;
+	}
+
+	// ── Adding to the Stack before the other player answers ──────────────
+
+	/*
+	 * Each of these is a GameState.stackTopSerial: what it says holds for the entry that was on top then, until
+	 * another comes to the top. So nothing has to be taken back as entries come and go.
+	 */
+	/** Where this player last had nothing more to add above an entry of their own. */
+	private int doneAddingAt   = -1;
+	/** Where the opponent was last told so. */
+	private int yieldSentAt    = -1;
+	/** Where this client last began to wait for the opponent's word on an entry of theirs. */
+	private int yieldAwaitedAt = -1;
+	/** Where that word last came. */
+	private int yieldTakenAt   = -1;
+	/** Where the wait for it has gone on long enough to show. */
+	private int yieldNoticeAt  = -1;
+
+	/** When this client last had a reason not to send a yield that is due ({@link System#nanoTime}). */
+	private long yieldDueSince;
+
+	/** Notes that this player adds nothing more above their own entry on top of the Stack. */
+	void noteDoneAdding() {
+		doneAddingAt  = mw.gameState.stackTopSerial();
+		yieldDueSince = System.nanoTime();
+	}
+
+	/** Whether {@link #noteDoneAdding} holds for the entry on top of the Stack. */
+	boolean isDoneAdding() {
+		return doneAddingAt == mw.gameState.stackTopSerial();
+	}
+
+	/**
+	 * Tells the opponent that nothing more is added above this player's own entry on top of the Stack, unless they have
+	 * been told already. {@code false} while something is under way here that could still put an entry above it, or is
+	 * part of a play they have not been sent: they are to be told once that is over.
+	 */
+	boolean yieldStack() {
+		if (!isQuiet() || mw.isP1Answering()) {
+			Parked wait = innermostWait();
+			boolean asked = wait != null && wait.kind != ChoiceKind.STACK_PASS && wait.kind != ChoiceKind.PRIORITY_PASS;
+			if (asked || mw.p1IsDeciding()) yieldDueSince = System.nanoTime();
+			// As with an action held for too long: a board read as busy when it is not must not stop the game.
+			if (System.nanoTime() - yieldDueSince <= heldLimitMs * 1_000_000) return false;
+			mw.logEntry("[Sync] Went ahead on the Stack without this board coming to rest.");
+		}
+		int top = mw.gameState.stackTopSerial();
+		if (yieldSentAt != top) {
+			yieldSentAt = top;
+			send(choiceAction(ChoiceKind.STACK_YIELD, List.of()));
+		}
+		return true;
+	}
+
+	/**
+	 * Whether this player is not to be asked about the opponent's entry on top of the Stack yet, as they may still add
+	 * above it. What they add arrives as the play it is, and their yield asks for the window again ({@link #applyYield}).
+	 *
+	 * <p>Nothing holds the EDT for it, unlike for a pass: no code is waiting to go on once it has come.
+	 */
+	boolean waitsForYield() {
+		if (mw.gameState.isP1GameOver()) return true;   // nobody is left to answer
+		if (cancelled) return false;
+		int top = mw.gameState.stackTopSerial();
+		if (yieldTakenAt == top) return false;
+		if (yieldAwaitedAt != top) {
+			yieldAwaitedAt = top;
+			yieldNotice.restart();
+			mw.refreshOpponentWaitBlock();
+			if (!held.isEmpty()) SwingUtilities.invokeLater(this::applyNextHeld);
+		}
+		return true;
+	}
+
+	/** Whether the opponent has still to yield on the entry on top of the Stack, and this client is waiting for it. */
+	private boolean awaitsYield() {
+		int top = mw.gameState.stackTopSerial();
+		if (cancelled || mw.gameState.isP1GameOver() || yieldAwaitedAt != top || yieldTakenAt == top) return false;
+		StackEntry entry = mw.gameState.peekStack();
+		return entry != null && !entry.isP1();
+	}
+
+	/**
+	 * Whether {@link #awaitsYield} has held for long enough to tell this player. Most yields come at once, from a
+	 * player with nothing to add, and the notice would only flash.
+	 */
+	boolean showsYieldWait() {
+		return awaitsYield() && yieldNoticeAt == yieldAwaitedAt;
+	}
+
+	private final Timer yieldNotice = new Timer(YIELD_NOTICE_MS, e -> showYieldNotice());
+	{ yieldNotice.setRepeats(false); }
+	private static final int YIELD_NOTICE_MS = 500;
+
+	private void showYieldNotice() {
+		yieldNoticeAt = yieldAwaitedAt;
+		mw.refreshOpponentWaitBlock();
+	}
+
+	/** What says so, while it is up. */
+	private JDialog yieldDialog;
+
+	/** The opponent adds nothing more above their entry, and this player is asked about it. */
+	private void applyYield() {
+		if (!awaitsYield()) return;
+		yieldTakenAt = yieldAwaitedAt;
+		mw.showStackWindow();
+		mw.refreshOpponentWaitBlock();
 	}
 
 	/** Whether a pass on {@code entry} is already being waited for. */
 	boolean isAwaitingStackPass(StackEntry entry) {
 		for (StackWait w : stackWaits) if (w.entry == entry) return true;
 		return false;
+	}
+
+	/** Moves any wait for a pass on {@code entry} to {@code updated}, which has taken its place on the Stack. */
+	void stackEntryReplaced(StackEntry entry, StackEntry updated) {
+		for (StackWait w : stackWaits) if (w.entry == entry) w.entry = updated;
 	}
 
 	/**
@@ -1098,6 +1250,7 @@ class RemoteOpponent implements OpponentController {
 			w.released = true;
 			w.parked.end();
 		}
+		if (yieldDialog != null) mw.refreshOpponentWaitBlock();
 	}
 
 	/**

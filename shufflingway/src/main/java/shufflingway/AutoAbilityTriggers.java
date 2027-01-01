@@ -94,6 +94,12 @@ final class AutoAbilityTriggers {
 
 	private List<StackOrderingDialog.Item> pendingBatch;
 
+	/** What paying for the play under way has set off so far, in that order ({@link #putPaymentTriggersOnStack}). */
+	private final List<StackOrderingDialog.Item> setOffByPayment = new ArrayList<>();
+
+	/** Whether what triggers now did so ahead of the payment under way ({@link #aheadOfPayment}). */
+	private boolean aheadOfPayment = false;
+
 	/**
 	 * Answers in the stack-ordering dialog's place when set, as the dialog answers: resolution order,
 	 * the ability to resolve first at index 0. Lets a test order P1's triggers without a modal.
@@ -140,12 +146,49 @@ final class AutoAbilityTriggers {
 	}
 
 	/**
+	 * Whether an ability that triggers now waits for the play being paid for. A play is on the Stack with its
+	 * targets chosen before its cost is paid (rules 11.3 and 11.6), and what the payment sets off goes there, and
+	 * chooses, once a player would have priority again: after the play.
+	 */
+	private boolean waitsForPaidPlay() {
+		return mw.isPayingForPlay() && !aheadOfPayment;
+	}
+
+	/**
+	 * Puts what the payment of a play set off on the Stack, as one batch: it all triggered since a player last had
+	 * priority. Called once the play has gone where it goes, or, when that is not the Stack, just before.
+	 *
+	 * @return whether there was anything
+	 */
+	boolean putPaymentTriggersOnStack() {
+		if (setOffByPayment.isEmpty()) return false;
+		List<StackOrderingDialog.Item> batch = List.copyOf(setOffByPayment);
+		setOffByPayment.clear();
+		dispatchSimultaneous(batch);
+		return true;
+	}
+
+	/** Drops what a payment of the last game left behind. */
+	void forgetPayment() { setOffByPayment.clear(); }
+
+	/**
+	 * Runs {@code landing}, the abilities of a card that arrived before the payment under way began and lands during a
+	 * choice it asks for. They read how the card arrived, which does not keep until the play has been made.
+	 */
+	void aheadOfPayment(Runnable landing) {
+		boolean before = aheadOfPayment;
+		aheadOfPayment = true;
+		try { landing.run(); } finally { aheadOfPayment = before; }
+	}
+
+	/**
 	 * Splits the batch by controller relative to the active player, has a human controller order
 	 * each side of two or more (the local player in the dialog, a remote one over the wire), then
-	 * executes each ability in the chosen order.
+	 * executes each ability in the chosen order. During the payment of a play it waits for that instead.
 	 */
 	private void dispatchSimultaneous(List<StackOrderingDialog.Item> batch) {
 		if (batch.isEmpty()) return;
+		if (waitsForPaidPlay()) { setOffByPayment.addAll(batch); return; }
 		boolean apIsP1 = mw.gameState.getCurrentPlayer() == GameState.Player.P1;
 
 		List<StackOrderingDialog.Item> apItems  = new ArrayList<>();
@@ -6122,8 +6165,8 @@ final class AutoAbilityTriggers {
 	 * "When an active Forward opponent controls becomes dull due to your Summon or ability, …"
 	 * (PR-156 Zack) — which live on the causing player's field and react to some other card dulling.
 	 *
-	 * <p>Only the two {@code GameContext} dull primitives call this. The other ten call sites are
-	 * attack declarations, 《Dull》 costs and damage-negation costs, and a cost is not an ability
+	 * <p>Only the two {@code GameContext} dull primitives call this. The other dulls are attack
+	 * declarations, costs of abilities and of casts, and damage-negation costs, and a cost is not an ability
 	 * effect, so the watcher must not see them. Mass sweeps need no separate wiring: the Forward
 	 * arms of {@code applyMassFieldEffect} route through those same two primitives.
 	 *
@@ -6814,8 +6857,9 @@ final class AutoAbilityTriggers {
 	private void triggerUnlessGated(AutoAbility fa, CardData source, boolean isP1, boolean paidExtraCost,
 			CardData triggerCard) {
 		if (!conditionsHoldAtTrigger(fa, source, isP1, paidExtraCost)) return;
-		if (pendingBatch != null) {
-			pendingBatch.add(new StackOrderingDialog.Item(fa, source, isP1, paidExtraCost, triggerCard,
+		List<StackOrderingDialog.Item> batch = pendingBatch != null ? pendingBatch : waitsForPaidPlay() ? setOffByPayment : null;
+		if (batch != null) {
+			batch.add(new StackOrderingDialog.Item(fa, source, isP1, paidExtraCost, triggerCard,
 					mw.triggeringEnteredCard, mw.lastDealtDamageAmount));
 			return;
 		}
@@ -7374,7 +7418,8 @@ final class AutoAbilityTriggers {
 		// A payment condition met as it triggered is settled, and the entry carries what is behind it.
 		AutoAbility pushed = resolvedText.equals(branchText) ? fa : fa.withEffectText(resolvedText);
 		StackEntry entry = new StackEntry(source, null, pushed, effectIsP1, entryX, false, preTargets, false,
-				paidExtraCost, 0, 0, mw.triggeringBrokenCard, mw.triggeringEnteredCard);
+				paidExtraCost, 0, 0, mw.triggeringBrokenCard, mw.triggeringEnteredCard)
+				.withCastSummonCost(mw.lastCastSummonCost);
 		mw.gameState.insertStack(depth, entry);
 		mw.recordStackChoices(entry, choices);
 		if (choices != null) mw.settleChoiceFallout(entry);
@@ -7737,7 +7782,8 @@ final class AutoAbilityTriggers {
 		List<ForwardTarget> preTargets = carried != null ? carried
 				: targetsJustChosen(choices, source, selectCtx);
 		StackEntry entry = new StackEntry(source, null, AutoAbility.whenYouDoSo(payoffText), effectIsP1, xValue,
-				false, preTargets, false, false, 0, 0, mw.triggeringBrokenCard, mw.triggeringEnteredCard);
+				false, preTargets, false, false, 0, 0, mw.triggeringBrokenCard, mw.triggeringEnteredCard)
+				.withCastSummonCost(mw.lastCastSummonCost);
 		mw.gameState.insertStack(depth, entry);
 		PriceRecord paid = PriceRecord.capture(mw);
 		mw.whenYouDoSoPayoffs.put(entry, ctx -> {
@@ -11233,6 +11279,7 @@ final class AutoAbilityTriggers {
 		onCommit.accept(payment.settled(
 				sCostFromCrystal ? AbilityPaymentDialog.S_COST_CRYSTAL : sCostSlot, discardCostSlots));
 
+		boolean alreadyPaying = mw.payingForPlay(true);
 		CardData[]  bkpCards  = mw.playerBackupCards(isP1);
 		CardState[] bkpStates = mw.playerBackupStates(isP1);
 		// Logged for the same reason the cast path logs it (payP2CostViaBackupsAndDiscards):
@@ -11357,6 +11404,9 @@ final class AutoAbilityTriggers {
 				List<Integer> payerIdx = discardCostPayerIdxs(ability, source, dc, hand, Set.of());
 				if (payerIdx.size() < dc.count()) {
 					mw.logEntry("[P2] Not enough eligible cards for discard cost.");
+					mw.payingForPlay(alreadyPaying);
+					mw.putPaymentTriggersOnStack();
+					mw.showStackWindowAfterPayment();
 					return false;
 				}
 				toDiscard = new ArrayList<>();
@@ -11477,6 +11527,7 @@ final class AutoAbilityTriggers {
 		// Record special abilities used this turn so Gogo's "Mimic" can replay one later.
 		if (ability.isSpecial())
 			mw.specialAbilitiesUsedThisTurn.add(new UsedSpecialAbility(source, ability));
+		mw.payingForPlay(alreadyPaying);
 
 		// Depth before selection: a "when this is chosen" trigger fired by the selection has to
 		// stay above this ability so it resolves first (see GameState.insertStack).
@@ -11495,7 +11546,8 @@ final class AutoAbilityTriggers {
 		mw.recordStackChoices(pushed, choices);
 		mw.settleChoiceFallout(pushed);
 		if (paidElementCount >= 0) mw.abilityPaymentElementCounts.put(pushed, paidElementCount);
-		mw.abilityCostCards.put(pushed, new MainWindow.AbilityCostCards(List.copyOf(mw.lastRfgCostCards), mw.lastDiscardedCostCard));
+		mw.abilityCostCards.put(pushed, MainWindow.AbilityCostCards.capture(mw));
+		mw.putPaymentTriggersOnStack();
 		triggerAutoAbilitiesForOpponentUsesActionAbility(pushed, source, isP1);
 		triggerAutoAbilitiesForOwnUsesActionAbility(pushed, source, isP1);
 		mw.showStackWindow();

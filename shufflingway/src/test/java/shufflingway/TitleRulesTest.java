@@ -2,6 +2,7 @@ package shufflingway;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -47,6 +48,15 @@ class TitleRulesTest {
         Verdict v = TitleRules.check(deck);
         assertFalse(v.legal());
         assertTrue(v.reason().contains("10-1"), v.reason());
+        assertEquals("(Exceptions are Category: Special or Job: Standard Unit.)", v.note());
+    }
+
+    // The exceptions have no bearing on a deck that is short of its category's 30 cards.
+    @Test
+    void onlyACardOutsideTheCategoryIsToldTheExceptions() {
+        List<Card> deck = seventhCore();
+        deck.remove(0);   // 27 VII
+        assertNull(TitleRules.check(deck).note());
     }
 
     // A card of two categories ("MOBIUS · VII") belongs to both.

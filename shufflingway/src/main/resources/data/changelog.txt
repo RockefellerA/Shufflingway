@@ -1,8 +1,25 @@
 # Shufflingway changelog
 
+[1.2.422]
+- Added Classic Blue and Modern Blue, each as a theme and as a field texture.
+- Priority now returns to the turn player after the opponent acts (Rule 11.1.5).
+- You can now respond to your own Summons and abilities before your opponent does (Rule 11.3.8).
+- Wait now also stops on your own Stack entries, and the Spacebar presses OK or Pass there.
+- Cards can no longer be cast in the End Phase, even as a response (Rule 9.5.1.1).
+- Fixed abilities set off by paying a cost: wrong order, missed triggers and online freezes.
+- Fixed attack trigger timing, and battles where a Forward leaves the field partway through.
+- Fixed EX Bursts used without taking damage, such as through Akstar or Lunafreya.
+- Target prompts for "select" abilities now show which option you are choosing for.
+- The game log now says when a target was chosen for you or is no longer there.
+- Updated Deck Manager format indicators.
+- Refreshed the look of the side panel, Crystal badges and the edges of the play area.
+- Fixed the CPU skipping its beginning of Attack Phase abilities when it had no attackers.
+- Fixed the CPU starting Main Phase 1 before abilities triggered by its draw had resolved.
+- The CPU can now decline an EX Burst that would do it more harm than good.
+- Improved CPU logic involving abilities of Forwards it is about to lose.
+
 [1.2.418]
 - Both players now get priority after battle damage, before the battle ends (Rule 10.1.4.4).
-- A card that leaves the field and returns mid-battle is no longer attacking or blocking.
 - Added a coin flip animation, shown before you choose to keep or mulligan your hand.
 - The Spacebar now presses the Next button.
 - Added Changelog to the Help Menu.

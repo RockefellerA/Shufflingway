@@ -823,7 +823,7 @@ public class MainWindow {
 
 	// Next-phase button and its glow animation
 	JButton              nextPhaseButton;
-	private NextOnSpace  nextOnSpace;
+	NextOnSpace          nextOnSpace;
 	private Timer    glowTimer;
 	private final float[]        glowAngle = { 0f };
 
@@ -2012,12 +2012,31 @@ public class MainWindow {
 	 * something else. Keyed and moved as {@link #declaredSelectActions} is.
 	 */
 	final Map<StackEntry, Integer> abilityPaymentElementCounts = new IdentityHashMap<>();
-	/** What an action ability's cost removed from the game and discarded; see {@link #abilityCostCards}. */
-	record AbilityCostCards(List<CardData> removed, CardData discarded) {}
 	/**
-	 * The cards each action ability on the Stack was paid with, stood back up on
-	 * {@link #lastRfgCostCards} and {@link #lastDiscardedCostCard} for its resolution, since a
-	 * response in between pays with others. Keyed and moved as {@link #declaredSelectActions} is.
+	 * The cards an action ability's cost removed from the game, discarded, dulled and put into the Break
+	 * Zone, as far as an effect reads them back; see {@link #abilityCostCards}.
+	 */
+	record AbilityCostCards(List<CardData> removed, CardData discarded, int dulledPower,
+			List<CardData> broken, int brokenPower) {
+		static AbilityCostCards capture(MainWindow mw) {
+			return new AbilityCostCards(List.copyOf(mw.lastRfgCostCards), mw.lastDiscardedCostCard,
+					mw.lastDullForwardCostPower, List.copyOf(mw.lastBzCostForwards), mw.lastBzCostForwardPower);
+		}
+
+		void restore(MainWindow mw) {
+			mw.lastRfgCostCards.clear();
+			mw.lastRfgCostCards.addAll(removed);
+			mw.lastDiscardedCostCard    = discarded;
+			mw.lastDullForwardCostPower = dulledPower;
+			mw.lastBzCostForwards.clear();
+			mw.lastBzCostForwards.addAll(broken);
+			mw.lastBzCostForwardPower   = brokenPower;
+		}
+	}
+	/**
+	 * The cards each action ability on the Stack was paid with, stood back up on the fields
+	 * {@link AbilityCostCards#capture} reads for its resolution, since an ability used above it
+	 * is paid for with others. Keyed and moved as {@link #declaredSelectActions} is.
 	 */
 	final Map<StackEntry, AbilityCostCards> abilityCostCards = new IdentityHashMap<>();
 	/** Cost of the card discarded as the hand-discard extra cost; 0 if not applicable. */
@@ -2079,8 +2098,10 @@ public class MainWindow {
 	boolean isResolvingStack              = false;
 	/** Outstanding player choices and queued triggers; keeps {@link #isBoardSettled} false until they clear. */
 	final TurnFlowGate turnFlowGate       = new TurnFlowGate();
-	/** True while P1 has clicked "Respond" in the stack window and not yet cast or passed. */
+	/** True while P1 has clicked "Respond" or "Add" in the stack window and not yet cast or passed. */
 	boolean p1IsRespondingToStack = false;
+	/** The entry of their own P1 pressed Add on, while its window is up; {@code null} otherwise. */
+	private StackEntry p1AddsAbove;
 	/**
 	 * How many of the next cards to reach the field have their enter-the-field auto-abilities
 	 * suppressed — "Its auto-ability will not trigger" (22-058H Qator Bashtar, 20-045C Botanist),
@@ -2118,12 +2139,9 @@ public class MainWindow {
 	 * payoff scales with it — 17-137S Rydia's "loses 1000 power for each CP required to cast that
 	 * Summon".
 	 *
-	 * <p>Recorded here rather than handed to the trigger because the ability it feeds resolves off
-	 * the Stack, after the cast that woke it has finished. That is the same reason the
-	 * {@code lastCastPayment*} fields beside it exist, and it carries the same limitation: a second
-	 * Summon cast before the first trigger resolves overwrites it. No printing can reach that
-	 * state — a Summon on the Stack resolves before the next is cast — but a future one that
-	 * could would need the value carried on the StackEntry instead.
+	 * <p>The ability it feeds resolves off the Stack, by which time another Summon may have been cast
+	 * above it, so its entry takes the cost along ({@link StackEntry#castSummonCost}) and it is stood
+	 * back up here while that resolves.
 	 *
 	 * <p>The <em>printed</em> cost, which is what "required to cast" names: a discount changes what
 	 * the player paid, not what the card costs.
@@ -3109,8 +3127,8 @@ public class MainWindow {
 		// a glance without either button shouting while it is not the one in force.
 		TintedToggleButton autoBtn = new TintedToggleButton("Auto", new Color(60, 200, 80));
 		TintedToggleButton waitBtn = new TintedToggleButton("Wait", new Color(255, 215, 0));
-		autoBtn.setToolTipText("Phases, and the opponent's Stack items, move on by themselves when you have nothing to play or use");
-		waitBtn.setToolTipText("Phases wait for you to click Next, and the opponent's Stack items for you to click OK");
+		autoBtn.setToolTipText("Phases and Stack items move on by themselves when you have nothing to play or use");
+		waitBtn.setToolTipText("Phases wait for you to click Next, and Stack items for you to click OK or Pass");
 		javax.swing.ButtonGroup autoAdvanceGroup = new javax.swing.ButtonGroup();
 		for (TintedToggleButton b : List.of(autoBtn, waitBtn)) {
 			b.setFont(FontLoader.loadOverlayFont(10));
@@ -3129,8 +3147,8 @@ public class MainWindow {
 			AppSettings.save();
 			SoundEffects.play(Sound.TICK);
 		});
-		nextOnSpace = NextOnSpace.install(frame, nextPhaseButton, attackButton, skipAttackButton, autoBtn, waitBtn,
-				p1LimitButton, p1RemoveButton, p2LimitButton, p2RemoveButton);
+		nextOnSpace = NextOnSpace.install(frame, nextPhaseButton, this::buttonForSpace, attackButton, skipAttackButton,
+				autoBtn, waitBtn, p1LimitButton, p1RemoveButton, p2LimitButton, p2RemoveButton);
 		autoAdvanceStack = new JPanel(new GridLayout(2, 1, 0, 2));
 		autoAdvanceStack.add(autoBtn);
 		autoAdvanceStack.add(waitBtn);
@@ -3611,6 +3629,9 @@ public class MainWindow {
 		closePlayAgain();
 		// Reset stack-resolution flags so new abilities can reach the stack window.
 		isResolvingStack         = false;
+		payingForPlay            = false;
+		stackWindowAfterPayment  = false;
+		autoAbilityTriggers.forgetPayment();
 		turnFlowGate.reset();
 		turnPhases.dropEndPhase();
 		fieldEntryAnimator.reset();
@@ -4576,15 +4597,15 @@ public class MainWindow {
 	 * dialogs a borrowed card is cast from ask it: Playable Cards, and the Break Zone's
 	 * own ({@link #bzCastOffered}).
 	 *
-	 * <p>Timing comes first, and is {@link #castTimingWindowOpen} as for a card in hand: with the
-	 * opponent's entry in the Stack window, a Summon waits for Respond and a Character waits for
-	 * the Stack to empty.
+	 * <p>Timing comes first, and is {@link #castTimingWindowOpen} as for a card in hand: with an
+	 * entry in the Stack window, a Summon waits for Respond or Add and a Character waits for the
+	 * Stack to empty.
 	 */
 	String borrowedCastBlockReason(CardData cd) {
 		if (!castTimingWindowOpen(cd))
 			return stackWindow != null && !p1IsRespondingToStack && cd.castsAtSummonSpeed()
 					&& gameState.getCurrentPhase() != GameState.GamePhase.END
-					? "Press Respond first" : "Wrong timing";
+					? "Press " + stackWindow.respondButton().getText() + " first" : "Wrong timing";
 		boolean isCharacter   = cd.isForward() || cd.isBackup() || cd.isMonster();
 		boolean nameConflict  = isCharacter && !cd.multicard() && hasUniquenessClashOnField(cd, true) && !isMultiNameExceptionActive(cd.name(), true);
 		boolean ldConflict    = isCharacter && isLightDarkConflict(cd);
@@ -10323,13 +10344,23 @@ public class MainWindow {
 	 */
 	List<Integer> decide(PlayerChoice choice) {
 		if (choice.chooserIsP1()) {
-			List<Integer> answer = choice.localAnswer().get();
+			List<Integer> answer;
+			p1Answering++;
+			try { answer = choice.localAnswer().get(); } finally { p1Answering--; }
 			if (opponent instanceof RemoteOpponent remote && !choiceTravelsWithThePlay)
 				remote.send(RemoteOpponent.choiceAction(choice.kind(), answer));
 			return answer;
 		}
 		if (opponent instanceof RemoteOpponent remote) return remote.awaitAnswer(choice);
 		return choice.cpuAnswer().get();
+	}
+
+	/** How many questions of {@link #decide} this player has in front of them, one inside another. */
+	private int p1Answering = 0;
+
+	/** Whether this player has a question to answer before the game goes on ({@link #decide}). */
+	boolean isP1Answering() {
+		return p1Answering > 0;
 	}
 
 	/**
@@ -11037,7 +11068,7 @@ public class MainWindow {
 	private boolean    opponentWaitBlocked;
 
 	/**
-	 * The keyboard half of the block: Space presses Next ({@link NextOnSpace}), and Esc is Exit's
+	 * The keyboard half of the block: Space moves the game on ({@link NextOnSpace}), and Esc is Exit's
 	 * accelerator. Only keys bound for the frame — a dialog this player is answering keeps its own.
 	 */
 	private final KeyEventDispatcher opponentWaitKeyBlocker =
@@ -11054,7 +11085,7 @@ public class MainWindow {
 	 * wait starts or ends.
 	 */
 	void refreshOpponentWaitBlock() {
-		boolean waiting = opponent instanceof RemoteOpponent remote && remote.isParked();
+		boolean waiting = opponent instanceof RemoteOpponent remote && (remote.isParked() || remote.showsYieldWait());
 		boolean blocked = waiting && stackWindow == null && !fieldTargetingActive;
 		if (opponent instanceof RemoteOpponent remote) remote.showWaitDialog(blocked);
 		if (blocked == opponentWaitBlocked) return;
@@ -13677,10 +13708,12 @@ public class MainWindow {
 
 	/**
 	 * Dulls the cards reserved by {@link #selectAltDullCards}. Each target's side is ignored: the
-	 * payment addresses the payer's own rows, which is {@code isP1}'s.
+	 * payment addresses the payer's own rows, which is {@code isP1}'s. Each has become dull, like one that
+	 * an ability's cost dulls, and is reported as such once all of them are.
 	 */
 	private void executeAltDull(boolean isP1, List<ForwardTarget> dulled) {
 		if (dulled == null || dulled.isEmpty()) return;
+		List<CardData> payers = new ArrayList<>(dulled.size());
 		for (ForwardTarget t : dulled) {
 			int idx = t.idx();
 			CardData paid;
@@ -13698,7 +13731,9 @@ public class MainWindow {
 				if (isP1) animateDullForward(idx, null); else animateDullP2Forward(idx, null);
 			}
 			logEntry((isP1 ? "" : "[P2] ") + "Alt cost: \"" + paid.name() + "\" dulled");
+			payers.add(paid);
 		}
+		for (CardData payer : payers) autoAbilityTriggers.triggerAutoAbilitiesForBecomesDull(payer, isP1);
 	}
 
 	/**
@@ -13864,10 +13899,12 @@ public class MainWindow {
 			playerSpendCrystals(isP1, payment.crystals());
 			refreshCrystalDisplays();
 		}
+		boolean alreadyPaying = payingForPlay(true);
 		executeAltDull(isP1, payment.dulled());
 		executeAltFieldRemoval(isP1, payment.removeBackups());
 		executeAltPutToBz(isP1, payment.putToBz());
 		executeAltBzRemovals(isP1, payment.bzRemovals());
+		payingForPlay(alreadyPaying);
 	}
 
 	/**
@@ -14082,7 +14119,7 @@ public class MainWindow {
 	 * before any of it is spent, so what crosses is what the player chose rather than what the
 	 * board looked like afterwards.
 	 */
-	private void executeAltPlayAndSend(CardData card, int handIdx, AltPayment payment,
+	void executeAltPlayAndSend(CardData card, int handIdx, AltPayment payment,
 			List<Integer> discardIndices, List<Integer> backupDullIndices,
 			Map<Integer, String> backupBreaks) {
 		sendingCast(card, targets -> sendToOpponent(RemoteOpponent.playCardAction(card, handIdx, discardIndices,
@@ -14152,6 +14189,7 @@ public class MainWindow {
 		List<String>   dulledForCp    = new ArrayList<>();
 		List<String>   discardedForCp = new ArrayList<>();
 
+		boolean alreadyPaying = payingForPlay(true);
 		for (int bi : backupDullIndices) {
 			backupStates[bi] = CardState.DULL;
 			if (isP1) animateDullBackup(bi, true); else animateDullP2Backup(bi, true);
@@ -14183,16 +14221,19 @@ public class MainWindow {
 			spendCp(isP1, e, cpForElement(isP1, e));
 			clearCp(isP1, e);
 		}
+		payingForPlay(alreadyPaying);
 		if (isP1) gameState.removeFromHand(cardHandIdx); else gameState.removeP2FromHand(cardHandIdx);
 
 		if (isP1) gameState.addToP1WarpZone(card, card.warpValue());
 		else      gameState.addToP2WarpZone(card, card.warpValue());
+		putPaymentTriggersOnStack();
 		logEntry((isP1 ? "" : "[P2] ") + "Played \"" + card.name() + "\" via Warp — "
 				+ card.warpValue() + " counter" + (card.warpValue() != 1 ? "s" : "")
 				+ " → Removed From Play");
 		autoAbilityTriggers.triggerAutoAbilitiesForWarpPlaced(card, isP1);
 		if (isP1) { refreshP1HandLabel();      refreshP1BreakLabel(); refreshP1WarpZoneUI(); }
 		else      { refreshP2HandCountLabel(); refreshP2BreakLabel(); refreshP2WarpZoneUI(); }
+		showStackWindowAfterPayment();
 	}
 
 	// -------------------------------------------------------------------------
@@ -14567,12 +14608,14 @@ public class MainWindow {
 	private void castRevealed(CardData card, boolean isP1, CastPayment paid, ExtraPayment extra) {
 		List<CardData> extraBzCards   = resolveExtraPaymentCards(isP1, extra, true);
 		List<CardData> extraHandCards = resolveExtraPaymentCards(isP1, extra, false);
+		boolean alreadyPaying = payingForPlay(true);
 		payForCast(isP1, card, paid);
 		activeCostReductions(isP1).removeIf(m -> m.consumeOnUse() && m.matches(card));
 		turn(isP1).spendNextCastAnyElement(card);
 		noteSummonCast(card, isP1);
 		if (isP1) refreshHandCardStates();
 		ExtraCharge charge = chargeExtraCost(isP1, card, extra, extraBzCards, extraHandCards);
+		payingForPlay(alreadyPaying);
 		if (isP1) refreshP1BreakLabel(); else refreshP2BreakLabel();
 		lastCardWasCast = false;                       // not cast from hand
 		showSummonOnStack(card, isP1, charge.removedPower(), charge.discardedCost(), charge.x(), charge.paid(), null, false);
@@ -15098,6 +15141,7 @@ public class MainWindow {
 		// stood when it was chosen, and this play is about to move cards through both.
 		List<CardData> extraBzCards   = resolveExtraPaymentCards(isP1, extra, true);
 		List<CardData> extraHandCards = resolveExtraPaymentCards(isP1, extra, false);
+		boolean alreadyPaying = payingForPlay(true);
 		// Asked before the cast is noted below, which moves Doublecast's ceiling to this card's own cost.
 		boolean castFree = costs.doublecastsFree(card, isP1);
 		String[] elems = card.elements();
@@ -15227,6 +15271,8 @@ public class MainWindow {
 		// Spend the surcharge this cast chose, on the payer's own zones. The cards were resolved
 		// at the top of this method, before the payment above moved anything through either zone.
 		ExtraCharge charge = chargeExtraCost(isP1, card, extra, extraBzCards, extraHandCards);
+		payingForPlay(alreadyPaying);
+		if (!card.isSummon()) putPaymentTriggersOnStack();
 
 		lastCardWasCast = true;
 		boolean paidExtra = charge.paid() || castFree && freeCastHasExtraActions(card);
@@ -15257,6 +15303,7 @@ public class MainWindow {
 		lastCardWasCast = false;
 
 		if (isP1) refreshP1BreakLabel(); else refreshP2BreakLabel();
+		showStackWindowAfterPayment();
 	}
 
 	/**
@@ -15420,6 +15467,7 @@ public class MainWindow {
 	 * payment of the last cast.
 	 */
 	private void payForCast(boolean isP1, CardData card, CastPayment paid) {
+		boolean alreadyPaying = payingForPlay(true);
 		List<Integer> discardIndices = paid.discards(), backupDullIndices = paid.backups();
 		Map<Integer, String> backupElementOverrides = paid.backupElements(), backupBreaks = paid.backupBreaks();
 		String[] elems = card.elements();
@@ -15509,6 +15557,7 @@ public class MainWindow {
 		lastCastPaymentDiscardTotalCost = discardCostTotal;
 		lastCastPaymentDiscards.clear();
 		lastCastPaymentDiscards.addAll(discardedForCost);
+		payingForPlay(alreadyPaying);
 	}
 
 	/**
@@ -15522,6 +15571,7 @@ public class MainWindow {
 	 * @param extraCost spends the extra cost, once the card has left the zone it was borrowed from
 	 */
 	private void completeBorrowedPlay(boolean isP1, CardData card, Supplier<ExtraCharge> extraCost) {
+		boolean alreadyPaying = payingForPlay(true);
 		Map<CardData, PlayableEntry> playable = isP1 ? bzPlayableP1 : bzPlayableP2;
 		// Read before the card leaves its zone, which ends every leave it held there (forgetZoneStay).
 		PlayableEntry borrowEntry = playable.get(card);
@@ -15562,6 +15612,8 @@ public class MainWindow {
 		// instead of the Break Zone once they resolve (Krile 12-061L).
 		if (card.isSummon() && borrowEntry != null && borrowEntry.rfgAfterUse())
 			rfgAfterUseSummons.add(card);
+		payingForPlay(alreadyPaying);
+		if (!card.isSummon()) putPaymentTriggersOnStack();
 
 		// Borrowed casts are NOT cast from hand: leave lastCardWasCast false so "due to your cast"
 		// (castOnly) abilities are skipped and "enters other than from your hand" abilities fire.
@@ -15583,6 +15635,7 @@ public class MainWindow {
 		if (fromRfg) placeFromRfgWithAnim(card, isP1, placement);
 		else         placement.run();
 		lastCardWasCast = false;
+		showStackWindowAfterPayment();
 	}
 
 	/** Source label {@link #removeBorrowedSourceCard} returns for a card taken out of an RFG zone. */
@@ -15644,6 +15697,7 @@ public class MainWindow {
 			Map<Integer, String> backupElementAssignments,
 			List<Integer> discardIndices,
 			Map<Integer, String> discardElementAssignments) {
+		boolean alreadyPaying = payingForPlay(true);
 		List<String> dulled = new ArrayList<>();
 		for (int bi : dullBackupIndices) {
 			p2BackupStates[bi] = CardState.DULL;
@@ -15662,6 +15716,7 @@ public class MainWindow {
 			gameState.addP2Cp(cpElem, 2);
 			discarded.add(d.name());
 		}
+		payingForPlay(alreadyPaying);
 		logCpPayment(false, dulled, discarded);
 		refreshP2BreakLabel();
 		refreshP2HandCountLabel();
@@ -15952,7 +16007,8 @@ public class MainWindow {
 	 *
 	 * <p>The Stack depth is taken before the targets are chosen and the entry inserted back at it:
 	 * choosing can trigger the opponent's "when this is chosen" auto-abilities, whose entries must
-	 * end up above this Summon so they resolve first (see {@link GameState#insertStack}).
+	 * end up above this Summon so they resolve first (see {@link GameState#insertStack}). What paying for
+	 * it set off goes above it too, and chooses after it ({@link #putPaymentTriggersOnStack}).
 	 *
 	 * <p>Every way a Summon can be cast funnels through here, which makes this the place the turn's
 	 * Summon count is kept, the place The Fiend 20-114L's cancellation lands, and the place the
@@ -16053,6 +16109,7 @@ public class MainWindow {
 		turn(isP1).summonsCastThisTurn++;
 		// Before the triggers fire, so an ability woken by this cast reads this Summon's cost.
 		lastCastSummonCost = card.cost();
+		putPaymentTriggersOnStack();
 		autoAbilityTriggers.triggerAutoAbilitiesForNthSummonCast(isP1, turn(isP1).summonsCastThisTurn);
 		if (castSummonIsCancelledByOpponent(isP1) && cancelStackEntry(entry)) {
 			logEntry((isP1 ? "" : "[P2] ") + "\"" + card.name()
@@ -16138,10 +16195,12 @@ public class MainWindow {
 	 */
 	private void closeStackWindow() {
 		p1IsRespondingToStack = false;
+		p1AddsAbove = null;
 		stopStackAutoPass();
 		if (stackWindow == null) return;
 		stackWindow.dispose();
 		stackWindow = null;
+		nextOnSpace.pause();
 		refreshOpponentWaitBlock();
 	}
 
@@ -16149,6 +16208,15 @@ public class MainWindow {
 		refreshAbilityGlows();
 		StackEntry entry = gameState.peekStack();
 		if (entry == null) return;
+		// P1 is adding above this one. Theirs to end, by what goes on the Stack or by passing.
+		if (entry == p1AddsAbove) return;
+		// Nobody is asked about anything while a play is being paid for: it goes above this, if it goes on the
+		// Stack. The end of the play asks (showStackWindowAfterPayment).
+		if (payingForPlay) {
+			stackWindowAfterPayment = true;
+			return;
+		}
+		stackWindowAfterPayment = false;
 
 		closeStackWindow();
 
@@ -16160,23 +16228,19 @@ public class MainWindow {
 			return;
 		}
 
-		// P1 acted → P2 has priority. The CPU responds if it has a reason to, and otherwise passes
-		// at once; a response goes on top and runs its own window, and this entry's turn comes when
-		// the Stack gets back to it. A remote player is holding the same entry on their own client,
-		// in the window below, so this client waits for their pass.
+		// P1 acted, and holds priority first: they may add to the Stack above their own entry before P2
+		// has it. What they add goes on top and runs its own window, and they are asked again as the Stack
+		// comes back round to this one. Put there by another entry's resolution, it waits for the end of
+		// that, which opens the window.
 		if (entry.isP1()) {
-			if (opponent instanceof RemoteOpponent remote && waitsForStackPasses())
-				awaitOpponentsStackPass(remote, entry);
-			else if (!cpuRespondsTo(entry))
-				resolveTopOfStack();
-			else
-				// The window follows the response. On top now — a Summon, an ability, or the arrival
-				// trigger of a Back Attack Character, whose push was held back while the response was
-				// built (cpuBuildingResponse) — it opens for P1 to answer. Nothing on top — a Back Attack
-				// Character with no ability to trigger — and the entry still waits: the CPU is asked
-				// again, as if the Stack had come back round to it. Either way no entry is left without
-				// a window.
-				showStackWindow();
+			if (passesOverTheWire()) {
+				// Said already, and their pass is what comes next; or the end of the resolution asks.
+				if (((RemoteOpponent) opponent).isDoneAdding() || isResolvingStack) return;
+				// What is on its way may put an entry above this one, and until it lands nothing can be played.
+				if (isArriving()) { showStackWindowOnceLanded(entry); return; }
+			}
+			if (!p1AddsAboveOwnEntry()) offerToOpponent(entry);
+			else if (!isResolvingStack) openStackWindow(entry);
 			return;
 		}
 
@@ -16188,13 +16252,109 @@ public class MainWindow {
 			return;
 		}
 
+		// A remote player adds to their own entry on their own client. What they add arrives as the play it is, and
+		// word that they are done asks for the window again.
+		if (passesOverTheWire() && ((RemoteOpponent) opponent).waitsForYield()) return;
+
 		// The window is positioned against the main frame, which has no location until it is on
 		// screen. An engine test drives the board through a MainWindow that is never shown, and
 		// every path that pushes to the Stack calls this — so bail out rather than throwing, and
 		// leave the entry on the Stack where it is.
-		if (!frame.isShowing()) return;
+		if (!canAskOnTheStack()) return;
 
-		// P2 acted → P1 (human) has priority → show interactive Respond/OK window
+		openStackWindow(entry);
+	}
+
+	/**
+	 * P1 passes on {@code entry}, their own and on top of the Stack, and P2 has priority. The CPU responds
+	 * if it has a reason to, and otherwise passes at once; a response goes on top and runs its own window,
+	 * and this entry's turn comes when the Stack gets back to it. A remote player has the same entry on top
+	 * on their own client, which asks them about it once told that P1 passed, so this client waits for their pass.
+	 */
+	private void offerToOpponent(StackEntry entry) {
+		if (passesOverTheWire())
+			awaitOpponentsStackPass((RemoteOpponent) opponent, entry);
+		else if (!cpuRespondsTo(entry))
+			resolveTopOfStack();
+		else
+			// The window follows the response. On top now — a Summon, an ability, or the arrival
+			// trigger of a Back Attack Character, whose push was held back while the response was
+			// built (cpuBuildingResponse) — it opens for P1 to answer. Nothing on top — a Back Attack
+			// Character with no ability to trigger — and the entry still waits: both are asked
+			// again, as if the Stack had come back round to it. Either way no entry is left without
+			// a window.
+			showStackWindow();
+	}
+
+	/**
+	 * Whether P1 is asked what they add above the entry of their own on top of the Stack before P2 has it. Whoever
+	 * casts a Summon or uses an ability has priority again once they have (rules 11.3.8, 11.6.11 and 11.7.11). They
+	 * are always asked on Wait, and on Auto when there is something they could add ({@link #p1StackResponse}).
+	 *
+	 * <p>The same holds for an ability of theirs that triggered, and as an entry below comes back to the top.
+	 * Priority is the turn player's first then (rules 11.1.5 and 11.8.7); each player still has a chance to act after
+	 * the last entry added, whichever of the two is asked first.
+	 */
+	private boolean p1AddsAboveOwnEntry() {
+		return asksAboveOwnEntries() && !gameState.isP1GameOver()
+				&& (!passesByItself() || p1StackResponse() != null);
+	}
+
+	/**
+	 * Whether P1's own entries stop for them at all. Not in the tutorial, whose steps do not ask for it; nor on a
+	 * board that is never shown, where nobody could pass.
+	 */
+	boolean asksAboveOwnEntries() {
+		return canAskOnTheStack() && tutorial == null;
+	}
+
+	/** Whether the Stack window can be opened at all: not on a board that is never shown, as in a test. */
+	boolean canAskOnTheStack() {
+		return frame.isShowing();
+	}
+
+	/**
+	 * Whether a play is being paid for. What that sets off is held off the Stack
+	 * ({@link AutoAbilityTriggers#putPaymentTriggersOnStack}) and the Stack window stays shut
+	 * ({@link #showStackWindow}). In a networked game the other client may not have been sent the play yet, so
+	 * neither player could be asked anything.
+	 */
+	private boolean payingForPlay = false;
+
+	/** Whether the Stack window is still to be opened for the play being made. */
+	private boolean stackWindowAfterPayment = false;
+
+	/**
+	 * Notes whether a play is being paid for from here on, and returns what stood, to put back after. Every play calls
+	 * {@link #putPaymentTriggersOnStack} once it is paid, and one that puts nothing on the Stack ends with
+	 * {@link #showStackWindowAfterPayment}.
+	 */
+	boolean payingForPlay(boolean now) {
+		boolean was = payingForPlay;
+		payingForPlay = now;
+		return was;
+	}
+
+	boolean isPayingForPlay() { return payingForPlay; }
+
+	/**
+	 * Puts what paying for the play under way set off on the Stack: above a Summon or an ability, which has chosen its
+	 * targets by then, and ahead of the arrival of anything else. The window opens as the play ends.
+	 */
+	void putPaymentTriggersOnStack() {
+		if (withStackWindowShut(autoAbilityTriggers::putPaymentTriggersOnStack)) stackWindowAfterPayment = true;
+	}
+
+	/**
+	 * Opens the Stack window that the payment of a play held shut, unless something has since. The last step of every
+	 * play that may have gone to the field or the Warp zone: one that went on the Stack has opened it there.
+	 */
+	void showStackWindowAfterPayment() {
+		if (stackWindowAfterPayment) showStackWindowIfNeeded();
+	}
+
+	/** Opens the Stack window on {@code entry}, for P1 to answer it, or to add to it when it is their own. */
+	void openStackWindow(StackEntry entry) {
 		final int myGeneration = ++stackWindowGeneration;
 
 		// Spell out what is about to resolve so the player knows what they are responding to.
@@ -16207,7 +16367,7 @@ public class MainWindow {
 		// No time limit on a player who has a response, against the CPU or a remote player: the
 		// window closes when they say so. With nothing to respond with, and Auto on, it passes for
 		// them after a moment (startStackAutoPass), as OK does — so a remote opponent is told.
-		stackWindow = new StackWindow(frame, kind, entry.source().name(),
+		stackWindow = new StackWindow(frame, kind, entry.isP1(), entry.source().name(),
 				stackEffectText == null || stackEffectText.isBlank() ? null : capitalizeFirst(stackEffectText),
 				stackChoiceLines(entry), entry.source().imageUrl(), this::stackBoardCentre, new StackWindow.Actions() {
 					// OK passes. After Respond it still does: a player who looked for a response and
@@ -16215,7 +16375,7 @@ public class MainWindow {
 					@Override public void pass() {
 						onceLanded(() -> stackWindowGeneration == myGeneration && stackWindow != null, () -> {
 							logEntry("[Priority] P1 passes.");
-							passStackPriority();
+							passInStackWindow();
 						});
 					}
 					@Override public void respond() {
@@ -16226,6 +16386,7 @@ public class MainWindow {
 				});
 		stackWindow.setPassingByItself(p1PassesStackByItself());
 		stackWindow.show();
+		nextOnSpace.pause();
 		startStackAutoPass(myGeneration);
 		// This player holds priority now, even inside a wait of their own for the opponent.
 		refreshOpponentWaitBlock();
@@ -16244,7 +16405,8 @@ public class MainWindow {
 		stopStackAutoPass();
 		if (AppSettings.isAutoAdvanceMainPhases() && AppSettings.isDebugEnabled()) {
 			String play = p1StackResponse();
-			if (play != null) logEntry("[Priority] You could " + play + " in response.");
+			if (play != null) logEntry("[Priority] You could " + play
+					+ (gameState.peekStack().isP1() ? " before your opponent responds." : " in response."));
 		}
 		stackAutoPassTimer = new Timer(stackAutoPassMs, e -> {
 			if (stackWindowGeneration != generation || stackWindow == null || !frame.isShowing()) {
@@ -16253,12 +16415,31 @@ public class MainWindow {
 			}
 			boolean passes = p1PassesStackByItself();
 			stackWindow.setPassingByItself(passes);
-			if (!passes || fieldTargetingActive || fieldEntryAnimator.isBusy() || anyModalDialogShowing()
-					|| MenuSelectionManager.defaultManager().getSelectedPath().length > 0) return;
-			logEntry("[Priority] Nothing you can respond with — passing automatically.");
-			passStackPriority();
+			if (!passes || somethingElseIsUp()) return;
+			logEntry("[Priority] Nothing you can " + (gameState.peekStack().isP1() ? "add" : "respond with")
+					+ " — passing automatically.");
+			passInStackWindow();
 		});
 		stackAutoPassTimer.start();
+	}
+
+	/**
+	 * Whether the Stack window is not what the player is looking at: a target is being picked on the board,
+	 * a card is on its way, or a dialog or a menu is open. Neither the automatic pass nor Space passes on
+	 * the entry under that.
+	 */
+	private boolean somethingElseIsUp() {
+		return fieldTargetingActive || fieldEntryAnimator.isBusy() || anyModalDialogShowing()
+				|| MenuSelectionManager.defaultManager().getSelectedPath().length > 0;
+	}
+
+	/**
+	 * The button Space is for ({@link NextOnSpace}): OK while the Stack window is up, otherwise Next.
+	 * {@code null}, for neither, while something else is up over that window ({@link #somethingElseIsUp}).
+	 */
+	private JButton buttonForSpace() {
+		if (stackWindow == null) return nextPhaseButton;
+		return somethingElseIsUp() ? null : stackWindow.okButton();
 	}
 
 	private void stopStackAutoPass() {
@@ -16268,14 +16449,13 @@ public class MainWindow {
 	}
 
 	/**
-	 * Whether the opponent's entry on top of the Stack passes without P1 clicking OK: Auto is on —
+	 * Whether the Stack window passes on the entry it shows without P1 clicking OK: Auto is on —
 	 * Wait means P1 always clicks — they have not pressed Respond, and there is nothing they could
 	 * respond with. Never in the tutorial, which has them read the window and answer it.
 	 */
 	boolean p1PassesStackByItself() {
 		if (tutorial != null || !passesByItself() || gameState.isP1GameOver() || p1WaitsForArrival()) return false;
-		StackEntry top = gameState.peekStack();
-		if (top == null || top.isP1() || p1IsRespondingToStack) return false;
+		if (gameState.peekStack() == null || p1IsRespondingToStack) return false;
 		return p1StackResponse() == null;
 	}
 
@@ -16296,19 +16476,21 @@ public class MainWindow {
 	}
 
 	/**
-	 * Respond, in the Stack window: this player takes up their priority on the opponent's entry,
-	 * and the board is theirs to answer it from — a Summon or a Back Attack Character from hand, an
-	 * action ability from the field, from hand or from the Break Zone.
+	 * Respond, in the Stack window, or Add on an entry of their own: this player takes up their
+	 * priority, and the board is theirs to act from — a Summon or a Back Attack Character from hand,
+	 * an action ability from the field, from hand or from the Break Zone.
 	 */
 	void respondOnStack() {
 		p1IsRespondingToStack = true;
+		StackEntry top = gameState.peekStack();
+		p1AddsAbove = top != null && top.isP1() ? top : null;
 		refreshHandCardStates();
 		syncSlotButtons();
 	}
 
 	/**
-	 * Whether the Stack leaves this player free to act: it is empty, or the opponent's entry is on
-	 * top and they have pressed Respond in its window. Until then the board behind the window is for
+	 * Whether the Stack leaves this player free to act: it is empty, or they have pressed Respond in
+	 * the window of the entry on top, or Add when it is their own. Until then the board behind the window is for
 	 * reading, and OK is the only move, as it is for a cast ({@link #castTimingWindowOpen}): an
 	 * ability used straight off the board would answer an entry the window still shows as
 	 * unanswered, with Respond still on offer.
@@ -16335,6 +16517,14 @@ public class MainWindow {
 		return new Point(at.x + fieldDivider.getWidth() / 2, at.y + fieldDivider.getHeight() / 2);
 	}
 
+	/** This player passes on the entry the Stack window shows: the opponent's resolves, and their own goes to the opponent. */
+	void passInStackWindow() {
+		StackEntry top = gameState.peekStack();
+		if (top == null || !top.isP1()) { passStackPriority(); return; }
+		closeStackWindow();
+		offerToOpponent(top);
+	}
+
 	/**
 	 * This player passes on the opponent's entry at the top of the Stack: tells a remote opponent,
 	 * whose client is waiting on exactly this, and resolves it here.
@@ -16346,36 +16536,80 @@ public class MainWindow {
 	}
 
 	/**
-	 * This player's own entry is at the top of the Stack and a remote opponent holds priority on it.
-	 * Waits for their pass, then resolves it.
+	 * This player adds nothing more above their own entry at the top of the Stack, and a remote opponent holds
+	 * priority on it. Tells them so, waits for their pass, then resolves it.
 	 *
 	 * <p><b>Deferred to a later EDT event, and that is load-bearing.</b> Every play pushes its entry
 	 * before the action announcing it goes out — {@code executePlay} places a Summon, and the arrival
-	 * that fires an enter-the-field trigger, before its PLAY_CARD is sent. Waiting in place would wait
-	 * for a pass on an entry the opponent has not been told about. The send happens later in the
+	 * that fires an enter-the-field trigger, before its PLAY_CARD is sent. In place, this would yield and wait
+	 * on an entry the opponent has not been told about. The send happens later in the
 	 * same event as the push, so by the time this runs it has gone.
-	 *
-	 * <p>Not started twice for one entry: when a response resolves and priority returns to an entry
-	 * that is already being waited on, the existing wait is the one that takes the pass.
 	 */
 	private void awaitOpponentsStackPass(RemoteOpponent remote, StackEntry entry) {
-		if (remote.isAwaitingStackPass(entry)) return;
-		SwingUtilities.invokeLater(() -> resolveOnOpponentsPass(remote, entry));
+		remote.noteDoneAdding();
+		final int top = gameState.stackTopSerial();
+		SwingUtilities.invokeLater(() -> { if (gameState.stackTopSerial() == top) resolveOnOpponentsPass(remote, entry); });
 	}
 
 	/**
-	 * Whether this player's own entries wait for a remote opponent's pass. Not on a board that is never
-	 * shown, which has no opponent behind it unless a test puts one there.
+	 * Whether the two players of a networked game ask each other about what is on the Stack. Not on a board that is
+	 * never shown, which has no opponent behind it unless a test puts one there.
 	 */
 	boolean waitsForStackPasses() {
 		return frame.isShowing();
 	}
 
-	/** The body of {@link #awaitOpponentsStackPass}, run once the play that pushed {@code entry} has gone out. */
+	/** Whether the entries on the Stack wait for word from a remote opponent: theirs to be done adding, ours to be passed on. */
+	private boolean passesOverTheWire() {
+		return opponent instanceof RemoteOpponent && waitsForStackPasses();
+	}
+
+	/**
+	 * The body of {@link #awaitOpponentsStackPass}, run once the play that pushed {@code entry} has gone out. Comes back
+	 * to it while something under way could still put another entry above this one.
+	 *
+	 * <p>The wait for the pass is not started twice for one entry: when a response resolves and priority returns to an
+	 * entry that is already being waited on, the existing wait is the one that takes the pass.
+	 */
 	void resolveOnOpponentsPass(RemoteOpponent remote, StackEntry entry) {
-		if (gameState.peekStack() != entry || remote.isAwaitingStackPass(entry)) return;
-		if (!remote.awaitStackPass(entry) || gameState.isP1GameOver()) return;
-		if (gameState.peekStack() == entry) resolveTopOfStack();
+		if (gameState.peekStack() != entry || gameState.isP1GameOver()) return;
+		if (!remote.yieldStack()) {
+			whileOnTop(entry, () -> resolveOnOpponentsPass(remote, entry));
+			return;
+		}
+		if (remote.isAwaitingStackPass(entry)) return;
+		StackEntry passedOn = remote.awaitStackPass(entry);
+		if (passedOn != null && passedOn == gameState.peekStack() && !gameState.isP1GameOver()) resolveTopOfStack();
+	}
+
+	/** Runs {@code next} a moment from now, if {@code entry} has been on top of the Stack all that time. */
+	private void whileOnTop(StackEntry entry, Runnable next) {
+		final int top = gameState.stackTopSerial();
+		// In an event of its own, as it can hold this one: a Swing timer stays silent until its listener has returned.
+		Timer later = new Timer(LANDING_POLL_MS, e -> SwingUtilities.invokeLater(() -> {
+			if (gameState.peekStack() == entry && gameState.stackTopSerial() == top) next.run();
+		}));
+		later.setRepeats(false);
+		later.start();
+	}
+
+	/** The top of the Stack, as {@link GameState#stackTopSerial}, that {@link #showStackWindowOnceLanded} is asking about. */
+	private int askedOnceLanded = -1;
+
+	/** Asks for the Stack window again on {@code entry}, P1's own, once nothing is arriving any more. */
+	private void showStackWindowOnceLanded(StackEntry entry) {
+		if (askedOnceLanded == gameState.stackTopSerial()) return;
+		askedOnceLanded = gameState.stackTopSerial();
+		onceLandedUnder(entry);
+	}
+
+	/** The body of {@link #showStackWindowOnceLanded}, until it is so. */
+	private void onceLandedUnder(StackEntry entry) {
+		whileOnTop(entry, () -> {
+			if (isArriving()) { onceLandedUnder(entry); return; }
+			askedOnceLanded = -1;
+			showStackWindow();
+		});
 	}
 
 	/**
@@ -16438,6 +16672,8 @@ public class MainWindow {
 		triggeringEnteredCard = entry.enteredCard();
 		// And how the ability's own card was paid for, which a cast in response has since replaced.
 		CastPaymentRecord lastCastPayment = entry.isAutoAbility() ? standInOwnCastPayment(entry.source()) : null;
+		int previousCastSummonCost = lastCastSummonCost;
+		if (entry.isAutoAbility()) lastCastSummonCost = entry.castSummonCost();
 		try {
 			// The entry's own EX Burst flag reaches the effect through the context. The direct
 			// damage-zone path (AutoAbilityTriggers.triggerExBurst) has always passed it; the two
@@ -16653,11 +16889,7 @@ public class MainWindow {
 				currentAbilityPaymentElements = abilityPaymentElementCounts.getOrDefault(entry, 0);
 				abilityPaymentElementCounts.remove(entry);
 				AbilityCostCards paidWith = abilityCostCards.remove(entry);
-				if (paidWith != null) {
-					lastRfgCostCards.clear();
-					lastRfgCostCards.addAll(paidWith.removed());
-					lastDiscardedCostCard = paidWith.discarded();
-				}
+				if (paidWith != null) paidWith.restore(this);
 				try {
 					preloadForResolution(entry, ctx);
 					ActionResolver.resolve(entry.ability(), entry.source(), gameState, ctx, entry.xValue());
@@ -16675,6 +16907,7 @@ public class MainWindow {
 			triggeringBrokenCard = previousTriggeringBrokenCard;
 			triggeringEnteredCard = previousTriggeringEnteredCard;
 			if (lastCastPayment != null) lastCastPayment.restore(this);
+			lastCastSummonCost = previousCastSummonCost;
 			resolvingAbilityEntry = previousResolvingAbility;
 		}
 		refreshAbilityGlows();
@@ -17206,11 +17439,11 @@ public class MainWindow {
 	private static final int LANDING_POLL_MS = 40;
 
 	/**
-	 * A click on one of the turn's own buttons: Next, Attack, Block or Skip. In a networked game it counts
-	 * only with the Stack empty, and in the step it was made in ({@link #onceLanded}).
+	 * A click on one of the turn's own buttons: Next, Attack, Block or Skip. It counts only with the Stack
+	 * empty, and in a networked game in the step it was made in ({@link #onceLanded}).
 	 */
 	private void turnClick(Runnable click) {
-		if (!(opponent instanceof RemoteOpponent)) { click.run(); return; }
+		if (!(opponent instanceof RemoteOpponent)) { if (!stackHoldsTheTurn()) click.run(); return; }
 		GameState.GamePhase phase  = gameState.getCurrentPhase();
 		int                 step   = attackSubStep;
 		Runnable            window = p1CombatPriorityOnPass;
@@ -17219,13 +17452,21 @@ public class MainWindow {
 	}
 
 	/**
-	 * Goes on to the turn's next step once this one is over: at once against the CPU, and in a networked
-	 * game when what it set off has resolved. The opponent's client takes a step only as its board comes to
-	 * rest, so one taken here with abilities still on the Stack would come before them here and after them
-	 * there.
+	 * Whether an entry on the Stack keeps the turn where it is. One on a board that is never shown opens
+	 * no window to be passed on in, and keeps nothing waiting.
+	 */
+	private boolean stackHoldsTheTurn() {
+		return canAskOnTheStack() && (!gameState.getStack().isEmpty() || isResolvingStack);
+	}
+
+	/**
+	 * Goes on to the turn's next step once this one is over: when what it set off has resolved, which
+	 * against the CPU is at once when that left nothing on the Stack. In a networked game the opponent's
+	 * client takes a step only as its board comes to rest, so one taken here with abilities still on the
+	 * Stack would come before them here and after them there.
 	 */
 	void onceStepIsOver(Runnable next) {
-		if (!(opponent instanceof RemoteOpponent)) { next.run(); return; }
+		if (!(opponent instanceof RemoteOpponent) && !stackHoldsTheTurn()) { next.run(); return; }
 		runWhenBoardSettled(() -> { if (!gameState.isP1GameOver()) next.run(); });
 	}
 
@@ -17332,6 +17573,7 @@ public class MainWindow {
 		CardState[]    backupStates = isP1 ? p1BackupStates : p2BackupStates;
 		List<CardData> hand         = isP1 ? gameState.getP1Hand() : gameState.getP2Hand();
 		Set<Integer>   spent        = isP1 ? spentLbIndices : p2SpentLbIndices;
+		boolean alreadyPaying = payingForPlay(true);
 
 		spent.add(lbIdx);
 		spent.addAll(paymentIndices);
@@ -17449,6 +17691,8 @@ public class MainWindow {
 		// so an LB cast can reach neither and the conflation is unobservable here. Set to the
 		// reading that is right about the cast, which is also what ComputerPlayer's LB play has
 		// always used. Restored afterwards, as the other two executors restore it.
+		payingForPlay(alreadyPaying);
+		if (!card.isSummon()) putPaymentTriggersOnStack();
 		lastCardWasCast = true;
 		if (card.isBackup()) {
 			placeFromLbWithAnim(card, isP1, () -> {
@@ -17476,6 +17720,7 @@ public class MainWindow {
 			refreshP2BreakLabel();
 			refreshP2LimitButton();
 		}
+		showStackWindowAfterPayment();
 	}
 
 	/** Places a card into the first empty P1 backup slot and renders it. */
@@ -19364,13 +19609,15 @@ public class MainWindow {
 	 *
 	 * <p>{@link StackEntry} is a record, so the entry is replaced by a copy — which means any
 	 * identity-keyed state referring to the old instance has to move with it. A pending
-	 * cancellation is the one such case: cancel and redirect can both be applied to the same
-	 * entry before it resolves, and losing the cancellation here would quietly un-cancel it.
+	 * cancellation does: cancel and redirect can both be applied to the same
+	 * entry before it resolves, and losing the cancellation here would quietly un-cancel it. So does a wait for a
+	 * remote opponent's pass, which would otherwise be for an entry that never comes to the top again.
 	 */
 	void redirectStackEntryTargets(StackEntry entry, List<ForwardTarget> newTargets) {
 		StackEntry updated = entry.withPreSelectedTargets(newTargets);
 		List<StackChoice> selections = redirectedSelections(entry, newTargets);
 		if (!gameState.replaceStackEntry(entry, updated)) return;
+		if (opponent instanceof RemoteOpponent remote) remote.stackEntryReplaced(entry, updated);
 		if (cancelledStackEntries.remove(entry)) cancelledStackEntries.add(updated);
 		List<String> declared = declaredSelectActions.remove(entry);
 		if (declared != null) declaredSelectActions.put(updated, declared);
@@ -25525,7 +25772,7 @@ public class MainWindow {
 	 * ({@link #mainPhaseAutoAdvanceReady}) and the opponent's entries on the Stack
 	 * ({@link #p1PassesStackByItself}), which its steps have them end.
 	 */
-	private boolean passesByItself() {
+	boolean passesByItself() {
 		return tutorial != null || AppSettings.isAutoAdvanceMainPhases();
 	}
 

@@ -164,6 +164,12 @@ class ComputerPlayer implements OpponentController {
 		List<CardData> drawn = mw.turnPhases().runP2DrawPhase(drawCount);
 		if (drawn.size() < drawCount && mw.playerLoses(false, "P2 milled out — You Win!")) return;
 		mw.logEntry("[P2] Draw Phase — Drew " + drawn.size() + " card(s) (hand: " + mw.gameState.getP2Hand().size() + ")");
+		mw.onceStepIsOver(this::enterP2MainPhase1);
+	}
+
+	/** DRAW → MAIN_1 for P2, once what the draw set off is done with. */
+	private void enterP2MainPhase1() {
+		if (cancelled) return;
 		mw.gameState.advancePhase(); // DRAW → MAIN_1
 		mw.refreshPhaseTracker();
 		mw.logEntry("[P2] Main Phase 1");
@@ -446,6 +452,7 @@ class ComputerPlayer implements OpponentController {
 		mw.logEntry("[P2] Plays " + toPlay.name()
 				+ (freeCast && mw.p2DoublecastFreeSummons ? " (free — Doublecast)"
 						: plan.reducedCost() < toPlay.cost() ? " (cost " + plan.reducedCost() + ")" : ""));
+		if (!toPlay.isSummon()) mw.putPaymentTriggersOnStack();
 		mw.lastCardWasCast = true;
 		mw.noteCardCast(toPlay, false);
 		// Read ahead of the note, which counts this Summon as the last one cast.
@@ -457,6 +464,7 @@ class ComputerPlayer implements OpponentController {
 		else if (doublecast)         mw.showFreeSummonOnStack(toPlay, false);
 		else if (toPlay.isSummon())  mw.showSummonOnStack(toPlay, false);
 		mw.lastCardWasCast = false;
+		mw.showStackWindowAfterPayment();
 	}
 
 	/** Makes {@code play} with the choices of its card made at {@code aim}, unless that is {@code null} or they are aimed already. */

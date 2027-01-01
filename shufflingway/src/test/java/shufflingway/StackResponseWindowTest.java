@@ -47,6 +47,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import scraper.DeckDatabase.DeckCardDetail;
 import shufflingway.graphics.ResolvingGlow;
 import shufflingway.graphics.TargetBead;
 import shufflingway.graphics.WrappedTextLabel;
@@ -135,7 +136,7 @@ class StackResponseWindowTest {
             mw.gameState.getIdentity().put(c.reeve, false);
             mw.gameState.pushStack(reeveTrigger(c.reeve, false));
             mw.frame.setVisible(true);
-            mw.showStackWindow();
+            showTheirEntry();
         });
         JButton ok = awaitButton("OK");
 
@@ -154,9 +155,9 @@ class StackResponseWindowTest {
             seat();
             mw.gameState.getIdentity().put(c.reeve, false);
             mw.gameState.pushStack(reeveTrigger(c.reeve, false));
-            mw.turnFlowGate.beginPendingTrigger();
             mw.frame.setVisible(true);
-            mw.showStackWindow();
+            showTheirEntry();
+            mw.turnFlowGate.beginPendingTrigger();
         });
         JButton ok = awaitButton("OK");
 
@@ -271,7 +272,10 @@ class StackResponseWindowTest {
                 "by painting over it: what turn flow set is left as it was");
         assertEquals(List.of(), heard, "and it does not light up under the pointer");
 
-        onEdt(() -> remote.onActionReceived(yshtolaCancel(c.yshtola)));
+        onEdt(() -> {
+            remote.onActionReceived(yshtolaCancel(c.yshtola));
+            theyAreDone();
+        });
 
         assertFalse(onEdtGet(pane::isVisible), "with this player to answer, nothing is faded");
     }
@@ -287,7 +291,7 @@ class StackResponseWindowTest {
         onEdt(() -> {
             mw.gameState.getIdentity().put(bolt, false);
             mw.gameState.pushStack(new StackEntry(bolt, null, false));
-            mw.showStackWindow();
+            showTheirEntry();
         });
         assertTrue(boardTakesAClick(), "their response is this player's to answer");
 
@@ -315,7 +319,7 @@ class StackResponseWindowTest {
             mw.gameState.getIdentity().put(bolt, false);
             mw.gameState.pushStack(new StackEntry(bolt, null, false));
             mw.frame.setVisible(true);
-            mw.showStackWindow();
+            showTheirEntry();
         });
         JButton respond = awaitButton("Respond");
         Window window = onEdtGet(() -> SwingUtilities.getWindowAncestor(respond));
@@ -353,7 +357,7 @@ class StackResponseWindowTest {
             mw.gameState.pushStack(entry);
             mw.stackDivisions.put(entry, List.of(6000, 1000));
             mw.frame.setVisible(true);
-            mw.showStackWindow();
+            showTheirEntry();
         });
         Window window = SwingUtilities.getWindowAncestor(awaitButton("Respond"));
         assertEquals(List.of("Divided: Samurai 6000 · Viking 1000"),
@@ -386,7 +390,7 @@ class StackResponseWindowTest {
             mw.gameState.pushStack(entry);
             mw.declaredSelectActions.put(entry, List.of("Choose 1 Character. Dull it and Freeze it."));
             mw.frame.setVisible(true);
-            mw.showStackWindow();
+            showTheirEntry();
         });
         Window window = SwingUtilities.getWindowAncestor(awaitButton("Respond"));
         List<String> shown = onEdtGet(() -> texts(((JWindow) window).getContentPane()));
@@ -466,7 +470,7 @@ class StackResponseWindowTest {
             mw.gameState.getIdentity().put(bolt, false);
             mw.gameState.pushStack(new StackEntry(bolt, null, false));
             mw.frame.setVisible(true);
-            mw.showStackWindow();
+            showTheirEntry();
         });
     }
 
@@ -486,7 +490,7 @@ class StackResponseWindowTest {
         onEdt(() -> {
             mw.gameState.getIdentity().put(bolt, false);
             mw.gameState.pushStack(new StackEntry(bolt, null, false));
-            mw.showStackWindow();
+            showTheirEntry();
         });
         JButton respond = awaitButton("Respond");
         Window window = onEdtGet(() -> SwingUtilities.getWindowAncestor(respond));
@@ -542,7 +546,7 @@ class StackResponseWindowTest {
             mw.gameState.pushStack(new StackEntry(caster, caster.actionAbilities().get(0), false));
             mw.gameState.pushStack(autoEntry(watcher));
             mw.frame.setVisible(true);
-            mw.showStackWindow();
+            showTheirEntry();
         });
 
         awaitTrue(() -> onEdtGet(() -> mw.abilityGlowActive(watcher) == Boolean.TRUE
@@ -573,7 +577,7 @@ class StackResponseWindowTest {
             mw.placeP2CardInForwardZone(card);
             mw.gameState.pushStack(entry);
             mw.frame.setVisible(true);
-            mw.showStackWindow();
+            showTheirEntry();
         });
         Rectangle bounds = onEdtGet(() -> {
             JLabel slot = mw.findFieldSlotLabel(card, false);
@@ -720,10 +724,20 @@ class StackResponseWindowTest {
         for (CardData c : ours)   { mw.gameState.getIdentity().put(c, true);  mw.placeCardInForwardZone(c); }
     }
 
+    /** Opens the Stack window on the opponent's entry on top, as it opens once they have nothing to add above it. */
+    private void showTheirEntry() {
+        mw.showStackWindow();
+        theyAreDone();
+    }
+
+    private void theyAreDone() {
+        remote.onActionReceived(RemoteOpponent.choiceAction(ChoiceKind.STACK_YIELD, List.of()));
+    }
+
     private void pushAndShow(StackEntry entry) {
         mw.gameState.pushStack(entry);
         mw.frame.setVisible(true);
-        mw.showStackWindow();
+        showTheirEntry();
     }
 
     /** {@link #autoEntry(CardData)}, having chosen {@code target} as it went on the Stack. */
@@ -772,7 +786,7 @@ class StackResponseWindowTest {
                     new PlayableEntry(PlayableEntry.SourceZone.BREAK_ZONE, 0, false, false, false, false));
             mw.gameState.pushStack(new StackEntry(bolt, null, false));
             mw.frame.setVisible(true);
-            mw.showStackWindow();
+            showTheirEntry();
         });
         JButton respond = awaitButton("Respond");
         assertFalse(onEdtGet(() -> mw.bzCastOffered(shiva)), "the Break Zone does not offer it yet");
@@ -812,6 +826,145 @@ class StackResponseWindowTest {
                 List.of(), List.of(), List.of(), List.of(),
                 false, false, null, false, false, false, false, false, 1,
                 null, null, null, text);
+    }
+
+    // =========================================================================================
+    // Whoever put an entry on the Stack may add to it before the other player answers
+    // =========================================================================================
+
+    @Test
+    void thisPlayersOwnEntryOpensTheWindowBeforeTheOpponentHasIt() throws Exception {
+        assumeDisplay();
+        boolean saved = AppSettings.isAutoAdvanceMainPhases();
+        AppSettings.setAutoAdvanceMainPhases(false);
+        CardData bolt = vanillaSummon("Bolt");
+        try {
+            onEdt(() -> {
+                seat();
+                mw.gameState.getIdentity().put(bolt, true);
+                mw.gameState.pushStack(new StackEntry(bolt, null, true));
+                mw.frame.setVisible(true);
+                mw.showStackWindow();
+            });
+            awaitButton("Add");
+            assertFalse(onEdtGet(this::waitDialogShowing), "nobody is waited for yet");
+            assertTrue(boardTakesAClick());
+
+            click(awaitButton("Pass"));
+            awaitTrue(() -> onEdtGet(this::waitDialogShowing), "then the opponent's pass is");
+            assertFalse(boardTakesAClick(), "with the board blocked");
+
+            onEdt(() -> remote.onActionReceived(RemoteOpponent.choiceAction(ChoiceKind.STACK_PASS, List.of())));
+            awaitTrue(() -> onEdtGet(() -> mw.gameState.getStack().isEmpty() && !waitDialogShowing()), "and it resolves");
+            assertTrue(boardTakesAClick());
+        } finally {
+            AppSettings.setAutoAdvanceMainPhases(saved);
+        }
+    }
+
+    /**
+     * Paying for a Priming sets an ability off, and the printing is then chosen in a modal dialog, with the opponent not
+     * yet told of the Priming. What was set off waits for that, and so does the window for a card that lands meanwhile.
+     */
+    @Test
+    void whatAPrimingsPaymentSetsOffWaitsForTheChoiceOfPrinting() throws Exception {
+        assumeDisplay();
+        CardData lander = built("Lander", "Forward", "When Lander enters the field, draw 1 card.", null);
+        onEdt(() -> {
+            seat();
+            CardData primer  = built("Primer", "Forward", "Priming \"Ifrit\" -- 《Fire》", null);
+            CardData mourner = built("Mourner", "Forward",
+                    "When a Backup you control is put from the field into the Break Zone, draw 1 card.", null);
+            CardData payment = built("Payment", "Backup", "", null);
+            CardData one = built("Ifrit", "Forward", "", "one"), other = built("Ifrit", "Forward", "", "other");
+            for (CardData c : List.of(primer, mourner, payment, one, other, lander)) mw.gameState.getIdentity().put(c, true);
+            mw.placeCardInForwardZone(primer);
+            mw.placeCardInForwardZone(mourner);
+            mw.placeCardInFirstBackupSlot(payment);
+            mw.gameState.getP1MainDeck().addAll(List.of(one, other));
+            mw.frame.setVisible(true);
+            SwingUtilities.invokeLater(() -> mw.priming.executePriming(primer, 0, List.of(), List.of(), Map.of(0, "Fire")));
+        });
+        JDialog[] choice = {null};
+        awaitTrue(() -> onEdtGet(() -> {
+            for (Window w : mw.frame.getOwnedWindows())
+                if (w instanceof JDialog d && d.isShowing() && d.getTitle().startsWith("Choose version")) choice[0] = d;
+            return choice[0] != null;
+        }), "the player chooses a printing");
+        assertTrue(onEdtGet(() -> mw.gameState.getStack().isEmpty()));
+        onEdt(() -> mw.autoAbilityTriggers.aheadOfPayment(
+                () -> mw.autoAbilityTriggers.triggerAutoAbilitiesForEntersField(lander, true, false)));
+        settle();
+        assertEquals(1, (int) onEdtGet(() -> mw.gameState.stackSize()));
+        assertFalse(onEdtGet(this::waitDialogShowing));
+        assertTrue(sent.isEmpty(), "nothing is said before the Priming is");
+
+        click(onEdtGet(() -> firstPicture(choice[0].getContentPane())));
+        GameAction first = sent.poll(5, TimeUnit.SECONDS), then = sent.poll(5, TimeUnit.SECONDS);
+        assertEquals(ActionType.PRIME, first.type());
+        assertEquals(ChoiceKind.STACK_YIELD.name(), then.payload().optString("kind"));
+        assertEquals(List.of("Lander", "Mourner"),
+                onEdtGet(() -> mw.gameState.getStack().stream().map(e -> e.source().name()).toList()));
+        awaitTrue(() -> onEdtGet(this::waitDialogShowing), "and only then is the opponent waited for");
+        onEdt(() -> remote.onActionReceived(RemoteOpponent.choiceAction(ChoiceKind.STACK_PASS, List.of())));
+        then = sent.poll(5, TimeUnit.SECONDS);
+        assertEquals(ChoiceKind.STACK_YIELD.name(), then.payload().optString("kind"), "then about Lander's");
+        awaitTrue(() -> onEdtGet(this::waitDialogShowing), "which waits in its turn");
+        onEdt(() -> remote.onActionReceived(RemoteOpponent.choiceAction(ChoiceKind.STACK_PASS, List.of())));
+        awaitTrue(() -> onEdtGet(() -> mw.gameState.getStack().isEmpty() && !waitDialogShowing()), "and it resolves");
+    }
+
+    private static CardData built(String name, String type, String text, String imageUrl) {
+        return MainWindow.buildCardData(new DeckCardDetail(imageUrl, name, "Fire", 3, type.equals("Forward") ? 7000 : 0, type,
+                false, 0, false, text, false, "", "", null));
+    }
+
+    /** The first card shown in {@code root}: a label that takes a press. */
+    private static JLabel firstPicture(Container root) {
+        for (Component c : root.getComponents()) {
+            if (c instanceof JLabel l && l.getMouseListeners().length > 0) return l;
+            if (c instanceof Container k && firstPicture(k) instanceof JLabel found) return found;
+        }
+        return null;
+    }
+
+    @Test
+    void theBoardIsBlockedWhileTheOpponentTakesTimeOverTheirOwnEntry() throws Exception {
+        assumeDisplay();
+        CardData bolt = vanillaSummon("Bolt");
+        onEdt(() -> {
+            seat();
+            mw.gameState.getIdentity().put(bolt, false);
+            mw.gameState.pushStack(new StackEntry(bolt, null, false));
+            mw.frame.setVisible(true);
+            mw.showStackWindow();
+            assertFalse(waitDialogShowing(), "most are done at once, and it would only flash");
+        });
+        awaitTrue(() -> onEdtGet(this::waitDialogShowing), "the player is told what they wait for");
+        assertFalse(boardTakesAClick());
+
+        onEdt(this::theyAreDone);
+        awaitButton("Respond");
+        assertFalse(onEdtGet(this::waitDialogShowing));
+        assertTrue(boardTakesAClick(), "now it is this player's to answer");
+    }
+
+    @Test
+    void aLostConnectionFreesTheBoardFromThatWait() throws Exception {
+        assumeDisplay();
+        CardData bolt = vanillaSummon("Bolt");
+        onEdt(() -> {
+            seat();
+            mw.gameState.getIdentity().put(bolt, false);
+            mw.gameState.pushStack(new StackEntry(bolt, null, false));
+            mw.frame.setVisible(true);
+            mw.showStackWindow();
+        });
+        awaitTrue(() -> onEdtGet(this::waitDialogShowing), "the player waits");
+
+        onEdt(() -> mw.onOpponentDisconnected("the connection dropped"));
+        assertFalse(onEdtGet(this::waitDialogShowing));
+        assertTrue(boardTakesAClick());
     }
 
     // =========================================================================================
@@ -941,7 +1094,10 @@ class StackResponseWindowTest {
     private StackEntry openReeveWaitAndRespondWithYshtola(Cards c) throws Exception {
         StackEntry reeve = openReeveWait(c);
 
-        onEdt(() -> remote.onActionReceived(yshtolaCancel(c.yshtola)));
+        onEdt(() -> {
+            remote.onActionReceived(yshtolaCancel(c.yshtola));
+            theyAreDone();
+        });
 
         assertEquals(2, (int) onEdtGet(() -> mw.gameState.stackSize()),
                 "Y'shtola's response went on the Stack above Reeve's trigger");
@@ -1073,8 +1229,12 @@ class StackResponseWindowTest {
     }
 
     private void assertStackPassSent() throws InterruptedException {
-        GameAction action = sent.poll(5, TimeUnit.SECONDS);
-        assertNotNull(action, "no pass went out - the opponent's client would still be waiting");
+        GameAction action;
+        do {
+            action = sent.poll(5, TimeUnit.SECONDS);
+            assertNotNull(action, "no pass went out - the opponent's client would still be waiting");
+            // Reeve is this player's own in some of these, and was offered first.
+        } while (ChoiceKind.STACK_YIELD.name().equals(action.payload().optString("kind")));
         assertEquals(ActionType.CHOICE, action.type());
         assertEquals(ChoiceKind.STACK_PASS.name(), action.payload().getString("kind"));
     }

@@ -80,7 +80,10 @@ public final class Tutorial {
 	/** What {@link #dialog} was last placed around; it is placed again when this changes. */
 	private List<Object> placedAround = List.of();
 
-	/** The keyboard half of the lock: Space presses the board's Next, and a menu's accelerators act from anywhere. */
+	/**
+	 * The keyboard half of the lock: Space presses the board's Next or the Stack window's OK, and a menu's accelerators
+	 * act from anywhere.
+	 */
 	private final KeyEventDispatcher keyBlocker = this::blocksKey;
 
 	private Tutorial(TutorialGame game) {
@@ -97,15 +100,15 @@ public final class Tutorial {
 		Component root = e.getComponent() == null ? null : SwingUtilities.getRoot(e.getComponent());
 		if (root == null || root != game.frame() && !popups.containsKey(root)) return false;
 		return !(e.getKeyCode() == KeyEvent.VK_SPACE && root == game.frame()
-				&& (e.getID() == KeyEvent.KEY_RELEASED || asksForNext()));
+				&& (e.getID() == KeyEvent.KEY_RELEASED || asksForSpace()));
 	}
 
-	/** Whether the step on screen has the player click the board's Next button, which Space does too. */
-	private boolean asksForNext() {
+	/** Whether the step on screen has the player click the board's Next or the Stack window's OK, which Space does too. */
+	private boolean asksForSpace() {
 		TutorialStep now = step();
 		if (now == null || !now.takesClicks()) return false;
 		CoachOverlay.Target at = now.target().get();
-		return at != null && at.component() == game.nextButton();
+		return at != null && (at.component() == game.nextButton() || at.component() == game.letHappenButton());
 	}
 
 	/**

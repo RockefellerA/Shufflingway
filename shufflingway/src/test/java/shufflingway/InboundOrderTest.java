@@ -195,6 +195,9 @@ class InboundOrderTest {
 
 	private static GameAction pass(ChoiceKind kind) { return RemoteOpponent.choiceAction(kind, List.of()); }
 
+	/** Their word that they add nothing more above their own entry on top of the Stack. */
+	private static GameAction theyAreDone() { return pass(ChoiceKind.STACK_YIELD); }
+
 	private static GameAction attackWith(int idx) {
 		return RemoteOpponent.attackAction(ForwardTarget.CardZone.FORWARD, List.of(idx), 7000);
 	}
@@ -239,6 +242,7 @@ class InboundOrderTest {
 		onEdt(() -> {
 			startLanding(landing, false);
 			theirHand(next);
+			mw.remote().onActionReceived(theyAreDone());
 			mw.remote().onActionReceived(play(next));
 			assertEquals(List.of(landing), mw.p2ForwardCards, "its ability is still to go on the Stack");
 		});
@@ -262,7 +266,7 @@ class InboundOrderTest {
 			seat(false, forward("Attacker"));
 			theirHand(first);
 			theirHand(second);
-			arrives(attackWith(0), play(first), play(second));
+			arrives(attackWith(0), play(first), theyAreDone(), play(second));
 		});
 
 		awaitUntil(() -> stackHolds("First"), "the Summon is on the Stack");
@@ -285,7 +289,7 @@ class InboundOrderTest {
 		onEdt(() -> {
 			theirHand(first);
 			theirHand(second);
-			arrives(play(first), play(second));
+			arrives(play(first), theyAreDone(), play(second));
 		});
 
 		awaitUntil(() -> stackHolds("First"), "the first card's ability goes on the Stack");
@@ -424,7 +428,7 @@ class InboundOrderTest {
 		begin(Player.P2, GamePhase.MAIN_1);
 		onEdt(() -> {
 			CardData[] hand = theyHoldASummonThatAsksAndAnAmbusher();
-			arrives(play(hand[0]), play(hand[1]));
+			arrives(play(hand[0]), theyAreDone(), play(hand[1]));
 		});
 		theirSummonAsksThisPlayer();
 		letItCatchUp();
@@ -443,7 +447,7 @@ class InboundOrderTest {
 		mySummonWaits();
 		onEdt(() -> {
 			CardData[] hand = theyHoldASummonThatAsksAndAnAmbusher();
-			arrives(play(hand[0]), play(hand[1]), pass(ChoiceKind.STACK_PASS));
+			arrives(play(hand[0]), theyAreDone(), play(hand[1]), pass(ChoiceKind.STACK_PASS));
 		});
 		theirSummonAsksThisPlayer();
 		letItCatchUp();
@@ -472,17 +476,222 @@ class InboundOrderTest {
 
 	@Test
 	void aWaitIsNotHeldUpByWhatItBeganInsideOf() throws Exception {
-		begin(Player.P1, GamePhase.MAIN_1);
+		begin(Player.P2, GamePhase.ATTACK);
+		CardData response = card("Response", "Summon", "Draw 1 card.");
+		boolean[] over = {false};
 		onEdt(() -> {
 			mw.turnFlowGate.beginChoice();           // a pick on the board that opened first
 			mw.turnFlowGate.beginPendingTrigger();   // and an EX Burst being dealt with
 			mw.turnFlowGate.pendingTriggerDue();
+			SwingUtilities.invokeLater(() -> { mw.remote().awaitPriorityPass(); over[0] = true; });
 		});
+		awaitUntil(() -> mw.remote().isParked(), "this player waits for them in a priority window");
+
+		onEdt(() -> {
+			theirHand(response);
+			arrives(play(response), theyAreDone());
+		});
+		awaitUntil(() -> stackHolds("Response"), "neither can end before the wait does, so they can act in it");
+		onEdt(() -> {
+			mw.passStackPriority();
+			arrives(pass(ChoiceKind.PRIORITY_PASS));
+		});
+		awaitUntil(() -> over[0], "and pass");
+		assertNoDesync();
+	}
+
+	@Test
+	void thisPlayersOwnEntryIsOfferedOnlyOnceTheirPickIsOver() throws Exception {
+		begin(Player.P1, GamePhase.MAIN_1);
+		onEdt(() -> {
+			mw.turnFlowGate.beginChoice();   // the targets of a play that goes above it
+			CardData mine = card("My Summon", "Summon", "Draw 1 card.");
+			mw.gameState.getIdentity().put(mine, true);
+			mw.pushSummonOnStack(mine, true, 0, 0, false, null, false);
+			mw.showStackWindow();
+		});
+		letItCatchUp();
+		onEdt(() -> {
+			assertFalse(mw.remote().isParked(), "a wait begun here would keep the pick from ending");
+			assertEquals(0, mw.passesSent(ChoiceKind.STACK_YIELD));
+			mw.turnFlowGate.endChoice();
+		});
+
+		awaitUntil(() -> mw.remote().isParked(), "then they are asked");
+		onEdt(() -> assertEquals(1, mw.passesSent(ChoiceKind.STACK_YIELD)));
+	}
+
+	@Test
+	void norIsItHeldBackForGoodByABoardThatNeverSettles() throws Exception {
+		begin(Player.P1, GamePhase.MAIN_1);
+		onEdt(() -> {
+			mw.remote().heldLimitMs = 400;
+			mw.turnFlowGate.beginChoice();   // and nothing ever ends it
+		});
+
 		mySummonWaits();
 
-		onEdt(() -> arrives(pass(ChoiceKind.STACK_PASS)));
+		onEdt(() -> assertEquals(1, mw.passesSent(ChoiceKind.STACK_YIELD)));
+	}
 
-		awaitUntil(() -> mw.gameState.getStack().isEmpty(), "neither can end before the wait does");
+	// =========================================================================================
+	// They may add to the Stack above their own entry until they say they are done
+	// =========================================================================================
+
+	@Test
+	void aSecondPlayBeforeTheyAreDoneGoesAboveTheFirst() throws Exception {
+		begin(Player.P2, GamePhase.MAIN_1);
+		CardData first = card("First", "Summon", "Draw 1 card."), second = card("Second", "Summon", "Draw 1 card.");
+		onEdt(() -> {
+			theirHand(first);
+			theirHand(second);
+			arrives(play(first), play(second), theyAreDone());
+		});
+
+		awaitUntil(() -> stackHolds("First", "Second"), "nothing of theirs has been passed on in between");
+		assertNoDesync();
+	}
+
+	@Test
+	void theOneTheyAddWaitsForTheCardBeforeItToLand() throws Exception {
+		begin(Player.P2, GamePhase.MAIN_1);
+		CardData landing = card("Landing", "Forward", "When Landing enters the field, draw 1 card.");
+		CardData added   = card("Added", "Summon", "Draw 1 card.");
+		onEdt(() -> {
+			startLanding(landing, false);
+			theirHand(added);
+			mw.remote().onActionReceived(play(added));
+			assertTrue(mw.gameState.getStack().isEmpty(), "what they added it to is not there yet");
+		});
+
+		awaitUntil(() -> stackHolds("Landing", "Added"), "then it goes above that");
+		assertNoDesync();
+	}
+
+	@Test
+	void theTurnDoesNotMoveOnWhileTheyMayStillAdd() throws Exception {
+		begin(Player.P2, GamePhase.MAIN_1);
+		CardData first = card("First", "Summon", "Draw 1 card.");
+		onEdt(() -> {
+			theirHand(first);
+			arrives(play(first), RemoteOpponent.phaseAdvanceAction(GamePhase.ATTACK, 1, false), theyAreDone());
+		});
+		awaitUntil(() -> stackHolds("First"), "their Summon is on the Stack");
+		letItCatchUp();
+		onEdt(() -> {
+			assertEquals(GamePhase.MAIN_1, mw.gameState.getCurrentPhase());
+			assertFalse(mw.remote().waitsForYield(), "their word that they are done is not held up behind it");
+			mw.passStackPriority();
+		});
+
+		awaitUntil(() -> mw.gameState.getCurrentPhase() == GamePhase.ATTACK, "the phase moves on once it has resolved");
+		assertNoDesync();
+	}
+
+	@Test
+	void nobodyWaitsForThatWordFromAnOpponentWhoHasGone() throws Exception {
+		begin(Player.P2, GamePhase.MAIN_1);
+		onEdt(() -> {
+			CardData theirs = card("Theirs", "Summon", "Draw 1 card.");
+			mw.gameState.getIdentity().put(theirs, false);
+			mw.pushSummonOnStack(theirs, false, 0, 0, false, null, false);
+			assertTrue(mw.remote().waitsForYield());
+			mw.remote().cancel();
+			assertFalse(mw.remote().waitsForYield(), "the player is asked about it at once");
+		});
+	}
+
+	@Test
+	void wordThatTheyAreDoneWaitsForTheEntryItIsAbout() throws Exception {
+		begin(Player.P2, GamePhase.MAIN_1);
+		arrives(theyAreDone());
+		letItCatchUp();
+		onEdt(() -> {
+			CardData theirs = card("Theirs", "Summon", "Draw 1 card.");
+			mw.gameState.getIdentity().put(theirs, false);
+			mw.pushSummonOnStack(theirs, false, 0, 0, false, null, false);
+			mw.showStackWindow();
+			assertTrue(mw.remote().waitsForYield());
+		});
+		awaitUntil(() -> !mw.remote().waitsForYield(), "it is there for the entry");
+		assertNoDesync();
+	}
+
+	@Test
+	void thePlayersOwnEntryIsOfferedOncePerTimeItComesToTheTop() throws Exception {
+		begin(Player.P1, GamePhase.MAIN_1);
+		mySummonWaits();
+		CardData response = card("Response", "Summon", "Draw 1 card.");
+		onEdt(() -> {
+			mw.showStackWindow();   // as anything that looks at the Stack does
+			mw.showStackWindow();
+			theirHand(response);
+			arrives(play(response), theyAreDone());
+		});
+		awaitUntil(() -> stackHolds("My Summon", "Response"), "they respond");
+		letItCatchUp();
+		onEdt(() -> {
+			assertEquals(1, mw.passesSent(ChoiceKind.STACK_YIELD));
+			mw.passStackPriority();
+		});
+
+		awaitUntil(() -> mw.passesSent(ChoiceKind.STACK_YIELD) == 2, "theirs resolved, and this player had priority again");
+		letItCatchUp();
+		onEdt(() -> {
+			assertEquals(2, mw.passesSent(ChoiceKind.STACK_YIELD));
+			arrives(pass(ChoiceKind.STACK_PASS));
+		});
+		awaitUntil(() -> mw.gameState.getStack().isEmpty() && !mw.remote().isParked(), "one wait took the pass");
+		assertNoDesync();
+	}
+
+	@Test
+	void aCancelledEntryIsNeitherOfferedNorWaitedOn() throws Exception {
+		begin(Player.P1, GamePhase.MAIN_1);
+		onEdt(() -> {
+			for (boolean isP1 : new boolean[] {true, false}) {
+				CardData card = card("Cancelled", "Summon", "Draw 1 card.");
+				mw.gameState.getIdentity().put(card, isP1);
+				mw.pushSummonOnStack(card, isP1, 0, 0, false, null, false);
+				mw.cancelStackEntry(mw.gameState.peekStack());
+				mw.showStackWindow();
+				assertTrue(mw.gameState.getStack().isEmpty(), "both clients resolve it at once");
+			}
+		});
+		letItCatchUp();
+		onEdt(() -> {
+			assertEquals(0, mw.passesSent(ChoiceKind.STACK_YIELD));
+			assertFalse(mw.remote().isParked());
+			assertFalse(mw.remote().showsYieldWait());
+		});
+	}
+
+	@Test
+	void thePlayerIsToldOfAnOpponentWhoTakesTheirTimeAndNoLonger() throws Exception {
+		begin(Player.P2, GamePhase.MAIN_1);
+		CardData first = card("First", "Summon", "Draw 1 card."), second = card("Second", "Summon", "Draw 1 card.");
+		onEdt(() -> {
+			theirHand(first);
+			theirHand(second);
+			arrives(play(first));
+		});
+		awaitUntil(() -> stackHolds("First"), "their Summon is on the Stack");
+		onEdt(() -> assertFalse(mw.remote().showsYieldWait(), "most are done at once"));
+		awaitUntil(() -> mw.remote().showsYieldWait(), "they are thinking");
+
+		onEdt(() -> arrives(play(second)));
+		awaitUntil(() -> stackHolds("First", "Second"), "they add another");
+		onEdt(() -> assertFalse(mw.remote().showsYieldWait(), "which is a wait of its own"));
+		awaitUntil(() -> mw.remote().showsYieldWait(), "they are thinking again");
+
+		onEdt(() -> arrives(theyAreDone()));
+		awaitUntil(() -> !mw.remote().showsYieldWait(), "and are done");
+		onEdt(() -> mw.passStackPriority());
+		awaitUntil(() -> mw.remote().showsYieldWait(), "the first is on top again, and they may add to it");
+		onEdt(() -> {
+			mw.remote().cancel();   // the connection is lost
+			assertFalse(mw.remote().showsYieldWait());
+		});
 	}
 
 	@Test

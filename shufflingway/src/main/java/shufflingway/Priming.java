@@ -481,6 +481,8 @@ class Priming {
 			List<Integer> backupDullIndices, Map<Integer, String> backupBreaks) {
 		LocalPriming sent = new LocalPriming(List.copyOf(discardIndices), List.copyOf(backupDullIndices),
 				Map.copyOf(backupBreaks), new ArrayList<>(mw.gameState.getP1MainDeck()));
+		// Until the opponent is told of the Priming: the choice of a printing below holds the board in a dialog.
+		mw.payingForPlay(true);
 		payPrimingCost(true, card, discardIndices, backupDullIndices, backupBreaks);
 
 		// Search deck — find all versions of the target card.  Multiple copies of the same
@@ -517,6 +519,7 @@ class Priming {
 		CardState[]    backupStates = isP1 ? mw.p1BackupStates : mw.p2BackupStates;
 		List<CardData> hand         = isP1 ? mw.gameState.getP1Hand() : mw.gameState.getP2Hand();
 
+		boolean alreadyPaying = mw.payingForPlay(true);
 		for (int bi : backupDullIndices) {
 			backupStates[bi] = CardState.DULL;
 			if (isP1) mw.animateDullBackup(bi, true); else mw.animateDullP2Backup(bi, true);
@@ -537,6 +540,7 @@ class Priming {
 			mw.playerBreakFromHand(isP1, di);
 		}
 		for (String e : toClear) { mw.spendCp(isP1, e, mw.cpForElement(isP1, e)); mw.clearCp(isP1, e); }
+		mw.payingForPlay(alreadyPaying);
 	}
 
 	/**
@@ -548,14 +552,17 @@ class Priming {
 	 * opponent's replay comes out the same; the new order goes along so they can check that.
 	 */
 	private void finishLocalPriming(CardData card, int slotIdx, CardData chosen, LocalPriming sent) {
+		mw.payingForPlay(false);
 		if (chosen != null) mw.gameState.removeFromP1MainDeck(chosen);
 		mw.shuffleDeck(true);
 		mw.sendToOpponent(RemoteOpponent.primeAction(card, slotIdx, sent.discards(), sent.backups(),
 				sent.backupBreaks(), sent.deckBefore(), new ArrayList<>(mw.gameState.getP1MainDeck())));
+		mw.putPaymentTriggersOnStack();
 		if (chosen != null) applyPrimedCard(chosen, card, slotIdx, true);
 		else mw.logEntry("Priming: \"" + card.primingTarget() + "\" not found in deck — no card placed");
 		mw.refreshP1HandLabel();
 		mw.refreshP1BreakLabel();
+		mw.showStackWindowAfterPayment();
 	}
 
 	/**
@@ -584,10 +591,12 @@ class Priming {
 			deck.addAll(sentDeckOrder);
 			mw.refreshP2DeckLabel();
 		}
+		mw.putPaymentTriggersOnStack();
 		if (chosen != null) applyPrimedCard(chosen, card, slotIdx, false);
 		else mw.logEntry("[P2] Priming: \"" + card.primingTarget() + "\" not found in deck — no card placed");
 		mw.refreshP2HandCountLabel();
 		mw.refreshP2BreakLabel();
+		mw.showStackWindowAfterPayment();
 	}
 
 	/**
@@ -600,9 +609,11 @@ class Priming {
 		mw.gameState.getP2MainDeck().removeIf(c -> c == chosen);
 		mw.shuffleDeck(false);
 		mw.refreshP2DeckLabel();
+		mw.putPaymentTriggersOnStack();
 		applyPrimedCard(chosen, card, slotIdx, false);
 		mw.refreshP2HandCountLabel();
 		mw.refreshP2BreakLabel();
+		mw.showStackWindowAfterPayment();
 	}
 
 	/**

@@ -1324,8 +1324,10 @@ public class DeckManager extends JPanel {
         boolean titleBanned = !banlist.check(DeckFormat.TITLE.banlistName(), deckCards).isEmpty();
         boolean legalT = mainTotal == MAX_DECK_SIZE && title.legal() && !titleBanned;
         formatT.setToolTipText(legalT ? "Title — category " + title.category()
-                : "Title: " + (mainTotal != MAX_DECK_SIZE ? "needs exactly 50 main deck cards"
-                        : !title.legal() ? title.reason() : "breaks the Title banlist"));
+                : mainTotal != MAX_DECK_SIZE ? "Title: needs exactly 50 main deck cards"
+                : title.legal() ? "Title: breaks the Title banlist"
+                : title.note() == null ? "Title: " + title.reason()
+                : "<html>Title: " + title.reason() + "<br>" + title.note() + "</html>");
 
         formatS.setLegal(legalS);
         formatL3.setLegal(legalL3);

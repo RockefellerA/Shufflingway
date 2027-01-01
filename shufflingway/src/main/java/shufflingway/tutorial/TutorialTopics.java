@@ -424,7 +424,7 @@ final class TutorialTopics {
 						.at(on.cpus("Knight")).until(on.broken("Knight")),
 				tell("Ifrit was on top of the Stack, so it happened first and broke Knight. Leviathan is still waiting.")
 						.at(on.stackWindow()),
-				ask("Click OK",
+				ask("Click OK or press the Spacebar",
 						"You could respond again, but there is no need to. OK lets Leviathan's effect happen.")
 						.at(on.letHappenButton()).until(on.stackEmpty()),
 				tell("Leviathan only helps Water Forwards. Bartz is a Wind Forward, so its power is still 8000, and your "

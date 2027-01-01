@@ -23,6 +23,7 @@ import org.mockito.ArgumentCaptor;
 
 import scraper.DeckDatabase.DeckCardDetail;
 import shufflingway.dialog.NameSelectionDialogs;
+import shufflingway.net.GameConnection;
 
 /**
  * Consolidated behavioral tests for one-off card-specific action-ability logic — each section
@@ -2769,7 +2770,7 @@ abstract class CardBehaviorSupport {
 
 	/** A networked seat whose opponent answers only what a test has already delivered. */
 	static RemoteOpponent seatAgainstRemote(MainWindow mw) {
-		RemoteOpponent remote = new RemoteOpponent(mw, null, wireSetup());
+		RemoteOpponent remote = new RemoteOpponent(mw, mock(GameConnection.class), wireSetup());
 		mw.opponent = remote;
 		return remote;
 	}

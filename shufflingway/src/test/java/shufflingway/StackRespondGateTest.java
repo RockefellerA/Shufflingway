@@ -274,7 +274,7 @@ class StackRespondGateTest {
 	}
 
 	@Test
-	void waitNeverPassesByItselfAndNeitherDoesThisPlayersOwnEntry() {
+	void waitNeverPassesByItselfAndAutoPassesOnThisPlayersOwnEntryToo() {
 		withAuto(false, () -> {
 			MainWindow mw = inP2Main1();
 			mw.gameState.pushStack(opponentsAbility(mw));
@@ -285,7 +285,10 @@ class StackRespondGateTest {
 			CardData mine = forward("Mine", "《Dull》: Draw 1 card.");
 			mw.gameState.getIdentity().put(mine, true);
 			mw.gameState.pushStack(new StackEntry(mine, mine.actionAbilities().get(0), true));
-			assertFalse(mw.p1PassesStackByItself(), "the opponent holds priority on it");
+			assertTrue(mw.p1PassesStackByItself(), "nothing to add above it");
+			hold(mw, summon("Bolt"));
+			hold(mw, forward("Filler", ""));
+			assertFalse(mw.p1PassesStackByItself(), "a Summon could be added");
 		});
 	}
 

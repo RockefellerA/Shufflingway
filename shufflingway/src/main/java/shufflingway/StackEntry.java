@@ -45,8 +45,21 @@ import java.util.List;
  * @param extraCostDiscardedCardCost printed cost of the card discarded for the extra cost (Fenrir
  *                                   24-065H); {@code 0} otherwise. On the entry for the reason
  *                                   {@code extraCostRemovedCardPower} is
+ * @param castSummonCost             for an auto ability, the printed cost of the Summon cast last as it
+ *                                   triggered — "that Summon" of a cast-a-Summon trigger (17-137S Rydia);
+ *                                   {@code 0} otherwise. On the entry because another Summon can be cast
+ *                                   above it before it resolves
  */
-public record StackEntry(CardData source, ActionAbility ability, AutoAbility autoAbility, boolean isP1, int xValue, boolean isExBurst, List<ForwardTarget> preSelectedTargets, boolean isWarpResolve, boolean paidExtraCost, int extraCostRemovedCardPower, int revealedForwardPower, CardData triggerCard, CardData enteredCard, int extraCostDiscardedCardCost) {
+public record StackEntry(CardData source, ActionAbility ability, AutoAbility autoAbility, boolean isP1, int xValue, boolean isExBurst, List<ForwardTarget> preSelectedTargets, boolean isWarpResolve, boolean paidExtraCost, int extraCostRemovedCardPower, int revealedForwardPower, CardData triggerCard, CardData enteredCard, int extraCostDiscardedCardCost, int castSummonCost) {
+
+    /** Compatibility constructor for the entries no cast Summon is read from. */
+    public StackEntry(CardData source, ActionAbility ability, AutoAbility autoAbility, boolean isP1,
+            int xValue, boolean isExBurst, List<ForwardTarget> preSelectedTargets,
+            boolean isWarpResolve, boolean paidExtraCost, int extraCostRemovedCardPower,
+            int revealedForwardPower, CardData triggerCard, CardData enteredCard, int extraCostDiscardedCardCost) {
+        this(source, ability, autoAbility, isP1, xValue, isExBurst, preSelectedTargets, isWarpResolve, paidExtraCost,
+                extraCostRemovedCardPower, revealedForwardPower, triggerCard, enteredCard, extraCostDiscardedCardCost, 0);
+    }
 
     /** Compatibility constructor for the entries whose extra cost discarded nothing. */
     public StackEntry(CardData source, ActionAbility ability, AutoAbility autoAbility, boolean isP1,
@@ -124,7 +137,14 @@ public record StackEntry(CardData source, ActionAbility ability, AutoAbility aut
     public StackEntry withPreSelectedTargets(List<ForwardTarget> newTargets) {
         return new StackEntry(source, ability, autoAbility, isP1, xValue, isExBurst,
                 newTargets, isWarpResolve, paidExtraCost, extraCostRemovedCardPower, revealedForwardPower,
-                triggerCard, enteredCard, extraCostDiscardedCardCost);
+                triggerCard, enteredCard, extraCostDiscardedCardCost, castSummonCost);
+    }
+
+    /** A copy of this entry that reads {@code cost} as the cost of the Summon whose cast woke it. */
+    public StackEntry withCastSummonCost(int cost) {
+        return new StackEntry(source, ability, autoAbility, isP1, xValue, isExBurst,
+                preSelectedTargets, isWarpResolve, paidExtraCost, extraCostRemovedCardPower, revealedForwardPower,
+                triggerCard, enteredCard, extraCostDiscardedCardCost, cost);
     }
 
     public boolean isSummon()        { return ability == null && autoAbility == null && !isExBurst && !isWarpResolve; }

@@ -1126,12 +1126,28 @@ public class GameState {
     // -------------------------------------------------------------------------
 
     /** Pushes an entry onto the top of the Stack. */
-    public void pushStack(StackEntry entry)         { stack.add(entry); recordTargetCards(entry); recordSourceRef(entry); }
+    public void pushStack(StackEntry entry) {
+        stack.add(entry);
+        stackTopSerial++;
+        recordTargetCards(entry);
+        recordSourceRef(entry);
+    }
 
     /** Removes and returns the top entry of the Stack, or {@code null} if empty. */
     public StackEntry popStack() {
-        return stack.isEmpty() ? null : stack.remove(stack.size() - 1);
+        if (stack.isEmpty()) return null;
+        stackTopSerial++;
+        return stack.remove(stack.size() - 1);
     }
+
+    private int stackTopSerial = 0;
+
+    /**
+     * Counts what comes to the top of the Stack: a new number each time another entry does, the same one while that
+     * entry stays there. An entry uncovered as the one above it leaves has come to the top again. Never starts over,
+     * so a number kept from an earlier game matches nothing in this one.
+     */
+    public int stackTopSerial()                     { return stackTopSerial; }
 
     /**
      * The card each of {@code entry}'s pre-selected targets held when it went onto the Stack, index
@@ -1290,6 +1306,7 @@ public class GameState {
      * the choosing effect resolve first.
      */
     public void insertStack(int index, StackEntry entry) {
+        if (index >= stack.size()) stackTopSerial++;
         stack.add(Math.max(0, Math.min(index, stack.size())), entry);
         recordTargetCards(entry);
         recordSourceRef(entry);

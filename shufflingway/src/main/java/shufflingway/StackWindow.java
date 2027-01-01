@@ -36,7 +36,8 @@ import shufflingway.graphics.WrappedTextLabel;
 
 /**
  * The window this player answers the opponent's Stack entry in: the card, what it is about to do,
- * Respond and OK.
+ * Respond and OK. Over an entry of their own it is where they add to the Stack before the opponent
+ * answers, with Add and Pass.
  *
  * <p>It comes in two sizes, both centred on the seam between the two fields. Open, it holds
  * everything needed to decide whether to respond. Collapsed, it is one line, clear of the cards the
@@ -51,9 +52,9 @@ final class StackWindow {
 
 	/** What the controls do. The owner checks the window is still the current one. */
 	interface Actions {
-		/** OK: this player passes, and the entry resolves. */
+		/** OK or Pass: this player passes. */
 		void pass();
-		/** Respond: this player answers from the board. */
+		/** Respond or Add: this player acts from the board. */
 		void respond();
 		/** The pointer is over the card or its name. */
 		void zoom();
@@ -68,6 +69,9 @@ final class StackWindow {
 	private static final String WAITING    = "Your response...";
 	private static final String PASSING    = "No response available — passing...";
 	private static final String RESPONDING = "Responding — cast a response, or OK to pass...";
+	private static final String WAITING_OWN = "Add to the Stack, or pass...";
+	private static final String PASSING_OWN = "Nothing you can add — passing...";
+	private static final String ADDING      = "Adding — cast or use something, or Pass...";
 
 	private final JFrame owner;
 	private final JWindow window;
@@ -75,6 +79,8 @@ final class StackWindow {
 	/** The screen point the window centres on, or {@code null} for the middle of the frame. */
 	private final Supplier<Point> boardCentre;
 	private final String kind;
+	/** Whether the entry is this player's own. */
+	private final boolean own;
 
 	private final JPanel openPane;
 	private final JPanel barPane;
@@ -92,26 +98,29 @@ final class StackWindow {
 	 * Builds the window, without showing it.
 	 *
 	 * @param kind       "Summon", "Auto" or "Action": the header, and the collapsed bar's label
+	 * @param own        whether the entry is this player's, which they may add to, rather than the opponent's
 	 * @param effectText what the entry will do, as it will resolve; {@code null} or blank for none
 	 * @param choices    what the entry settled as it went on the Stack, a line each: the menu options it
 	 *                   selected, its targets, a division of damage; empty for one that settled nothing
 	 * @param boardCentre where on screen the window centres, at either size, asked each time it is
 	 *                    placed; {@code null} from it puts the window in the middle of the frame
 	 */
-	StackWindow(JFrame owner, String kind, String cardName, String effectText, List<String> choices, String imageUrl,
-			Supplier<Point> boardCentre, Actions actions) {
+	StackWindow(JFrame owner, String kind, boolean own, String cardName, String effectText, List<String> choices,
+			String imageUrl, Supplier<Point> boardCentre, Actions actions) {
 		this.owner = owner;
 		this.kind = kind;
+		this.own = own;
 		this.boardCentre = boardCentre;
 		this.actions = actions;
 		window = new JWindow(owner);
+		window.setFocusableWindowState(false);   // the keyboard stays with the board, where Space presses OK (NextOnSpace)
 
-		statusLabel  = new JLabel(WAITING, SwingConstants.CENTER);
+		statusLabel  = new JLabel(own ? WAITING_OWN : WAITING, SwingConstants.CENTER);
 		barKindLabel = new JLabel(kind.toUpperCase(Locale.ROOT));
-		openRespond  = button("Respond");
-		barRespond   = button("Respond");
-		openOk       = button("OK");
-		barOk        = button("OK");
+		openRespond  = button(own ? "Add" : "Respond");
+		barRespond   = button(own ? "Add" : "Respond");
+		openOk       = button(own ? "Pass" : "OK");
+		barOk        = button(own ? "Pass" : "OK");
 		openPane = buildOpenPane(cardName, effectText, choices, imageUrl);
 		barPane  = buildBarPane(cardName);
 		window.setContentPane(openPane);
@@ -135,17 +144,18 @@ final class StackWindow {
 
 	/** Says whether the window is about to pass by itself, for want of anything to respond with. */
 	void setPassingByItself(boolean passing) {
-		if (!responding) statusLabel.setText(passing ? PASSING : WAITING);
+		if (responding) return;
+		statusLabel.setText(passing ? (own ? PASSING_OWN : PASSING) : own ? WAITING_OWN : WAITING);
 	}
 
 	boolean isCollapsed() {
 		return collapsed;
 	}
 
-	/** The Respond button of the size on screen; the bar has none once it was pressed. */
+	/** The Respond or Add button of the size on screen; the bar has none once it was pressed. */
 	JButton respondButton() { return collapsed ? barRespond : openRespond; }
 
-	/** The OK button of the size on screen. */
+	/** The OK or Pass button of the size on screen. */
 	JButton okButton() { return collapsed ? barOk : openOk; }
 
 	/** Switches to the collapsed bar, or back to the open window. */
@@ -256,15 +266,15 @@ final class StackWindow {
 
 	// ---- Behaviour -----------------------------------------------------------
 
-	/** Respond, from either size: the board is this player's now, so the window gets out of its way. */
+	/** Respond or Add, from either size: the board is this player's now, so the window gets out of its way. */
 	private void respond() {
 		if (responding) return;
 		responding = true;
 		openRespond.setEnabled(false);
 		// Gone rather than greyed: the bar has no room to spare, and OK is all it still offers.
 		barRespond.getParent().remove(barRespond);
-		statusLabel.setText(RESPONDING);
-		barKindLabel.setText("Responding to");
+		statusLabel.setText(own ? ADDING : RESPONDING);
+		barKindLabel.setText(own ? "Adding above" : "Responding to");
 		actions.respond();
 		if (!collapsed) {
 			setCollapsed(true);
@@ -339,6 +349,7 @@ final class StackWindow {
 	private static JButton button(String text) {
 		JButton b = new JButton(text);
 		b.setFont(FontLoader.loadPixelFont(11));
+		b.setFocusable(false);
 		return b;
 	}
 
@@ -348,6 +359,7 @@ final class StackWindow {
 		JButton b = new JButton(new TriangleIcon(direction, size, direction == TriangleIcon.Direction.UP
 				|| direction == TriangleIcon.Direction.DOWN ? size * 2 / 3 : size));
 		b.setForeground(HEADER);
+		b.setFocusable(false);
 		b.setToolTipText(tooltip);
 		b.setContentAreaFilled(false);
 		b.setBorderPainted(false);

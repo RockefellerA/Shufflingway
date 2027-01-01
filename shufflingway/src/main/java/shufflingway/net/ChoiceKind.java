@@ -271,6 +271,19 @@ public enum ChoiceKind {
 	STACK_PASS,
 
 	/**
+	 * The sender has nothing more to add to the Stack above their own entry on top of it. Carries nothing.
+	 *
+	 * <p>Whoever acts holds priority first, so the receiver does not answer an entry until this has come for it. What the
+	 * sender does add arrives before it, as the play it is, goes on top, and has one of its own.
+	 *
+	 * <p>It is sent <em>every</em> time an entry of the sender's comes to the top, again as the Stack comes back round to
+	 * one it was sent for before, and also when the sender's client passed for a player with nothing to add: the
+	 * receiver cannot work that out ({@link #PRIORITY_PASS}). Only a cancelled entry has none, as it resolves on both
+	 * clients with nobody asked.
+	 */
+	STACK_YIELD,
+
+	/**
 	 * The sender has finished with a priority window. Carries nothing when they passed it. On the
 	 * receiver's turn it carries a single {@code 1} when they acted in it instead: what they played has
 	 * resolved and the receiver, the turn player, has priority again.
