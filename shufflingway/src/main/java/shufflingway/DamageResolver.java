@@ -1290,6 +1290,12 @@ class DamageResolver {
 		return false;
 	}
 
+	/** Whether {@link #outgoingCombatDamageBecomesZero} holds of {@code card} now, asked ahead of the battle: it spends and logs nothing. */
+	boolean battleDamageWouldBeZero(CardData card) {
+		return mw.allOutgoingDmgZeroThisTurnSet.contains(card) || mw.nextOutgoingDmgZeroSet.contains(card)
+				|| mw.dealsNoCombatDamageSet.contains(card) || mw.damageZeroedWhileDull(card);
+	}
+
 	/** Spends {@code card}'s one-shot "next damage it deals is doubled": 2 when it had one, else 1. */
 	int takeNextOutgoingDoubler(CardData card) {
 		return mw.nextOutgoingDmgDoublerSet.remove(card) ? 2 : 1;

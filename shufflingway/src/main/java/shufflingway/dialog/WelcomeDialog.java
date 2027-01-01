@@ -36,6 +36,7 @@ import scraper.AppPaths;
 import scraper.CardScraper;
 import shufflingway.AppSettings;
 import shufflingway.DeckManager;
+import shufflingway.ThemeColors;
 
 /**
  * Shown at launch until the player ticks "Do not show this again". Walks a new player through the
@@ -197,10 +198,10 @@ public class WelcomeDialog extends JDialog {
 				spinner.setVisible(false);
 				fetchButton.setEnabled(true);
 				if (count > 0) {
-					fetchResult.setForeground(READY_COLOR);
+					fetchResult.setForeground(ThemeColors.onBlue(READY_COLOR));
 					fetchResult.setText(String.format("Done — the database now holds %,d cards.", count));
 				} else {
-					fetchResult.setForeground(MISSING_COLOR);
+					fetchResult.setForeground(ThemeColors.onBlue(MISSING_COLOR));
 					fetchResult.setText("No cards were fetched. Check your firewall / internet connection and try again.");
 				}
 				showCardCount(count);
@@ -212,7 +213,7 @@ public class WelcomeDialog extends JDialog {
 	/** Updates the status indicator and enables Steps 2 and 3 once the database has cards. */
 	private void showCardCount(int count) {
 		boolean ready = count > 0;
-		dbDot.setForeground(ready ? READY_COLOR : MISSING_COLOR);
+		dbDot.setForeground(ThemeColors.onBlue(ready ? READY_COLOR : MISSING_COLOR));
 		dbStatus.setText(ready
 				? String.format("Card database loaded (%,d cards)", count)
 				: "No card data loaded");

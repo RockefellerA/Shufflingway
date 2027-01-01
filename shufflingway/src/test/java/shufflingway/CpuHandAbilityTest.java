@@ -78,7 +78,7 @@ class CpuHandAbilityTest {
 	/** P2's turn at {@code phase}, ten cards in its deck, with P1 passing on every priority it is offered. */
 	private static MainWindow at(GameState.Player player, GameState.GamePhase phase) {
 		MainWindow mw = new MainWindow() {
-			@Override void offerP1MainPhasePriority(Runnable onPass) { onPass.run(); }
+			@Override void offerP1MainPhasePriority(Runnable onPass, Runnable onActed) { onPass.run(); }
 		};
 		mw.p2AutoPassMs = 1;
 		mw.gameState.startFirstTurn(GameState.Player.P1);

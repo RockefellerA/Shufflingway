@@ -611,6 +611,94 @@ class InboundOrderTest {
 		awaitUntil(() -> mw.passesSent(ChoiceKind.PRIORITY_PASS) == 1, "then priority is passed on the attack");
 	}
 
+	// =========================================================================================
+	// The opponent acts in a window of this player's turn, and this player has priority again
+	// =========================================================================================
+
+	/** What the opponent sends in place of a pass once what they played in the window has resolved. */
+	private static GameAction acted() { return RemoteOpponent.choiceAction(ChoiceKind.PRIORITY_PASS, RemoteOpponent.ACTED); }
+
+	@Test
+	void aPhaseTheOpponentActedInIsOfferedAgain() throws Exception {
+		begin(Player.P1, GamePhase.MAIN_1);
+		CardData response = card("Response", "Summon", "Draw 1 card.");
+		onEdt(() -> {
+			theirHand(response);
+			arrives(play(response), acted());
+			SwingUtilities.invokeLater(mw::onNextPhase);   // which waits for them
+		});
+		awaitUntil(() -> stackHolds("Response"), "their Summon is on the Stack");
+		letItCatchUp();
+		onEdt(() -> {
+			assertFalse(mw.gameLogText().contains("priority returns to you"), "which comes first");
+			mw.passStackPriority();
+		});
+
+		awaitUntil(() -> mw.gameLogText().contains("priority returns to you"), "then this player has priority");
+		letItCatchUp();
+		onEdt(() -> {
+			assertEquals(GamePhase.MAIN_1, mw.gameState.getCurrentPhase(), "in the same phase");
+			assertTrue(mw.nextPhaseButton.isEnabled());
+			assertFalse(mw.remote().isParked());
+			assertEquals(1, mw.sent(ActionType.PRIORITY_OFFER));
+			arrives(pass(ChoiceKind.PRIORITY_PASS));
+			SwingUtilities.invokeLater(mw::onNextPhase);
+		});
+
+		awaitUntil(() -> mw.gameState.getCurrentPhase() != GamePhase.MAIN_1, "a pass from each of them in a row ends it");
+		assertEquals(2, mw.sent(ActionType.PRIORITY_OFFER));
+		assertNoDesync();
+	}
+
+	@Test
+	void aCombatStepTheOpponentActedInStartsItsRoundAgain() throws Exception {
+		begin(Player.P1, GamePhase.ATTACK);
+		onEdt(() -> {
+			seat(true, forward("Attacker"));
+			mw.attackSubStep = 1;
+			arrives(acted());
+			SwingUtilities.invokeLater(() -> mw.executeP1Attack(List.of(0)));
+		});
+		awaitUntil(() -> mw.passesSent(ChoiceKind.PRIORITY_PASS) == 2, "this player is asked on the attack again");
+		letItCatchUp();
+		onEdt(() -> {
+			assertEquals(1, mw.attackSubStep, "with no block declared yet");
+			arrives(pass(ChoiceKind.PRIORITY_PASS));
+		});
+
+		awaitUntil(() -> mw.attackSubStep == 2, "then the block is");
+		assertNoDesync();
+	}
+
+	@Test
+	void aPlayInTheOpponentsPhaseGivesItBackToThem() throws Exception {
+		begin(Player.P2, GamePhase.MAIN_1);
+		CardData mine = card("Mine", "Summon", "Draw 1 card.");
+		onEdt(() -> {
+			mw.gameState.getIdentity().put(mine, true);
+			mw.gameState.getP1Hand().add(mine);
+			for (int i = 0; i < 3; i++) TestCards.placeP1Backup(mw, TestCards.makeBackup("Aide " + i, "Fire", 1));
+			mw.holdPriorityForPhaseOffer();
+			assertTrue(mw.p1IsHoldingCombatPriority());
+			mw.executePlay(mine, mw.gameState.getP1Hand().indexOf(mine), List.of(), List.of(0, 1, 2), Map.of(), Map.of());
+		});
+		awaitUntil(() -> mw.remote().isParked(), "the Summon waits for the opponent");
+		letItCatchUp();
+		onEdt(() -> {
+			assertEquals(0, mw.passesSent(ChoiceKind.PRIORITY_PASS), "priority goes back only once it has resolved");
+			arrives(pass(ChoiceKind.STACK_PASS));
+		});
+
+		awaitUntil(() -> mw.passesSent(ChoiceKind.PRIORITY_PASS) == 1, "then it does");
+		letItCatchUp();
+		onEdt(() -> {
+			assertEquals(List.of(1), mw.sent.getLast().payload().getJSONArray("indices").toList(), "as a play, not a pass");
+			assertFalse(mw.p1IsHoldingCombatPriority());
+			assertEquals(1, mw.passesSent(ChoiceKind.PRIORITY_PASS), "once");
+		});
+		assertNoDesync();
+	}
+
 	@Test
 	void mainPhase1WaitsForWhatTheTurnsDrawSetOff() throws Exception {
 		begin(Player.P2, GamePhase.END);

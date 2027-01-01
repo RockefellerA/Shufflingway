@@ -3,6 +3,7 @@ package shufflingway.graphics;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 
 import javax.swing.SwingUtilities;
@@ -112,6 +113,35 @@ class DamageSlotTest {
 			s.setCard(CARD);
 			assertEquals(0, s.sink(), "an empty tile presses in afresh");
 		});
+	}
+
+	/** A Classic Blue field's tiles are blue while empty, and red like any other once filled. */
+	@Test
+	void anEmptyTileTakesTheFaceItsFieldGivesIt() throws Exception {
+		onEdt(() -> {
+			DamageSlot s = onScreen();
+			int grey = face(s);
+			s.setEmptyFace(BlueGradient.TILE_FACE);
+			int blue = face(s);
+			assertTrue((blue & 255) > (blue >> 16 & 255) + 40, "blue: " + Integer.toHexString(blue));
+			s.setCard(CARD);
+			ticks(s, DamageSlot.POP_FRAMES);
+			int red = face(s);
+			assertTrue((red >> 16 & 255) > (red & 255) + 100, "red: " + Integer.toHexString(red));
+			s.reset();
+			s.setEmptyFace(null);
+			assertEquals(grey, face(s), "the usual grey again");
+		});
+	}
+
+	/** The colour of the tile three quarters of the way across, clear of its letter, its card and its bevel. */
+	private static int face(DamageSlot s) {
+		s.setSize(120, 50);
+		BufferedImage img = new BufferedImage(120, 50, BufferedImage.TYPE_INT_RGB);
+		Graphics2D g = img.createGraphics();
+		s.paint(g);
+		g.dispose();
+		return img.getRGB(90, 25);
 	}
 
 	private static void onEdt(Runnable body) throws Exception {

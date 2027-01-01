@@ -26,6 +26,9 @@ import shufflingway.UiScale;
  * ebony. It is generated rather than loaded: one seamless tile per texture and variant, built the
  * first time it is painted at a given scale and tiled from there.
  *
+ * <p>{@link #BLUE} is the exception: it is a field of its own, {@link BlueGradient}, and hides the
+ * zone's colour altogether (see {@link #hidesColour}).
+ *
  * <p>Each texture comes in variants, one per seat, grown from different seeds, so the two fields
  * are not copies of each other: the same ripples or the same planks facing each other across the
  * board would give the pattern away.
@@ -42,7 +45,9 @@ public enum BoardTexture {
 	NONE("None"),
 	SAND("Sand"),
 	STEEL("Steel"),
-	WOOD("Wood");
+	WOOD("Wood"),
+	/** The blue of a classic Final Fantasy menu, under any theme. */
+	BLUE("Classic Blue");
 
 	private final String label;
 
@@ -62,6 +67,12 @@ public enum BoardTexture {
 	/** {@link #label}, so a combo box lists the textures by name. */
 	@Override
 	public String toString() { return label; }
+
+	/**
+	 * Whether this is the whole look of the field, so that its colour does not show. Such a texture is
+	 * painted by {@link BoardEdgeFadePanel} and {@link GradientPanel} and has no overlay to paint.
+	 */
+	public boolean hidesColour() { return this == BLUE; }
 
 	/** The name kept in settings; {@link #parse} reads it back. */
 	public String id() { return name(); }
@@ -103,10 +114,10 @@ public enum BoardTexture {
 	/**
 	 * Lays this texture over {@code (0, 0, w, h)} of {@code g}, which already holds the zone's
 	 * colour. Anchored at {@code g}'s origin. {@code variant} picks which of the texture's seeds to
-	 * grow it from. Does nothing for {@link #NONE}.
+	 * grow it from. Does nothing for {@link #NONE}, nor for one that {@link #hidesColour}.
 	 */
 	public void paint(Graphics2D g, int w, int h, int variant) {
-		if (this == NONE || w <= 0 || h <= 0) return;
+		if (this == NONE || hidesColour() || w <= 0 || h <= 0) return;
 		double device = Math.max(0.25, g.getTransform().getScaleX());
 		BufferedImage t = tile(device * UiScale.factor, variant);
 
@@ -173,7 +184,7 @@ public enum BoardTexture {
 			case SAND  -> sand(u, v, seed);
 			case STEEL -> steel(u, v, seed);
 			case WOOD  -> wood(u, v, seed);
-			case NONE  -> 0;
+			case NONE, BLUE -> 0;
 		};
 	}
 

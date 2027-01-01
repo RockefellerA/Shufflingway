@@ -81,7 +81,8 @@ class CoinFlipOverlayTest {
 			onEdt(() -> { slowBoard.stop(); return null; });
 		}
 
-		assertEquals(List.of("P1", "P2"), done, "each hands on once, and a cancelled flip never does");
+		// The two last equally long, so either may be the first to land.
+		assertEquals(List.of("P1", "P2"), done.stream().sorted().toList(), "each hands on once, and a cancelled flip never does");
 		assertFalse(onEdt(() -> p1.isPlaying() || p2.isPlaying()));
 		assertEquals(0, onEdt(() -> painted(p1)).getRGB(0, 0), "nothing is left over the board");
 		assertShows(last[0], 0);

@@ -1691,8 +1691,9 @@ public record CardData(
                 after = (line.toLowerCase(Locale.ROOT).contains("following action") && options.lookingAt()
                         ? line + options.group() : line).trim();
             }
-            // Strip "When [CardName] [trigger], " so the bare effect text is left
-            after = after.replaceFirst("(?i)^When\\s+[^,]+,\\s*", "").trim();
+            // Strip "When [CardName] [trigger], " so the bare effect text is left. The name is passed over first:
+            // it may hold a comma of its own (14-006R Ifrit, Lord of the Inferno).
+            after = after.replaceFirst("(?i)^When\\s+(?:" + Pattern.quote(name) + ")?[^,]+,\\s*", "").trim();
         }
 
         after = SUMMON_MARKUP.matcher(after).replaceAll(" ");

@@ -155,6 +155,23 @@ final class AbilityTiming {
 		return m.matches() && m.group("name").equalsIgnoreCase(name);
 	}
 
+	private static final Pattern MAKES_THE_CHOSEN_BLOCK = Pattern.compile("(?i)^Choose\\s+1\\s+[^.]*\\bForward\\b[^.]*\\.\\s+If\\s+possible,\\s+it\\s+must\\s+block\\s+this\\s+turn\\." + USE_NOTE + "$");
+
+	/** Whether all {@code text} does is have a chosen Forward block this turn, whatever attacks (3-014C Cinque). */
+	static boolean makesTheChosenBlock(String text) { return MAKES_THE_CHOSEN_BLOCK.matcher(text.trim()).matches(); }
+
+	private static final Pattern ONLY_GIVES_A_JOB = Pattern.compile("(?i)^Choose\\s+1\\s+[^.]+\\.\\s+Select\\s+a\\s+Job\\.\\s+It\\s+gains\\s+that\\s+Job"
+			+ "\\s+until\\s+the\\s+end\\s+of\\s+the\\s+turn\\." + USE_NOTE + "$");
+
+	/** Whether all {@code text} does is give a chosen Forward a Job for the turn (5-143C Orator). */
+	static boolean onlyGivesAJob(String text) { return ONLY_GIVES_A_JOB.matcher(text.trim()).matches(); }
+
+	/** "Until the end of the turn, all the Monsters you control also become Forwards with 7000 power." (4-147H Kefka) */
+	static final Pattern WAKES_ITS_MONSTERS = Pattern.compile("(?i)\\ball\\s+the\\s+Monsters\\s+you\\s+control\\s+also\\s+become\\s+Forwards\\b");
+
+	/** "Randomly reveal 1 card from your hand. If it is a Summon, you may cast it without paying the cost." (11-110L Garnet) */
+	static final Pattern REVEALS_A_SUMMON_FROM_HAND = Pattern.compile("(?i)^Randomly\\s+reveal\\s+1\\s+card\\s+from\\s+your\\s+hand\\.\\s+If\\s+it\\s+is\\s+a\\s+Summon,");
+
 	private static final Pattern GIVES_ALL_HASTE = Pattern.compile("(?i)^all\\s+the\\s+Forwards(?:\\s+of\\s+cost\\s+(?<most>\\d+)\\s+or\\s+less)?"
 			+ "\\s+you\\s+control\\s+gain\\s+Haste\\s+until\\s+the\\s+end\\s+of\\s+the\\s+turn\\." + USE_NOTE + "$");
 

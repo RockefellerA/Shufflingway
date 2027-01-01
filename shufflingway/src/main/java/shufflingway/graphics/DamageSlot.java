@@ -33,6 +33,8 @@ public class DamageSlot extends JPanel {
 	/** The face of an empty tile, and of one holding a point of damage. */
 	static final Color EMPTY  = Color.DARK_GRAY;
 	static final Color FILLED = Color.RED;
+	/** The face this tile has while empty: {@link #EMPTY}, unless its field asks for another. */
+	private Color emptyFace = EMPTY;
 
 	private final String  letter;
 	/** P1's tiles show the card on the left, P2's on the right, the mirror of each other. */
@@ -41,7 +43,7 @@ public class DamageSlot extends JPanel {
 	private Image   card;
 	private boolean exBurst;
 
-	/** How far in the tile is, from 0 (raised and grey) to 1 (pressed in and red). */
+	/** How far in the tile is, from 0 (raised, in its empty face) to 1 (pressed in and red). */
 	private double sink;
 	/** The running press: where it started, where it is going, and its frame, -1 when none runs. */
 	private double popFrom, popTo;
@@ -75,7 +77,13 @@ public class DamageSlot extends JPanel {
 		repaint();
 	}
 
-	/** Empties the tile at once, raised and grey, without the animation: for a new game. */
+	/** Gives the tile {@code face} while it is empty, or the usual grey for {@code null}. */
+	public void setEmptyFace(Color face) {
+		emptyFace = face != null ? face : EMPTY;
+		repaint();
+	}
+
+	/** Empties the tile at once, raised and in its empty face, without the animation: for a new game. */
 	public void reset() {
 		stopFrames();
 		card    = null;
@@ -142,7 +150,7 @@ public class DamageSlot extends JPanel {
 				new Rectangle2D.Double(0, 0, w, h),
 				new Rectangle2D.Double(bevel, bevel, w - 2 * bevel, h - 2 * bevel),
 				new Rectangle2D.Double(0.5, 0.5, w - 1, h - 1),
-				bevel, Bezel.mix(EMPTY, FILLED, sink), sink);
+				bevel, Bezel.mix(emptyFace, FILLED, sink), sink);
 
 		// What is on the face rides with it, a pixel down and right once it is in, as a pressed
 		// button's label does.

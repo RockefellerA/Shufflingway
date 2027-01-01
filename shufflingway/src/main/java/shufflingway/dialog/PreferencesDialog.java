@@ -40,7 +40,10 @@ import javax.swing.JSlider;
 import javax.swing.JTabbedPane;
 import javax.swing.JTextField;
 import javax.swing.KeyStroke;
+import javax.swing.UIManager;
+import javax.swing.border.Border;
 import javax.swing.border.EmptyBorder;
+import javax.swing.border.EtchedBorder;
 import javax.swing.border.TitledBorder;
 import javax.swing.colorchooser.AbstractColorChooserPanel;
 import javax.swing.event.DocumentEvent;
@@ -53,6 +56,7 @@ import shufflingway.ElementColor;
 import shufflingway.NotReadyIndicator;
 import shufflingway.Platform;
 import shufflingway.Theme;
+import shufflingway.ThemeColors;
 import shufflingway.UiScale;
 import shufflingway.audio.Sound;
 import shufflingway.audio.SoundEffects;
@@ -92,9 +96,7 @@ public class PreferencesDialog extends JDialog {
 
 		// ── Appearance ───────────────────────────────────────────────────────
 		JPanel appearancePanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 4));
-		appearancePanel.setBorder(BorderFactory.createTitledBorder(
-				BorderFactory.createEtchedBorder(), "Appearance",
-				TitledBorder.LEFT, TitledBorder.TOP));
+		appearancePanel.setBorder(group("Appearance"));
 		appearancePanel.add(new JLabel("Theme:"));
 		JComboBox<Theme> themeCombo = new JComboBox<>(Theme.choices());
 		themeCombo.setSelectedItem(Theme.saved());
@@ -116,9 +118,7 @@ public class PreferencesDialog extends JDialog {
 		// ── Layout ───────────────────────────────────────────────────────────
 		JPanel layoutPanel = new JPanel();
 		layoutPanel.setLayout(new BoxLayout(layoutPanel, BoxLayout.Y_AXIS));
-		layoutPanel.setBorder(BorderFactory.createTitledBorder(
-				BorderFactory.createEtchedBorder(), "Layout",
-				TitledBorder.LEFT, TitledBorder.TOP));
+		layoutPanel.setBorder(group("Layout"));
 
 		JPanel sidePanelRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
 		sidePanelRow.add(new JLabel("Side Panel:"));
@@ -140,9 +140,7 @@ public class PreferencesDialog extends JDialog {
 		// ── Gameplay ─────────────────────────────────────────────────────────
 		JPanel gameplayPanel = new JPanel();
 		gameplayPanel.setLayout(new BoxLayout(gameplayPanel, BoxLayout.Y_AXIS));
-		gameplayPanel.setBorder(BorderFactory.createTitledBorder(
-				BorderFactory.createEtchedBorder(), "Gameplay",
-				TitledBorder.LEFT, TitledBorder.TOP));
+		gameplayPanel.setBorder(group("Gameplay"));
 
 		JPanel notReadyRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
 		notReadyRow.add(new JLabel("Not-ready Indicator:"));
@@ -159,7 +157,7 @@ public class PreferencesDialog extends JDialog {
 		notReadyRow.setAlignmentX(Component.LEFT_ALIGNMENT);
 		gameplayPanel.add(notReadyRow);
 
-		JLabel notReadyHint = new JLabel("<html><font color='gray' size='2'>"
+		JLabel notReadyHint = new SmallPrint("<html><font size='2'>"
 				+ "How characters that cannot attack or use Dull abilities yet are marked.</font></html>");
 		notReadyHint.setBorder(new EmptyBorder(2, 4, 2, 4));
 		notReadyHint.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -175,9 +173,7 @@ public class PreferencesDialog extends JDialog {
 		// ── Field ────────────────────────────────────────────────────────────
 		JPanel fieldColorPanel = new JPanel();
 		fieldColorPanel.setLayout(new BoxLayout(fieldColorPanel, BoxLayout.Y_AXIS));
-		fieldColorPanel.setBorder(BorderFactory.createTitledBorder(
-				BorderFactory.createEtchedBorder(), "Field",
-				TitledBorder.LEFT, TitledBorder.TOP));
+		fieldColorPanel.setBorder(group("Field"));
 
 		// P2 above P1, as their fields sit on the board.
 		fieldColorPanel.add(buildFieldColorRow("P2 Field:", AppSettings.getP2BoardColor(),
@@ -193,9 +189,7 @@ public class PreferencesDialog extends JDialog {
 		// ── Card Back ────────────────────────────────────────────────────────
 		JPanel cardBackPanel = new JPanel(new BorderLayout(4, 0));
 		cardBackPanel.setBorder(BorderFactory.createCompoundBorder(
-				BorderFactory.createTitledBorder(
-						BorderFactory.createEtchedBorder(), "Card Back",
-						TitledBorder.LEFT, TitledBorder.TOP),
+				group("Card Back"),
 				new EmptyBorder(0, 8, 4, 0)));
 
 		JPanel cardBackRows = new JPanel();
@@ -264,8 +258,8 @@ public class PreferencesDialog extends JDialog {
 		cardBackButtonRow.setAlignmentX(Component.LEFT_ALIGNMENT);
 		cardBackRows.add(cardBackButtonRow);
 
-		JLabel cardBackHint = new JLabel(
-				"<html><font color='gray' size='2'>Max 5 MB. Supported: JPG, PNG, GIF, BMP.</font></html>");
+		JLabel cardBackHint = new SmallPrint(
+				"<html><font size='2'>Max 5 MB. Supported: JPG, PNG, GIF, BMP.</font></html>");
 		cardBackHint.setBorder(new EmptyBorder(2, 4, 4, 4));
 		cardBackHint.setAlignmentX(Component.LEFT_ALIGNMENT);
 		cardBackRows.add(cardBackHint);
@@ -278,9 +272,7 @@ public class PreferencesDialog extends JDialog {
 
 		JPanel counterSection = new JPanel();
 		counterSection.setLayout(new BoxLayout(counterSection, BoxLayout.Y_AXIS));
-		counterSection.setBorder(BorderFactory.createTitledBorder(
-				BorderFactory.createEtchedBorder(), "Counter",
-				TitledBorder.LEFT, TitledBorder.TOP));
+		counterSection.setBorder(group("Counter"));
 
 		// Preview: card-coloured background with the Counter orb on top
 		int prevW = 52, prevH = 44;
@@ -373,9 +365,7 @@ public class PreferencesDialog extends JDialog {
 
 		JPanel multiplayerPanel = new JPanel();
 		multiplayerPanel.setLayout(new BoxLayout(multiplayerPanel, BoxLayout.Y_AXIS));
-		multiplayerPanel.setBorder(BorderFactory.createTitledBorder(
-				BorderFactory.createEtchedBorder(), "Multiplayer",
-				TitledBorder.LEFT, TitledBorder.TOP));
+		multiplayerPanel.setBorder(group("Multiplayer"));
 
 		JPanel usernameRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
 		usernameRow.add(new JLabel("Username:"));
@@ -396,7 +386,7 @@ public class PreferencesDialog extends JDialog {
 		usernameRow.setAlignmentX(Component.LEFT_ALIGNMENT);
 		multiplayerPanel.add(usernameRow);
 
-		JLabel usernameHint = new JLabel("<html><font color='gray' size='2'>Up to "
+		JLabel usernameHint = new SmallPrint("<html><font size='2'>Up to "
 				+ AppSettings.USERNAME_MAX_LENGTH
 				+ " characters. Shown to your opponent; applies to the next match.</font></html>");
 		usernameHint.setBorder(new EmptyBorder(2, 4, 2, 4));
@@ -448,19 +438,17 @@ public class PreferencesDialog extends JDialog {
 
 		JPanel displayPanel = new JPanel();
 		displayPanel.setLayout(new BoxLayout(displayPanel, BoxLayout.Y_AXIS));
-		displayPanel.setBorder(BorderFactory.createTitledBorder(
-				BorderFactory.createEtchedBorder(), "Display",
-				TitledBorder.LEFT, TitledBorder.TOP));
+		displayPanel.setBorder(group("Display"));
 
-		JLabel resHint = new JLabel(
-				"<html><font color='gray' size='2'>Applies after restart.</font></html>");
+		JLabel resHint = new SmallPrint(
+				"<html><font size='2'>Applies after restart.</font></html>");
 		resHint.setBorder(new EmptyBorder(0, 4, 2, 4));
 		resHint.setAlignmentX(Component.LEFT_ALIGNMENT);
 		resHint.setVisible(false);
 
 		GraphicsConfiguration screen = owner == null ? null : owner.getGraphicsConfiguration();
 		List<String> offered = UiScale.resolutionsFor(screen);
-		JLabel modeHint = new JLabel();
+		JLabel modeHint = new SmallPrint("");
 		modeHint.setBorder(new EmptyBorder(2, 4, 0, 4));
 		modeHint.setAlignmentX(Component.LEFT_ALIGNMENT);
 		modeHint.setVisible(screen != null);
@@ -477,7 +465,7 @@ public class PreferencesDialog extends JDialog {
 					&& UiScale.opensMaximized(res, screen.getBounds().width, screen.getBounds().height);
 			choices[i] = new ResolutionChoice(res, fills ? "Fill screen" : res);
 		}
-		JLabel screenHint = new JLabel("<html><font color='gray' size='2'>" + scaledScreen + "</font></html>");
+		JLabel screenHint = new SmallPrint("<html><font size='2'>" + scaledScreen + "</font></html>");
 		screenHint.setBorder(new EmptyBorder(2, 4, 0, 4));
 		screenHint.setAlignmentX(Component.LEFT_ALIGNMENT);
 		screenHint.setVisible(scaledScreen != null);
@@ -493,7 +481,7 @@ public class PreferencesDialog extends JDialog {
 			ResolutionChoice selected = (ResolutionChoice) resolutionCombo.getSelectedItem();
 			if (screen == null || selected == null) return;
 			Rectangle b = screen.getBounds();
-			modeHint.setText("<html><font color='gray' size='2'>"
+			modeHint.setText("<html><font size='2'>"
 					+ (UiScale.opensMaximized(selected.res(), b.width, b.height)
 							? "Fills this screen (maximized)." : "Opens as a window.")
 					+ "</font></html>");
@@ -568,9 +556,7 @@ public class PreferencesDialog extends JDialog {
 
 		JPanel volumePanel = new JPanel();
 		volumePanel.setLayout(new BoxLayout(volumePanel, BoxLayout.Y_AXIS));
-		volumePanel.setBorder(BorderFactory.createTitledBorder(
-				BorderFactory.createEtchedBorder(), "Volume",
-				TitledBorder.LEFT, TitledBorder.TOP));
+		volumePanel.setBorder(group("Volume"));
 
 		JPanel sfxRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
 		JLabel sfxLabel = new JLabel("Sound Effects:");
@@ -625,9 +611,10 @@ public class PreferencesDialog extends JDialog {
 	/**
 	 * Builds one field row: a label, a color dropdown seeded to {@code current} and a texture
 	 * dropdown seeded to {@code currentTexture}. On change each persists its choice (via
-	 * {@link AppSettings}) and applies it to the live board through its callback.
+	 * {@link AppSettings}) and applies it to the live board through its callback. The color dropdown is
+	 * off while the texture chosen hides the color ({@link BoardTexture#hidesColour}).
 	 */
-	private static JPanel buildFieldColorRow(String label, String current, BoardTexture currentTexture,
+	static JPanel buildFieldColorRow(String label, String current, BoardTexture currentTexture,
 			boolean isP1, BiConsumer<Boolean, String> onBoardColorChanged,
 			BiConsumer<Boolean, BoardTexture> onBoardTextureChanged) {
 		JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
@@ -650,9 +637,11 @@ public class PreferencesDialog extends JDialog {
 		JComboBox<BoardTexture> textureCombo = new JComboBox<>(BoardTexture.values());
 		textureCombo.setSelectedItem(currentTexture);
 		textureCombo.setFocusable(false);
+		combo.setEnabled(!currentTexture.hidesColour());
 		textureCombo.addActionListener(e -> {
 			BoardTexture sel = (BoardTexture) textureCombo.getSelectedItem();
 			if (sel == null) return;
+			combo.setEnabled(!sel.hidesColour());
 			if (isP1) AppSettings.setP1BoardTexture(sel);
 			else      AppSettings.setP2BoardTexture(sel);
 			AppSettings.save();
@@ -661,6 +650,41 @@ public class PreferencesDialog extends JDialog {
 		row.add(textureCombo);
 		row.setAlignmentX(Component.LEFT_ALIGNMENT);
 		return row;
+	}
+
+	/** The titled outline round a group of settings. */
+	private static Border group(String title) {
+		return BorderFactory.createTitledBorder(new GroupEdge(), title, TitledBorder.LEFT, TitledBorder.TOP);
+	}
+
+	/**
+	 * An etched line, in the theme's own border colour on Classic Blue: Swing etches one in shades of
+	 * the panel's colour, and shades of blue are lost on the gradient.
+	 */
+	private static final class GroupEdge extends EtchedBorder {
+		@Override
+		public Color getHighlightColor(Component c) {
+			return Theme.current() == Theme.MENU_BLUE
+					? UIManager.getColor("Component.borderColor") : super.getHighlightColor(c);
+		}
+
+		@Override
+		public Color getShadowColor(Component c) {
+			return Theme.current() == Theme.MENU_BLUE ? new Color(0, 0, 20, 150) : super.getShadowColor(c);
+		}
+	}
+
+	/** A line of small print, whose colour follows the theme. */
+	private static final class SmallPrint extends JLabel {
+		SmallPrint(String text) {
+			super(text);
+		}
+
+		@Override
+		public void updateUI() {
+			super.updateUI();
+			setForeground(ThemeColors.smallPrint());
+		}
 	}
 
 	/** The card back in use, drawn as a small card as tall as {@code rows}, the lines it sits beside. */

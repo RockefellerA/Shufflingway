@@ -239,6 +239,17 @@ class CPUOptionalTest {
 	}
 
 	@Test
+	void anExBurstOnTheStackIsWeighedWithTheDiscardComingFirst() {
+		CPUOptional.acceptsEveryOffer = false;
+		assertTrue(burst(new CPUOptional.Burst(0, 1, 0, 0, 1, false, true), null).accept(), "an empty hand loses nothing, and the card drawn after is safe");
+		assertFalse(burst(new CPUOptional.Burst(0, 1, 0, 1, 2, false, true), null).accept(), "its one card for the one it draws");
+		assertTrue(burst(new CPUOptional.Burst(0, 1, 0, 1, 3, false, true), null).accept(), "two for one");
+		assertTrue(burst(new CPUOptional.Burst(0, 1, 0, 2, 3, false, true), null).accept(), "it may be either card that goes");
+		assertTrue(burst(new CPUOptional.Burst(0, 1, 0, 1, -1, false, true), null).accept(), "a burst that does more than fill the hand");
+		assertFalse(burst(new CPUOptional.Burst(3, 0, 0, 1, 2, false, true), null).accept(), "21-013H Feolthanos");
+	}
+
+	@Test
 	void theSelfDamageIsCountedOffTheText() {
 		assertEquals(1, CPUOptional.selfDamageIn(CECIL));
 		assertEquals(2, CPUOptional.selfDamageIn("receive 2 points of damage. If you do so, draw 1 card."));

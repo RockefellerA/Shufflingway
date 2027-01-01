@@ -6188,7 +6188,7 @@ public class CardBehavior01Test extends CardBehaviorSupport {
         advanceTo(mw, GameState.Player.P2, GameState.GamePhase.MAIN_1);
         assertTrue(mw.lbCastBlocked(lb), "not on the opponent's turn");
 
-        mw.offerP1MainPhasePriority(() -> {});
+        mw.offerP1MainPhasePriority(() -> {}, () -> {});
         assertTrue(mw.lbCastBlocked(lb),
                 "not even holding priority there: a Character without Back Attack is not Summon speed");
 
@@ -8032,7 +8032,7 @@ public class CardBehavior01Test extends CardBehaviorSupport {
         // In hand and affordable, so the window has something to be spent on and does not pass itself.
         mw.gameState.getP1Hand().add(jinnai);
         addCpFodder(mw, "Wind");
-        mw.offerP1MainPhasePriority(() -> {});
+        mw.offerP1MainPhasePriority(() -> {}, () -> {});
         assertTrue(mw.castTimingWindowOpen(jinnai), "Back Attack may be cast in P2's Main Phase");
         assertFalse(mw.castTimingWindowOpen(grunt),  "an ordinary Forward may not");
     }
@@ -8112,7 +8112,7 @@ public class CardBehavior01Test extends CardBehaviorSupport {
         // In hand and affordable, so the window has something to be spent on and does not pass itself.
         mw.gameState.getP1Hand().add(gogo);
         addCpFodder(mw, "Water");
-        mw.offerP1MainPhasePriority(() -> {});
+        mw.offerP1MainPhasePriority(() -> {}, () -> {});
         assertTrue(mw.castTimingWindowOpen(gogo));
         assertTrue(mw.castRestrictionMet(gogo));
     }

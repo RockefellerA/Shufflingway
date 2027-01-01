@@ -6905,6 +6905,7 @@ public class CardBehavior11Test extends CardBehaviorSupport {
 				"[[ex]]EX BURST[[/]] Draw 1 card.", true, null, null, null));
 		mw.gameState.getIdentity().put(burst, false);
 		mw.gameState.getP2DamageZone().add(burst);
+		mw.gameState.getP2MainDeck().add(makeForward("Top", "Fire", 1, 1000));   // the CPU draws from no empty deck
 		StackEntry entry = p2Answers(mw, "Sage", "choose 1 card with EX Burst in your Damage Zone. You may trigger its EX Burst effect. "
 				+ "(This effect is put on the stack.)");
 		assertSame(burst, picksOf(mw, entry).get(0).card().card());

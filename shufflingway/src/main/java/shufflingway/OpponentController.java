@@ -82,6 +82,10 @@ interface OpponentController {
 	 * passed, and in the combat rounds of its own turn, where it holds priority first — and runs
 	 * {@code onPass} once it passes. The AI plays there ({@link ComputerPlayer#holdPriority}); a remote
 	 * player acts inside its own window, so for it this only passes.
+	 *
+	 * @param onActed on the local player's turn, run instead of {@code onPass} once a play made here has
+	 *                resolved, the turn player having priority again (rule 11.1.5); {@code null} on the
+	 *                opponent's own turn, where it still holds priority after one
 	 */
-	void holdPriority(PriorityWindow window, Runnable onPass);
+	void holdPriority(PriorityWindow window, Runnable onPass, Runnable onActed);
 }

@@ -285,12 +285,12 @@ class RemoteOpponent implements OpponentController {
 		return System.nanoTime() - heldSince > heldLimitMs * 1_000_000;
 	}
 
-	/** Takes the pass a wait about to begin is for, when it is here and comes next. */
-	private boolean takeHeldPass(ChoiceKind kind) {
+	/** Takes the pass a wait about to begin is for, when it is here and comes next; {@code null} when not. */
+	private GameAction takeHeldPass(ChoiceKind kind) {
 		GameAction first = held.peek();
-		if (first == null || passKind(first) != kind || mw.isArriving()) return false;
+		if (first == null || passKind(first) != kind || mw.isArriving()) return null;
 		unhold(first);
-		return true;
+		return first;
 	}
 
 	private void onBattleOver() {
@@ -1067,7 +1067,7 @@ class RemoteOpponent implements OpponentController {
 	 */
 	boolean awaitStackPass(StackEntry entry) {
 		if (cancelled) return false;
-		if (takeDelivered(ChoiceKind.STACK_PASS) != null || takeHeldPass(ChoiceKind.STACK_PASS)) return true;
+		if (takeDelivered(ChoiceKind.STACK_PASS) != null || takeHeldPass(ChoiceKind.STACK_PASS) != null) return true;
 		StackWait wait = new StackWait(entry, new Parked(ChoiceKind.STACK_PASS,
 				mw.buildWaitingForOpponentDialog(
 						"Waiting for your opponent to respond to " + entry.source().name() + "...")));
@@ -1377,23 +1377,28 @@ class RemoteOpponent implements OpponentController {
 	}
 
 	@Override
-	public void holdPriority(PriorityWindow window, Runnable onPass) {
+	public void holdPriority(PriorityWindow window, Runnable onPass, Runnable onActed) {
 		// Nothing to solicit: a remote player acts inside their own priority window on their own
 		// client (MainWindow.opponentPriority waits for it there). This hook exists for the AI,
 		// which has no window of its own to act in.
 		onPass.run();
 	}
 
+	/** What a {@link ChoiceKind#PRIORITY_PASS} carries when its sender acted in the window instead of passing. */
+	static final List<Integer> ACTED = List.of(1);
+
 	/**
-	 * Blocks until the opponent passes the combat priority window they are holding.
+	 * Blocks until the opponent is done with the priority window they are holding. {@code true} when they
+	 * passed; {@code false} when they acted in it, on this player's turn, and this player has priority again.
 	 *
 	 * <p>Waits in the same loop as any other answer, so inbound actions keep being delivered
 	 * while it holds — a Summon cast in response arrives and is applied here before the pass that
 	 * releases this wait.
 	 */
-	void awaitPriorityPass() {
-		if (!hasDelivered(ChoiceKind.PRIORITY_PASS) && takeHeldPass(ChoiceKind.PRIORITY_PASS)) return;
-		awaitChoice(ChoiceKind.PRIORITY_PASS, "Waiting for your opponent to respond...");
+	boolean awaitPriorityPass() {
+		GameAction held = hasDelivered(ChoiceKind.PRIORITY_PASS) ? null : takeHeldPass(ChoiceKind.PRIORITY_PASS);
+		return !ACTED.equals(held != null ? indices(held.payload(), "indices")
+				: awaitChoice(ChoiceKind.PRIORITY_PASS, "Waiting for your opponent to respond..."));
 	}
 
 	/**

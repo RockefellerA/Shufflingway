@@ -8,6 +8,7 @@ import java.awt.Window;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -15,13 +16,16 @@ import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 import javax.swing.UnsupportedLookAndFeelException;
 import javax.swing.plaf.metal.MetalLookAndFeel;
+import shufflingway.graphics.BlueGradient;
+import shufflingway.graphics.BlueUi;
 import shufflingway.graphics.ToolTipStyle;
 
 import static java.util.Map.entry;
 
 /**
  * The look chosen in File → Preferences: Paladin or Dark Knight, FlatLaf's light and dark themes
- * dressed as Cecil's two forms; or Latte or Espresso, the same two recoloured in roasted browns.
+ * dressed as Cecil's two forms; Latte or Espresso, the same two recoloured in roasted browns; or
+ * Classic Blue, the dark one as the menu of a classic Final Fantasy.
  *
  * <p>Only the Swing chrome follows it — menus, dialogs, the title bar, scroll bars, text fields —
  * and the phase tracker, which carries a strip to match each. The board is painted in its own
@@ -47,7 +51,9 @@ public enum Theme {
 	/** Latte, {@link #LATTE_COLOURS}. Named by role, since the name is what is saved. */
 	LIGHT("Latte (Light)"),
 	/** Espresso, {@link #ESPRESSO_COLOURS}. */
-	DARK("Espresso (Dark)");
+	DARK("Espresso (Dark)"),
+	/** The blue and white menu of a classic Final Fantasy, {@link #MENU_BLUE_COLOURS}. */
+	MENU_BLUE("Classic Blue (Dark)");
 
 	/*
 	 * FlatLaf derives every other colour of a theme — borders, hovers, grid lines, the title bar,
@@ -142,6 +148,70 @@ public enum Theme {
 			"TabbedPane.selectedBackground", "#3e3531",
 			"TabbedPane.focusColor", "#4a3a2e");
 
+	/**
+	 * Pale text on blue, as a classic Final Fantasy draws its menu, in the softer shades Final Fantasy
+	 * XIV gives its own: navy rather than a bright blue, text in ivory rather than white, and headings
+	 * in gold, with a mid blue under a selection. The ground is the middle of {@link BlueGradient}, which {@link BlueUi}
+	 * fills the panels with; it is seen itself only where FlatLaf paints a part in one flat colour.
+	 * Anything typed or chosen in is a well of near-black blue, and buttons are small blue windows,
+	 * edged in silver going to steel.
+	 */
+	private static final Map<String, String> MENU_BLUE_COLOURS = Map.ofEntries(
+			entry("@background", "#1a3466"),
+			entry("@foreground", "#ece8dc"),
+			entry("@disabledForeground", "#9dadd0"),
+			entry("@accentBaseColor", "#3f78cf"),
+			entry("@accentColor", "null"),
+			entry("@accentUnderlineColor", "#d9bf82"),
+			entry("@selectionBackground", "#2c62a6"),
+			entry("@selectionForeground", "#ffffff"),
+			entry("@selectionInactiveBackground", "#2c62a6"),
+			entry("@selectionInactiveForeground", "#ffffff"),
+			entry("Component.borderColor", "#7f97c4"),
+			entry("Component.arc", "6"),
+			entry("MenuBar.borderColor", "#a9bbd2"),
+			entry("PopupMenu.background", "#16294f"),
+			entry("PopupMenu.borderColor", "#a9bbd2"),
+			entry("TitlePane.borderColor", "#a9bbd2"),
+			entry("TitlePane.unifiedBackground", "false"),
+			entry("TitlePane.background", "#0b162f"),
+			entry("TitlePane.inactiveBackground", "#12203f"),
+			entry("TitlePane.foreground", "#ece8dc"),
+			entry("TitlePane.inactiveForeground", "#93a3c6"),
+			entry("TitlePane.buttonHoverBackground", "#23427a"),
+			entry("TitlePane.buttonPressedBackground", "#1a3466"),
+			entry("Button.arc", "8"),
+			entry("Button.startBackground", "#36599a"),
+			entry("Button.endBackground", "#152c5c"),
+			entry("Button.hoverBackground", "#4369ac"),
+			entry("Button.pressedBackground", "#152c5c"),
+			entry("Button.disabledBackground", "#1d3766"),
+			entry("Button.startBorderColor", "#dfe5ec"),
+			entry("Button.endBorderColor", "#8ea4bd"),
+			entry("Button.disabledBorderColor", "#4f6a9e"),
+			entry("Button.default.startBackground", "#3f78cf"),
+			entry("Button.default.endBackground", "#1f458c"),
+			entry("Button.default.startBorderColor", "#f0dfb4"),
+			entry("Button.default.endBorderColor", "#c9a862"),
+			entry("TextField.background", "#0d1a38"),
+			entry("TextField.disabledBackground", "#182c54"),
+			entry("TextArea.background", "#0d1a38"),
+			entry("ComboBox.background", "#0d1a38"),
+			entry("ComboBox.buttonBackground", "#203c70"),
+			entry("Spinner.background", "#0d1a38"),
+			entry("CheckBox.icon.background", "#0d1a38"),
+			entry("ScrollBar.track", "#11213f"),
+			entry("ScrollBar.thumb", "#5b7ab3"),
+			entry("Table.background", "#142a54"),
+			entry("Table.gridColor", "#3d5a90"),
+			entry("TableHeader.foreground", "#dcc48c"),
+			entry("TableHeader.separatorColor", "#6f88b8"),
+			entry("TableHeader.bottomSeparatorColor", "#a9bbd2"),
+			entry("TitledBorder.titleColor", "#dcc48c"),
+			entry("TabbedPane.selectedBackground", "#31548f"),
+			entry("TabbedPane.focusColor", "#385e9e"),
+			entry("TabbedPane.contentAreaColor", "#8ea4bd"));
+
 	/** The theme {@link #apply()} last installed. */
 	private static Theme current = CLASSIC;
 
@@ -210,7 +280,7 @@ public enum Theme {
 	public boolean isDark() {
 		return switch (this) {
 			case CLASSIC, PALADIN, LIGHT -> false;
-			case DARK_KNIGHT, DARK -> true;
+			case DARK_KNIGHT, DARK, MENU_BLUE -> true;
 			// case SYSTEM -> systemIsDark();
 		};
 	}
@@ -223,6 +293,11 @@ public enum Theme {
 			case DARK_KNIGHT -> DARK_KNIGHT_COLOURS;
 			case LIGHT -> LATTE_COLOURS;
 			case DARK -> ESPRESSO_COLOURS;
+			case MENU_BLUE -> {
+				Map<String, String> all = new HashMap<>(MENU_BLUE_COLOURS);
+				all.putAll(BlueUi.DEFAULTS);
+				yield all;
+			}
 		};
 	}
 
@@ -230,17 +305,26 @@ public enum Theme {
 	public void apply() {
 		// Every theme shares one tooltip look. Ahead of the look-and-feel: it outlives the change.
 		ToolTipStyle.install();
+		if (!install()) return;
+		if (this == CLASSIC) {
+			// FlatLaf.updateUI's counterpart for a look that is not FlatLaf. Restyling the root pane
+			// also hands a window that had FlatLaf's title bar back to the OS one.
+			for (Window w : Window.getWindows()) SwingUtilities.updateComponentTreeUI(w);
+		} else {
+			FlatLaf.updateUI();
+		}
+	}
+
+	/** Makes this the theme of whatever is built from now on. False if its look-and-feel cannot be had. */
+	boolean install() {
 		if (this == CLASSIC) {
 			try {
 				UIManager.setLookAndFeel(new MetalLookAndFeel());
 			} catch (UnsupportedLookAndFeelException e) {
-				return;   // Metal ships with every JDK; there is nothing to fall back to
+				return false;   // Metal ships with every JDK; there is nothing to fall back to
 			}
 			current = this;
-			// FlatLaf.updateUI's counterpart for a look that is not FlatLaf. Restyling the root pane
-			// also hands a window that had FlatLaf's title bar back to the OS one.
-			for (Window w : Window.getWindows()) SwingUtilities.updateComponentTreeUI(w);
-			return;
+			return true;
 		}
 		// FlatLaf draws its own title bar on Windows; keep the menus below it, not inside it
 		System.setProperty(FlatSystemProperties.MENUBAR_EMBEDDED, "false");
@@ -263,7 +347,7 @@ public enum Theme {
 		laf.setExtraDefaults(colours());
 		FlatLaf.setup(laf);
 		current = this;
-		FlatLaf.updateUI();
+		return true;
 	}
 
 	/**

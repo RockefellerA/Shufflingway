@@ -1130,7 +1130,7 @@ public class CardPickerDialog {
 
         JLabel remainLabel = new JLabel("Remaining: " + blockerPower, SwingConstants.CENTER);
         remainLabel.setFont(FontLoader.loadPixelFont(10));
-        remainLabel.setForeground(new Color(200, 80, 80));
+        remainLabel.setForeground(ThemeColors.onBlue(new Color(200, 80, 80)));
 
         boolean[] confirmed = { false };
         JButton confirmBtn = new JButton("Confirm");
@@ -1143,7 +1143,8 @@ public class CardPickerDialog {
             for (int a : assigned) total += a;
             int remaining = blockerPower - total;
             remainLabel.setText("Remaining: " + remaining);
-            remainLabel.setForeground(remaining == 0 ? new Color(40, 160, 40) : new Color(200, 80, 80));
+            remainLabel.setForeground(ThemeColors.onBlue(
+                    remaining == 0 ? new Color(40, 160, 40) : new Color(200, 80, 80)));
             confirmBtn.setEnabled(total == blockerPower);
         };
 

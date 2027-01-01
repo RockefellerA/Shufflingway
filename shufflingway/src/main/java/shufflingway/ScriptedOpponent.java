@@ -45,7 +45,7 @@ final class ScriptedOpponent extends ComputerPlayer {
 		if (mw.gameState.isP1GameOver()) return;
 		Play next = plays.poll();
 		if (next == null) {
-			mw.p2AutoPass(() -> mw.offerP1MainPhasePriority(onDone));
+			mw.p2AutoPass(() -> mw.offerP1MainPhasePriority(onDone, () -> doMainPhase(onDone)));
 			return;
 		}
 		List<CardData> hand = mw.gameState.getP2Hand();
@@ -90,11 +90,11 @@ final class ScriptedOpponent extends ComputerPlayer {
 	boolean playInWindow(PriorityWindow window, StackEntry entry) { return false; }
 
 	@Override
-	public void holdPriority(PriorityWindow window, Runnable onPass) {
+	public void holdPriority(PriorityWindow window, Runnable onPass, Runnable onActed) {
 		if (window == PriorityWindow.BLOCK_DECLARED && answerScripted
 				&& mw.gameState.getCurrentPlayer() == GameState.Player.P1)
-			waiting = () -> super.holdPriority(window, onPass);
-		else super.holdPriority(window, onPass);
+			waiting = () -> super.holdPriority(window, onPass, onActed);
+		else super.holdPriority(window, onPass, onActed);
 	}
 
 	boolean isWaiting() { return waiting != null; }

@@ -206,7 +206,7 @@ public class MainPhaseAutoAdvanceTest {
             MainWindow mw = inP2Phase(GameState.GamePhase.MAIN_1);
             assertTrue(mw.p1BackupCards[0].actionAbilities().get(0).isSpecial(), "fixture must parse as a Special");
             boolean[] passed = { false };
-            mw.offerP1MainPhasePriority(() -> passed[0] = true);
+            mw.offerP1MainPhasePriority(() -> passed[0] = true, () -> {});
             assertTrue(passed[0], "no same-named card to discard for 《S》: nothing to wait for");
             assertNull(mw.p1PriorityInP2MainOnDone, "a window that passed itself is not left open");
         } finally {
@@ -222,7 +222,7 @@ public class MainPhaseAutoAdvanceTest {
             MainWindow mw = inP2Phase(GameState.GamePhase.MAIN_1);
             mw.gameState.getP1Hand().add(backup("Scholar", "Water", 2, SPECIAL_BACKUP_TEXT));
             boolean[] passed = { false };
-            mw.offerP1MainPhasePriority(() -> passed[0] = true);
+            mw.offerP1MainPhasePriority(() -> passed[0] = true, () -> {});
             assertFalse(passed[0], "the same-named card in hand pays the 《S》, so P1 may use it");
             assertNotNull(mw.p1PriorityInP2MainOnDone);
         } finally {
@@ -238,7 +238,7 @@ public class MainPhaseAutoAdvanceTest {
             MainWindow mw = inP2Phase(GameState.GamePhase.MAIN_1);
             CardData payer = backup("Scholar", "Water", 2, SPECIAL_BACKUP_TEXT);
             mw.gameState.getP1Hand().add(payer);
-            mw.offerP1MainPhasePriority(() -> {});
+            mw.offerP1MainPhasePriority(() -> {}, () -> {});
             assertFalse(mw.heldPriorityHasNothingLeft(), "the Special can still be paid for");
 
             mw.gameState.getP1Hand().remove(payer);   // spent, as paying the 《S》 would

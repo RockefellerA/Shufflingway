@@ -21,6 +21,9 @@ import java.util.function.Consumer;
 import javax.swing.BorderFactory;
 import javax.swing.JPanel;
 import javax.swing.Timer;
+import javax.swing.UIManager;
+
+import shufflingway.graphics.BlueFrame;
 
 /**
  * PhaseTracker -- a Swing component for displaying FFTCG turn phase progression.
@@ -171,7 +174,8 @@ public class PhaseTracker extends JPanel {
 
     /**
      * The track's neutral colours: everything but the blue and red that say whose turn it is and
-     * who holds priority, which stay the same in every theme.
+     * who holds priority. Those stay the same in every theme but Classic Blue, where your blue, lost
+     * on a blue strip, is {@link #CYAN}.
      */
     private record Palette(Color background, Color rule, Color text, Color stroke, Color pastFill,
                            Color connectorLo, Color connectorMid, Color connectorHi,
@@ -243,18 +247,39 @@ public class PhaseTracker extends JPanel {
         new Color(0xaaa4bb),
         new Color(0x5d586c));
 
+    /**
+     * Ivory and pale blue under Classic Blue. Its background is only the theme's ground: the strip is
+     * filled with the gradient, inside a frame, as the panels above and below it are.
+     */
+    private static final Palette MENU_BLUE = new Palette(
+        new Color(0x1a3466),
+        new Color(0xa9bbd2),
+        new Color(0xece8dc),
+        new Color(0xd3dcea),
+        new Color(0x7f97c4),
+        new Color(0x070f22),
+        new Color(0x45639b),
+        new Color(0x93a9d1),
+        new Color(0xc5cee0),
+        new Color(0x8197c3));
+
     private static Palette palette() {
         return switch (Theme.current()) {
             case CLASSIC -> GREY;
             case PALADIN -> SILVER;
             case DARK_KNIGHT -> OBSIDIAN;
             case LIGHT, DARK -> ROAST;
+            case MENU_BLUE -> MENU_BLUE;
         };
     }
 
     private static final Color BLUE          = new Color(0x4ab4ff);
     private static final Color BLUE_FILL     = new Color(0xe8f4ff);
     private static final Color BLUE_PILL_BG  = new Color(0x1d4f7a);
+
+    private static final Color CYAN          = new Color(0x35e0ee);
+    private static final Color CYAN_FILL     = new Color(0xe8ffff);
+    private static final Color CYAN_PILL_BG  = new Color(0x0a6f86);
 
     private static final Color RED           = new Color(0xff5252);
     private static final Color RED_FILL      = new Color(0xffe8e8);
@@ -317,6 +342,12 @@ public class PhaseTracker extends JPanel {
     public void updateUI() {
         super.updateUI();
         Palette p = palette();
+        if (p == MENU_BLUE) {
+            // the look's own colour, which is what its delegate fills with the gradient
+            setBackground(UIManager.getColor("Panel.background"));
+            setBorder(new BlueFrame());
+            return;
+        }
         setBackground(p.background());
         setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, p.rule()));
     }
@@ -466,9 +497,10 @@ public class PhaseTracker extends JPanel {
         int w = getWidth();
         Palette p = palette();
 
-        Color glow     = hasPriority ? BLUE         : RED;
-        Color glowFill = hasPriority ? BLUE_FILL    : RED_FILL;
-        Color pillBg   = isMyTurn   ? BLUE_PILL_BG : RED_PILL_BG;
+        boolean onBlue = p == MENU_BLUE;
+        Color glow     = !hasPriority ? RED         : onBlue ? CYAN         : BLUE;
+        Color glowFill = !hasPriority ? RED_FILL    : onBlue ? CYAN_FILL    : BLUE_FILL;
+        Color pillBg   = !isMyTurn    ? RED_PILL_BG : onBlue ? CYAN_PILL_BG : BLUE_PILL_BG;
 
         drawTopStrip(g, w, pillBg, p);
 
@@ -525,10 +557,9 @@ public class PhaseTracker extends JPanel {
     private void drawTopStrip(Graphics2D g, int w, Color pillBg, Palette p) {
         if (isIdle() && !dealing) return;
         g.setFont(stripFont);
-        g.setColor(p.text());
         FontMetrics fm = g.getFontMetrics();
         int stripY = PAD_TOP + fm.getAscent();
-        g.drawString("TURN " + turn, PAD_X, stripY);
+        drawText(g, "TURN " + turn, PAD_X, stripY, p.text());
         if (isIdle()) return;
 
         String pillText  = pillText();
@@ -659,8 +690,17 @@ public class PhaseTracker extends JPanel {
         int labelW = lfm.stringWidth(label);
         int labelX = cx - labelW / 2;
         int labelY = trackY + DIAMOND + LABEL_GAP + lfm.getAscent();
+        drawText(g, label, labelX, labelY, color);
+    }
+
+    /** {@code text} in {@code color}, over the drop shadow the rest of Classic Blue's text has. */
+    private static void drawText(Graphics2D g, String text, int x, int y, Color color) {
+        if (palette() == MENU_BLUE) {
+            g.setColor(Color.BLACK);
+            g.drawString(text, x + 1, y + 1);
+        }
         g.setColor(color);
-        g.drawString(label, labelX, labelY);
+        g.drawString(text, x, y);
     }
 
     private void drawHalo(Graphics2D g, int cx, int cy, int radius, Color color, float alpha) {

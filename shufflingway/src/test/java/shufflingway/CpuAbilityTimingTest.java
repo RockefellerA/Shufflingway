@@ -10,8 +10,10 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import javax.swing.SwingUtilities;
 
@@ -82,7 +84,7 @@ class CpuAbilityTimingTest {
 
 	private static MainWindow at(GameState.Player player, GameState.GamePhase phase) {
 		MainWindow mw = new MainWindow() {
-			@Override void offerP1MainPhasePriority(Runnable onPass) { onPass.run(); }
+			@Override void offerP1MainPhasePriority(Runnable onPass, Runnable onActed) { onPass.run(); }
 		};
 		mw.p2AutoPassMs = 1;
 		mw.gameState.startFirstTurn(GameState.Player.P1);
@@ -1516,17 +1518,198 @@ class CpuAbilityTimingTest {
 			}
 	}
 
+	/** {@code mine} of P2's and {@code foe} of P1's in a battle on {@code turn}'s turn, which one of them blocked, the other dull for having attacked. */
+	private static void inBattle(MainWindow mw, GameState.Player turn, CardData mine, CardData foe) {
+		mw.attackSubStep = 2;
+		if (turn == GameState.Player.P2) {
+			mw.p2ForwardStates.set(mw.p2ForwardCards.indexOf(mine), CardState.DULL);
+			mw.p2DeclaredAttackers.add(mine);
+			mw.p1DeclaredBlocker = foe;
+			return;
+		}
+		mw.p1ForwardStates.set(mw.p1ForwardCards.indexOf(foe), CardState.DULL);
+		mw.p1DeclaredAttackers.add(foe);
+		mw.p2BlockingIdx = mw.p2ForwardCards.indexOf(mine);
+		mw.p2DeclaredBlocker = mine;
+		mw.p2BlockedByAttacker = foe;
+	}
+
 	@Test
-	void aForwardThatComesStraightBackDoesNotLeaveALostBattle() {
-		// The user's rule: only out of the reach of an effect, for another's attack, or to win.
+	void aForwardComesStraightBackOutOfALostBattle() {
+		record Row(String why, Supplier<CardData> mine, int allies, int backups, int foeCost, int foePower, boolean leaves) {}
+		for (Row row : List.of(
+				new Row("it would be broken for nothing", CpuAbilityTimingTest::lightning, 0, 0, 5, 9000, true),
+				new Row("it wins", CpuAbilityTimingTest::lightning, 0, 0, 5, 6000, false),
+				new Row("it takes its foe along, and that is worth the difference", CpuAbilityTimingTest::lightning, 0, 0, 3, 7000, false),
+				new Row("it takes along a foe worth little", CpuAbilityTimingTest::lightning, 0, 0, 2, 7000, true),
+				new Row("it takes its foe along, and breaks none as it is back", CpuAbilityTimingTest::edge, 2, 1, 5, 8000, false),
+				new Row("it breaks that foe as it is back", CpuAbilityTimingTest::edge, 4, 1, 5, 8000, true),
+				new Row("it would be broken for nothing", CpuAbilityTimingTest::elusive, 0, 1, 5, 9000, true),
+				new Row("three Backups are worth more than she is", CpuAbilityTimingTest::shiva, 0, 3, 5, 10000, false)))
+			for (GameState.Player turn : GameState.Player.values()) {
+				MainWindow mw = at(turn, GameState.GamePhase.ATTACK);
+				CardData mine = row.mine().get(), foe = foe(mw, "Foe", row.foeCost(), row.foePower());
+				settled(mw, mine);
+				for (int i = 0; i < row.allies(); i++) placeP2Backup(mw, ofCategory("Ally " + i, "Backup", 0, "IV"));
+				aides(mw, mine.elements()[0], row.backups());
+				spare(mw, mine);
+				inBattle(mw, turn, mine, foe);
+				String what = mine.name() + " on " + turn + "'s turn: " + row.why();
+				assertEquals(row.leaves(), plays(mw, PriorityWindow.BLOCK_DECLARED), what + "\n" + mw.gameLogText());
+				assertEquals(row.leaves() ? 0 : 1, mw.gameState.getP2Hand().size(), what);
+				assertTrue(mw.p2ForwardCards.contains(mine), what);
+			}
+	}
+
+	@Test
+	void aForwardWithNothingToPayWithStaysInALostBattle() {
 		MainWindow mw = at(GameState.Player.P1, GameState.GamePhase.ATTACK);
 		CardData mine = lightning(), foe = foe(mw, "Foe", 5, 9000);
 		settled(mw, mine);
-		spare(mw, mine);
-		mw.attackSubStep = 2;
-		mw.p1DeclaredAttackers.add(foe);
-		mw.p2BlockingIdx = 0;
-		mw.p2BlockedByAttacker = foe;
+		inBattle(mw, GameState.Player.P1, mine, foe);
 		assertFalse(plays(mw, PriorityWindow.BLOCK_DECLARED), mw.gameLogText());
+	}
+
+	// ---- A last use in a battle it is sure to lose (cpu-decisions.md OT 7g) -------------------
+
+	/** 30-126S. */
+	private static CardData cid() {
+		return forward("Cid Garlond", "Lightning", 3, 5000, "Put Cid Garlond into the Break Zone: Choose 1 Forward. It gains +3000 power until the end of the turn.");
+	}
+
+	/** 13-001R, without what it does at 5 points of damage. */
+	private static CardData irvine() {
+		return forward("Irvine", "Fire", 2, 5000, "Put Irvine into the Break Zone: Choose 1 Forward. Deal it 5000 damage.");
+	}
+
+	/** 27-117R, without what it brings in. */
+	private static CardData onionKnight() {
+		return forward("Onion Knight", "Earth", 6, 8000, "Put Onion Knight into the Break Zone: Choose 1 Forward of cost 4 or less. Break it.");
+	}
+
+	@Test
+	void aForwardSureToLoseItsBattleIsGivenUpForWhatItDoes() {
+		record Row(String why, Supplier<CardData> mine, int foeCost, int foePower, int otherCost, int otherPower, boolean used) {}
+		for (Row row : List.of(
+				new Row("it is lost either way", CpuAbilityTimingTest::cid, 5, 9000, 0, 0, true),
+				new Row("it wins", CpuAbilityTimingTest::cid, 5, 4000, 0, 0, false),
+				new Row("it takes its foe along", CpuAbilityTimingTest::cid, 5, 5000, 0, 0, false),
+				new Row("its battle does the foe as much damage", CpuAbilityTimingTest::irvine, 5, 9000, 0, 0, false),
+				new Row("its damage breaks another", CpuAbilityTimingTest::irvine, 5, 9000, 2, 5000, true),
+				new Row("it takes along a dearer foe than it would break", CpuAbilityTimingTest::onionKnight, 6, 8000, 4, 9000, false),
+				new Row("it would break a dearer one than its foe", CpuAbilityTimingTest::onionKnight, 2, 8000, 4, 9000, true)))
+			for (GameState.Player turn : GameState.Player.values()) {
+				MainWindow mw = at(turn, GameState.GamePhase.ATTACK);
+				CardData mine = row.mine().get(), ally = plain("Ally", 3, 3000), foe = foe(mw, "Foe", row.foeCost(), row.foePower());
+				if (row.otherCost() > 0) foe(mw, "Other", row.otherCost(), row.otherPower());
+				p2(mw, mine, ally);
+				inBattle(mw, turn, mine, foe);
+				String what = mine.name() + " on " + turn + "'s turn: " + row.why() + "\n";
+				assertEquals(row.used(), plays(mw, PriorityWindow.BLOCK_DECLARED), what + mw.gameLogText());
+				assertEquals(row.used(), mw.gameState.getP2BreakZone().contains(mine), what);
+				assertTrue(mw.p2ForwardCards.contains(ally), what);
+				assertEquals(!row.used() || row.otherCost() == 0, row.otherCost() == 0 || names(mw.p1ForwardCards).contains("Other"), what + mw.gameLogText());
+			}
+	}
+
+	@Test
+	void aForwardTheBattleMayLeaveStandingIsNotGivenUp() {
+		record Row(String why, BiConsumer<MainWindow, CardData[]> standing) {}
+		for (Row row : List.of(
+				new Row("the next damage dealt to it becomes 0", (mw, cards) -> mw.nextIncomingDmgZeroSet.add(cards[0])),
+				new Row("its foe deals no damage", (mw, cards) -> mw.allOutgoingDmgZeroThisTurnSet.add(cards[1])),
+				new Row("its foe's next damage becomes 0", (mw, cards) -> mw.nextOutgoingDmgZeroSet.add(cards[1])),
+				new Row("its foe has escaped from the Battle", (mw, cards) -> mw.escapedFromBattle.add(cards[1]))))
+			for (GameState.Player turn : GameState.Player.values()) {
+				MainWindow mw = at(turn, GameState.GamePhase.ATTACK);
+				CardData mine = cid(), foe = foe(mw, "Foe", 5, 9000);
+				p2(mw, mine, plain("Ally", 3, 3000));
+				inBattle(mw, turn, mine, foe);
+				row.standing().accept(mw, new CardData[] { mine, foe });
+				assertFalse(plays(mw, PriorityWindow.BLOCK_DECLARED), row.why() + "\n" + mw.gameLogText());
+				if (row.why().contains("next damage becomes")) assertTrue(mw.nextOutgoingDmgZeroSet.contains(foe), "asked, not spent");
+			}
+	}
+
+	@Test
+	void aBlockerSureToLoseUsesItsDullAndStaysInTheBattle() {
+		record Row(String why, String ability, int foePower, int backups, int hand, boolean used) {}
+		for (Row row : List.of(
+				new Row("it costs nothing (1-084H)", "《Dull》: Choose 1 Forward. Deal it 2000 damage.", 9000, 0, 0, true),
+				new Row("it costs CP on P1's turn", "《Ice》《Dull》: Choose 1 Forward. Dull it.", 9000, 1, 0, true),
+				new Row("it wins", "《Dull》: Choose 1 Forward. Deal it 2000 damage.", 4000, 0, 0, false),
+				new Row("it costs a card", "《Dull》, discard 1 card: Choose 1 Forward. Deal it 2000 damage.", 9000, 0, 1, false),
+				new Row("it helps none but itself", "《Dull》: Choose 1 Forward you control. It gains +1000 power until the end of the turn.", 9000, 0, 0, false),
+				new Row("P1 blocks no more this turn (5-009C)", "《Dull》: All the Forwards opponent controls cannot block Forwards with a power inferior to their own this turn.", 9000, 0, 0, false),
+				new Row("P1 blocks no more this turn (3-014C)", "《Dull》: Choose 1 Forward. If possible, it must block this turn.", 9000, 0, 0, false),
+				new Row("P2 has no Monsters (4-147H)", "《Dull》: Until the end of the turn, all the Monsters you control also become Forwards with 7000 power.", 9000, 0, 0, false),
+				new Row("the Counter goes with it (29-032C)", "《Dull》: Place 1 Research Counter on Guard.", 9000, 0, 0, false),
+				new Row("a Job does nothing (5-143C)", "《Dull》: Choose 1 Forward. Select a Job. It gains that Job until the end of the turn.", 9000, 0, 0, false),
+				new Row("P2 holds no Summon (11-110L)", "《Dull》: Randomly reveal 1 card from your hand. If it is a Summon, you may cast it without paying the cost.", 9000, 0, 1, false))) {
+			MainWindow mw = at(GameState.Player.P1, GameState.GamePhase.ATTACK);
+			CardData mine = forward("Guard", "Ice", 3, 5000, row.ability()), foe = foe(mw, "Foe", 5, row.foePower());
+			foe(mw, "Next", 6, 9000);
+			p2(mw, mine);
+			aides(mw, "Ice", row.backups());
+			for (int i = 0; i < row.hand(); i++) spare(mw, plain("Card", 1, 1000));
+			inBattle(mw, GameState.Player.P1, mine, foe);
+			assertEquals(row.used(), plays(mw, PriorityWindow.BLOCK_DECLARED), row.why() + "\n" + mw.gameLogText());
+			assertEquals(List.of("Guard"), names(mw.p2ForwardCards), row.why());
+			assertEquals(row.used() ? CardState.DULL : CardState.ACTIVE, mw.p2ForwardStates.get(0), row.why());
+			assertEquals(0, mw.p2BlockingIdx, "it blocks still");
+		}
+	}
+
+	@Test
+	void aLastUseIsAimedAtAnAttackStillToCome() {
+		for (String ability : List.of("《Dull》: Choose 1 Forward. It cannot attack or block until the end of your opponent's turn.", "《Dull》: Choose 1 Forward. Dull it.")) {
+			MainWindow mw = at(GameState.Player.P1, GameState.GamePhase.ATTACK);
+			CardData mine = forward("Guard", "Ice", 3, 5000, ability), foe = foe(mw, "Foe", 6, 9000), next = foe(mw, "Next", 4, 8000);
+			foe(mw, "Small", 1, 1000);
+			p2(mw, mine);
+			inBattle(mw, GameState.Player.P1, mine, foe);
+			assertTrue(plays(mw, PriorityWindow.BLOCK_DECLARED), mw.gameLogText());
+			assertFalse(mw.p1CouldAttackWith(new ForwardTarget(true, mw.p1ForwardCards.indexOf(next), ForwardTarget.CardZone.FORWARD)), ability + "\n" + mw.gameLogText());
+		}
+	}
+
+	@Test
+	void aLastUseCostsP2NoPointOfDamageForADull() {
+		for (int damage : List.of(0, 5)) {
+			MainWindow mw = at(GameState.Player.P1, GameState.GamePhase.ATTACK);
+			CardData mine = forward("Cindy", "Ice", 2, 4000,
+					"《Dull》: Choose 1 Forward opponent controls. Dull it. If you have received 4 points of damage or less, Cindy deals you 1 point of damage."), foe = foe(mw, "Foe", 6, 9000);
+			foe(mw, "Next", 4, 8000);
+			p2(mw, mine);
+			for (int i = 0; i < damage; i++) mw.gameState.getP2DamageZone().add(plain("Point", 1, 1000));
+			inBattle(mw, GameState.Player.P1, mine, foe);
+			assertEquals(damage == 5, plays(mw, PriorityWindow.BLOCK_DECLARED), damage + " points\n" + mw.gameLogText());
+			assertEquals(damage, mw.gameState.getP2DamageZone().size());
+		}
+	}
+
+	@Test
+	void aLastUseTakesNoOtherForwardOffTheField() {
+		MainWindow mw = at(GameState.Player.P1, GameState.GamePhase.ATTACK);
+		CardData mine = forward("Wind Drake", "Wind", 3, 7000,
+				"《Dull》: Choose 1 Forward you control other than Wind Drake. Return it and Wind Drake to their owners' hand."), foe = foe(mw, "Foe", 6, 9000);
+		p2(mw, mine, plain("Ally", 3, 5000));
+		inBattle(mw, GameState.Player.P1, mine, foe);
+		assertFalse(plays(mw, PriorityWindow.BLOCK_DECLARED), mw.gameLogText());
+		assertEquals(List.of("Wind Drake", "Ally"), names(mw.p2ForwardCards));
+	}
+
+	@Test
+	void aBlockerSureToLoseShieldsP2FromTheNextAttack() {
+		for (boolean another : List.of(true, false)) {
+			MainWindow mw = at(GameState.Player.P1, GameState.GamePhase.ATTACK);
+			CardData mine = forward("Gabranth", "Earth", 3, 7000,
+					"Put Gabranth into the Break Zone: During this turn, the next damage dealt to you becomes 0 instead."), foe = foe(mw, "Foe", 6, 9000);
+			if (another) foe(mw, "Next", 4, 8000);
+			p2(mw, mine);
+			inBattle(mw, GameState.Player.P1, mine, foe);
+			assertEquals(another, plays(mw, PriorityWindow.BLOCK_DECLARED), mw.gameLogText());
+			assertEquals(another, mw.p2Turn.nextDamageZero);
+		}
 	}
 }

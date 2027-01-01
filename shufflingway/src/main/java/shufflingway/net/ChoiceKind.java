@@ -271,8 +271,9 @@ public enum ChoiceKind {
 	STACK_PASS,
 
 	/**
-	 * The sender has finished with a combat priority window and passed. Carries nothing — the
-	 * message is the whole answer.
+	 * The sender has finished with a priority window. Carries nothing when they passed it. On the
+	 * receiver's turn it carries a single {@code 1} when they acted in it instead: what they played has
+	 * resolved and the receiver, the turn player, has priority again.
 	 *
 	 * <p>It is sent <em>whenever</em> the window closes, including when this client passed
 	 * automatically because its player had nothing to spend priority on. That auto-pass is a local

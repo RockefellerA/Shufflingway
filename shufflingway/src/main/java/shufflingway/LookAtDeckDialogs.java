@@ -81,6 +81,8 @@ class LookAtDeckDialogs {
      *                      already picked to enter with it — {@code MainWindow.effectMayPlayAlongside}
      * @param worthInHand   what a card in hand is worth to the AI, 0 for one it could make no use of —
      *                      {@code ComputerPlayer.worthInHand}
+     * @param usesBurst     whether the AI would use the EX Burst of a card the look adds to its hand —
+     *                      {@code AutoAbilityTriggers.cpuWouldUseBurstOnStack}
      */
     record Callbacks(
             Consumer<String>  log,
@@ -98,7 +100,8 @@ class LookAtDeckDialogs {
             Function<PlayerChoice, List<Integer>> decide,
             Consumer<CardData> deckToBreakZone,
             FieldEntry        mayEnterField,
-            ToIntFunction<CardData> worthInHand
+            ToIntFunction<CardData> worthInHand,
+            Predicate<CardData> usesBurst
     ) {}
 
     /** Whether {@code card} may enter {@code isP1}'s field together with {@code alongside}. */
@@ -259,7 +262,7 @@ class LookAtDeckDialogs {
     private DeckLookDecision cpuDeckLook(LookConfig config, List<CardData> peeked) {
         int n = peeked.size();
         List<Integer> best = range(0, n);
-        best.sort(Comparator.comparing((Integer i) -> config.wantsExBurst() && peeked.get(i).exBurst())
+        best.sort(Comparator.comparing((Integer i) -> config.wantsExBurst() && cb.usesBurst().test(peeked.get(i)))
                 .thenComparingInt(i -> cb.worthInHand().applyAsInt(peeked.get(i))).reversed());
         return switch (config.action()) {
             // Keep them on top, in the order they were peeked — no deck change at all.
@@ -1348,7 +1351,7 @@ class LookAtDeckDialogs {
         javax.swing.Timer countdown = !timed ? null : new javax.swing.Timer(1000, ae -> {
             int t = --timeLeft[0];
             timerLabel.setText(t + "s");
-            if (t <= 5) timerLabel.setForeground(Color.RED);
+            if (t <= 5) timerLabel.setForeground(ThemeColors.onBlue(Color.RED));
             if (t <= 0) {
                 timerHolder[0].stop();
                 topCards.addAll(stagingList);

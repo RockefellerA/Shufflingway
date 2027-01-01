@@ -46,7 +46,7 @@ class BoardTextureTest {
 	@Test
 	void theTwoSeatsGetDifferentSurfaces() {
 		for (BoardTexture t : BoardTexture.values()) {
-			if (t == BoardTexture.NONE) continue;
+			if (t == BoardTexture.NONE || t.hidesColour()) continue;
 			int differ = 0, points = 0;
 			for (double u = 0.3; u < t.periodW(); u += 37.1) {
 				for (double v = 0.7; v < t.periodH(); v += 23.3) {
@@ -82,7 +82,7 @@ class BoardTextureTest {
 	@Test
 	void aTextureMarksTheColour() {
 		for (BoardTexture t : BoardTexture.values()) {
-			if (t == BoardTexture.NONE) continue;
+			if (t == BoardTexture.NONE || t.hidesColour()) continue;
 			BufferedImage img = filled(Color.ORANGE);
 			Graphics2D g = img.createGraphics();
 			t.paint(g, img.getWidth(), img.getHeight(), 0);
@@ -93,6 +93,11 @@ class BoardTextureTest {
 					if (img.getRGB(x, y) != Color.ORANGE.getRGB()) changed++;
 			assertNotEquals(0, changed, t + " left the colour untouched");
 		}
+	}
+
+	@Test
+	void onlyClassicBlueHidesTheColour() {
+		for (BoardTexture t : BoardTexture.values()) assertEquals(t == BoardTexture.BLUE, t.hidesColour(), t.name());
 	}
 
 	private static BufferedImage filled(Color c) {

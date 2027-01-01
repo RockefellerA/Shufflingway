@@ -9260,22 +9260,21 @@ final class GameContextImpl implements GameContext {
 					logEntry("[EX Burst] No card was added to hand");
 					return;
 				}
-				if (!added.exBurst() || added.exBurstEffect().isEmpty()) {
+				if (!mw.autoAbilityTriggers.hasExBurstNow(added, isP1)) {
 					logEntry("[EX Burst] " + added.name() + " has no EX Burst to trigger");
 					return;
 				}
 				// The card stays in hand — only its EX Burst effect goes on the stack, as with
-				// Akstar's Damage Zone version. The AI always takes a free EX Burst, which is what
-				// it did when this was a P2-only branch.
+				// Akstar's Damage Zone version.
 				if (!askYesNo(isP1, ChoiceKind.EX_BURST,
 						"Trigger " + added.name() + "'s EX Burst effect?", "EX Burst",
-						"Waiting for your opponent to decide on an EX Burst...", () -> true)) {
+						"Waiting for your opponent to decide on an EX Burst...",
+						() -> mw.autoAbilityTriggers.cpuUsesBurstOnStack(added, isP1))) {
 					logEntry("[EX Burst] " + added.name() + " — declined");
 					return;
 				}
 				logEntry("[EX Burst] " + added.name() + " — placed on stack");
-				mw.gameState.pushStack(new StackEntry(added, isP1, true));
-				if (isP1) mw.showStackWindow(); else mw.showStackWindowIfNeeded();
+				mw.autoAbilityTriggers.putBurstOnStack(added, isP1);
 			}
 
 			@Override public void lookAtTopDeckCastFreeRestBottom(int count, int maxCost,
@@ -14254,7 +14253,7 @@ final class GameContextImpl implements GameContext {
 				List<CardData> dmg = isP1 ? mw.gameState.getP1DamageZone() : mw.gameState.getP2DamageZone();
 				List<CardData> eligible = new ArrayList<>();
 				for (CardData c : dmg) {
-					if (c.exBurst() && !c.exBurstEffect().isEmpty()) eligible.add(c);
+					if (mw.autoAbilityTriggers.hasExBurstNow(c, isP1)) eligible.add(c);
 				}
 				if (eligible.isEmpty()) {
 					logEntry("[EX Burst] No triggerable EX Burst cards in Damage Zone");
@@ -14266,12 +14265,13 @@ final class GameContextImpl implements GameContext {
 							CardData chosen = mw.showPickExBurstFromDamageZoneDialog(eligible);
 							return chosen == null ? -1 : MainWindow.identityIndexOf(eligible, chosen);
 						},
-						() -> 0));
+						() -> mw.autoAbilityTriggers.cpuBurstPick(eligible, isP1)));
 				if (pick < 0) return;
 				CardData chosen = eligible.get(pick);
+				// Chosen as the ability went on the Stack, and triggered only now: the board may have changed since.
+				if (!isP1 && !(mw.opponent instanceof RemoteOpponent) && !mw.autoAbilityTriggers.cpuUsesBurstOnStack(chosen, isP1)) return;
 				logEntry((isP1 ? "" : "[P2] ") + "[EX Burst] " + chosen.name() + " — placed on stack");
-				mw.gameState.pushStack(new StackEntry(chosen, isP1, true));
-				if (isP1) mw.showStackWindow(); else mw.showStackWindowIfNeeded();
+				mw.autoAbilityTriggers.putBurstOnStack(chosen, isP1);
 			}
 
 

@@ -188,11 +188,24 @@ final class CPUOptional {
 	 * @param discards      cards they have it discard at random (26-030C Cid (WOFF))
 	 * @param opponentDraws cards the opponent draws for it (21-119H Lenna)
 	 * @param hand          cards the seat holds
-	 * @param handAfter     cards it would hold as those abilities resolve, where all the burst does is put cards into its
-	 *                      hand; {@code -1} for any other burst
+	 * @param handAfter     cards it would hold once the burst is done, before any is discarded to those abilities, where all
+	 *                      the burst does is put cards into its hand; {@code -1} for any other burst
 	 * @param takesOwn      the burst is one choice that has to be made, and could only take a card of the seat's own, to no good
+	 * @param answeredFirst those abilities resolve before the burst, which waits under them on the Stack (13-002L Akstar,
+	 *                      23-129H Lunafreya); off damage it is the burst that comes first
 	 */
-	record Burst(int damage, int discards, int opponentDraws, int hand, int handAfter, boolean takesOwn) {}
+	record Burst(int damage, int discards, int opponentDraws, int hand, int handAfter, boolean takesOwn, boolean answeredFirst) {
+		/** A burst off damage. */
+		Burst(int damage, int discards, int opponentDraws, int hand, int handAfter, boolean takesOwn) {
+			this(damage, discards, opponentDraws, hand, handAfter, takesOwn, false);
+		}
+
+		/** Whether the discard takes everything the seat would have to show for the burst. */
+		boolean feedsTheDiscard() {
+			if (handAfter < 0) return false;
+			return answeredFirst ? hand > 0 && hand <= discards && handAfter - hand <= hand : handAfter > 0 && handAfter <= discards;
+		}
+	}
 
 	/** The damage that loses the game — the check {@link MainWindow} makes on every point received. */
 	static final int LOSING_DAMAGE = 7;
@@ -267,7 +280,8 @@ final class CPUOptional {
 	/**
 	 * The rules for an EX Burst, or {@code null} where nothing speaks against using it. Damage for using it is never worth
 	 * taking. A burst that buys nothing is not worth a card, whether the seat would discard it or the opponent draw it; and one
-	 * that only fills the hand is not worth using when the discard would take all it added.
+	 * that only fills the hand is not worth using when the discard would take all it added, or, coming first, all the seat
+	 * holds for no more than that back.
 	 *
 	 * @param buysNothing why the burst would do nothing for the seat, or {@code null}
 	 */
@@ -277,7 +291,8 @@ final class CPUOptional {
 		if (b.takesOwn()) return new Decision(false, "it could only take a card of its own");
 		if (buysNothing != null && b.opponentDraws() > 0) return new Decision(false, buysNothing + ", and the opponent would draw for it");
 		if (buysNothing != null && b.discards() > 0 && b.hand() > 0) return new Decision(false, buysNothing + ", and it would discard for it");
-		if (b.handAfter() > 0 && b.handAfter() <= b.discards()) return new Decision(false, "it would discard all that it added to its hand");
+		if (b.feedsTheDiscard())
+			return new Decision(false, b.answeredFirst() ? "it would discard all it holds, for no more than that back" : "it would discard all that it added to its hand");
 		return null;
 	}
 

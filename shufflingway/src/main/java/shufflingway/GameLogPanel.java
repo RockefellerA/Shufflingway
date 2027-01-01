@@ -30,6 +30,8 @@ import javax.swing.JTextField;
 import javax.swing.JTextPane;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+import javax.swing.border.BevelBorder;
+import javax.swing.border.Border;
 import javax.swing.text.BadLocationException;
 import javax.swing.text.SimpleAttributeSet;
 import javax.swing.text.Style;
@@ -88,7 +90,14 @@ final class GameLogPanel extends JPanel {
 
 		JScrollPane logScrollPane = new JScrollPane(log,
 				JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED,
-				JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+				JScrollPane.HORIZONTAL_SCROLLBAR_NEVER) {
+			@Override public void updateUI() {
+				setBorder(null);   // a look replaces only a border of its own, and the bezel is not one
+				super.updateUI();
+				// Classic Blue frames the log itself, and Classic keeps Metal's border.
+				if (ThemeColors.isFlat() && Theme.current() != Theme.MENU_BLUE) setBorder(bezel());
+			}
+		};
 
 		chatInput = new JTextField();
 		chatInput.setFont(new Font("Serif", Font.PLAIN, 11));
@@ -160,6 +169,20 @@ final class GameLogPanel extends JPanel {
 				Toolkit.getDefaultToolkit().removeAWTEventListener(clicks);
 			}
 		});
+	}
+
+	/**
+	 * The bezel the log is sunk into: dark along the top and left and light along the bottom and right,
+	 * all shades of the theme's own ground, and set in a little from the edge of the screen on one side
+	 * and the divider on the other. A dark theme's ground takes more black and less white to show it.
+	 */
+	private static Border bezel() {
+		boolean dark = ThemeColors.isDark();
+		return BorderFactory.createCompoundBorder(
+				BorderFactory.createEmptyBorder(1, 4, 1, 4),
+				BorderFactory.createBevelBorder(BevelBorder.LOWERED,
+						ThemeColors.tint(Color.WHITE, dark ? 0.22f : 0.85f), ThemeColors.tint(Color.WHITE, dark ? 0.10f : 0.45f),
+						ThemeColors.tint(Color.BLACK, dark ? 0.45f : 0.28f), ThemeColors.tint(Color.BLACK, dark ? 0.70f : 0.48f)));
 	}
 
 	/** Enables the chat bar while a multiplayer connection is open, and disables it when it closes. */

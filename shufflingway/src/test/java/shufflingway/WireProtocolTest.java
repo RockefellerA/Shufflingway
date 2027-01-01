@@ -140,6 +140,11 @@ class WireProtocolTest {
     }
 
     @Test
+    void aPlayMadeInAWindowIsToldFromAPass() throws InterruptedException {
+        assertEquals(RemoteOpponent.ACTED, roundTrip(ChoiceKind.PRIORITY_PASS, RemoteOpponent.ACTED));
+    }
+
+    @Test
     void aDeckLookArrivesAsTheSameArrangement() throws InterruptedException {
         DeckLookDecision sent = new DeckLookDecision(List.of(0), List.of(4), List.of(3),
                                                      List.of(1), List.of(2));

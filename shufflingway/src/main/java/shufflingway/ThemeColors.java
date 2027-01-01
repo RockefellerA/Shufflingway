@@ -45,9 +45,11 @@ public final class ThemeColors {
 	/**
 	 * The shading of a cell with nothing in it — a Summon's Power, a Backup's Job: Classic's light
 	 * grey, or under FlatLaf the table's own background drawn a little toward its text, which reads
-	 * the same way in light and dark.
+	 * the same way in light and dark. Under Classic Blue a see-through white, which lightens the
+	 * gradient the table is painted with rather than covering it.
 	 */
 	public static Color emptyCell(Component table) {
+		if (Theme.current() == Theme.MENU_BLUE) return new Color(255, 255, 255, 26);
 		return isFlat() ? mix(table.getBackground(), table.getForeground(), 0.14f) : Color.LIGHT_GRAY;
 	}
 
@@ -115,17 +117,40 @@ public final class ThemeColors {
 		return c != null ? new Color(c.getRGB(), true) : Color.LIGHT_GRAY;
 	}
 
+	/** How light {@link #text} makes a colour under Classic Blue, from 0 to 1. */
+	static final float LIGHTNESS_ON_BLUE = 0.76f;
+
 	/**
 	 * A text colour picked against a light background — a format's blue, a ban's red, a muted grey
 	 * — kept readable on a dark theme's background by mirroring its lightness, so the hue survives
 	 * and a dark shade becomes the matching light one. Unchanged in Classic and FlatLaf Light, and
 	 * for a colour that is already light.
+	 *
+	 * <p>Classic Blue's ground is a colour itself, and a lighter one at the top of a window, so there
+	 * every shade is brought up to {@link #LIGHTNESS_ON_BLUE} and made more vivid to match.
 	 */
 	public static Color text(Color c) {
 		if (c == null || !isDark()) return c;
 		float[] hsl = toHsl(c);
+		if (Theme.current() == Theme.MENU_BLUE) {
+			if (hsl[2] >= LIGHTNESS_ON_BLUE) return c;
+			return fromHsl(hsl[0], Math.min(1f, hsl[1] * 1.3f), LIGHTNESS_ON_BLUE, c.getAlpha());
+		}
 		if (hsl[2] >= 0.5f) return c;
 		return fromHsl(hsl[0], hsl[1], 1f - hsl[2], c.getAlpha());
+	}
+
+	/**
+	 * {@code c} as {@link #text} gives it under Classic Blue, and as it is under every other theme:
+	 * for a colour that reads on a dark panel and a light one alike, but not on a blue one.
+	 */
+	public static Color onBlue(Color c) {
+		return Theme.current() == Theme.MENU_BLUE ? text(c) : c;
+	}
+
+	/** A line of small print under a setting: grey, or a pale blue on Classic Blue. */
+	public static Color smallPrint() {
+		return Theme.current() == Theme.MENU_BLUE ? new Color(0xC5CEE0) : Color.GRAY;
 	}
 
 	/**

@@ -6270,9 +6270,46 @@ final class AutoAbilityTriggers {
 		}
 	}
 
+	/**
+	 * What {@code card}'s EX Burst runs as, whether it resolves off damage or off the Stack.
+	 *
+	 * @param text         its effect, without any extra cost clause: nothing was cast that could have paid one
+	 * @param discardOffer the printed ability behind a burst reading "you may discard …" ({@link #discardOfferOf}), or {@code null}
+	 * @param effect       what using it does, or {@code null} where nothing reads the text
+	 */
+	record BurstRun(String text, AutoAbility discardOffer, Consumer<GameContext> effect) {}
+
+	BurstRun burstRun(CardData card) {
+		String text = card.exBurstEffect();
+		if (card.extraCost() != null) text = ActionResolver.stripExtraCostClause(text);
+		Consumer<GameContext> effect = ActionResolver.parse(text, card);
+		AutoAbility discardOffer = effect == null ? discardOfferOf(card, text) : null;
+		if (discardOffer != null) effect = ActionResolver.parse(discardOffer.effectText(), card);
+		return new BurstRun(text, discardOffer, effect);
+	}
+
+	/**
+	 * Whether {@code card} has an EX Burst {@code isP1}'s side could trigger now. One printed behind "Damage N --"
+	 * (17-080R Ewen) is no EX Burst until that much damage has been received (rule 15.2.6.3).
+	 */
+	boolean hasExBurstNow(CardData card, boolean isP1) {
+		return card.exBurst() && !card.exBurstEffect().isEmpty()
+				&& (isP1 ? mw.gameState.getP1DamageZone() : mw.gameState.getP2DamageZone()).size() >= card.exBurstDamageThreshold();
+	}
+
+	/**
+	 * Puts {@code card}'s EX Burst on the Stack for {@code isP1}'s side, which used it without taking damage (13-002L
+	 * Akstar, 23-129H Lunafreya). The cards that answer an EX Burst trigger as it goes there, so their abilities resolve
+	 * before it does; off damage they come after it (official FAQ, 26-030C Cid (WOFF)).
+	 */
+	void putBurstOnStack(CardData card, boolean isP1) {
+		mw.gameState.pushStack(new StackEntry(card, isP1, true));
+		withBatch(() -> collectEventTriggers(OPPONENT_USES_EX_BURST, !isP1));
+		if (isP1) mw.showStackWindow(); else mw.showStackWindowIfNeeded();
+	}
+
 	private void triggerExBurstImpl(CardData card, boolean isP1) {
-		String effect = card.exBurstEffect();
-		if (effect.isEmpty()) {
+		if (card.exBurstEffect().isEmpty()) {
 			mw.logEntry("[EX BURST] " + card.name() + " — no parseable effect");
 			return;
 		}
@@ -6284,12 +6321,10 @@ final class AutoAbilityTriggers {
 			mw.logEntry("[EX BURST] " + card.name() + " — needs " + needed + " points of damage (has " + received + ")");
 			return;
 		}
-		// Strip any extra cost clause — extra cost cannot be paid when triggered as an EX Burst.
-		if (card.extraCost() != null)
-			effect = ActionResolver.stripExtraCostClause(effect);
-		Consumer<GameContext> fn = ActionResolver.parse(effect, card);
-		AutoAbility discardOffer = fn == null ? discardOfferOf(card, effect) : null;
-		if (discardOffer != null) fn = ActionResolver.parse(discardOffer.effectText(), card);
+		BurstRun burst = burstRun(card);
+		String effect = burst.text();
+		AutoAbility discardOffer = burst.discardOffer();
+		Consumer<GameContext> fn = burst.effect();
 		if (fn == null) {
 			mw.logEntry("[EX BURST] Effect not yet implemented: " + effect);
 			return;
@@ -6310,15 +6345,11 @@ final class AutoAbilityTriggers {
 		if (isP1) mw.startExBurstGlow(exBurstDamageSlot(card));
 		// Asked of the damaged player, whoever holds that seat; the AI activates, but for a burst that would do it more
 		// harm than good, and for a discard it would not make for the same offer on the Stack.
-		String shownEffect = effect;
-		BooleanSupplier cpuPays = discardOffer == null ? () -> cpuUsesBurst(card, shownEffect, 0, isP1)
-				: () -> cpuUsesBurst(card, CPUOptional.payoffOf(discardOffer.effectText()), ActionResolver.youMayDiscardCount(discardOffer.effectText()), isP1)
-						&& weighedByCpu(discardOffer, isP1, card, card.name() + " — " + shownEffect, () -> aiAccepts("EX Burst")).getAsBoolean();
 		boolean activate = mw.decideYesNoAs(isP1, shufflingway.net.ChoiceKind.EX_BURST,
 				"Waiting for your opponent to decide on " + card.name() + "'s EX Burst...",
-				() -> askExBurst(card, shownEffect),
+				() -> askExBurst(card, effect),
 				() -> {
-					if (!cpuPays.getAsBoolean()) return false;
+					if (!cpuUsesBurst(card, burst, isP1, false)) return false;
 					mw.logEntry("[EX BURST] [AI] " + card.name() + " — auto-activates");
 					return true;
 				});
@@ -6366,13 +6397,58 @@ final class AutoAbilityTriggers {
 	private static final Pattern BURST_ANSWER = Pattern.compile("(?i)\\bdeals\\s+your\\s+opponent\\s+(?<damage>\\d+)\\s+points?\\s+of\\s+damage\\b"
 			+ "|^your\\s+opponent\\s+(?:randomly\\s+)?discards\\s+(?<discards>\\d+)\\s+cards?\\b|^draw\\s+(?<draws>\\d+)\\s+cards?\\b");
 
+	/** Whether the CPU on {@code isP1}'s side uses {@code card}'s EX Burst, which goes on the Stack ({@link #putBurstOnStack}). */
+	boolean cpuUsesBurstOnStack(CardData card, boolean isP1) { return cpuUsesBurst(card, burstRun(card), isP1, true); }
+
+	/** {@link #cpuUsesBurstOnStack} for a card it may yet come to hold, with nothing said of the answer. */
+	boolean cpuWouldUseBurstOnStack(CardData card, boolean isP1) {
+		return hasExBurstNow(card, isP1) && weighBurst(card, burstRun(card), isP1, true).accept();
+	}
+
 	/**
-	 * Whether the CPU on {@code isP1}'s side uses {@code card}'s EX Burst, as {@link CPUOptional} weighs it.
-	 *
-	 * @param does what the burst does, once {@code paid} cards have been discarded for it (7-063C Rem)
+	 * The place in {@code cards} of the one whose EX Burst is worth most to the CPU on {@code isP1}'s side, the first of
+	 * equals, or -1 when it would use none of them.
 	 */
-	private boolean cpuUsesBurst(CardData card, String does, int paid, boolean isP1) {
-		String text = ActionResolver.resolveExBurstInstead(does.trim(), card, true).replaceFirst("(?i)^you\\s+may\\s+", "");
+	int cpuBurstPick(List<CardData> cards, boolean isP1) {
+		int best = -1;
+		double most = 0;
+		for (int i = 0; i < cards.size(); i++) {
+			CardData card = cards.get(i);
+			if (!cpuWouldUseBurstOnStack(card, isP1)) continue;
+			String does = burstDoes(burstRun(card), card);
+			double worth = burstBuysNothing(does, card, isP1) != null ? 0 : mw.cpuSeat().worthOf(does, card);
+			if (best >= 0 && worth <= most) continue;
+			best = i;
+			most = worth;
+		}
+		if (best < 0) for (CardData card : cards) cpuUsesBurstOnStack(card, isP1);
+		return best;
+	}
+
+	private boolean cpuUsesBurst(CardData card, BurstRun burst, boolean isP1, boolean onStack) {
+		CPUOptional.Decision d = weighBurst(card, burst, isP1, onStack);
+		if (!d.accept())
+			mw.logEntry("[CPU] declines" + (d.reason() == null ? "" : ComputerPlayer.reasoning(" (" + d.reason() + ")")) + ": " + card.name() + "'s EX Burst");
+		return d.accept();
+	}
+
+	/** What {@code card}'s {@code burst} does once it is used and any discard it asks for is paid. */
+	private static String burstDoes(BurstRun burst, CardData card) {
+		String text = burst.discardOffer() == null ? burst.text() : CPUOptional.payoffOf(burst.discardOffer().effectText());
+		return ActionResolver.resolveExBurstInstead(text.trim(), card, true).replaceFirst("(?i)^you\\s+may\\s+", "");
+	}
+
+	/**
+	 * Whether the CPU on {@code isP1}'s side should use {@code card}'s EX Burst, as {@link CPUOptional} weighs it.
+	 *
+	 * @param onStack the burst goes on the Stack, under whatever answers it, so a discard made for it comes before the burst
+	 *                does anything and may take the card Lunafreya has only just added
+	 */
+	private CPUOptional.Decision weighBurst(CardData card, BurstRun burst, boolean isP1, boolean onStack) {
+		if (burst.effect() == null) return new CPUOptional.Decision(false, "nothing reads what it does");
+		AutoAbility discardOffer = burst.discardOffer();
+		int paid = discardOffer == null ? 0 : ActionResolver.youMayDiscardCount(discardOffer.effectText());
+		String text = burstDoes(burst, card);
 		int damage = 0, discards = 0, draws = 0;
 		for (CardData c : fieldCards(!isP1))
 			for (AutoAbility fa : mw.effectiveAutoAbilities(c)) {
@@ -6382,17 +6458,24 @@ final class AutoAbilityTriggers {
 				else if (m.group("discards") != null) discards += Integer.parseInt(m.group("discards"));
 				else draws += Integer.parseInt(m.group("draws"));
 			}
-		int hand = mw.playerHand(isP1).size() - paid;
+		List<CardData> damageZone = isP1 ? mw.gameState.getP1DamageZone() : mw.gameState.getP2DamageZone();
+		int held = mw.playerHand(isP1).size();
+		// A card still being looked at is one Lunafreya would have added before its burst is used.
+		if (onStack && MainWindow.identityIndexOf(mw.playerHand(isP1), card) < 0 && MainWindow.identityIndexOf(damageZone, card) < 0) held++;
+		if (held < paid) return new CPUOptional.Decision(false, "it has no card to discard for it");
+		int left = held - (onStack ? Math.min(discards, held) : 0);
 		int added = addsToHand(text, card, isP1);
-		CPUOptional.Burst burst = new CPUOptional.Burst(damage, discards, draws, hand, added < 0 ? -1 : hand + added, takesOnlyItsOwn(text, card, isP1));
+		CPUOptional.Burst brings = new CPUOptional.Burst(damage, discards, draws, onStack ? held : held - paid, added < 0 ? -1 : held - paid + added,
+				takesOnlyItsOwn(text, card, isP1), onStack);
 		CPUOptional.Offer offer = new CPUOptional.Offer(CPUOptional.Cost.NONE, card.name() + "'s EX Burst",
 				CPUOptional.drawsIn(text), CPUOptional.millsIn(text), CPUOptional.selfDamageIn(text), () -> true);
 		CPUOptional.Decision d = CPUOptional.decide(offer, new CPUOptional.Board(
-				(isP1 ? mw.gameState.getP1MainDeck() : mw.gameState.getP2MainDeck()).size(),
-				(isP1 ? mw.gameState.getP1DamageZone() : mw.gameState.getP2DamageZone()).size(),
-				mw.cannotLoseTheGame(isP1), burstBuysNothing(text, card, isP1), -1, null, burst));
-		if (!d.accept()) mw.logEntry("[CPU] declines" + ComputerPlayer.reasoning(" (" + d.reason() + ")") + ": " + offer.what());
-		return d.accept();
+				(isP1 ? mw.gameState.getP1MainDeck() : mw.gameState.getP2MainDeck()).size(), damageZone.size(), mw.cannotLoseTheGame(isP1),
+				left < paid ? "the discard would leave nothing to pay it with" : burstBuysNothing(text, card, isP1), -1, null, brings));
+		if (!d.accept() || discardOffer == null) return d;
+		CPUOptional.Offer price = new CPUOptional.Offer(CPUOptional.costOf(discardOffer.effectText(), card), offer.what(), offer.draws(), offer.mills(),
+				offer.selfDamage(), () -> true);
+		return CPUOptional.decide(price, boardOf(isP1, discardOffer, card));
 	}
 
 	/** Why {@code text}, an EX Burst's effect, would do nothing for {@code isP1}'s side now, or {@code null} when it would, or that cannot be told. */
@@ -8885,7 +8968,7 @@ final class AutoAbilityTriggers {
 			if (i < maxCount)
 				msg.append("&nbsp;").append(i + 1).append(". ").append(actions.get(i)).append("<br>");
 			else
-				msg.append("<font color='gray'>&nbsp;").append(i + 1).append(". ")
+				msg.append(String.format("<font color='#%06x'>&nbsp;", ThemeColors.smallPrint().getRGB() & 0xFFFFFF)).append(i + 1).append(". ")
 				   .append(actions.get(i)).append("</font><br>");
 		}
 		msg.append("</body></html>");

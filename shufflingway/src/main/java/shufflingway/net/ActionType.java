@@ -210,7 +210,8 @@ public enum ActionType {
     PRIORITY_OFFER, // payload: {}
                     //   The sender has passed priority at a phase transition and is holding the
                     //   phase open while the receiver responds. The receiver answers with a
-                    //   CHOICE of kind PRIORITY_PASS, and only then does ADVANCE_PHASE follow.
+                    //   CHOICE of kind PRIORITY_PASS, and only then does ADVANCE_PHASE follow. One that
+                    //   says they acted keeps the sender in the phase, which they offer again.
                     //   It has to precede the advance rather than ride on it: a response happens
                     //   in the phase being left, so a receiver told after the fact would be acting
                     //   in the wrong one. Combat needs no equivalent — both clients run a matching

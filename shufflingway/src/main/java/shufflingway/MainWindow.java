@@ -147,6 +147,8 @@ import shufflingway.dialog.WelcomeDialog;
 import shufflingway.graphics.AbilityToolTip;
 import shufflingway.graphics.ActionButton;
 import shufflingway.graphics.BezelButton;
+import shufflingway.graphics.BlueFrame;
+import shufflingway.graphics.BlueGradient;
 import shufflingway.graphics.BoardEdgeFadePanel;
 import shufflingway.graphics.BoardTexture;
 import shufflingway.graphics.CardAnimation;
@@ -969,6 +971,14 @@ public class MainWindow {
 	 * Monsters and Backups acting as Forwards. Set by {@link #recordP2Block}.
 	 */
 	CardData p2DeclaredBlocker    = null;
+	/** Whether P2 has blocked P1's attack under way. It stays blocked when the blocker is gone, and deals P2 no damage. */
+	boolean p2HasBlocked          = false;
+	/**
+	 * The attackers and the blocker of the battle under way, each as it was when it was declared one ({@link #joinBattle}), until
+	 * {@link #endBattle}. One that has left the field since is out of the battle, and stays out if it comes back: it is a new
+	 * card (rule 7.4). {@link #fighterNow} is what asks.
+	 */
+	private final List<CardRef> fighters = new ArrayList<>();
 
 	// Power of the Forward dulled as "Dull N active Forward" ability cost; set during payment.
 	int      lastDullForwardCostPower = 0;
@@ -1022,6 +1032,14 @@ public class MainWindow {
 	 * runs this callback, which passes priority to P2 and continues the combat step.
 	 */
 	private Runnable      p1CombatPriorityOnPass = null;
+	/**
+	 * What follows once a play P1 makes in a priority window of P2's turn has resolved: the turn player
+	 * has priority again (rule 11.1.5), ahead of P1's pass. {@code null} while P1 holds no such window,
+	 * and in the windows of P1's own turn, where P1 is the one it comes back to.
+	 */
+	private Runnable      p1PriorityOnActed      = null;
+	/** Whether P1 has made a play in that window, which closes by itself once the play has resolved. */
+	private boolean       p1ActedInWindow        = false;
 
 	// Damage-shield / damage-modifier state (keyed by CardData identity; cleared at end of turn)
 	final Set<CardData>          nextIncomingDmgZeroSet        = stayScoped(Collections.newSetFromMap(new StayMap<>()));
@@ -3042,12 +3060,17 @@ public class MainWindow {
 					g2.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 1f));
 				}
 			}
+			@Override
+			public void updateUI() {
+				super.updateUI();
+				boolean blue = Theme.current() == Theme.MENU_BLUE;
+				setBackground(blue ? UIManager.getColor("Panel.background") : Color.DARK_GRAY);
+				setBorder(blue ? new BlueFrame() : BorderFactory.createMatteBorder(0, 0, 1, 0, Color.GRAY));
+			}
 		};
 		cardPreviewPanel.setPreferredSize(new Dimension(sidePanelW, previewH));
 		cardPreviewPanel.setMinimumSize (new Dimension(sidePanelW, previewH));
 		cardPreviewPanel.setMaximumSize (new Dimension(sidePanelW, previewH));
-		cardPreviewPanel.setBackground(Color.DARK_GRAY);
-		cardPreviewPanel.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, Color.GRAY));
 
 		// Attack button (enabled only during P1's Attack Phase with a selection)
 		attackButton = new MatchNextHeightButton("Attack");
@@ -3119,7 +3142,13 @@ public class MainWindow {
 
 		// The Auto/Wait stack sits on the side panel's outer edge and the three phase buttons stay
 		// centred in what is left; applySidePanelSide moves the stack when the panel changes sides.
-		nextBtnRow = new JPanel(new BorderLayout());
+		nextBtnRow = new JPanel(new BorderLayout()) {
+			@Override
+			public void updateUI() {
+				super.updateUI();
+				setBorder(Theme.current() == Theme.MENU_BLUE ? new BlueFrame() : null);
+			}
+		};
 		nextBtnRow.add(nextBtnPanel, BorderLayout.CENTER);
 		placeAutoAdvanceStack("right".equals(AppSettings.getSidePanelSide()));
 
@@ -3146,9 +3175,15 @@ public class MainWindow {
 		// Draggable divider between game board and side panel.
 		// When the UI is scaled (smaller screen), resizing is disabled because
 		// growing the preview pushes the game log and hand zone off-screen.
-		resizeHandle = new JPanel();
+		resizeHandle = new JPanel() {
+			@Override
+			public void updateUI() {
+				super.updateUI();
+				setBackground(Theme.current() == Theme.MENU_BLUE
+						? UIManager.getColor("TitlePane.background") : Color.LIGHT_GRAY);
+			}
+		};
 		resizeHandle.setPreferredSize(new Dimension(RESIZE_HANDLE_W, 0));
-		resizeHandle.setBackground(Color.LIGHT_GRAY);
 		if (UiScale.factor >= 1.0) {
 			MouseAdapter sideResizer = new MouseAdapter() {
 				private int pressScreenX;
@@ -3590,6 +3625,8 @@ public class MainWindow {
 		// Per-game callback/priority state.
 		p1PriorityInP2MainOnDone = null;
 		p1CombatPriorityOnPass   = null;
+		p1PriorityOnActed        = null;
+		p1ActedInWindow          = false;
 		// Per-game / per-turn collections that are not covered by gameState.reset() or clearUIZones().
 		cancelledStackEntries.clear();
 		usedOncePerTurnAbilities.clear();
@@ -3725,6 +3762,8 @@ public class MainWindow {
 		p2BlockingIdx              = -1;
 		p2BlockedByAttacker        = null;
 		p2DeclaredBlocker          = null;
+		p2HasBlocked               = false;
+		fighters.clear();
 		refreshAttackButton();
 	}
 
@@ -4543,6 +4582,7 @@ public class MainWindow {
 	String borrowedCastBlockReason(CardData cd) {
 		if (!castTimingWindowOpen(cd))
 			return stackWindow != null && !p1IsRespondingToStack && cd.castsAtSummonSpeed()
+					&& gameState.getCurrentPhase() != GameState.GamePhase.END
 					? "Press Respond first" : "Wrong timing";
 		boolean isCharacter   = cd.isForward() || cd.isBackup() || cd.isMonster();
 		boolean nameConflict  = isCharacter && !cd.multicard() && hasUniquenessClashOnField(cd, true) && !isMultiNameExceptionActive(cd.name(), true);
@@ -4860,14 +4900,16 @@ public class MainWindow {
 		// P1 holds priority at a combat checkpoint — on either player's turn, since P1 also responds
 		// to P2's attacks. Checked before the P2-turn branch, which returns early.
 		if (p1CombatPriorityOnPass != null) {
-			if (gameState.getStack().isEmpty()) passP1CombatPriority();
+			if (gameState.getStack().isEmpty() && !p1ActedInWindow) passP1CombatPriority();
 			return;
 		}
 		if (gameState.getCurrentPlayer() == GameState.Player.P2) {
-			// P1 pressing Next Phase during P2's turn = passing priority back
-			if (p1PriorityInP2MainOnDone != null && gameState.getStack().isEmpty()) {
+			// P1 pressing Next Phase during P2's turn = passing priority back, unless a play they have
+			// made is about to give it back itself
+			if (p1PriorityInP2MainOnDone != null && gameState.getStack().isEmpty() && !p1ActedInWindow) {
 				Runnable callback = p1PriorityInP2MainOnDone;
 				p1PriorityInP2MainOnDone = null;
+				givesPriorityBackTo(null);
 				if (nextPhaseButton != null) nextPhaseButton.setEnabled(false);
 				logEntry("[Priority] P1 passes — advancing phase.");
 				callback.run();
@@ -7146,6 +7188,8 @@ public class MainWindow {
 		p2DeclaredAttackers.removeIf(c -> c == card);
 		if (p1DeclaredBlocker == card) p1DeclaredBlocker = null;
 		if (p2DeclaredBlocker == card) p2DeclaredBlocker = null;
+		if (p1BlockedByAttacker == card) p1BlockedByAttacker = null;
+		if (p2BlockedByAttacker == card) p2BlockedByAttacker = null;
 	}
 
 	/**
@@ -8938,6 +8982,24 @@ public class MainWindow {
 	// Combat resolution
 	// -------------------------------------------------------------------------
 
+	/** Puts {@code card} in the battle under way, attacking or blocking, as the card it is now: both cards of a primed Forward. */
+	private void joinBattle(CardData card) {
+		if (card == null) return;
+		for (CardData c : new CardData[] { Priming.remaining(card), Priming.acting(card) }) {
+			fighters.removeIf(f -> f.card() == c);
+			fighters.add(gameState.refTo(c));
+		}
+	}
+
+	/**
+	 * {@link #currentFieldTargetOf} for a {@code card} attacking or blocking in the battle under way: {@code null} as well for
+	 * one that has left the field since it was declared and come back ({@link #fighters}).
+	 */
+	private ForwardTarget fighterNow(CardData card, boolean isP1, int preferIdx) {
+		if (fighters.stream().anyMatch(f -> f.card() == card && !gameState.isCurrent(f))) return null;
+		return currentFieldTargetOf(card, isP1, preferIdx);
+	}
+
 	/** Whether one of the two was removed from the Battle (6-062R Rikku's Escape), which leaves nothing to resolve. */
 	private boolean escapeSkipsCombat(CardData attacker, CardData blocker) {
 		for (CardData c : List.of(attacker, blocker))
@@ -8964,8 +9026,8 @@ public class MainWindow {
 		// addresses the wrong card or, once the row is shorter than it was, addresses nothing at
 		// all. That was an IndexOutOfBoundsException out of the First Strike check, which left the
 		// Attack Phase stalled on damage resolution with priority still held.
-		ForwardTarget atkNow = currentFieldTargetOf(attacker, attackerIsP1, declaredAttackerIdx);
-		ForwardTarget blkNow = currentFieldTargetOf(blocker,  blockerIsP1,  declaredBlockerIdx);
+		ForwardTarget atkNow = fighterNow(attacker, attackerIsP1, declaredAttackerIdx);
+		ForwardTarget blkNow = fighterNow(blocker,  blockerIsP1,  declaredBlockerIdx);
 		// A combatant that has left the field is out of the battle, and a blocked attacker deals no
 		// damage to the player, so there is nothing left to resolve either way.
 		if (atkNow == null || atkNow.zone() != ForwardTarget.CardZone.FORWARD) {
@@ -9154,7 +9216,7 @@ public class MainWindow {
 	 * on without it.
 	 */
 	void unblockedAttackerHits(CardData attacker, boolean attackerIsP1, Runnable then) {
-		if (currentFieldTargetOf(attacker, attackerIsP1, -1) == null) {
+		if (fighterNow(attacker, attackerIsP1, -1) == null) {
 			logEntry((attackerIsP1 ? "" : "[P2] ") + attacker.name() + " left the field before damage — no damage dealt");
 			then.run();
 			return;
@@ -13830,6 +13892,7 @@ public class MainWindow {
 	 * checksum later.
 	 */
 	void sendAbilityActivation(ActionAbility ability, CardData source, AbilityPayment payment) {
+		p1MadePlay();
 		if (!(opponent instanceof RemoteOpponent)) return;
 		AbilitySource at = locateAbilitySource(source);
 		int abilityIdx = at == null ? -1
@@ -14062,6 +14125,7 @@ public class MainWindow {
 	void executeWarpPlay(CardData card, int cardHandIdx,
 			List<Integer> discardIndices, List<Integer> backupDullIndices,
 			Map<Integer, String> elementOverrides, Map<Integer, String> backupBreaks) {
+		p1MadePlay();
 		sendToOpponent(RemoteOpponent.warpPlayAction(card, cardHandIdx, discardIndices,
 				backupDullIndices, elementOverrides, backupBreaks));
 		executeWarpPlay(true, card, cardHandIdx, discardIndices, backupDullIndices,
@@ -15299,6 +15363,7 @@ public class MainWindow {
 	private void executePlayFromBzP1(CardData card,
 			List<Integer> discardIndices, List<Integer> backupDullIndices,
 			Map<Integer, String> backupElementOverrides, Map<Integer, String> backupBreaks, ExtraPayment extra) {
+		p1MadePlay();
 		// Sent from the commit point, before anything is spent: the source is still where it was
 		// and every payment index still addresses the zone it was picked from. A Summon's targets
 		// are chosen later, as it goes on the Stack, and follow as an ordinary CHOSEN_TARGETS.
@@ -15718,6 +15783,7 @@ public class MainWindow {
 	 * as soon as its targets are chosen, or it turns out to choose none.
 	 */
 	private void sendingCast(CardData card, Consumer<List<ForwardTarget>> send, Runnable play) {
+		p1MadePlay();
 		castToSend = send;
 		if (!card.isSummon()) sendCastWith(null);
 		try {
@@ -16157,8 +16223,10 @@ public class MainWindow {
 					// OK passes. After Respond it still does: a player who looked for a response and
 					// found none passes the same way.
 					@Override public void pass() {
-						onceLanded(() -> stackWindowGeneration == myGeneration && stackWindow != null,
-								MainWindow.this::passStackPriority);
+						onceLanded(() -> stackWindowGeneration == myGeneration && stackWindow != null, () -> {
+							logEntry("[Priority] P1 passes.");
+							passStackPriority();
+						});
 					}
 					@Override public void respond() {
 						if (stackWindowGeneration == myGeneration) respondOnStack();
@@ -16490,19 +16558,30 @@ public class MainWindow {
 					logEntry("\"" + entry.source().name() + "\" → Break Zone");
 				}
 			} else if (entry.isExBurstEntry()) {
-				String exText = entry.effectText();
+				AutoAbilityTriggers.BurstRun burst = autoAbilityTriggers.burstRun(entry.source());
 				// Reported through the same helper the Summon line uses, so the alternative this
 				// resolution is actually going to take is the one named — here, the Burst half.
 				logEntry("[EX Burst on Stack] Resolving \"" + entry.source().name() + "\": "
 						+ resolvingEffectText(entry));
-				Consumer<GameContext> effect = ActionResolver.parse(exText, entry.source());
-				if (effect != null) {
-					currentAbilitySource     = entry.source();
-					currentAbilitySourceIsP1 = entry.isP1();
-					currentAbilityIsSpecial  = false;
-					try { effect.accept(ctx); } finally { currentAbilitySource = null; }
+				if (burst.effect() != null) {
+					// It counts as what it is printed on, a Summon or an ability, for a card that cannot be chosen by
+					// one or the other (official FAQ, 23-129H Lunafreya).
+					if (entry.source().isSummon()) {
+						currentResolutionIsSummon = true;
+						currentSummonSource       = entry.source();
+						currentSummonSourceIsP1   = entry.isP1();
+					} else {
+						currentAbilitySource     = entry.source();
+						currentAbilitySourceIsP1 = entry.isP1();
+						currentAbilityIsSpecial  = false;
+					}
+					try { burst.effect().accept(ctx); } finally {
+						currentResolutionIsSummon = false;
+						currentSummonSource       = null;
+						currentAbilitySource      = null;
+					}
 				} else {
-					logEntry("[EX Burst on Stack] Effect not yet implemented: " + exText);
+					logEntry("[EX Burst on Stack] Effect not yet implemented: " + burst.text());
 				}
 				refreshP1HandLabel();
 				refreshP1BreakLabel();
@@ -17018,6 +17097,8 @@ public class MainWindow {
 	 */
 	boolean cpuRespondsTo(StackEntry entry) {
 		if (!(opponent instanceof ComputerPlayer cpu)) return false;
+		// Nothing may be cast or used in the End Phase, as a response or otherwise (rule 9.5.1.1).
+		if (gameState.getCurrentPhase() == GameState.GamePhase.END) return false;
 		boolean was = cpuBuildingResponse;
 		cpuBuildingResponse = true;
 		try {
@@ -17209,6 +17290,7 @@ public class MainWindow {
 	void executeLbPlay(CardData card, int lbIdx, Set<Integer> paymentIndices,
 			List<Integer> discardIndices, List<Integer> backupDullIndices,
 			Map<Integer, String> backupBreaks) {
+		p1MadePlay();
 		sendToOpponent(RemoteOpponent.lbPlayAction(card, lbIdx, paymentIndices, discardIndices,
 				backupDullIndices, backupBreaks));
 		executeLbPlay(true, card, lbIdx, paymentIndices, discardIndices, backupDullIndices, backupBreaks);
@@ -18450,6 +18532,8 @@ public class MainWindow {
 	private void recordP2Block(ForwardTarget blk, CardData attacker) {
 		if (blk.zone() == ForwardTarget.CardZone.FORWARD) { p2BlockingIdx = blk.idx(); p2BlockedByAttacker = attacker; }
 		p2DeclaredBlocker = fieldCardDataOrNull(blk);
+		p2HasBlocked      = true;
+		joinBattle(p2DeclaredBlocker);
 		refreshCombatGlows();
 	}
 
@@ -22367,9 +22451,10 @@ public class MainWindow {
 		return attacksMadeThisTurn.getOrDefault(card, 0) < attacksAllowed(card);
 	}
 
-	/** Records one attack declaration by {@code card}. */
+	/** Records one attack declaration by {@code card}, which is in the battle from here on. Call it before the attack triggers. */
 	void recordAttackDeclared(CardData card) {
 		attacksMadeThisTurn.merge(card, 1, Integer::sum);
+		joinBattle(card);
 	}
 
 	/** Adds one one-shot "can attack once more this turn" grant to {@code card}. */
@@ -23114,7 +23199,7 @@ public class MainWindow {
 					for (Integer si : sel) spent += fieldTargetCost(eligible.get(si));
 					boolean withinBudget = spent <= maxTotalCost;
 					totalLbl.setText("Total cost: " + spent + " / " + maxTotalCost);
-					totalLbl.setForeground(withinBudget ? Color.BLACK : Color.RED);
+					totalLbl.setForeground(ThemeColors.onBlue(withinBudget ? Color.BLACK : Color.RED));
 					confirmBtn.setEnabled(withinBudget);
 				};
 				onSelectionChanged[0].run();   // paints the zero-pick state before the first click
@@ -24469,16 +24554,16 @@ public class MainWindow {
 	List<Integer> partyCodesNow(boolean isP1, List<CardData> members) {
 		List<Integer> codes = new ArrayList<>(members.size());
 		for (CardData m : members) {
-			ForwardTarget t = currentFieldTargetOf(m, isP1, -1);
+			ForwardTarget t = fighterNow(m, isP1, -1);
 			if (t != null) codes.add(t.slotCode());
 		}
 		return codes;
 	}
 
-	/** Which of {@code members} are still on {@code isP1}'s field, in party order. */
+	/** Which of {@code members} are still on {@code isP1}'s field, in party order; not one that left it and came back ({@link #fighterNow}). */
 	List<CardData> partyMembersOnField(boolean isP1, List<CardData> members) {
 		List<CardData> out = new ArrayList<>(members.size());
-		for (CardData m : members) if (currentFieldTargetOf(m, isP1, -1) != null) out.add(m);
+		for (CardData m : members) if (fighterNow(m, isP1, -1) != null) out.add(m);
 		return out;
 	}
 
@@ -25180,6 +25265,7 @@ public class MainWindow {
 
 		// Clear pending state before any callbacks to avoid re-entrancy
 		p1DeclaredBlocker           = blkZone != null ? partyMemberBaseCard(true, p1ChosenBlockerCode()) : null;
+		joinBattle(p1DeclaredBlocker);
 		pendingP2Attacker           = null;
 		pendingP2AttackerIdx        = -1;
 		pendingP2BlockDone          = null;
@@ -25250,6 +25336,7 @@ public class MainWindow {
 		}
 
 		p1DeclaredBlocker      = blockerCode >= 0 ? partyMemberBaseCard(true, blockerCode) : null;
+		joinBattle(p1DeclaredBlocker);
 		pendingP2PartyIndices  = null;
 		pendingP2BlockDone     = null;
 		p1BlockerSelection     = -1;
@@ -25463,11 +25550,12 @@ public class MainWindow {
 	 *
 	 * <p>Each of those windows asks once, as it opens, and passes itself when P1 has nothing
 	 * ({@link #p1HoldPriority}, {@link #offerP1MainPhasePriority}). This asks again after P1 has used
-	 * the window: a trick they cast resolves, priority comes back to them — rightly, they may play
-	 * again — and with nothing left, there was no reason to wait for a click.
+	 * a window of their own turn: a trick they cast resolves, priority comes back to them — rightly,
+	 * they may play again — and with nothing left, there was no reason to wait for a click. One of P2's
+	 * turn closes by itself once P1 has used it ({@link #p1MadePlay}).
 	 */
 	boolean heldPriorityHasNothingLeft() {
-		if (p1CombatPriorityOnPass == null && p1PriorityInP2MainOnDone == null) return false;
+		if (p1CombatPriorityOnPass == null && p1PriorityInP2MainOnDone == null || p1ActedInWindow) return false;
 		return isBoardSettled() && !p1HasAnyPlay();
 	}
 
@@ -25532,7 +25620,10 @@ public class MainWindow {
 	 * landed on top of an unresolved EX Burst target choice. {@link #runWhenBoardSettled} holds the
 	 * handoff until the board is actually quiet.
 	 */
-	void p2AutoPass(Runnable onDone) {
+	void p2AutoPass(Runnable onDone) { p2AutoPass(onDone, null); }
+
+	/** {@link #p2AutoPass(Runnable)}, with what to run instead once a play P2 made has resolved: see {@link OpponentController#holdPriority}. */
+	private void p2AutoPass(Runnable onDone, Runnable onActed) {
 		if (p2AutoPassTimer != null) { p2AutoPassTimer.stop(); p2AutoPassTimer = null; }
 		phaseTracker.setHasPriority(false);
 		p2AutoPassTimer = new Timer(p2AutoPassMs, e -> {
@@ -25548,6 +25639,9 @@ public class MainWindow {
 					opponent.holdPriority(cpuPriorityWindow(), () -> {
 						phaseTracker.setHasPriority(true);
 						onDone.run();
+					}, onActed == null ? null : () -> {
+						phaseTracker.setHasPriority(true);
+						onActed.run();
 					});
 				} else {
 					phaseTracker.setHasPriority(true);
@@ -25641,16 +25735,21 @@ public class MainWindow {
 	 * Grants P1 priority during P2's main phase. Enables the Next Phase button so P1 can cast
 	 * Summons or use Action abilities, then pass by clicking Next. Calling {@link #onNextPhase()}
 	 * while this is active clears the state and runs {@code onPass}.
+	 *
+	 * @param onActed run instead once a play P1 makes here has resolved: P2 has priority again, and its
+	 *                Main Phase goes on
 	 */
-	void offerP1MainPhasePriority(Runnable onPass) {
+	void offerP1MainPhasePriority(Runnable onPass, Runnable onActed) {
 		// Registered before the check, which asks the timing rules — and they only open a Summon-speed
 		// play on P2's turn to a player who holds priority there.
 		p1PriorityInP2MainOnDone = onPass;
+		givesPriorityBackTo(onActed);
 		String play = p1AvailablePlay();
 		// Nothing priority could be spent on: pass straight back, as holdPriorityForPhaseOffer
 		// already does for the same window against a networked opponent.
 		if (passesByItself() && play == null) {
 			p1PriorityInP2MainOnDone = null;
+			givesPriorityBackTo(null);
 			logEntry("[Priority] P2 passes — nothing you can play, passing automatically.");
 			onPass.run();
 			return;
@@ -25680,22 +25779,26 @@ public class MainWindow {
 	 * log says so, since combat otherwise appears to skip the checkpoint.
 	 *
 	 * @param announcement game-log line for what just happened, or {@code null} to log only the prompt
+	 * @param onActed      on P2's turn, run instead of {@code onPass} once a play P1 makes here has
+	 *                     resolved; {@code null} on P1's own, where they still hold priority after one
 	 */
-	private void p1HoldPriority(String announcement, Runnable onPass) {
-		// The window follows whatever the declaration put on the Stack, and a pass made before that has
-		// resolved would reach the opponent ahead of it.
-		if (opponent instanceof RemoteOpponent && !isBoardSettled()) {
+	private void p1HoldPriority(String announcement, Runnable onPass, Runnable onActed) {
+		// The window follows whatever the declaration put on the Stack: until that has resolved nothing
+		// can be played here, and a pass would reach a networked opponent ahead of it.
+		if (!isBoardSettled()) {
 			if (announcement != null) logEntry(announcement);
-			runWhenBoardSettled(() -> { if (!gameState.isP1GameOver()) p1HoldPriority(null, onPass); });
+			runWhenBoardSettled(() -> { if (!gameState.isP1GameOver()) p1HoldPriority(null, onPass, onActed); });
 			return;
 		}
 		String lead = announcement != null ? announcement + " " : "";
 		// Registered before the check, which asks the timing rules — and they only open Attack Phase
 		// plays to a player who holds priority there.
 		p1CombatPriorityOnPass = onPass;
+		givesPriorityBackTo(onActed);
 		String play = p1AvailablePlay();
 		if (play == null) {
 			p1CombatPriorityOnPass = null;
+			givesPriorityBackTo(null);
 			logEntry(lead + "Nothing you can play — passing priority automatically.");
 			onPass.run();
 			return;
@@ -25719,13 +25822,55 @@ public class MainWindow {
 		refreshAttackButton();   // Skip is not a legal action while holding priority mid-combat
 	}
 
+	/** Opens, or with {@code null} closes, what {@link #p1MadePlay} sets going: see {@link #p1PriorityOnActed}. */
+	private void givesPriorityBackTo(Runnable onActed) {
+		p1PriorityOnActed = onActed;
+		p1ActedInWindow   = false;
+	}
+
 	/**
-	 * Runs one full priority round at a combat checkpoint. The turn player holds priority first and
-	 * their opponent second; {@code onBothPassed} runs only once both have passed, which is where
-	 * combat moves on to its next sub-step. P1 holds priority through the Next button; P2 (the CPU)
-	 * auto-passes.
+	 * P1 has committed to a play: a cast, or an ability used. In a priority window they hold on P2's turn,
+	 * P2 has priority again once it has resolved, before P1 can make another or pass (rule 11.1.5). Called
+	 * as the play is made, so what it does to the Stack and the field is still to come.
+	 */
+	private void p1MadePlay() {
+		if (p1PriorityOnActed == null || p1ActedInWindow) return;
+		p1ActedInWindow = true;
+		Runnable window = p1PriorityOnActed;
+		SwingUtilities.invokeLater(() -> handPriorityBack(window));
+	}
+
+	/** Closes the window {@code onActed} belongs to, once P1's play in it has resolved, and runs it. */
+	private void handPriorityBack(Runnable onActed) {
+		runWhenBoardSettled(() -> {
+			if (p1PriorityOnActed != onActed || gameState.isP1GameOver()) return;
+			// A menu P1 has open offers what they may do in this window, so the window outlasts it.
+			if (MenuSelectionManager.defaultManager().getSelectedPath().length > 0) {
+				Timer again = new Timer(BOARD_SETTLE_POLL_MS, e -> handPriorityBack(onActed));
+				again.setRepeats(false);
+				again.start();
+				return;
+			}
+			p1CombatPriorityOnPass   = null;
+			p1PriorityInP2MainOnDone = null;
+			givesPriorityBackTo(null);
+			if (nextPhaseButton != null) nextPhaseButton.setEnabled(false);
+			if (phaseTracker != null) phaseTracker.setHasPriority(false);
+			logEntry("[Priority] P1 has acted — priority returns to P2.");
+			refreshHandCardStates();
+			refreshAttackButton();
+			onActed.run();
+		});
+	}
+
+	/**
+	 * Runs the priority rounds at a combat checkpoint. The turn player holds priority first and
+	 * their opponent second; {@code onBothPassed} runs only once both have passed in a row, which is
+	 * where combat moves on to its next sub-step. An opponent who acts instead gives the turn player
+	 * priority again once that has resolved (rules 11.1.5 to 11.1.7), and the round begins anew. P1
+	 * holds priority through the Next button; P2 (the CPU) auto-passes.
 	 *
-	 * <p>Combat stays on the sub-step it is announcing for the whole round — a declaration is not
+	 * <p>Combat stays on the sub-step it is announcing throughout — a declaration is not
 	 * "done" until both players have declined to respond to it.
 	 *
 	 * @param turnPlayerIsP1 whether the attacking (active) player is P1
@@ -25733,13 +25878,20 @@ public class MainWindow {
 	 */
 	private void combatPriorityRound(boolean turnPlayerIsP1, String announcement, Runnable onBothPassed) {
 		if (turnPlayerIsP1) {
-			p1HoldPriority(announcement, () -> { sendPriorityPass(); opponentPriority(onBothPassed); });
+			p1HoldPriority(announcement, () -> {
+				sendPriorityPass(false);
+				opponentPriority(onBothPassed, () -> combatPriorityRound(true, P2_ACTED, onBothPassed));
+			}, null);
 		} else {
 			if (announcement != null) logEntry(announcement);
 			opponentPriority(() -> p1HoldPriority(null,
-					() -> { sendPriorityPass(); onBothPassed.run(); }));
+					() -> { sendPriorityPass(false); onBothPassed.run(); },
+					() -> { sendPriorityPass(true);  combatPriorityRound(false, null, onBothPassed); }), null);
 		}
 	}
+
+	/** Logged as P1 gets priority back on their own turn. */
+	private static final String P2_ACTED = "[Priority] P2 has acted — priority returns to you.";
 
 	/**
 	 * The opponent's half of a combat priority window: the AI takes it on a timer, a remote player
@@ -25756,25 +25908,30 @@ public class MainWindow {
 	 *
 	 * <p>Reactive shields are not solicited on this path. They are an AI construct — for a human
 	 * opponent, activating one is just using an action ability inside the window they now have.
+	 *
+	 * @param onDone  run once they pass
+	 * @param onActed on P1's turn, run instead once a play they made has resolved; {@code null} on their
+	 *                own, where they still hold priority after one
 	 */
-	private void opponentPriority(Runnable onDone) {
+	private void opponentPriority(Runnable onDone, Runnable onActed) {
 		if (!(opponent instanceof RemoteOpponent remote)) {
-			p2AutoPass(onDone);
+			p2AutoPass(onDone, onActed);
 			return;
 		}
 		phaseTracker.setHasPriority(false);
 		runWhenBoardSettled(() -> {
-			remote.awaitPriorityPass();
+			boolean passed = remote.awaitPriorityPass();
 			// The wait can end because the pass arrived — or because the peer vanished and the
 			// disconnect released it. Only the first means carry on with the battle.
 			if (gameState.isP1GameOver()) return;
 			phaseTracker.setHasPriority(true);
-			onDone.run();
+			(passed || onActed == null ? onDone : onActed).run();
 		});
 	}
 
 	/**
-	 * Tells a remote opponent this client has passed a priority window they are holding open.
+	 * Tells a remote opponent that this client is done with a priority window they are holding open: its
+	 * player passed, or {@code acted} in it, which gives the opponent priority again.
 	 *
 	 * <p>The rule this must not break is that a pass is only ever sent for a window the far client is
 	 * waiting in or on its way to — it is kept for them until they get there, so a spare one would
@@ -25782,9 +25939,9 @@ public class MainWindow {
 	 * other client is in the opposite half of the same round, and a phase offer is followed immediately
 	 * by the offerer waiting.
 	 */
-	private void sendPriorityPass() {
+	private void sendPriorityPass(boolean acted) {
 		if (opponent instanceof RemoteOpponent remote)
-			remote.send(RemoteOpponent.choiceAction(ChoiceKind.PRIORITY_PASS, List.of()));
+			remote.send(RemoteOpponent.choiceAction(ChoiceKind.PRIORITY_PASS, acted ? RemoteOpponent.ACTED : List.of()));
 	}
 
 	/**
@@ -25797,12 +25954,20 @@ public class MainWindow {
 	 * and advance it. A response cast meanwhile is an ordinary PLAY_CARD and lands here inside the
 	 * wait, in the phase it was actually made in.
 	 *
-	 * <p>Against the AI this is exactly the timer it always was.
+	 * <p>Should they act, the phase does not change: P1 has priority again in it, and may go on with it
+	 * before passing once more (rules 11.1.5 to 11.1.7).
+	 *
+	 * <p>Against the AI this is a timer.
 	 */
 	private void offerPhasePriority(Runnable onDone) {
 		if (opponent instanceof RemoteOpponent remote)
 			remote.send(GameAction.of(ActionType.PRIORITY_OFFER));
-		opponentPriority(onDone);
+		opponentPriority(onDone, () -> {
+			refreshPhaseTracker();
+			refreshAttackButton();
+			if (nextPhaseButton != null) nextPhaseButton.setEnabled(true);
+			logEntry(P2_ACTED + " Click Next Phase to pass.");
+		});
 	}
 
 	/**
@@ -25855,10 +26020,10 @@ public class MainWindow {
 	 * <p>Reuses the combat hold, which already serves both turns — P1 responds to P2's attacks the
 	 * same way — and which auto-passes when there is nothing priority could be spent on. The pass
 	 * is transmitted either way, so the opponent is never left waiting on a window this client
-	 * silently skipped.
+	 * silently skipped. A play made here sends them back to the phase, which they offer again.
 	 */
 	void holdPriorityForPhaseOffer() {
-		p1HoldPriority("[P2] passes priority.", this::sendPriorityPass);
+		p1HoldPriority("[P2] passes priority.", () -> sendPriorityPass(false), () -> sendPriorityPass(true));
 	}
 
 	/** True while P1 holds priority at a combat checkpoint and has not yet passed it with Next. */
@@ -25886,12 +26051,13 @@ public class MainWindow {
 	/**
 	 * Attack Preparation on P2's turn: P2 has taken its actions, so P1 holds priority before P2 may
 	 * declare an attacker. P1 passes with Next, which runs {@code onPassed}. The mirror of P1's own
-	 * Attack Preparation, where P1 clicks Next and P2 auto-passes.
+	 * Attack Preparation, where P1 clicks Next and P2 auto-passes. Should P1 act instead, P2 has priority
+	 * again before P1 does.
 	 */
 	void offerP1AttackPrepPriority(Runnable onPassed) {
 		setAttackSubStep(0);
 		refreshPhaseTracker();
-		p1HoldPriority("Attack Preparation — [P2] passes.", onPassed);
+		p1HoldPriority("Attack Preparation — [P2] passes.", onPassed, () -> combatPriorityRound(false, null, onPassed));
 	}
 
 	/**
@@ -25928,6 +26094,7 @@ public class MainWindow {
 		if (identityIndexOf(declared, partner) < 0 || identityIndexOf(fwds, partner) < 0
 				|| identityIndexOf(fwds, joiner) < 0 || identityIndexOf(declared, joiner) >= 0) return false;
 		declared.add(joiner);
+		joinBattle(joiner);
 		(isP1 ? p1AttackJoiners : p2AttackJoiners).add(joiner);
 		turn(isP1).formedPartyThisTurn = true;
 		logEntry((isP1 ? "" : "[P2] ") + joiner.name() + " joins the attack, forming a party with " + partner.name());
@@ -25961,14 +26128,14 @@ public class MainWindow {
 	}
 
 	/**
-	 * The declared attackers still on the field. Found as {@link #currentFieldTargetOf} finds a
+	 * The declared attackers still on the field. Found as {@link #fighterNow} finds a
 	 * card, so a primed Forward — declared by its top card, which the Forward row keeps beside the
 	 * card it is stacked on rather than in the row's own list — is still the attacker it was.
 	 */
 	List<CardData> survivingDeclaredAttackers(boolean attackerIsP1) {
 		List<CardData> alive = new ArrayList<>();
 		for (CardData c : attackerIsP1 ? p1DeclaredAttackers : p2DeclaredAttackers)
-			if (currentFieldTargetOf(c, attackerIsP1, -1) != null) alive.add(c);
+			if (fighterNow(c, attackerIsP1, -1) != null) alive.add(c);
 		return alive;
 	}
 
@@ -25976,6 +26143,7 @@ public class MainWindow {
 	private void passP1CombatPriority() {
 		Runnable onPass = p1CombatPriorityOnPass;
 		p1CombatPriorityOnPass = null;
+		givesPriorityBackTo(null);
 		if (nextPhaseButton != null) nextPhaseButton.setEnabled(false);
 		// The mirror of the grant in p1HoldPriority: priority has left P1 either way -- to P2 to
 		// respond on P1's turn, or back to P2 to carry on with theirs. Whoever picks it up next
@@ -26012,7 +26180,8 @@ public class MainWindow {
 	 * <p>An ordinary Character may only be cast during P1's own Main Phase with the stack empty.
 	 * A card that {@linkplain CardData#castsAtSummonSpeed() casts at Summon speed} — a Summon, or
 	 * a Character with Back Attack — may also be cast at any priority window P1 holds: P2's Main
-	 * Phase, either player's Attack Phase, and in response to an entry on the stack.
+	 * Phase, either player's Attack Phase, and in response to an entry on the stack. Not in the End
+	 * Phase, where no card may be cast even as a response (rule 9.5.1.1).
 	 *
 	 * <p>In a networked game no card may be while something is arriving ({@link #p1WaitsForArrival}).
 	 */
@@ -26024,7 +26193,7 @@ public class MainWindow {
 		return ((isMainPhase || (p1MayActInAttackPhase() && summonSpeed)) && gameState.getStack().isEmpty()
 					&& (phaseTracker.isMyTurn() || ((p1PriorityInP2MainOnDone != null
 							|| p1IsHoldingCombatPriority()) && summonSpeed)))
-				|| (p1IsRespondingToStack && summonSpeed);
+				|| (p1IsRespondingToStack && summonSpeed && phase != GameState.GamePhase.END);
 	}
 
 	/**
@@ -26126,6 +26295,8 @@ public class MainWindow {
 		p1BlockedByAttacker = null;
 		p2BlockingIdx       = -1;
 		p2BlockedByAttacker = null;
+		p2HasBlocked        = false;
+		fighters.clear();
 		sendCombatChecksum();
 		// Red and orange come off, the attackers and a surviving blocker settle back into their rows, and
 		// gray goes on for whatever has now spent its last declaration. Both rows, since the opponent's
@@ -26450,8 +26621,8 @@ public class MainWindow {
 	 */
 	void resolveActingCombat(CardData attackerCard, boolean atkP1, CardData blockerCard, boolean blkP1) {
 		if (escapeSkipsCombat(attackerCard, blockerCard)) return;
-		ForwardTarget atk = currentFieldTargetOf(attackerCard, atkP1, -1);
-		ForwardTarget blk = currentFieldTargetOf(blockerCard,  blkP1, -1);
+		ForwardTarget atk = fighterNow(attackerCard, atkP1, -1);
+		ForwardTarget blk = fighterNow(blockerCard,  blkP1, -1);
 		if (atk == null || blk == null) {
 			logEntry((atk == null ? attackerCard : blockerCard).name() + " left the field before damage — combat skipped");
 			return;
@@ -26825,7 +26996,7 @@ public class MainWindow {
 					return;
 				}
 				// The CPU weighs the attacker where it stands now: the round just closed may have moved it.
-				ForwardTarget atkNow = currentFieldTargetOf(attacker, true, idx);
+				ForwardTarget atkNow = fighterNow(attacker, true, idx);
 				if (atkNow == null) { skipBlockStepNoAttackers(); return; }
 				requestP2Blocker(effectiveP1ForwardPower(atkNow.idx()), atkNow,
 						blockIsCompelled(attacker, false), blk -> {
@@ -27106,7 +27277,7 @@ public class MainWindow {
 	void resolvePartyBlockDamage(boolean partyIsP1, List<CardData> members, CardData blocker,
 			PartySpreadRequest requestSpread, Consumer<Map<Integer, Integer>> onDone) {
 		boolean       blkP1   = !partyIsP1;
-		ForwardTarget blkSlot = currentFieldTargetOf(blocker, blkP1, -1);
+		ForwardTarget blkSlot = fighterNow(blocker, blkP1, -1);
 		List<CardData> live   = partyMembersOnField(partyIsP1, members);
 		live.removeIf(escapedFromBattle::contains);
 		if (escapedFromBattle.contains(blocker) || !partyMembersOnField(partyIsP1, members).isEmpty() && live.isEmpty()) {
@@ -27208,7 +27379,7 @@ public class MainWindow {
 			return PartyBlow.none(blocker, !partyIsP1);
 		}
 		boolean       blkP1   = !partyIsP1;
-		ForwardTarget blkSlot = currentFieldTargetOf(blocker, blkP1, -1);
+		ForwardTarget blkSlot = fighterNow(blocker, blkP1, -1);
 		if (blkSlot == null) {
 			logEntry(blocker.name() + " has left the field — the party's strike back has nothing to hit");
 			return PartyBlow.none(blocker, blkP1);
@@ -28317,7 +28488,8 @@ public class MainWindow {
 					this::decide,
 					this::addToBreakZoneFromDeck,
 					this::effectMayPlayAlongside,
-					c -> cpuSeat().worthInHand(c)));
+					c -> cpuSeat().worthInHand(c),
+					c -> autoAbilityTriggers.cpuWouldUseBurstOnStack(c, false)));
 		return lookDialogsInstance;
 	}
 
@@ -28464,11 +28636,18 @@ public class MainWindow {
 
 	/**
 	 * Lays a texture over one player's field color. Visual only, like {@link #applyBoardColor};
-	 * the caller persists the choice.
+	 * the caller persists the choice. A Classic Blue field takes in the board strip beside the
+	 * centre line and the Damage Zone's empty tiles too, and the priority glow is told of it.
 	 */
 	void applyBoardTexture(boolean isP1, BoardTexture texture) {
 		BoardEdgeFadePanel zones = isP1 ? p1ZonesPanel : p2ZonesPanel;
 		if (zones != null) zones.setTexture(texture, isP1 ? 0 : 1);
+		boolean blue = texture == BoardTexture.BLUE;
+		GradientPanel strip = isP1 ? p1Board : p2Board;
+		if (strip != null) strip.setBlue(blue);
+		if (priorityGlow != null) priorityGlow.setFieldBlue(isP1, blue);
+		for (DamageSlot slot : isP1 ? p1DamageSlots : p2DamageSlots)
+			if (slot != null) slot.setEmptyFace(blue ? BlueGradient.TILE_FACE : null);
 	}
 
 	private void applyElementColor(String selection, JPanel... panels) {

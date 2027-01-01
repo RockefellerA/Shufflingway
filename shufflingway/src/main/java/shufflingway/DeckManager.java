@@ -91,6 +91,7 @@ import scraper.DeckDatabase.DeckCardDetail;
 import scraper.DeckDatabase.DeckEntry;
 import shufflingway.graphics.BezelButton;
 import shufflingway.graphics.CardAnimation;
+import shufflingway.graphics.FormatIndicator;
 
 /**
  * The Deck Manager: its saved decks, the open deck, the card browser and a preview, all in one panel
@@ -158,7 +159,6 @@ public class DeckManager extends JPanel {
     private static final String SEC_MONSTERS     = "Monsters";
     private static final String SEC_LIMIT_BREAKS = "Limit Breaks";
 
-    private static final Color FORMAT_INACTIVE = new Color(0x60, 0x60, 0x60);
     private static final Color FORMAT_S_COLOR  = new Color(0x15, 0x65, 0xC0);
     private static final Color FORMAT_L3_COLOR = new Color(0xE6, 0x51, 0x00);
     private static final Color FORMAT_L6_COLOR = new Color(0x2E, 0x7D, 0x32);
@@ -197,8 +197,8 @@ public class DeckManager extends JPanel {
     private final List<Object[]> deckLbs      = new ArrayList<>();
     private final Set<String>    collapsedSections = new HashSet<>();
 
-    // Format legality labels
-    private JLabel formatS, formatL3, formatL6, formatT;
+    // Format legality indicators
+    private FormatIndicator formatS, formatL3, formatL6, formatT;
     private JLabel banlistWarningIcon;
 
     private final Banlist banlist = Banlist.get();
@@ -640,10 +640,10 @@ public class DeckManager extends JPanel {
             }
         });
 
-        formatS  = makeFormatLabel("S",  "Standard Constructed");
-        formatL3 = makeFormatLabel("L3", "L3 Constructed");
-        formatL6 = makeFormatLabel("L6", "L6 Constructed");
-        formatT  = makeFormatLabel("T",  "Title");
+        formatS  = makeFormatIndicator("S",  "Standard Constructed", FORMAT_S_COLOR);
+        formatL3 = makeFormatIndicator("L3", "L3 Constructed",       FORMAT_L3_COLOR);
+        formatL6 = makeFormatIndicator("L6", "L6 Constructed",       FORMAT_L6_COLOR);
+        formatT  = makeFormatIndicator("T",  "Title",                FORMAT_T_COLOR);
 
         JButton collapseAllBtn = new JButton("Collapse All");
         JButton expandAllBtn   = new JButton("Expand All");
@@ -1273,16 +1273,10 @@ public class DeckManager extends JPanel {
     // Deck Format Legality
     // -------------------------------------------------------------------------
 
-    private void applyFormatState(JLabel lbl, boolean legal, Color activeColor) {
-        lbl.setForeground(ThemeColors.text(legal ? activeColor : FORMAT_INACTIVE));
-        lbl.setFont(lbl.getFont().deriveFont(legal ? Font.BOLD : Font.PLAIN));
-    }
-
-    private JLabel makeFormatLabel(String text, String tooltip) {
-        JLabel lbl = new JLabel(text);
-        lbl.setToolTipText(tooltip);
-        lbl.setForeground(ThemeColors.text(FORMAT_INACTIVE));
-        return lbl;
+    private static FormatIndicator makeFormatIndicator(String text, String tooltip, Color legalColor) {
+        FormatIndicator indicator = new FormatIndicator(text, legalColor);
+        indicator.setToolTipText(tooltip);
+        return indicator;
     }
 
     private void refreshFormatLegality() {
@@ -1333,10 +1327,10 @@ public class DeckManager extends JPanel {
                 : "Title: " + (mainTotal != MAX_DECK_SIZE ? "needs exactly 50 main deck cards"
                         : !title.legal() ? title.reason() : "breaks the Title banlist"));
 
-        applyFormatState(formatS,   legalS,  FORMAT_S_COLOR);
-        applyFormatState(formatL3,  legalL3, FORMAT_L3_COLOR);
-        applyFormatState(formatL6,  legalL6, FORMAT_L6_COLOR);
-        applyFormatState(formatT,   legalT,  FORMAT_T_COLOR);
+        formatS.setLegal(legalS);
+        formatL3.setLegal(legalL3);
+        formatL6.setLegal(legalL6);
+        formatT.setLegal(legalT);
     }
 
     /** Returns the highest numeric set prefix found in the card browser model (the global card pool). */

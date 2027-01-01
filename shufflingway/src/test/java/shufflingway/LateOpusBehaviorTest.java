@@ -7,6 +7,8 @@ import java.util.Collection;
 import java.util.List;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 import java.util.stream.IntStream;
 
@@ -26,7 +28,7 @@ class LateOpusBehaviorTest {
 	// =========================================================================================
 
 	private static CardData dealt(String name, String element, String type, int cost, int power, String job, String category, String text) {
-		return MainWindow.buildCardData(new DeckCardDetail(null, name, element, cost, power, type, false, 0, false, text, false, job, category, null));
+		return MainWindow.buildCardData(new DeckCardDetail(null, name, element, cost, power, type, false, 0, text.contains("[[ex]]"), text, false, job, category, null));
 	}
 
 	private static CardData fwd(String name, String element, int cost, int power) { return dealt(name, element, "Forward", cost, power, null, null, ""); }
@@ -1095,6 +1097,196 @@ class LateOpusBehaviorTest {
 		assertFalse(cpuUses("Choose 1 active Forward. Break it.", 2, dullFoe));
 		assertTrue(cpuUses("Choose 1 active Forward. It gains +2000 power until the end of the turn.", 2, dullFoe), "a help to its own");
 		assertTrue(cpuUses("Choose 1 Forward. Break it.", 2, dullFoe), "P1's can be chosen");
+	}
+
+	/** 13-002L Akstar and 23-129H Lunafreya, whose EX Burst goes on the Stack. */
+	private static CardData akstar() {
+		return dealt("Akstar", "Fire", "Forward", 4, 8000, null, "FFBE", "When Akstar enters the field, choose 1 card with EX Burst in your Damage Zone. You may trigger its EX Burst effect. "
+				+ "(This effect is put on the stack.)");
+	}
+
+	private static CardData lunafreya() {
+		return dealt("Lunafreya", "Water", "Forward", 6, 9000, null, "XV", "When Lunafreya enters the field, reveal the top 5 cards of your deck. Add 1 card among them to your hand and return the "
+				+ "other cards to the bottom of your deck in any order. If the card added to your hand has an EX Burst, you may trigger its EX Burst effect. (This effect is put on the stack.)");
+	}
+
+	private static CardData withBurst(String name, String type, String burst) { return dealt(name, "Fire", type, 1, 0, null, null, "[[ex]]EX BURST[[/]] " + burst); }
+
+	/** A board that keeps its log, and on which P1 picks the first option of any list. */
+	private static MainWindow logging(List<String> log) {
+		return board(new MainWindow() {
+			@Override void logEntry(String text) { log.add(text); }
+			@Override int decideOption(boolean chooserIsP1, int optionCount, String waitPrompt, IntSupplier localPick, IntSupplier cpuPick) {
+				return chooserIsP1 ? 0 : super.decideOption(false, optionCount, waitPrompt, localPick, cpuPick);
+			}
+		});
+	}
+
+	/** The names of the cards whose EX Burst the CPU puts on the Stack as {@code arrives} enters on the board {@code setUp} makes, and what comes of it resolves. */
+	private static List<String> cpuStacks(CardData arrives, Consumer<MainWindow> setUp) {
+		List<String> log = new ArrayList<>();
+		MainWindow mw = logging(log);
+		setUp.accept(mw);
+		seat(mw, false, arrives);
+		resolve(mw);
+		return log.stream().filter(l -> l.contains("[EX Burst] ") && l.endsWith(" — placed on stack")).map(l -> l.replaceAll("^.*\\[EX Burst\\] | — placed on stack$", "")).toList();
+	}
+
+	@Test
+	void aBurstPutOnTheStackIsAnsweredBeforeItResolves() {
+		// Official FAQ, 26-030C Cid (WOFF): off 23-129H Lunafreya "and others" his ability resolves before the burst.
+		MainWindow mw = logging(new ArrayList<>());
+		p2(mw, cidWoff());
+		CardData held = fwd("Held", "Fire", 1, 1000);
+		p1HandHolds(mw, held);
+		hold(mw, true, mw.gameState.getP1DamageZone(), withBurst("Burst", "Summon", "Draw 1 card."));
+		seat(mw, true, akstar());
+		resolve(mw);
+		assertEquals(List.of("Held"), names(mw.gameState.getP1BreakZone()), "discarded ahead of the draw");
+		assertEquals(1, mw.gameState.getP1Hand().size());
+
+		for (CardData arrives : List.of(akstar(), lunafreya())) {
+			List<String> log = new ArrayList<>();
+			mw = logging(log);
+			p1(mw, cidWoff());
+			p2HandHolds(mw, many(2));
+			CardData burst = withBurst("Burst", "Summon", "Draw 1 card.");
+			mw.gameState.getIdentity().put(burst, false);
+			if (arrives.name().equals("Akstar")) mw.gameState.getP2DamageZone().add(burst); else mw.gameState.getP2MainDeck().addFirst(burst);
+			seat(mw, false, arrives);
+			resolve(mw);
+			int cid = log.indexOf("[AutoAbility] Resolving \"Cid (WOFF)\": your opponent randomly discards 1 card.");
+			assertTrue(cid >= 0, arrives.name() + ": " + log);
+			assertTrue(cid < log.indexOf("[EX Burst on Stack] Resolving \"Burst\": Draw 1 card."), arrives.name() + ": " + log);
+		}
+	}
+
+	@Test
+	void feolthanosAndLennaAnswerABurstPutOnTheStack() {
+		MainWindow mw = logging(new ArrayList<>());
+		p2(mw, feolthanos(), lenna());
+		hold(mw, true, mw.gameState.getP1DamageZone(), withBurst("Burst", "Summon", "Draw 1 card."));
+		seat(mw, true, akstar());
+		resolve(mw);
+		assertEquals(4, mw.gameState.getP1DamageZone().size(), "3 points from Feolthanos");
+		assertEquals(1, mw.gameState.getP2Hand().size(), "Lenna's draw");
+		assertEquals(1, mw.gameState.getP1Hand().size(), "and the burst still resolves");
+	}
+
+	@Test
+	void theCpuPicksTheBurstWorthMostForAkstar() {
+		CardData draws = withBurst("Draws", "Summon", "Draw 2 cards."), breaks = withBurst("Breaks", "Summon", "Choose 1 Forward. Break it."),
+				harms = withBurst("Harms", "Summon", "Choose 1 active Forward. Break it."), idles = withBurst("Idles", "Backup", "When Idles enters the field, you may search for 1 Card Name Nobody and add it to your hand.");
+		Consumer<MainWindow> all = mw -> hold(mw, false, mw.gameState.getP2DamageZone(), idles, harms, draws, breaks);
+		assertEquals(List.of("Draws"), cpuStacks(akstar(), all), "nothing to break but Akstar");
+		assertEquals(List.of("Breaks"), cpuStacks(akstar(), all.andThen(mw -> { p1(mw, foe(5, 9000)); mw.p1ForwardStates.set(0, CardState.DULL); })));
+		assertEquals(List.of(), cpuStacks(akstar(), mw -> hold(mw, false, mw.gameState.getP2DamageZone(), harms)), "it would only break Akstar");
+		assertEquals(List.of(), cpuStacks(akstar(), all.andThen(mw -> p1(mw, feolthanos()))), "3 points of damage for any of them");
+	}
+
+	@Test
+	void theCpuCountsOnTheDiscardComingBeforeABurstOnTheStack() {
+		Consumer<MainWindow> cid = mw -> p1(mw, cidWoff(), foe(5, 9000));
+		Consumer<MainWindow> drawOne = mw -> hold(mw, false, mw.gameState.getP2DamageZone(), withBurst("Burst", "Summon", "Draw 1 card."));
+		assertEquals(List.of("Burst"), cpuStacks(akstar(), cid.andThen(drawOne)), "no card to lose, and the one drawn is safe");
+		assertEquals(List.of(), cpuStacks(akstar(), cid.andThen(drawOne).andThen(mw -> p2HandHolds(mw, many(1)))), "a card for a card");
+		assertEquals(List.of("Burst"), cpuStacks(akstar(), cid.andThen(drawOne).andThen(mw -> p2HandHolds(mw, many(2)))));
+
+		Function<String, Consumer<MainWindow>> onTop = burst -> mw -> {
+			CardData c = withBurst("Burst", "Summon", burst);
+			mw.gameState.getIdentity().put(c, false);
+			mw.gameState.getP2MainDeck().addFirst(c);
+		};
+		assertEquals(List.of("Burst"), cpuStacks(lunafreya(), onTop.apply("Draw 1 card.")), "no Cid");
+		assertEquals(List.of(), cpuStacks(lunafreya(), cid.andThen(onTop.apply("Draw 1 card."))), "the card she has just added would go");
+		assertEquals(List.of("Burst"), cpuStacks(lunafreya(), cid.andThen(onTop.apply("Choose 1 Forward. Break it."))), "a card for a Forward");
+		assertEquals(List.of(), cpuStacks(lunafreya(), mw -> { p1(mw, feolthanos()); onTop.apply("Draw 1 card.").accept(mw); }));
+	}
+
+	@Test
+	void aBurstBehindDamageIsNoneUntilThatMuchIsReceived() {
+		for (int damage : new int[] { 2, 3 }) {
+			CardData ewen = dealt("Ewen", "Fire", "Forward", 2, 5000, null, null, "Damage 3 -- [[ex]]EX BURST[[/]] When Ewen is put into the Damage Zone, choose 1 Forward. Break it. (This ability may only be used as an EX Burst.)");
+			List<String> used = damage == 3 ? List.of("Ewen") : List.of();
+			assertEquals(used, cpuStacks(akstar(), mw -> {
+				p1(mw, foe(5, 9000));
+				hold(mw, false, mw.gameState.getP2DamageZone(), many(damage - 1));
+				hold(mw, false, mw.gameState.getP2DamageZone(), ewen);
+			}), damage + " points of damage");
+			assertEquals(used, cpuStacks(lunafreya(), mw -> {
+				p1(mw, foe(5, 9000));
+				hold(mw, false, mw.gameState.getP2DamageZone(), many(damage));
+				mw.gameState.getIdentity().put(ewen, false);
+				mw.gameState.getP2MainDeck().clear();
+				mw.gameState.getP2MainDeck().add(ewen);
+			}), damage + " points of damage");
+		}
+	}
+
+	@Test
+	void aBurstThatAsksForADiscardResolvesOffTheStack() {
+		// 7-063C Rem, 17-003C Elfe, 19-007C Dajh
+		String dajh = "When Dajh enters the field, you may discard 1 card. If you do so, draw 1 card.";
+		for (int hand : new int[] { 0, 1 }) {
+			MainWindow mw = board();
+			p2HandHolds(mw, many(hand));
+			hold(mw, false, mw.gameState.getP2DamageZone(), withBurst("Dajh", "Backup", dajh));
+			seat(mw, false, akstar());
+			resolve(mw);
+			assertEquals(hand, mw.gameState.getP2BreakZone().size(), "discarded with " + hand + " in hand");
+			assertEquals(hand, mw.gameState.getP2Hand().size(), "drawn with " + hand + " in hand");
+		}
+		MainWindow mw = logging(new ArrayList<>());
+		p2(mw, cidWoff());
+		p1HandHolds(mw, many(1));
+		hold(mw, true, mw.gameState.getP1DamageZone(), withBurst("Dajh", "Backup", dajh));
+		seat(mw, true, akstar());
+		resolve(mw);
+		assertEquals(0, mw.gameState.getP1Hand().size(), "Cid took the card it would have been paid with");
+	}
+
+	@Test
+	void aBurstOffTheStackCountsAsWhatItIsPrintedOn() {
+		// Official FAQ, 23-129H Lunafreya: her burst has the Summon's or the auto-ability's information.
+		for (String type : List.of("Summon", "Backup"))
+			for (String by : List.of("Summons", "abilities")) {
+				MainWindow mw = board();
+				p1(mw, fwd("Foe", "Water", 5, 9000, "Foe cannot be chosen by your opponent's " + by + "."));
+				CardData c = withBurst("Burst", type, (type.equals("Summon") ? "Choose" : "When Burst enters the field, choose") + " 1 Forward opponent controls. Break it.");
+				hold(mw, false, mw.gameState.getP2DamageZone(), c);
+				mw.autoAbilityTriggers.putBurstOnStack(c, false);
+				resolve(mw);
+				assertEquals(type.equals("Summon") == by.equals("Summons") ? 1 : 0, mw.p1ForwardCards.size(), type + " burst, cannot be chosen by " + by);
+			}
+	}
+
+	@Test
+	void noExtraCostIsCountedAsPaidForABurstOffTheStack() {
+		// 27-002H Ifrit
+		MainWindow mw = board();
+		p1(mw, foe(5, 9000));
+		CardData c = dealt("Ifrit", "Fire", "Summon", 2, 0, null, null, "If you cast Ifrit, you may remove 1 Card Name Ifrit in your Break Zone from the game as an extra cost.[[br]][[ex]]EX BURST[[/]] "
+				+ "Choose 1 Forward. Deal it 5000 damage. If you paid the extra cost, deal it 8000 damage instead.");
+		hold(mw, false, mw.gameState.getP2DamageZone(), c);
+		mw.autoAbilityTriggers.putBurstOnStack(c, false);
+		resolve(mw);
+		assertEquals(5000, mw.p1ForwardDamage.get(0));
+	}
+
+	@Test
+	void aCommaInTheNameIsNoPartOfTheBurst() {
+		// 14-006R Ifrit, Lord of the Inferno
+		CardData c = dealt("Ifrit, Lord of the Inferno", "Fire", "Forward", 5, 9000, null, "XIV", "[[ex]]EX BURST[[/]] When Ifrit, Lord of the Inferno enters the field, choose up to 2 Forwards opponent controls. "
+				+ "Deal them 4000 damage.[[br]]   If your Summon or an ability of a Character you control deals damage to a Forward, the damage increases by 1000 instead.");
+		assertEquals("choose up to 2 Forwards opponent controls. Deal them 4000 damage.", c.exBurstEffect());
+		for (int power : new int[] { 9000, 4000 }) {
+			MainWindow mw = board();
+			p1(mw, lenna(), foe(5, power));
+			hold(mw, false, mw.gameState.getP2DamageZone(), c);
+			mw.autoAbilityTriggers.triggerExBurst(c, false);
+			resolve(mw);
+			assertEquals(power == 4000 ? 1 : 0, mw.gameState.getP1Hand().size(), "Lenna draws only for a burst that breaks something");
+		}
 	}
 
 	@Test

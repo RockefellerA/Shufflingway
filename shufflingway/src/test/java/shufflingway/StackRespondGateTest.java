@@ -181,6 +181,29 @@ class StackRespondGateTest {
 	}
 
 	@Test
+	void nothingIsCastInTheEndPhaseNotEvenAsAResponse() {
+		// Rule 9.5.1.1: abilities resolve there, and both players have priority on them, but not to cast or use anything.
+		for (GameState.Player turn : GameState.Player.values()) {
+			MainWindow mw = inMain1(turn);
+			CardData bolt = summon("Bolt"), lent = summon("Lent");
+			hold(mw, bolt);
+			mw.gameState.getIdentity().put(lent, true);
+			mw.gameState.getP1BreakZone().add(lent);
+			mw.registerBorrowedPlayable(true, lent,
+					new PlayableEntry(PlayableEntry.SourceZone.BREAK_ZONE, 0, false, false, false, false));
+			mw.gameState.pushStack(opponentsAbility(mw));
+			mw.respondOnStack();
+			assertTrue(mw.castTimingWindowOpen(bolt), "the control: in a Main Phase, turn " + turn);
+			assertTrue(mw.bzCastOffered(lent));
+
+			while (mw.gameState.getCurrentPhase() != GameState.GamePhase.END) mw.gameState.advancePhase();
+			assertFalse(mw.castTimingWindowOpen(bolt), "turn " + turn);
+			assertFalse(mw.bzCastOffered(lent));
+			assertEquals("Wrong timing", mw.borrowedCastBlockReason(lent));
+		}
+	}
+
+	@Test
 	void aLentCardSaysWhenTheCastLimitOrABanHoldsIt() {
 		MainWindow mw = inMain1(GameState.Player.P1);
 		CardData knight = forward("Knight", "");
