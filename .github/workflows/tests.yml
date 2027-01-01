@@ -1,0 +1,61 @@
+name: Tests
+
+# Runs the test suite on a push to main that changes the app, its tests or this file, and for
+# release.yml, which calls it before it builds anything. The paths apply to pushes alone: a release
+# is always tested, whatever its last commit changed.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'shufflingway/**'
+      - '.github/workflows/tests.yml'
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  # The card database is not in the repository, so the tests that read it (the characterization,
+  # runtime-gap and card-parsing ones, and a few that name a Job) check nothing here: run those
+  # locally.
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ./shufflingway
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Java 25
+        uses: actions/setup-java@v5
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+          cache: 'maven'
+
+      # The layout tests expect text about as wide as Windows draws it. Java's default font on
+      # Linux, DejaVu Sans, is much wider; Liberation Sans is close.
+      - name: Set up the virtual display and its default font
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb xauth fontconfig fonts-liberation
+          sudo tee /etc/fonts/local.conf > /dev/null <<'EOF'
+          <?xml version="1.0"?>
+          <!DOCTYPE fontconfig SYSTEM "fonts.dtd">
+          <fontconfig>
+            <match target="pattern">
+              <test name="family"><string>sans-serif</string></test>
+              <edit name="family" mode="prepend" binding="strong"><string>Liberation Sans</string></edit>
+            </match>
+          </fontconfig>
+          EOF
+          fc-cache -f
+
+      # The board tests build the real window, so they need a display even though none is shown.
+      # One JVM for each of the runner's four cores: the network tests time out when it is overloaded.
+      - name: Run the tests
+        run: xvfb-run -a -s "-screen 0 2560x1440x24" mvn -B -ntp test -DforkCount=4

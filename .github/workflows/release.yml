@@ -22,11 +22,21 @@ env:
   LINUX_INSTALLER: Shufflingway-Linux-amd64.deb
 
 jobs:
+  # ── Run the test suite ────────────────────────────────────────────────────
+  # Every other job waits for this one, so a failing test stops the release before the draft is
+  # created or anything is built. The platform jobs then package the same commit with -DskipTests.
+  # tests.yml, the same run every push to main gets, here on the tagged commit.
+  test:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/tests.yml
+
   # ── Create the GitHub Release as a draft (the platform jobs upload into it) ──
   # A draft until publish-release runs, once every platform has uploaded: published any earlier,
   # the README's latest-release links and the in-app updater would find a release still missing
   # its installers while the platform jobs build them.
   create-release:
+    needs: test
     runs-on: ubuntu-latest
     permissions:
       contents: write
